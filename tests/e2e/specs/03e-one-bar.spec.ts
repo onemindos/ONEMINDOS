@@ -34,10 +34,10 @@ async function cutOff(target: Locator): Promise<string[]> {
 
 const spaceName = (page: Page) => page.getByRole('button', { name: /^Space menu, current Space: / });
 
-for (const { width, height, clock } of [
-  { width: 1366, height: 768, clock: true },
-  { width: 1280, height: 720, clock: true },
-  { width: 360, height: 740, clock: false }, // a phone has its own clock: the bar shows none there
+for (const { width, height, wide } of [
+  { width: 1366, height: 768, wide: true },
+  { width: 1280, height: 720, wide: true },
+  { width: 360, height: 740, wide: false }, // no app menu here, and STOP leads to its page
 ]) test(`at ${width} by ${height} the Space's name gets shorter before anything that matters`, async ({ page }) => {
   await signIn(page, E.ownerToken);
   const headers = { Authorization: `Bearer ${E.ownerToken}` };
@@ -59,16 +59,17 @@ for (const { width, height, clock } of [
     const name = spaceName(page);
     await expect(name).toHaveAccessibleName(`Space menu, current Space: ${LONG}`);
 
-    const needsYou = bar.getByRole('button', { name: /^Needs you/ });
-    const stop = bar.getByRole('link', { name: 'STOP' });
-    for (const target of [needsYou, stop, ...(clock ? [bar.locator('time')] : [])]) {
+    // What needs the person stands behind the clock, and the clock says how much it is.
+    const clock = bar.getByRole('button', { name: /Notifications: (\d+ needs? you|nothing needs you)$/ });
+    const stop = bar.getByRole(wide ? 'button' : 'link', { name: /^STOP/ });
+    for (const target of [clock, stop, bar.locator('time')]) {
       await expect(target).toBeVisible();
       expect(await cutOff(target)).toEqual([]);
     }
-    if (clock) {
+    if (wide) {
       // The app's name is whole: the Space's name gave the room.
-      expect(await cutOff(bar.getByRole('button', { name: 'Market window menu' }))).toEqual([]);
-    } else await expect(bar.locator('time')).toBeHidden();
+      expect(await cutOff(bar.getByRole('button', { name: 'Market menu' }))).toEqual([]);
+    }
     const text = name.locator('span');
     expect(await text.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
     expect((await text.boundingBox())!.width, 'some of the name can still be read').toBeGreaterThan(20);
@@ -82,13 +83,13 @@ for (const { width, height, clock } of [
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(width);
     expect(box.y + box.height).toBeLessThanOrEqual(height);
-    await menu.getByRole('button', { name: 'Customize this Space' }).click();
-    await expect(page.getByRole('dialog', { name: 'Customize space' })).toBeVisible();
+    await menu.getByRole('button', { name: 'Edit this Space' }).click();
+    await expect(page.getByRole('dialog', { name: 'Edit this Space' })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(name).toBeFocused();
     await expect(page.getByRole('region', { name: 'Market' })).toBeVisible();
 
-    if (clock) {
+    if (wide) {
       // The panels get the second bar's room, all of it and no more: nothing scrolls behind them.
       await page.getByRole('button', { name: 'Close Market' }).click();
       await expect(page.getByRole('region', { name: 'Panel 1' })).toBeVisible();

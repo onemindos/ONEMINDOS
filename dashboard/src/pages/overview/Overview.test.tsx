@@ -5,7 +5,9 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import { ToastProvider } from '@onemind/ui';
-import { NeedsYouProvider, NeedsYouTrigger } from '../../shell/NeedsYou';
+import { BarProvider } from '../../shell/bar/barItem';
+import { NotificationItem } from '../../shell/bar/NotificationItem';
+import { NeedsYouProvider } from '../../shell/NeedsYou';
 import { Alerts } from '../Alerts';
 import { Overview } from './Overview';
 
@@ -121,10 +123,11 @@ afterEach(() => vi.unstubAllGlobals());
 
 function show() {
   return render(<MemoryRouter initialEntries={['/overview']}>
-    {!state.enabled || state.mock ? <OverviewRoutes /> : <NeedsYouProvider>
-      <header aria-label="Desktop menu bar"><NeedsYouTrigger menuBar /></header>
+    {!state.enabled || state.mock ? <OverviewRoutes /> : <BarProvider><NeedsYouProvider>
+      <header aria-label="Desktop menu bar"><NotificationItem now={Date.parse(NOW)} timeZone="UTC"
+        notices={{ items: [], covered: new Set(), state: 'ready', onRetry: vi.fn(), onOpen: vi.fn(), onSetRead: vi.fn() }} /></header>
       <OverviewRoutes />
-    </NeedsYouProvider>}
+    </NeedsYouProvider></BarProvider>}
   </MemoryRouter>);
 }
 
@@ -168,14 +171,14 @@ it('shows live gateway alerts, approvals, places, nodes, agent queue and newest 
   await user.click(screen.getByRole('button', { name: 'Ask' }));
   expect(state.openPalette).toHaveBeenCalledOnce();
   const menu = screen.getByRole('banner', { name: 'Desktop menu bar' });
-  for (const opener of [within(menu).getByRole('button', { name: 'Needs you · 2' }), screen.getAllByRole('button', { name: 'Needs you · 2' }).find(button => !menu.contains(button))!]) {
+  for (const opener of [within(menu).getByRole('button', { name: /2 need you$/ }), screen.getByRole('button', { name: 'Needs you · 2' })]) {
     await user.click(opener);
-    const drawer = screen.getByRole('dialog', { name: 'Needs you' });
+    const drawer = screen.getByRole('group', { name: 'Notifications' });
     expect(within(drawer).getByRole('link', { name: 'Disk pressure' })).toHaveAttribute('href', '/alerts?highlight=alert%2Fa1');
     expect(within(drawer).getByRole('link', { name: 'Install Notes' })).toHaveAttribute('href', '/approvals?highlight=request-a');
     expect(within(drawer).getByText('Add Notes to the box')).toBeVisible();
     expect(within(drawer).queryByText('Approval notification')).toBeNull();
-    expect(within(drawer).getByRole('button', { name: 'Close' })).toHaveFocus();
+    expect(drawer).toContainElement(document.activeElement as HTMLElement);
     await user.keyboard('{Escape}');
     expect(opener).toHaveFocus();
   }
@@ -188,7 +191,7 @@ it('distinguishes an empty queue from stale approvals and unavailable alerts', a
   const user = userEvent.setup();
   state.noAttention = true;
   const empty = show();
-  await user.click(await screen.findByRole('button', { name: 'Needs you · All fine' }));
+  await user.click(await screen.findByRole('button', { name: /nothing needs you$/ }));
   expect(screen.getByText('Nothing needs you right now.')).toBeVisible();
   empty.unmount();
 
@@ -196,8 +199,8 @@ it('distinguishes an empty queue from stale approvals and unavailable alerts', a
   state.staleApprovals = true;
   state.alertsUnavailable = true;
   show();
-  await user.click(await screen.findByRole('button', { name: 'Needs you · 1 · Last report' }));
-  const drawer = screen.getByRole('dialog', { name: 'Needs you' });
+  await user.click(await screen.findByRole('button', { name: /1 needs you$/ }));
+  const drawer = screen.getByRole('group', { name: 'Notifications' });
   expect(within(drawer).getByText('Alerts are unavailable.')).toBeVisible();
   expect(within(drawer).getByText('Could not refresh approvals. Showing the last report.')).toBeVisible();
   expect(within(drawer).queryByText('Nothing needs you right now.')).toBeNull();
@@ -207,11 +210,11 @@ it('follows the drawer link and focuses the matching alert in Alerts', async () 
   const user = userEvent.setup();
   show();
   const menu = screen.getByRole('banner', { name: 'Desktop menu bar' });
-  await user.click(await within(menu).findByRole('button', { name: 'Needs you · 2' }));
-  await user.click(within(screen.getByRole('dialog', { name: 'Needs you' })).getByRole('link', { name: 'Disk pressure' }));
+  await user.click(await within(menu).findByRole('button', { name: /2 need you$/ }));
+  await user.click(within(screen.getByRole('group', { name: 'Notifications' })).getByRole('link', { name: 'Disk pressure' }));
   const card = await screen.findByRole('heading', { name: 'Disk pressure' });
   expect(card.closest('li')).toHaveFocus();
-  expect(screen.queryByRole('dialog', { name: 'Needs you' })).toBeNull();
+  expect(screen.queryByRole('group', { name: 'Notifications' })).toBeNull();
 });
 
 it('uses the same saved-place destination for a street pin and its card', async () => {

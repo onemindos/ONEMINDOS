@@ -1,18 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 /** The box name the golden path saves when it finishes first-run setup (see finishFirstRun). */
 const FIRST_RUN_BOX = 'home-hub';
 
 /**
- * The token form sits under "Other ways to sign in", which the screen folds shut when the browser
- * can use a passkey (and leaves open when it cannot). Open it only when it is shut.
+ * Type a secret without fill()/type()/keyboard.insertText(): Playwright writes their value into the step title, which
+ * lands in the HTML report CI uploads. An evaluate step's title carries no arguments. The native setter plus an input
+ * event is what React's onChange listens to.
  */
+export async function typeSecret(field: Locator, secret: string): Promise<void> {
+  await field.evaluate((el, value) => {
+    const input = el as HTMLInputElement;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }, secret);
+}
+
+/** The token form is under "Need help?" on the sign-in page (WO-77). */
 export async function openTokenForm(page: Page): Promise<void> {
   const field = page.getByLabel('Access token');
-  // The heading names the box once first-run setup saved a box name (PR #563); "OneMind" before that.
-  await expect(page.getByRole('heading', { level: 1, name: new RegExp(`^Welcome to (OneMind|${FIRST_RUN_BOX})$`) })).toBeVisible();
-  if (!(await field.isVisible())) await page.getByText('Other ways to sign in', { exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Sign in to OneMind', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Need help?', exact: true }).click();
+  await page.getByRole('button', { name: 'Sign in with an access token', exact: true }).click();
   await expect(field).toBeVisible();
 }
 
@@ -22,15 +32,8 @@ export async function signIn(page: Page, token: string, throughWizard = false): 
   await openTokenForm(page);
   const field = page.getByLabel('Access token');
   await field.click();
-  // Not fill()/type()/keyboard.insertText(): Playwright writes their value into the step title, which
-  // lands in the HTML report CI uploads. An evaluate step's title carries no arguments. The native
-  // setter plus an input event is what React's onChange listens to.
-  await field.evaluate((el, value) => {
-    const input = el as HTMLInputElement;
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  }, token);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await typeSecret(field, token);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   const nav = page.getByRole('navigation', { name: 'Main' });
   // The wizard's page heading (h1 "Set up OneMind") is visually hidden; each step's title is its visible
   // h2, and a fresh box opens on the first step, "Welcome" ("Build the map", founder decision 2026-12-02,
@@ -114,26 +117,26 @@ export async function approveOnScreen(page: Page, title: string, timeout: number
  * the logo tile "launcher: all screens and apps", #1341) holds every screen; in the Console view the
  * sidebar holds them all.
  */
-export async function navTo(page: Page, screen: 'Home' | 'Nodes' | 'Market' | 'Approvals'): Promise<void> {
+export async function navTo(page: Page, screen: 'Home' | 'Fabric' | 'Market' | 'Approvals'): Promise<void> {
   const nav = page.getByRole('navigation', { name: 'Main' });
   const direct = nav.getByRole('link', { name: screen, exact: true });
   if ((await direct.count()) > 0) return direct.first().click();
   const launcher = nav.getByRole('button', { name: /screens and apps/ });
   if ((await launcher.count()) === 0) {
     // The Spaces desktop (default on a real hub, #1479) has no launcher: its dock pins the everyday places and
-    // Fabric replaces the Nodes list. Every other screen is one search away, through the palette's "Go to" group.
-    // The decluttered top bar (#1778, founder 2026-12-06) keeps Search in the Control centre's "Go to" list.
+    // Fabric. Every other screen is one search away, through the palette's "Go to" group.
+    // The bar keeps Search as a tile in the Control centre (WO-100).
     const search = page.getByRole('button', { name: 'Search', exact: true });
     if ((await search.count()) > 0) await search.first().click();
     else {
       await page.getByRole('banner').getByRole('button', { name: 'Control centre' }).click();
-      await page.getByRole('region', { name: 'Quick settings' }).getByRole('button', { name: 'Search', exact: true }).click();
+      await page.getByRole('group', { name: 'Control centre' }).getByRole('button', { name: /^Search/ }).click();
     }
     const palette = page.getByRole('dialog', { name: 'Command palette' });
     await palette.getByRole('combobox').fill(screen);
     // Match on the options' text, not their accessible names. The palette wraps the matched part of a
     // title in <mark>, which gives no name to its content, so a matching "Go to" option has an empty
-    // name (the failed run's page snapshot shows `option [selected]` with only `mark: Nodes` inside).
+    // name (the failed run's page snapshot shows `option [selected]` with only `mark: Fabric` inside).
     // The group's label sits on a presentation element, so the group has no name either: find it by its
     // heading text. The Market entry is titled "Apps and Market".
     const title = screen === 'Market' ? 'Apps and Market' : screen;

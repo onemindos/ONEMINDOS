@@ -22,9 +22,10 @@ export interface PrincipalInfo {
   username?: string;
 }
 
-/** POST /v1/auth/login and /v1/auth/setup (client "app": a bearer access token, no cookie). */
+/** POST /v1/auth/login and /v1/auth/setup (client "browser": the sign-in is a cookie, so no token comes back; only the
+ *  demo's hub, which has no cookies, answers with one). */
 export interface LoginResult {
-  access_token: string;
+  access_token?: string;
   expires_at: string;
   principal: PrincipalInfo;
   session: { id: string; expires_at: string };
@@ -229,6 +230,8 @@ export interface WiringApi {
   recoveryOptions?(body: components['schemas']['RecoveryOptionsBody']): Promise<components['schemas']['BoxChallenge']>;
   resetPasswordAtBox?(body: components['schemas']['RecoveryResetBody']): Promise<components['schemas']['RecoveryReset']>;
   enrol(body: { code: string; username?: string; password: string }): Promise<LoginResult>;
+  /** Sign an owner in with the one-time code from the box's rescue screen, at home only. */
+  redeemBoxCode?(code: string): Promise<LoginResult>;
   // the signed-in person
   me(): Promise<Me>;
   updateIdentityEmail?(email: string | null): Promise<void>;
@@ -239,7 +242,10 @@ export interface WiringApi {
   newTotpRecoveryCodes?(body: components['schemas']['PasswordOnlyBody']): Promise<components['schemas']['TotpRecoveryCodes']>;
   disableTotp?(body: components['schemas']['PasswordOnlyBody']): Promise<void>;
   changePassword?(body: components['schemas']['PasswordBody']): Promise<void>;
-  logout(): Promise<void>;
+  /** `csrf`: the value of the session meant, when it may have been replaced meanwhile (lib/tellHub.ts). */
+  logout(csrf?: string): Promise<void>;
+  /** Lock this browser's own sign-in at the hub (POST /v1/auth/session/lock). Absent on the mock gateway. */
+  lockSession?(csrf?: string): Promise<void>;
   sessions(): Promise<SessionInfo[]>;
   revokeSession(id: string): Promise<void>;
   passkeys(): Promise<PasskeyInfo[]>;

@@ -8,7 +8,7 @@ import { HttpApi } from '../api/client';
 import { SessionProvider } from '../session';
 
 const params = { node_id: 'gpu', target_sha256: 'a'.repeat(64) };
-function mount(available = true, ambiguous = false, failedCapability = false, invalidFingerprint = false, rejection?: string) {
+function mount(available = true, ambiguous = false, failedCapability = false, invalidFingerprint = false, rejection?: string, online = false) {
   let writes = 0;
   let nodeReadFails = false;
   const ledger: Record<string, unknown>[] = [];
@@ -20,7 +20,7 @@ function mount(available = true, ambiguous = false, failedCapability = false, in
       node_id: 'gpu', hostname: 'GPU box', role: 'node', board: 'x86_64-efi', arch: 'amd64', os: { pretty: 'Debian' },
       cpus: 4, mem_total_mb: 8192, mem_available_mb: 4096, disk_total_gb: 100, disk_free_gb: 50,
       k3s: { present: false, ready: false }, rauc: { present: false, booted_slot: null },
-      status: 'offline', last_seen: new Date(Date.now() - 300_000).toISOString(),
+      ...(online ? { status: 'online', last_seen: new Date().toISOString() } : { status: 'offline', last_seen: new Date(Date.now() - 300_000).toISOString() }),
     }]);
     if (path === '/v1/nodes/gpu/wake') return failedCapability
       ? Response.json({ error: 'unavailable', message: 'read failed' }, { status: 503 })
@@ -83,6 +83,14 @@ it.each(['expired', 'stale_precondition'])('allows an explicit new request only 
   await user.click(screen.getByRole('button', { name: 'Send request' }));
   await screen.findByRole('link', { name: 'Review wake request' });
   expect(JSON.parse(String(posts()[0]![1]?.body)).idempotency_key).not.toBe(JSON.parse(String(posts()[1]![1]?.body)).idempotency_key);
+});
+
+it('offers no wake for a computer that is online', async () => {
+  const { fetch } = mount(true, false, false, false, undefined, true);
+  expect(await screen.findByRole('article', { name: 'GPU box' })).toHaveTextContent('Online');
+  expect(screen.getByRole('link', { name: 'Open GPU box' })).toHaveAttribute('href', '/fabric/joined/node%3Agpu');
+  expect(screen.queryByRole('button', { name: 'Request wake' })).toBeNull();
+  expect(fetch.mock.calls.some(([url]) => String(url).includes('/wake'))).toBe(false);
 });
 
 it('disables malformed capability data instead of offering a request', async () => {

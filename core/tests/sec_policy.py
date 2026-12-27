@@ -171,6 +171,35 @@ POLICY |= {
                                           w.p_static("/v1/auth/screen/lock"), "worklist 60: an owner, or the box itself", ID),
     ("POST", "/v1/auth/screen/unlock"): Row(cells(403), lambda world: w.Req("/v1/auth/screen/unlock", json={"password": "probe"}),
                                             "worklist 60: at the box only, by password", ID),
+    ("POST", "/v1/auth/screen/handoff/unlock"): Row(cells(401),
+        lambda world: w.Req("/v1/auth/screen/handoff/unlock", json={"username": "probe", "password": "probe"}),
+        "WO-73: only the native screen peer may request a grant", ID),
+    ("POST", "/v1/auth/screen/handoff/open"): Row(cells(401), w.p_static("/v1/auth/screen/handoff/open"),
+        "WO-73: only the native screen peer may confirm its unlock", ID),
+    ("POST", "/v1/auth/screen/handoff/redeem"): Row(cells(401), w.p_static("/v1/auth/screen/handoff/redeem"),
+        "WO-73: only the local screen browser may present a one-time grant", ID),
+    ("POST", "/v1/auth/screen/handoff/factor"): Row(cells(401), w.p_static("/v1/auth/screen/handoff/factor"),
+        "WO-73: only the screen's originating browser with its pending factor cookie", ID),
+    ("POST", "/v1/auth/screen/handoff/idle"): Row(cells(404),
+        lambda world: w.Req("/v1/auth/screen/handoff/idle", json={"minutes": 5}),
+        "WO-73: verified current desktop screen cookie with CSRF", ID),
+    ("POST", "/v1/auth/screen/handoff/idle-active"): Row(cells(404),
+        lambda world: w.Req("/v1/auth/screen/handoff/idle-active", json={"profile": "a" * 32, "seconds": 300}),
+        "WO-73: acknowledgement from a program owned by the local screen account", ID),
+    ("GET", "/v1/auth/screen/handoff/fallback-lock"): Row(cells(404),
+        w.p_static("/v1/auth/screen/handoff/fallback-lock"), "WO-73: assess a failed handoff for this local screen only", ID),
+    ("POST", "/v1/auth/screen/handoff/fallback-lock"): Row(cells(404),
+        w.p_static("/v1/auth/screen/handoff/fallback-lock"), "WO-73: same-origin local box screen only", ID),
+    ("POST", "/v1/auth/screen/handoff/restart"): Row(cells(404),
+        lambda world: w.Req("/v1/auth/screen/handoff/restart", json={"nonce": "a" * 32}),
+        "WO-84: native-only restart of the exact pending closed seat", ID),
+    ("GET", "/v1/auth/screen/handoff/state"): Row(cells(404), w.p_static("/v1/auth/screen/handoff/state"),
+        "WO-73: a local call from the native screen only", ID),
+    ("POST", "/v1/auth/screen/handoff/cleanup"): Row(cells(401), w.p_static("/v1/auth/screen/handoff/cleanup"),
+        "WO-73: only the native keeper may confirm previous desktop cleanup", ID),
+    # WO-72: the names on the box's sign-in screen reach only programs of that screen's own account (screenpeer.py).
+    ("GET", "/v1/auth/screen/people"): Row(cells(404), w.p_static("/v1/auth/screen/people"),
+                                           "WO-72: the box's own sign-in screen only; 404 to every caller elsewhere", ID),
     ("DELETE", "/v1/auth/sessions/{session_id}"): Row(others_objects(owner=204), w.p_session_delete, "§12.6 own; owner all", ID),
     ("POST", "/v1/auth/passkeys/register/options"): Row(own_credentials(200), w.p_static("/v1/auth/passkeys/register/options"),
                                                         "§12.6 a signed-in person", ID, UNAUDITED),
@@ -1627,6 +1656,17 @@ POLICY |= {
                                               f"{_KIOSK}: the box's own screen only; 404 to every caller elsewhere"),
 }
 
+# ---- the box's own programs on its own screen (WO-75: core/onemind_core/routers/screen_programs.py) -----------
+_SCREEN = "core/onemind_core/routers/screen_programs.py"
+POLICY |= {
+    ("GET", "/v1/instance/screen"): Row(cells(404), w.p_static("/v1/instance/screen"),
+                                        f"{_SCREEN}: OneMind's page on the box's own screen only; 404 to every caller elsewhere"),
+    # At the screen it also needs a person's own unlocked session there, and an owner for the terminal
+    # (test_screen_programs.py); from anywhere else a caller with no live credential gets 401, everyone else the same 404.
+    ("POST", "/v1/instance/screen/open"): Row(cells(404, **GONE), lambda world: w.Req("/v1/instance/screen/open", json={"program": "terminal"}),
+                                              f"{_SCREEN}: 404 to every caller away from the box's screen, owners too"),
+}
+
 # ---- the box's screen settings (I17: core/onemind_core/routers/display.py) -----------------------------------
 _DISPLAY = "core/onemind_core/routers/display.py"
 POLICY |= {
@@ -1635,6 +1675,9 @@ POLICY |= {
     # The world's display directory is a temporary folder, so saving the default setting changes nothing real.
     ("PUT", "/v1/system/display"): Row(ONLY_OWNER, lambda _: w.Req("/v1/system/display", json={"blank_after_minutes": 0}),
                                        f"{_DISPLAY}: only the owner changes the screen; an agent can never change it"),
+    # WO-71: a brightness key asks from the box's own screen (screenpeer.py), where nobody has to be signed in.
+    ("POST", "/v1/system/screen-keys"): Row(cells(404), lambda _: w.Req("/v1/system/screen-keys", json={"key": "brighter", "level": 50}),
+                                            f"{_DISPLAY}: the box's own screen only; 404 to every caller elsewhere"),
 }
 
 # ---- hub-wide desktop mode (Spaces preview) ---------------------------------------------------------------

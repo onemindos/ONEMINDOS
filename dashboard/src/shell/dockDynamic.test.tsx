@@ -158,20 +158,43 @@ it('is still there after a reload for the same person', async () => {
   expect(pinned(again)).toContain('Files');
 });
 
-it('keeps only the time, the network, alerts, STOP and the person in the menu bar; the rest is in the control centre', async () => {
+it('has one item for each thing in the menu bar, and the everyday switches in the control centre', async () => {
   const user = userEvent.setup();
   await spacesDesktop(user);
-  const bar = screen.getByRole('banner');
-  for (const gone of ['Search', 'Voice', 'Ask', 'Spaces']) expect(within(bar).queryByRole('button', { name: gone })).not.toBeInTheDocument();
-  expect(within(bar).queryByRole('link', { name: /^Mode/ })).not.toBeInTheDocument();
-  expect(within(bar).queryByRole('link', { name: /Current space/ })).not.toBeInTheDocument();
-  expect(within(bar).getByRole('group', { name: 'Your place' })).toBeInTheDocument();
-  expect(within(bar).getByRole('group', { name: 'Alerts' })).toBeInTheDocument();
-  expect(within(bar).getByRole('button', { name: /^Account/ })).toBeInTheDocument();
-  expect(within(bar).getByText('STOP')).toBeInTheDocument();
-  await user.click(within(bar).getByRole('button', { name: 'Control centre' }));
-  const panel = await screen.findByRole('region', { name: 'Quick settings' });
-  for (const name of ['Search', 'Voice', 'Ask']) expect(within(panel).getByText(name)).toBeVisible();
-  expect(within(panel).getByText(/^Spaces: /)).toBeVisible();
-  expect(within(panel).getByText(/^Mode/)).toBeVisible();
+  const bar = within(screen.getByRole('banner'));
+  for (const gone of ['Search', 'Voice', 'Ask', 'Spaces']) expect(bar.queryByRole('button', { name: gone })).not.toBeInTheDocument();
+  expect(bar.queryByRole('button', { name: /^Mode/ })).not.toBeInTheDocument();
+  expect(bar.getAllByRole('button').map(button => button.getAttribute('aria-label')?.replace(/^.*(?=Notifications)/, ''))).toEqual([
+    'OneMind menu', 'Workspaces, current: Home', 'Desktop menu', 'Box health: demo data', 'Network: Unknown', 'Sound', 'Control centre',
+    // The clock is last: the person is in the OneMind menu.
+    expect.stringMatching(/^Notifications/),
+  ]);
+  expect(bar.getByText('STOP')).toBeInTheDocument();
+  await user.click(bar.getByRole('button', { name: 'Control centre' }));
+  const panel = within(screen.getByRole('group', { name: 'Control centre' }));
+  for (const name of ['Network', 'Bluetooth', 'Do not disturb', 'Mode', 'Search', 'Ask']) expect(panel.getByRole('button', { name: new RegExp(`^${name}`) })).toBeVisible();
+  // No list of links: the menu, the dock and the Space's name have them.
+  expect(panel.queryAllByRole('link')).toEqual([]);
+});
+
+// An app's page can have a header of its own; the bar comes first.
+const theBar = () => screen.getAllByRole('banner')[0]!;
+const barNames = () => within(theBar()).getAllByRole('button').map(button => button.getAttribute('aria-label'));
+it('gives Notes its own item in the bar until the person hides it, and back from the menu of Notes', async () => {
+  const user = userEvent.setup();
+  const note = notesGateway();
+  await spacesDesktop(user, { token: 'owner-demo', mock: false });
+  const bar = within(theBar());
+  await user.click(await bar.findByRole('button', { name: 'Notes' }));
+  const panel = within(theBar().querySelector<HTMLElement>('[data-bar-item="app-notes"] .bar-panel')!);
+  expect(panel.getByRole('link', { name: 'New note' })).toHaveAttribute('href', '/apps/notes?new=1');
+  expect(await panel.findByRole('link', { name: note.title })).toHaveAttribute('href', `/apps/notes/records/${note.id}`);
+  await user.click(panel.getByRole('button', { name: 'Hide from the bar' }));
+  expect(barNames()).not.toContain('Notes');
+  expect(JSON.parse(store.getItem('onemind.person.owner:bar.apps')!)).toEqual({ notes: false });
+
+  await user.click(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'Notes' }));
+  await user.click(await bar.findByRole('button', { name: 'Notes menu' }));
+  await user.click(screen.getByRole('switch', { name: 'Show in the bar' }));
+  expect(barNames()).toContain('Notes');
 });

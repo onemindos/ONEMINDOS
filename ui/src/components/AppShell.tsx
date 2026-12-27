@@ -20,6 +20,8 @@ export interface NavItem {
   primary?: boolean;
   /** Group heading in the sidebar. */
   group?: string;
+  /** More words a search finds it by. */
+  words?: readonly string[];
 }
 
 export interface AppShellProps {

@@ -29,7 +29,7 @@ it('reads and saves the selected space using the hub revision', async () => {
   }));
 
   renderApp({ token: 'owner-demo', mock: false, route: '/settings/desktop' });
-  await user.click(await screen.findByRole('button', { name: /Account/ }));
+  await user.click(await screen.findByRole('button', { name: 'Control centre' }));
   await user.click(screen.getByRole('button', { name: 'Console view' }));
   expect(await screen.findByRole('checkbox', { name: 'Spaces desktop' })).toBeChecked();
   const selector = await screen.findByRole('combobox', { name: 'Active space' });

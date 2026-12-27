@@ -1,0 +1,109 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: Apache-2.0
+"""Keep Waybar available beside native windows and whenever touch is possible."""
+
+import os
+import re
+from selectors import DefaultSelector, EVENT_READ
+import signal
+import subprocess
+
+
+WAYBAR = ["/usr/bin/waybar", "-c", "/etc/xdg/waybar/onemind.conf", "-s", "/etc/xdg/waybar/onemind.css"]
+UDEV = "/usr/bin/udevadm"
+WLRCTL = ["/usr/bin/wlrctl", "toplevel"]
+DASHBOARD = "app_id:chrome-localhost__-Default"
+KNOWN_INPUT = {f"E: ID_INPUT_{kind}=1" for kind in
+               ("KEY", "KEYBOARD", "MOUSE", "TOUCHPAD", "TABLET", "TABLET_PAD", "JOYSTICK", "SWITCH", "ACCELEROMETER", "POINTINGSTICK")}
+
+
+def no_touchscreen(database):
+    """True only after udev identified at least one event device and none is touch."""
+    inputs = [
+        record.splitlines() for record in database.split("\n\n")
+        if re.search(r"^N: input/event[0-9]+$", record, re.MULTILINE)
+    ]
+    return bool(inputs) and all(KNOWN_INPUT.intersection(props) and "E: ID_INPUT_TOUCHSCREEN=1" not in props
+                                for props in inputs)
+
+
+def can_hide_bar():
+    try:
+        # More than one output needs a panel controlled per output. Keep the return
+        # path on every output until that layout can be verified.
+        outputs = subprocess.check_output(["/usr/bin/wlrctl", "output", "list"], timeout=1).splitlines()
+        database = subprocess.check_output([UDEV, "info", "--export-db"], text=True, timeout=1)
+        return len(outputs) == 1 and no_touchscreen(database)
+    except (OSError, UnicodeError, subprocess.SubprocessError):
+        return False
+
+
+def watch_change(monitor, bar, hidden):
+    """Block on Debian's device and window events. Return false on loss of either source."""
+    if hidden:
+        commands = [[*WLRCTL, "waitfor", DASHBOARD, state] for state in ("state:inactive", "state:unmaximized")]
+        commands.append([*WLRCTL, "wait", DASHBOARD])
+    else:
+        commands = [[*WLRCTL, "waitfor", DASHBOARD, "state:active", "state:maximized"]]
+    children = []
+    descriptors = []
+    try:
+        with DefaultSelector() as events:
+            events.register(monitor.stdout, EVENT_READ, "devices")
+            for command in commands:
+                children.append(subprocess.Popen(command, stdout=subprocess.DEVNULL))
+            for child, reason in [(bar, "bar"), *zip(children, (command[2] for command in commands), strict=True)]:
+                fd = os.pidfd_open(child.pid)
+                descriptors.append(fd)
+                events.register(fd, EVENT_READ, (child, reason))
+            for key, _ in events.select():
+                if key.data == "devices":
+                    if not os.read(key.fd, 8192):
+                        return False
+                else:
+                    child, reason = key.data
+                    if reason == "bar" or (child.wait() != 0 and reason == "waitfor"):
+                        return False
+        return True
+    finally:
+        for fd in descriptors:
+            os.close(fd)
+        for child in children:
+            if child.poll() is None:
+                child.terminate()
+            child.wait()
+
+
+def follow_desktop(bar, monitor):
+    hidden = False
+    try:
+        while can_hide_bar():
+            active = subprocess.run([*WLRCTL, "find", DASHBOARD, "state:active", "state:maximized"],
+                                    check=False, timeout=1, stdout=subprocess.DEVNULL).returncode == 0
+            if hidden != active:
+                bar.send_signal(signal.SIGUSR1)
+                hidden = active
+            if not watch_change(monitor, bar, hidden):
+                break
+    finally:
+        if hidden and bar.poll() is None:
+            bar.send_signal(signal.SIGUSR2)  # Native Waybar reload restores its original visible configuration.
+
+
+def main():
+    with subprocess.Popen(WAYBAR) as bar:
+        try:
+            with subprocess.Popen([UDEV, "monitor", "--udev", "--subsystem-match=input", "--subsystem-match=drm"],
+                                  stdout=subprocess.PIPE) as monitor:
+                try:
+                    follow_desktop(bar, monitor)
+                finally:
+                    if monitor.poll() is None:
+                        monitor.terminate()
+        except (OSError, subprocess.SubprocessError):
+            pass  # Keep the native bar when capability cannot be established.
+        return bar.wait()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

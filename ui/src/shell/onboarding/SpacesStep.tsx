@@ -31,7 +31,7 @@ export function SpacesStep({ kits, value, placeName, placeSaved, saved, onChange
       <div className="oms-note om-tone-ok" role="status">
         <ShellIcon name="check" size={16} />
         <span>
-          Saved on this box: <strong>{saved.name}</strong> is your first Space{saved.placed ? <>, and its place is {placeName ? <strong>{placeName}</strong> : 'your place'} on the map</> : ''}. Switch Spaces from the dock.
+          Saved on this box: <strong>{saved.name}</strong> is your first Space{saved.placed ? <>, and its place is {placeName ? <strong>{placeName}</strong> : 'your place'} on the map</> : ''}. Switch Spaces with the name in the bar at the top.
         </span>
       </div>
     );
@@ -39,7 +39,7 @@ export function SpacesStep({ kits, value, placeName, placeSaved, saved, onChange
   return (
     <>
       <fieldset className="oms-fieldset" aria-labelledby={legend}>
-        <legend id={legend} className="oms-label">Starter Spaces and kits</legend>
+        <legend id={legend} className="oms-label">Starter Spaces</legend>
         <div className="oms-space-kits">
           {kits.map((k) => (
             <label key={k.id} className={cx('oms-space-kit', value === k.id && 'oms-on')}>

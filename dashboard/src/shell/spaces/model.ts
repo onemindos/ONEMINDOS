@@ -17,6 +17,8 @@ export type SavedSpaceLayout = components['schemas']['SavedSpaceLayout'];
 export type SpaceWindow = components['schemas']['SpaceWindow'];
 export type Layout = Space['layout'];
 
+/** The Space every person starts in: the wallpaper, the dock and the windows they put there. The hub hands it out first. */
+export const DESKTOP_ID = 'desktop';
 export const MAX_SPACES = 10;
 export const MAX_TABS = 12;
 export const MAX_SAVED_LAYOUTS = 9;
@@ -28,6 +30,8 @@ export const LAYOUTS: Record<Layout, { label: string; size: number; areas: strin
   grid: { label: 'Grid', size: 4, areas: '"a b" "c d"' },
 };
 const BY_SIZE: Layout[] = ['one', 'one', 'two', 'main-two', 'grid'];
+/** The layout that this many panels fill. */
+export const layoutFor = (count: number): Layout => BY_SIZE[count] ?? 'grid';
 export const SPLIT_MIN = 0.25;
 export const SPLIT_MAX = 0.78;
 export const clampSplit = (value: number) => Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, Math.round(value * 1000) / 1000));

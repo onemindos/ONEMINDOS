@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { renderApp } from '../../test/helpers';
-import { openSpaceChooser, openSpaceMenu, reportedDisplays, sameModelDisplays, spaceName } from '../../test/spacesHub';
+import { editSpace, openSpaceChooser, openSpaceMenu, reportedDisplays, sameModelDisplays, spaceName } from '../../test/spacesHub';
 import { addPanel, clampSplit, LAYOUTS, layoutSpace, selectSpace, type Space, type SpacesDocument } from './model';
 import { encodeSpaceKit } from './kitFile';
 
@@ -98,8 +98,7 @@ it('saves a Space and its named layouts on the hub and restores panels and float
   const { mount, requests, user } = fixture;
   const first = await mount();
   await screen.findByRole('region', { name: 'Spaces desktop' });
-  await user.click((await openSpaceMenu(user)).getByRole('button', { name: 'Customize this Space' }));
-  const settings = within(screen.getByRole('dialog', { name: 'Customize space' }));
+  const settings = await editSpace(user);
   await user.clear(settings.getByRole('textbox', { name: 'Name' }));
   await user.type(settings.getByRole('textbox', { name: 'Name' }), 'Workshop');
   await user.tab();
@@ -109,14 +108,11 @@ it('saves a Space and its named layouts on the hub and restores panels and float
   settings.getByRole('radio', { name: 'Dawn' }).focus();
   await user.keyboard(' ');
   expect(settings.getByRole('radio', { name: 'Dawn' })).toBeChecked();
-  await user.keyboard('{Escape}');
-  await user.click((await openSpaceMenu(user)).getByRole('button', { name: 'Arrange panels One' }));
-  const layout = within(screen.getByRole('dialog', { name: 'Space layout' }));
-  expect(layout.getByRole('button', { name: 'One' })).toHaveAttribute('aria-pressed', 'true');
-  layout.getByRole('button', { name: 'Two' }).focus();
+  expect(settings.getByRole('button', { name: 'One' })).toHaveAttribute('aria-pressed', 'true');
+  settings.getByRole('button', { name: 'Two' }).focus();
   await user.keyboard('{Enter}');
-  expect((await openSpaceMenu(user)).getByRole('button', { name: 'Arrange panels Two' })).toBeVisible();
-  await user.click((await openSpaceMenu(user)).getByRole('button', { name: 'Add a panel' }));
+  expect(settings.getByRole('button', { name: 'Two' })).toHaveAttribute('aria-pressed', 'true');
+  await user.click(settings.getByRole('button', { name: 'Add a panel' }));
   await user.click(within(screen.getByRole('dialog', { name: 'Choose a panel' })).getByRole('button', { name: 'Approvals' }));
   await waitFor(() => expect(fixture.doc.spaces[1]).toMatchObject({ name: 'Workshop', layout: 'two', wallpaper: 'dawn', slots: [{ tabs: ['approvals'] }] }));
   expect(requests[0]).toBe('"0"');
@@ -124,20 +120,22 @@ it('saves a Space and its named layouts on the hub and restores panels and float
   const second = await mount();
   expect(await screen.findByRole('heading', { name: 'Workshop' })).toBeVisible();
   expect(screen.getByRole('region', { name: 'Spaces desktop' })).toHaveAttribute('data-wallpaper', 'dawn');
-  expect((await openSpaceMenu(user)).getByRole('button', { name: 'Arrange panels Two' })).toBeVisible();
+  expect((await editSpace(user)).getByRole('button', { name: 'Two' })).toHaveAttribute('aria-pressed', 'true');
+  await user.keyboard('{Escape}');
   await user.click(screen.getByRole('button', { name: 'Pop out Approvals' }));
-  const win = within(await screen.findByRole('region', { name: 'Approvals' }));
-  await user.click(win.getByRole('button', { name: 'Make panel' }));
+  await screen.findByRole('region', { name: 'Approvals' });
+  await user.click(await screen.findByRole('button', { name: 'Approvals menu' }));
+  await user.click(screen.getByRole('button', { name: 'Make it a panel of this Space' }));
   expect(await screen.findByRole('region', { name: 'Panel 1' })).toBeVisible();
 
   const saveLayout = async (name: string) => {
-    await user.click((await openSpaceMenu(user)).getByRole('button', { name: 'Save this layout' }));
-    const dialog = within(screen.getByRole('dialog', { name: 'Save this layout' }));
+    const dialog = await editSpace(user);
     await user.type(dialog.getByRole('textbox', { name: 'Layout name' }), name);
     await user.click(dialog.getByRole('button', { name: 'Save layout' }));
+    await user.keyboard('{Escape}');
   };
   await saveLayout('Monitor');
-  await user.click((await openSpaceMenu(user)).getByRole('button', { name: 'Customize this Space' }));
+  await editSpace(user);
   await user.selectOptions(screen.getByRole('combobox', { name: 'Layout display' }), 'HDMI-A-2');
   await user.keyboard('{Escape}');
   await user.click(screen.getByRole('button', { name: 'Pop out Approvals' }));
@@ -148,12 +146,12 @@ it('saves a Space and its named layouts on the hub and restores panels and float
     { name: 'Incident', display_id: 'HDMI-A-2', slots: [], windows: [{ path: '/approvals', minimised: true }] },
   ]));
   const layouts = fixture.doc.spaces[1]!.saved_layouts!;
-  const saved = async (name: string) => within((await openSpaceMenu(user)).getByRole('group', { name: 'Saved layouts' })).getByRole('button', { name });
-  await user.click(await saved('Monitor Ctrl+Alt+1'));
+  const saved = async (name: string) => within((await editSpace(user)).getByRole('group', { name: 'Saved layouts' })).getByRole('button', { name });
+  await user.click(await saved('Monitor'));
   expect(await screen.findByRole('region', { name: 'Panel 1' })).toBeVisible();
   expect(document.querySelector('[data-window-id=approvals]')).toBeNull();
   await user.click(screen.getByRole('button', { name: 'Close Approvals in panel 1' }));
-  await user.click((await openSpaceMenu(user)).getByRole('button', { name: 'Go back to the saved layout' }));
+  await user.click(await saved('Monitor'));
   expect(screen.getByRole('region', { name: 'Panel 1' })).toBeVisible();
   await user.keyboard('{Control>}{Alt>}2{/Alt}{/Control}');
   await waitFor(() => expect(fixture.doc.spaces[1]).toMatchObject({ active_layout_id: layouts[1]!.id, display_id: 'HDMI-A-2' }));
@@ -161,8 +159,8 @@ it('saves a Space and its named layouts on the hub and restores panels and float
   expect(document.querySelector('[data-window-id=approvals]')).toHaveAttribute('hidden');
   second.unmount();
   await mount();
-  expect(await saved('Incident Ctrl+Alt+2')).toHaveAttribute('aria-pressed', 'true');
-  expect(await saved('Monitor Ctrl+Alt+1')).toHaveAttribute('aria-pressed', 'false');
+  expect(await saved('Incident')).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('button', { name: 'Monitor' })).toHaveAttribute('aria-pressed', 'false');
   expect(document.querySelector('[data-window-id=approvals]')).toHaveAttribute('hidden');
 });
 
@@ -172,24 +170,20 @@ it('labels the unavailable saved hint and preserves the actual kiosk pin when ch
   const { mount, user } = fixture;
   await mount();
   await screen.findByRole('region', { name: 'Spaces desktop' });
-  const menu = await openSpaceMenu(user);
-  expect(await menu.findByText('Layout display · old-display (unavailable)')).toBeVisible();
-  expect(menu.getByRole('link', { name: 'Wall TV (HDMI-A-1)' })).toHaveAttribute('href', '/display/HDMI-A-1?kiosk=1');
-  expect(menu.getByRole('link', { name: 'Wall TV (HDMI-A-2)' })).toHaveAttribute('href', '/display/HDMI-A-2?kiosk=1');
-  expect(menu.getByRole('link', { name: 'Manage display pins' })).toHaveAttribute('href', '/settings/desktop');
-  await user.keyboard('{Escape}');
-  const chooser = await openSpaceChooser(user);
-  expect(chooser.getByRole('link', { name: 'Manage display pins' })).toHaveAttribute('href', '/settings/desktop');
-  await user.keyboard('{Escape}');
-  await user.click((await openSpaceMenu(user)).getByRole('button', { name: 'Customize this Space' }));
-  const dialog = within(screen.getByRole('dialog', { name: 'Customize space' }));
+  const dialog = await editSpace(user);
+  expect(dialog.getByRole('link', { name: 'Wall TV (HDMI-A-1)' })).toHaveAttribute('href', '/display/HDMI-A-1?kiosk=1');
+  expect(dialog.getByRole('link', { name: 'Wall TV (HDMI-A-2)' })).toHaveAttribute('href', '/display/HDMI-A-2?kiosk=1');
+  expect(dialog.getByRole('link', { name: 'Pin a Space in Desktop settings' })).toHaveAttribute('href', '/settings/desktop');
   const select = dialog.getByRole('combobox', { name: 'Layout display' });
   expect(select).toHaveValue('old-display');
   expect(dialog.getByRole('option', { name: 'old-display (unavailable)' })).toBeDisabled();
   expect(dialog.queryByRole('option', { name: /Disabled panel/ })).toBeNull();
   await user.selectOptions(select, 'HDMI-A-2');
   await user.keyboard('{Escape}');
-  expect((await openSpaceMenu(user)).getByText('Layout display · Wall TV (HDMI-A-2)')).toBeVisible();
+  expect((await editSpace(user)).getByRole('combobox', { name: 'Layout display' })).toHaveValue('HDMI-A-2');
+  await user.keyboard('{Escape}');
+  const chooser = await openSpaceChooser(user);
+  expect(chooser.getByRole('link', { name: 'Manage display pins' })).toHaveAttribute('href', '/settings/desktop');
   await waitFor(() => expect(fixture.doc).toMatchObject({ display_pins: pins, spaces: [overview, { display_id: 'HDMI-A-2' }] }));
 });
 
@@ -214,8 +208,7 @@ it('exports and installs a file with named layouts and creates a Space from a bu
     static revokeObjectURL = revoke;
   });
   const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-  await user.click((await openSpaceMenu(user)).getByRole('button', { name: 'Customize this Space' }));
-  await user.click(screen.getByRole('button', { name: 'Save as kit' }));
+  await user.click((await editSpace(user)).getByRole('button', { name: 'Save as kit' }));
   expect(download).toHaveBeenCalledWith(expect.objectContaining({ type: 'application/json' }));
   expect(clicked.mock.contexts[0]).toHaveProperty('download', 'workshop.onemind-space.json');
   clicked.mockRestore();
@@ -268,4 +261,26 @@ it('opens the same New space dialog on Overview and in the chooser, and saves on
   await user.click(within(screen.getByRole('dialog', { name: 'New space' })).getByRole('button', { name: /^Full desktop/ }));
   await waitFor(() => expect(fixture.doc.spaces[3]).toMatchObject({ name: 'Full desktop', kind: 'desktop', slots: [] }));
   expect(fixture.doc.active_space_id).toBe(fixture.doc.spaces[3]?.id);
+});
+
+it('draws Home only in the Space Home; another desktop is the wallpaper, with one line until an app was opened there', async () => {
+  const fixture = setupSpaces({ ...space, kind: 'desktop' });
+  fixture.doc.spaces.push({ ...space, id: 'home', name: 'Home', kind: 'desktop' });
+  const { user } = fixture;
+  renderApp({ token: 'owner-demo', route: '/', mock: false }); // mount() would open Settings in this Space first
+  const line = 'Open an app from the dock.';
+  expect(await screen.findByText(line)).toBeVisible();
+  expect(document.querySelector('.omd-home')).toBeNull();
+  const dock = within(screen.getByRole('navigation', { name: 'Main' }));
+  expect(dock.getByRole('link', { name: /^Home/ })).not.toHaveAttribute('aria-current');
+
+  await user.click(dock.getByRole('link', { name: /^Files/ }));
+  await waitFor(() => expect(screen.queryByText(line)).toBeNull());
+  await user.click(await screen.findByRole('button', { name: 'Close Files' }));
+  await waitFor(() => expect(document.querySelector('[data-window-id=files]')).toBeNull());
+  expect(screen.queryByText(line)).toBeNull();
+
+  await user.click((await openSpaceMenu(user)).getByRole('button', { name: /^Home/ }));
+  await waitFor(() => expect(document.querySelector('.omd-home')).not.toBeNull());
+  expect(dock.getByRole('link', { name: /^Home/ })).toHaveAttribute('aria-current', 'page');
 });

@@ -12,7 +12,13 @@ kanshi
 wlr-randr
 swayidle
 swaylock
+gir1.2-gtk-3.0
+gir1.2-gtksessionlock-0.1
+libgtk-session-lock0
+python3-gi
 wlopm
+wlrctl
+gir1.2-glib-2.0
 brightnessctl
 espeak-ng
 espeak-ng-data

@@ -20,7 +20,7 @@ export const SPACE_KITS: Kit[] = [
   { name: 'Family', description: 'Calendar, notes and rooms', layout: 'main-side', wallpaper: 'dawn', panels: [['calendar'], ['notes', 'rooms']] },
   { name: 'Wellness', description: 'Wellness and notes', layout: 'two', wallpaper: 'harvest', panels: [['wellness'], ['notes']] },
   { name: 'Health', description: 'Health, activity, updates and approvals', layout: 'main-two', wallpaper: 'lattice', panels: [['health'], ['activity'], ['updates', 'approvals']] },
-  { name: 'NATS Fabric', description: 'Live event stream', wallpaper: 'signal', panels: [['fabric']] },
+  { name: 'NATS Fabric', description: 'What joined this OneMind, and its live events', wallpaper: 'signal', panels: [['fabric']] },
   { name: 'Desk work', description: 'Notes, files and browser', layout: 'two', panels: [['notes'], ['files', 'browser']] },
   { name: 'Full desktop', description: 'Wallpaper and floating windows', kind: 'desktop' },
   { name: 'Blank', description: 'Start with an empty Space' },

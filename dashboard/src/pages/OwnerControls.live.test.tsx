@@ -138,7 +138,7 @@ describe('owner controls on a real hub (no knownPrincipal)', () => {
   });
 
   it.each([['owner-demo', true], ['adult-demo', false]] as const)('Confirm what this is for %s: %s', async (token, shown) => {
-    mount(token, '/nodes');
+    mount(token, '/fabric/devices');
     const card = await screen.findByRole('region', { name: 'Radios' }, T);
     expect(await within(card).findByText(/Not confirmed yet/, undefined, T)).toBeVisible();
     if (shown) expect(await within(card).findByRole('button', { name: 'Confirm what this is' }, T)).toBeVisible();

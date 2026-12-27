@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Nodes: one card per machine from GET /v1/nodes. Status is the gateway's verdict aged on the
+// Computers, a part of Fabric: one card per machine (a node) from GET /v1/nodes. Status is the gateway's verdict aged on the
 // hub clock, so a stale or offline machine keeps its last values but never looks live.
 import { useRef, useState } from 'react';
 import { Link } from 'react-router';
@@ -10,14 +10,12 @@ import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { href } from '../shell/routes';
 import { NodeMetrics } from './nodes/NodeMetrics';
-import { Radios } from './nodes/Radios';
-import { PhonesCard } from './PhonesCard';
 import { useGateway } from '../lib/gateway';
 
 type WakeRequest = components['schemas']['FeatureActionRequest'];
 const pending = new Map<string, WakeRequest>();
 
-function WakeControls({ nodeId, disabled }: { nodeId: string; disabled: boolean }) {
+export function WakeControls({ nodeId, disabled }: { nodeId: string; disabled: boolean }) {
   const { token, person, mock } = useSignedIn();
   if (mock) return <p className="om-note">Wake unavailable in demo mode. Connect to a real hub.</p>;
   return <LiveWake key={`${person}:${nodeId}`} nodeId={nodeId} token={token} person={person} disabled={disabled} />;
@@ -75,8 +73,7 @@ export function Nodes() {
   const stale = hub.freshness === 'stale' || hub.freshness === 'offline';
   return (
     <>
-      <PageHeader title="Nodes" lede="The machines in this OneMind. Each sends a heartbeat every 10 s; after 30 s without one it is stale, after 2 minutes offline." />
-      <p><Link to="/add-machine">Add a machine</Link></p>
+      <PageHeader title="Computers" lede="The computers in this OneMind. Each sends a heartbeat every 10 s; after 30 s without one it is stale, after 2 minutes offline." />
       {nodes === undefined ? (
         hub.nodes.error ? (
           <StateView state="error" error={{ error: hub.nodes.error.code === 'network' ? 'unreachable' : hub.nodes.error.code === 'unauthenticated' ? 'unauthenticated' : 'not_found', message: hub.nodes.error.message }} onRetry={hub.reloadAll} />
@@ -98,14 +95,12 @@ export function Nodes() {
             {nodes.map((n) => (
               <li key={n.node_id}>
                 <NodeCard node={{ ...n, status: hub.nodeStatus(n) }} now={hub.now}
-                  actions={<><NodeMetrics nodeId={n.node_id} label={n.hostname} /><WakeControls nodeId={n.node_id} disabled={hub.freshness !== 'live' || !!hub.nodes.error || hub.canRequest === 'no'} /></>} />
+                  actions={<><Link to={`/fabric/joined/${encodeURIComponent(`node:${n.node_id}`)}`} className="om-btn om-btn-ghost om-btn-sm" aria-label={`Open ${n.hostname}`}>Open</Link><NodeMetrics nodeId={n.node_id} label={n.hostname} />{hub.nodeStatus(n) === 'offline' && <WakeControls nodeId={n.node_id} disabled={hub.freshness !== 'live' || !!hub.nodes.error || hub.canRequest === 'no'} />}</>} />
               </li>
             ))}
           </ul>
         </>
       )}
-      <Radios />
-      <PhonesCard />
     </>
   );
 }

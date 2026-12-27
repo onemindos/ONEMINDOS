@@ -313,17 +313,20 @@ func TestUpdateAndRemoveNeedAnInstalledAppAndRemoveKeepsTheFolder(t *testing.T) 
 func TestLaunchWritesTheSessionFileOnlyForInstalledApps(t *testing.T) {
 	m, _ := box(t)
 	m.Now = func() time.Time { return time.Unix(1700000000, 42) }
+	m.ScreenAnswer = filepath.Join(m.SessionDir, "screen-launch-answer")
+	m.ScreenUID = uint32(os.Getuid())
+	generation := strings.Repeat("a", 32)
 	ctx := context.Background()
-	if r, ok := IsRefusal(m.Launch(ctx, "md.obsidian.Obsidian", OnScreen)); !ok || r.Reason != "not_installed" {
+	if r, ok := IsRefusal(m.Launch(ctx, "md.obsidian.Obsidian", OnScreen, generation)); !ok || r.Reason != "not_installed" {
 		t.Fatal("launch of an app that is not installed must be refused")
 	}
 	if err := m.Install(ctx, "md.obsidian.Obsidian"); err != nil {
 		t.Fatal(err)
 	}
-	if r, ok := IsRefusal(m.Launch(ctx, "md.obsidian.Obsidian", "elsewhere")); !ok || r.Reason != "bad_target" {
+	if r, ok := IsRefusal(m.Launch(ctx, "md.obsidian.Obsidian", "elsewhere", generation)); !ok || r.Reason != "bad_target" {
 		t.Fatal("an unknown target must be refused")
 	}
-	if err := m.Launch(ctx, "md.obsidian.Obsidian", InStream); err != nil {
+	if err := m.Launch(ctx, "md.obsidian.Obsidian", InStream, ""); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := os.ReadFile(filepath.Join(m.SessionDir, "launch"))
@@ -333,17 +336,39 @@ func TestLaunchWritesTheSessionFileOnlyForInstalledApps(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(m.SessionDir, ScreenLaunch)); err == nil {
 		t.Fatal("a stream launch must not reach the screen")
 	}
-	// The default is the box's own screen, with a nonce so each approved launch opens once.
-	if err := m.Launch(ctx, "md.obsidian.Obsidian", ""); err != nil {
+	if r, ok := IsRefusal(m.Launch(ctx, "md.obsidian.Obsidian", "", "")); !ok || r.Reason != "not_opened" {
+		t.Fatal("screen requests without a generation must be refused")
+	}
+	// The default is the actual screen. A stale or failed receipt is never reported as opened.
+	if err := os.WriteFile(m.ScreenAnswer, []byte("1700000000000000041 opened\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	if got := m.screenResult("1700000000000000042"); got != "" {
+		t.Fatalf("another request's result: %q", got)
+	}
+	if err := os.WriteFile(m.ScreenAnswer, []byte("1700000000000000042 opened\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Launch(ctx, "md.obsidian.Obsidian", "", generation); err != nil {
+		t.Fatalf("matching native result: %v", err)
+	}
 	b, _ = os.ReadFile(filepath.Join(m.SessionDir, ScreenLaunch))
-	if string(b) != "md.obsidian.Obsidian\t1700000000000000042\n" {
+	if string(b) != "md.obsidian.Obsidian\t1700000000000000042\t"+generation+"\n" {
 		t.Fatalf("screen launch file %q", b)
 	}
 	st, _ := os.Stat(filepath.Join(m.SessionDir, ScreenLaunch))
 	if st.Mode().Perm() != 0o644 {
 		t.Fatalf("screen launch file mode %v", st.Mode())
+	}
+	m.Now = func() time.Time { return time.Unix(1700000000, 43) }
+	if err := os.WriteFile(m.ScreenAnswer, []byte("1700000000000000043 failed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if r, ok := IsRefusal(m.Launch(ctx, "md.obsidian.Obsidian", "", generation)); !ok || r.Reason != "not_opened" {
+		t.Fatal("native failure must be reported as not opened")
+	}
+	if _, err := os.Stat(filepath.Join(m.SessionDir, ScreenLaunch)); !os.IsNotExist(err) {
+		t.Fatalf("failed launch remained queued: %v", err)
 	}
 }
 

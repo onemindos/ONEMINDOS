@@ -6,7 +6,7 @@ import { makeActions } from '../api/fixtures';
 import { MockApi } from '../api/mock';
 import { renderApp } from '../test/helpers';
 
-const labels = ['OneMind', 'Legacy', 'Apps', 'Home', 'OneMap', 'Approvals', 'Files', 'Market', 'Backups', 'Machines', 'Fabric', 'Trash'];
+const labels = ['OneMind', 'Legacy', 'Apps', 'Home', 'OneMap', 'Approvals', 'Files', 'Market', 'Backups', 'Fabric', 'Trash'];
 
 async function dock() {
   return screen.findByRole('navigation', { name: 'Main' });
@@ -27,7 +27,7 @@ it('leaves the regular desktop dock in place while the preview is off', async ()
   expect(main.getByRole('button', { name: /screens and apps/ })).toBeInTheDocument();
   expect(main.getByRole('link', { name: 'Map' })).toBeInTheDocument();
   expect(main.queryByText('Legacy')).not.toBeInTheDocument();
-  expect(main.queryByText('Fabric')).not.toBeInTheDocument();
+  expect(await main.findByRole('link', { name: 'Fabric' })).toBeInTheDocument(); // one app, so it stands in this dock too
   expect(main.queryByText('Trash')).not.toBeInTheDocument();
 });
 

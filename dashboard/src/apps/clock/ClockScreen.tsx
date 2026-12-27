@@ -124,15 +124,15 @@ export default function ClockScreen() {
     {notice && <p role="status">{notice}</p>}
     <Card title="Add a clock item">
       <form className="dash-stack" onSubmit={(e) => { e.preventDefault(); void save(e.currentTarget); }}>
-        <label>Type <select value={kind} onChange={(e) => setKind(e.target.value)} className="om-input">
+        <label>Type <select value={kind} onChange={(e) => setKind(e.target.value)}>
           <option value="zone">World clock</option><option value="timer">Timer</option><option value="alarm">Alarm</option>
         </select></label>
-        <label>Name <input name="name" className="om-input" maxLength={160} required /></label>
-        {kind === 'zone' && <label>Time zone <input key="zone" name="value" className="om-input" maxLength={80} required
+        <label>Name <input name="name" maxLength={160} required /></label>
+        {kind === 'zone' && <label>Time zone <input key="zone" name="value" maxLength={80} required
           placeholder="Europe/Paris" /></label>}
-        {kind === 'timer' && <label>Minutes <input key="timer" name="value" className="om-input" type="number" min={0.1}
+        {kind === 'timer' && <label>Minutes <input key="timer" name="value" type="number" min={0.1}
           max={525600} step="any" required /></label>}
-        {kind === 'alarm' && <label>Local date and time <input key="alarm" name="value" className="om-input" type="datetime-local"
+        {kind === 'alarm' && <label>Local date and time <input key="alarm" name="value" type="datetime-local"
           required /></label>}
         <Button type="submit" disabled={busy}>Save</Button>
       </form>

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-import { cloneElement, createContext, isValidElement, useContext, useState, type ReactNode } from 'react';
+import { createContext, useContext, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { actionTitle, Button, Dialog, Icon, NotificationBell, StatusPill, type NotificationBellProps } from '@onemind/ui';
+import { actionTitle, Button, StatusPill } from '@onemind/ui';
 import type { AlertInfo } from '../api/wiring';
 import { toActionSummary } from '../data/adapters';
 import { useHub } from '../data/hub';
 import { usePoll, type Polled } from '../lib/hooks';
 import { useSignedIn } from '../session';
+import { useBar } from './bar/barItem';
 import { href } from './routes';
 import './needs-you.css';
 
@@ -36,12 +37,21 @@ const NeedsYouContext = createContext<{
   complete: boolean;
   open: boolean;
   show: () => void;
+  pending: ReturnType<typeof useHub>['actionList'];
+  openAlerts: AlertInfo[];
+  approvalsState: SourceState;
+  alertsState: SourceState;
 } | null>(null);
 
 export function useNeedsYou() {
   const value = useContext(NeedsYouContext);
   if (!value) throw new Error('Needs you requires the desktop shell');
   return value;
+}
+
+/** Undefined where there is no hub to ask (demo data) and outside the Spaces desktop. */
+export function useOptionalNeedsYou() {
+  return useContext(NeedsYouContext) ?? undefined;
 }
 
 export function useHasNeedsYou() {
@@ -52,12 +62,11 @@ export function NeedsYouProvider({ children }: { children: ReactNode }) {
   const { api } = useSignedIn();
   const hub = useHub();
   const alerts = usePoll(() => api.alerts('open'), 15_000);
-  const [open, setOpen] = useState(false);
+  const bar = useBar();
   const approvalsState = sourceState(hub.actions, 30_000);
   const alertsState = sourceState(alerts, 45_000);
   const pending = hub.actionList.filter(action => action.state === 'awaiting_approval');
   const openAlerts = (alerts.data ?? []).filter(alert => alert.state === 'open' && alert.type !== 'approval.requested');
-  const close = () => setOpen(false);
   const value = {
     alerts,
     waiting: hub.actions.data === undefined ? undefined : pending.length,
@@ -66,59 +75,47 @@ export function NeedsYouProvider({ children }: { children: ReactNode }) {
     stale: approvalsState === 'stale' || alertsState === 'stale',
     complete: approvalsState === 'ready' && alertsState === 'ready',
     total: pending.length + openAlerts.length,
-    open,
-    show: () => setOpen(true),
+    open: bar.open === 'notifications',
+    show: () => bar.show('notifications'),
+    pending, openAlerts, approvalsState, alertsState,
   };
-  return <NeedsYouContext.Provider value={value}>
-    {children}
-    <Dialog open={open} onClose={close} title="Needs you">
-      <div className="dsk-needs-drawer dash-stack">
-        {value.complete && value.total === 0 && <p>Nothing needs you right now.</p>}
-        <section aria-labelledby="needs-you-approvals">
-          <h3 id="needs-you-approvals">Approvals{value.waiting !== undefined || pending.length ? ` (${pending.length})` : ''}</h3>
-          <SourceNote label="approvals" state={approvalsState} />
-          {pending.length > 0 && <ul className="dsk-needs-rows">{pending.map(action => {
-            const summary = toActionSummary(action, hub.appName);
-            const plan = action.plan?.summary;
-            return <li key={action.id}>
-              <Link to={href.approval(action.id)} onClick={close}>{actionTitle(summary)}</Link>
-              {typeof plan === 'string' && plan && <p>{plan}</p>}
-            </li>;
-          })}</ul>}
-        </section>
-        <section aria-labelledby="needs-you-alerts">
-          <h3 id="needs-you-alerts">Alerts{value.alertCount !== undefined ? ` (${openAlerts.length})` : ''}</h3>
-          <SourceNote label="alerts" state={alertsState} />
-          {openAlerts.length > 0 && <ul className="dsk-needs-rows">{openAlerts.map(alert => <li key={alert.id}>
-            <div className="dsk-needs-alert">
-              <Link to={`${href.alerts}?highlight=${encodeURIComponent(alert.id)}`} onClick={close}>{alert.title}</Link>
-              <StatusPill tone={alert.severity === 'critical' ? 'bad' : alert.severity === 'warning' ? 'warn' : 'info'} label={alert.severity} />
-            </div>
-            {alert.body && <p>{alert.body}</p>}
-          </li>)}</ul>}
-        </section>
-        <Link to={href.activity} onClick={close}>Open activity</Link>
-      </div>
-    </Dialog>
-  </NeedsYouContext.Provider>;
+  return <NeedsYouContext.Provider value={value}>{children}</NeedsYouContext.Provider>;
 }
 
-export function NeedsYouTrigger({ menuBar = false }: { menuBar?: boolean }) {
-  const { total, complete, loading, stale, open, show } = useNeedsYou();
-  if (!menuBar) return <Button onClick={show} aria-haspopup="dialog" aria-expanded={open}>Needs you{total ? ` · ${total}` : ''}</Button>;
-  const label = total > 0 ? `${total} need${total === 1 ? 's' : ''} you` : complete ? 'All fine' : 'Needs you';
-  const status = complete ? '' : stale ? ' · Last report' : loading ? ' · Checking status' : ' · Some sources unavailable';
-  return <button type="button" className="oms-bell oms-bell-text" onClick={show} aria-haspopup="dialog" aria-expanded={open}
-    aria-label={`Needs you${total ? ` · ${total}` : complete ? ' · All fine' : ''}${status}`}>
-    <span className="dsk-preview-needs-text">{label}</span>
-    <span className="dsk-preview-needs-compact" aria-hidden="true"><Icon name="approvals" size={16} />{total || ''}</span>
-  </button>;
+/** What waits for this person: requests to decide on, then open alerts. It stands in the notification centre. */
+export function NeedsYouList() {
+  const hub = useHub();
+  const value = useNeedsYou();
+  const { pending, openAlerts, approvalsState, alertsState } = value;
+  return <div className="dsk-needs">
+    {value.complete && value.total === 0 && <p>Nothing needs you right now.</p>}
+    <SourceNote label="approvals" state={approvalsState} />
+    {pending.length > 0 && <section aria-labelledby="needs-you-approvals">
+      <h4 id="needs-you-approvals">Approvals ({pending.length})</h4>
+      <ul className="dsk-needs-rows">{pending.map(action => {
+        const plan = action.plan?.summary;
+        return <li key={action.id}>
+          <Link to={href.approval(action.id)}>{actionTitle(toActionSummary(action, hub.appName))}</Link>
+          {typeof plan === 'string' && plan && <p>{plan}</p>}
+        </li>;
+      })}</ul>
+    </section>}
+    <SourceNote label="alerts" state={alertsState} />
+    {openAlerts.length > 0 && <section aria-labelledby="needs-you-alerts">
+      <h4 id="needs-you-alerts">Alerts ({openAlerts.length})</h4>
+      <ul className="dsk-needs-rows">{openAlerts.map(alert => <li key={alert.id}>
+        <div className="dsk-needs-alert">
+          <Link to={`${href.alerts}?highlight=${encodeURIComponent(alert.id)}`}>{alert.title}</Link>
+          <StatusPill tone={alert.severity === 'critical' ? 'bad' : alert.severity === 'warning' ? 'warn' : 'info'} label={alert.severity} />
+        </div>
+        {alert.body && <p>{alert.body}</p>}
+      </li>)}</ul>
+    </section>}
+  </div>;
 }
 
-/** The existing bell keeps its notifications and callbacks when Needs you has its own button. */
-export function NeedsYouMenu({ bell }: { bell: ReactNode }) {
-  const notifications = isValidElement<NotificationBellProps>(bell) && bell.type === NotificationBell
-    ? cloneElement(bell, { trigger: undefined })
-    : bell;
-  return <><NeedsYouTrigger menuBar />{notifications}</>;
+/** A button for a page: it opens the notification centre in the bar. */
+export function NeedsYouTrigger() {
+  const { total, open, show } = useNeedsYou();
+  return <Button onClick={show} aria-expanded={open}>Needs you{total ? ` · ${total}` : ''}</Button>;
 }

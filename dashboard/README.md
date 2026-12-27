@@ -66,7 +66,7 @@ npm run typecheck           # tsc --noEmit
 | `src/data/prefs.ts` | Per-person localStorage (appearance, Home layout, read notifications, recent commands). The slot is the principal id, or on a v0 gateway (no `GET /v1/me`) a short fingerprint of the token. A hub copy is not in §12; the switch to it waits behind a PROPOSED `me.preferences` feature |
 | `src/shell/` | `AppShell`, ⌘K palette, notification bell (fed by actions until the notifications API), jobs tray; ui hash links → routes |
 | `src/screens/` | The screen registry: one `screen.ts` per screen, one file per Settings sub-page, `registry.ts` that reads them |
-| `src/pages/` | Home, Market (+ app page), Installed (+ manage), Approvals, Activity, Nodes, Settings, Sign-in |
+| `src/pages/` | Home, Market (+ app page), Installed (+ manage), Approvals, Activity, Fabric, Settings, Sign-in |
 | `src/*.test.ts(x)` | vitest: adapters, routes, API client, mock rules, every screen with axe (63 tests) |
 
 ## How to add a screen: one file, no shared lists
@@ -83,6 +83,8 @@ const screen: ScreenDef = {
   // dock: 7,                     // only to put it in the dock; omit and it lives in Launchpad
   // pro: true,                   // owners and adults only (guarded by ProOnly, hidden from guests)
   load: () => import('../../pages/Photos').then((m) => ({ default: m.Photos })),
+  // partOf: 'files', hidden: true, // one page of another app: same window, name and tile, its own address and `pro` gate
+  // words: ['pictures'],         // more words that find it
   // extra: [{ path: '/photos/:albumId' }], redirects: [{ from: '/old', to: '/photos' }],
 };
 export default screen;
@@ -98,6 +100,20 @@ or a path is claimed twice, or a folder name differs from its id. Pages load laz
 Routes: `/`, `/market`, `/market/<app>`, `/installed`, `/installed/<app>`, `/approvals?highlight=<id>`,
 `/activity`, `/nodes`, `/settings/<section>`.
 
+## Fabric: one app for everything that belongs to this OneMind
+
+`/fabric` is one window with a side list (`src/pages/fabric/app/`). `parts.ts` is the list: what each part is called, who
+may open it, and which old address leads to it. The pages are the ones that were there before; `/nodes`, `/machines`,
+`/devices`, `/onefleet`, `/control-hub`, `/add-machine` and `/migrate` keep working and open their part, because each is
+still a screen of its own with `partOf: 'fabric'`. So a permission is never moved by moving a page.
+
+- **Overview** counts what `GET /v1/fleet` says joined, on a map or in a list. The hub's own web app is in that answer
+  too; it is part of the hub, so it is not counted (`isHubsOwn` in `pages/OneFleet.tsx`). "Not heard from yet" is said
+  only of things that should report; the hub never says how a browser is.
+- **A thing's page** (`/fabric/joined/<id>`) shows what the hub knows and only the actions the hub offers for it.
+- **Messages** reads what NATS says about itself (`GET /v1/engine`). Nothing can be changed there.
+- **Add** is one page for a computer, a virtual machine, a phone, a device or an old cluster, each with the way it had.
+
 ## What a window is called
 Every app opens at `/apps/<id>`, and to the router that is one screen, titled "App". So a window never uses the
 screen's title directly: `src/shell/windowIdentity.tsx` has one function, `identifyWindow`, that turns an address into
@@ -107,21 +123,58 @@ taken out into a window all ask it. For an app it looks in the two lists the hub
 built-in list only while an app window is open. Until the names are loaded the name is empty; an app
 that is in neither reads "App not found", so the name of an app someone may not see is never shown.
 
-## The one bar, and the menu under the Space's name
+## On the box's own screen
 
-There is one bar at the top. The name of the Space you are in stands in it, and that name is a menu: every Space
-with its shortcut, New Space, and for this Space its panels, its saved layouts and Customize. Overview has only the
-first part. `src/shell/spaces/SpaceMenu.tsx` is the menu; `SpacesWorkspace.tsx` decides what is in it.
+At the screen of the box itself the dock has a Browser and the box's own Terminal, the Apps list a group "On this
+computer", and the bar the network and the battery. `src/shell/boxScreen.tsx` asks the hub whether this page is on that
+screen (`GET /v1/instance/screen`) and opens the programs; `useBoxScreen()` is undefined everywhere else and until the
+hub has answered, so nothing else may decide it, least of all the address. How a press reaches the screen:
+[docs/learning/box-screen-programs.md](../docs/learning/box-screen-programs.md).
 
-- **Why it works while an app is in front.** The Space's page is then locked (`inert`), so nothing on it can be
+A pin that is added to the dock after people have arranged theirs goes into `LATER_PINS` (`src/shell/dockPrefs.ts`):
+it appears at the end of an arranged dock and stays away once the person has removed it.
+
+## The desktop comes first
+
+A Space of the kind "desktop" is the wallpaper, the dock and the windows a person opened, nothing else. A new person
+starts in the one the hub hands out, "Desktop" (`DESKTOP_ID` in `src/shell/spaces/model.ts`). It can be changed, not
+removed. The dashboard never makes this Space up: a hub that does not have it yet shows its own list, as before. The
+Spaces that came with every account and are only a page (Overview, Home, System, Health, Apps) are left out of the menu
+while nobody changed them; `src/shell/spaces/shownSpaces.ts` says exactly which, and they stay in the saved document.
+
+**Windows** are solid, so what lies behind never mixes with what a person reads. A window is pulled by any free place of
+its title bar and resized at every side and corner. `src/shell/wm/geometry.ts` holds the sums: a window can go partly off
+the screen, but its title bar can always be reached.
+
+## The one bar
+
+There is one bar at the top (`src/shell/PreviewMenuBar.tsx`). Left: the OneMind menu, the name of the Space, the app in
+front. Right: how the box is, the control centre, STOP, and the clock.
+
+- **Everything is a button with a panel under it.** `src/shell/bar/barItem.tsx` is the one rule for all of them: one
+  panel at a time, the pointer or the left and right arrow keys open the next one, Esc closes and gives the focus back.
+- **What the box cannot do yet is drawn, but switched off,** with "Not connected yet". `src/shell/bar/controls.ts` is
+  the one list. The change that brings a control to the hub fills in its `connect` there and touches nothing else.
+- **The name of the Space is a menu:** every Space with its shortcut, New Space, and "Edit this Space" with its name,
+  picture, layout and saved layouts. `src/shell/spaces/SpaceMenu.tsx` is the menu; `SpacesWorkspace.tsx` decides what is in it.
+- **Why that menu works while an app is in front.** The Space's page is then locked (`inert`), so nothing on it can be
   clicked. The Space draws its name, its menu and its messages somewhere else: into two places the desktop frame
   keeps for it, in the bar and right under it. What you choose acts on the Space behind; the app stays open. A saved
   layout is the exception it always was: it brings back the windows it was saved with.
 - **Saving is quiet.** A screen reader hears every step. The eye sees "Saving…" only when the hub takes longer than a
   second. When the hub refuses, the name turns red with a mark, a line under the bar says why, and the menu starts
   with "Try again" and "Reload from hub".
-- **When the bar is full** the Space's name gets shorter first. "Needs you", STOP, the clock and the app's name keep
-  their size. `tests/e2e/specs/03e-one-bar.spec.ts` measures that in a real browser.
+- **When the bar is full** the Space's name gets shorter first. STOP, the clock with what needs you, and the app's name
+  keep their size. On a phone the panels are a sheet under the bar and STOP leads to the Stop page.
+  `ui/test/e2e/preview-menu-bar.spec.ts` and `tests/e2e/specs/03e-one-bar.spec.ts` measure this in a real browser.
+
+**STOP** opens a list: AI agents, apps, virtual machines, things that move, waiting requests, for how long, and one
+button that sends all of it at once (`src/shell/stop/useStops.ts`). They are the same calls as on the Stop page. A line
+says "stopped" only when the hub confirmed that very part. Resume asks first. Signing out sessions, taking back tokens
+and cutting the network stay on the Stop page, because Resume does not bring them back.
+
+**Lock and Switch person** are the same lock: the page forgets its sign-in and the hub is told to end it. Switch person
+only starts at the sign-in for somebody else.
 
 ## A page fits its window
 
@@ -141,6 +194,19 @@ is called a container query.
   into `<body>` with a portal, as a dialog does.
 - **The test** is `ui/test/e2e/pages-fit.spec.ts`. It opens every page and pulls its window from 1600 to 480 px. A new
   page needs one line there, or the test fails.
+
+## A field needs no class
+
+Write a plain `<input>`, `<select>` or `<textarea>` with a label. It gets the height, edge, letters and focus ring of
+every other field, in both themes, from `ui/src/styles/fields.css`.
+
+- **How it works.** The rules there name the elements themselves and stand in `:where()`, which gives them no weight.
+  So any rule of your page wins, and a special field (a search bar, a sign-in code) keeps its own drawing.
+- **In your page's CSS** write only what is different, most often a width. Do not repeat the edge or the height.
+- **Wrong answers:** set `aria-invalid` and say in words beside the field what is wrong. The red edge and the sign come
+  by themselves.
+- **The test** is `ui/test/e2e/fields.spec.ts`. It opens every page in a real browser and names the field that looks
+  otherwise.
 
 ## Roles in the UI
 

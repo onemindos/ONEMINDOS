@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { Button } from '@onemind/ui';
 import type { WiringApi } from '../api/wiring';
 import { t } from '../i18n';
+import { signInUsername } from '../lib/username';
 import { RecoveryKit } from './RecoveryKit';
 import { TextField, useBusy } from './parts';
 
@@ -25,7 +26,7 @@ export function PasswordRecovery({ api, onBack }: { api: WiringApi; onBack: () =
     e.preventDefault();
     if (!api.recoveryOptions || !username.trim()) return;
     attempt(async () => {
-      const result = await api.recoveryOptions?.({ username: username.trim() });
+      const result = await api.recoveryOptions?.({ username: signInUsername(username) });
       setChallengeId(result?.challenge_id);
       setBoxCode('');
     });

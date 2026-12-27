@@ -43,3 +43,15 @@ make local-firstboot          # or: test/qemu/local-firstboot.sh BOARD=x86_64-ef
 It builds the rootfs and tools image (a first build takes a while; later builds use the Docker cache), makes the
 fixtures and runs `make firstboot` under KVM. Result: a PASS/FAIL line per F-test, `out/firstboot-x86_64-efi/results.json`
 and the console log `out/firstboot-x86_64-efi/serial.log`. On a failure the log ends with the gateway journal.
+
+### How F84 watches the screen's lock
+
+F84 (`make firstboot BOARD=x86_64-efi FDESKTOP=1`, CRITERIA-FIRSTBOOT.md sections 56 and 73) restarts the box and asks: was
+the screen locked before anything on it could be used? The session says "locked" in a small file, so the test needs to know
+what was running before that file said so. Looking from outside after the start is too late. So `lock_recorder.py` runs on
+the box during that one start, from before the sign-in service on. About every 10 ms it reads the file, lists the screen
+account's programs, and reads the file again. A program seen in a look that ended without "locked" came before it. If both
+turn up in the same look, the kernel's own times for the two decide, and a tie counts against the program.
+
+The image is not changed: QEMU hands systemd the recorder's unit when the virtual machine is started, and the unit does
+nothing until F84 puts the recorder on the data disk. The whole recording is in F84's line in `results.json` (`RECORD`).

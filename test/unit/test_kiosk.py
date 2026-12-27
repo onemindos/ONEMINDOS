@@ -425,13 +425,61 @@ class Wiring(unittest.TestCase):
             steps = [l.split("=", 1)[1] for l in f.read().splitlines() if l.startswith("ExecStart=")]
         with open(os.path.join(desk, "etc", "greetd", "config.toml")) as f:
             runfile = re.search(r'^runfile = "(/run/[^"]+)"$', f.read(), re.M).group(1)
+        with open(os.path.join(desk, "usr", "lib", "tmpfiles.d", "onemind-desktop.conf")) as f:
+            self.assertIn("d /data/onemind/kiosk/.restart-stage 0700 onemind onemind -", f.read())
         self.assertEqual(steps[0], "")                                   # replaces the base unit's single restart
-        order = [next(i for i, s in enumerate(steps) if want in s) for want in (
-            "systemctl stop greetd.service", "loginctl terminate-user onemind-kiosk", "loginctl show-user onemind-kiosk",
-            "rm -f " + runfile, "systemctl restart greetd.service onemind-screen.service onemind-kiosk.service")]
-        self.assertEqual(order, sorted(order))
-        self.assertTrue(steps[order[1]].startswith("-"))                 # no session left is not a failure
-        self.assertIn("timeout 10 ", steps[order[2]])                     # the wait is bounded
+        self.assertEqual(runfile, "/run/greetd.run")
+        self.assertEqual(steps[1:], ["/usr/bin/python3 -I /usr/lib/onemind/onemind_desktop_lifecycle.py --restart-screen"])
+
+    def test_strict_restart_drains_the_slice_and_starts_greetd_without_waiting_for_kiosk(self):
+        import runpy
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+
+        source = Path(ROOT) / "os/rootfs/layers/desktop-pc/usr/lib/onemind/onemind_desktop_lifecycle.py"
+        restart = runpy.run_path(str(source))["restart_screen"]
+        for mode in ("terminated", "killed", "still_populated"):
+            with self.subTest(mode=mode), TemporaryDirectory() as folder:
+                root = Path(folder)
+                runfile, events = root / "greetd.run", root / "cgroup.events"
+                runfile.touch()
+                events.write_text("populated 1\n")
+                seconds, calls = [0.0], []
+                left = {"dbus-file-manager", "ignores-term"}
+                drain = mode != "still_populated"
+
+                def run(argv, **_kwargs):
+                    calls.append(argv)
+                    if "show" in argv:
+                        state = "inactive" if not left or mode == "still_populated" else "active"
+                        return SimpleNamespace(returncode=0, stdout=state + "\n")
+                    if "terminate-user" in argv:
+                        left.discard("dbus-file-manager")
+                        if mode == "terminated":
+                            left.clear()
+                            events.unlink()
+                    if "kill-user" in argv:
+                        if drain:
+                            left.clear()
+                            events.write_text("populated 0\n")
+                    if "restart" in argv:
+                        self.assertEqual(runfile.exists(), not drain)
+                        self.assertEqual(left, set() if drain else {"ignores-term"})
+                    return SimpleNamespace(returncode=0)
+
+                def sleep(delay):
+                    seconds[0] += delay
+
+                self.assertEqual(restart(run, lambda: seconds[0], sleep, runfile, events), 0 if drain else 1)
+                self.assertEqual(calls[:2], [["/usr/bin/systemctl", "stop", "greetd.service"],
+                                             ["/usr/bin/loginctl", "terminate-user", "onemind-kiosk"]])
+                kill = ["/usr/bin/loginctl", "kill-user", "--signal=SIGKILL", "onemind-kiosk"]
+                self.assertEqual(calls.count(kill), int(mode != "terminated"))
+                self.assertEqual(seconds[0], {"terminated": 0, "killed": 10, "still_populated": 20}[mode])
+                self.assertEqual([call for call in calls if "restart" in call], [[
+                    "/usr/bin/systemctl", "restart", "greetd.service", "onemind-screen.service", "onemind-kiosk.service",
+                ]])
 
     def test_text_screen_steps_aside_only_when_kiosk_is_on(self):
         self.assertIn("ConditionPathExists=!" + k.FLAG, read("systemd", "system", "onemind-screen.service"))

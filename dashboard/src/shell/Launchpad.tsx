@@ -4,7 +4,7 @@
 // `onemind` line, with a copy button; a command that changes something is marked "asks a person" and only files a
 // request that waits in Approvals (D-027). Moved out of DesktopShell.tsx first (DESIGN-GAP lane A1), grown here (B).
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { AppIcon, Icon, type NavItem, type PaletteCommand } from '@onemind/ui';
+import { AppIcon, Button, Icon, type NavItem, type PaletteCommand } from '@onemind/ui';
 import type { DockApp } from './DesktopShell';
 import { MACHINE_WORD, SCOPE_LABEL, asksAPerson, commandLine, launcherItems, searchLauncher, type LauncherItem, type LauncherMachine, type LauncherScope } from './launcher';
 import { overlayOpen } from './overlay';
@@ -182,9 +182,7 @@ export function Launchpad({ nav, apps, machines = [], commands = [], onRun, onCl
         <p className="om-visually-hidden" role="status" aria-live="polite">
           {announce}
         </p>
-        <button type="button" className="dsk-launchpad-keys" onClick={onShortcuts}>
-          <Icon name="settings" size={16} /> Keyboard shortcuts
-        </button>
+        <Button icon="settings" style={{ alignSelf: 'center' }} onClick={onShortcuts}>Keyboard shortcuts</Button>
         {nothing && <p className="dsk-launchpad-none">Nothing matches “{q}”. Try the search (Ctrl K) for settings and actions.</p>}
       </div>
     </div>

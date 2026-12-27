@@ -12,6 +12,8 @@ import { OpenNote, useOpenApp } from '../../lib/appOpener';
 import { SCREENS, SETTINGS_PAGES } from '../../screens/registry';
 import type { ScreenDef } from '../../screens/types';
 import { useSignedIn } from '../../session';
+import { boxProgramIcon } from '../../shell/boxProgramIcon';
+import { PROGRAM_LABELS, useBoxScreen, type BoxScreen } from '../../shell/boxScreen';
 import { showsNav } from '../../shell/roles';
 import { href, toRoute } from '../../shell/routes';
 import { useShell } from '../../shell/Shell';
@@ -45,12 +47,39 @@ export function AppsSpace() {
   </div>;
 }
 
+/** "On this computer": the box's own programs, only at the box's own screen (WO-75). */
+function OnThisComputer({ box }: { box: BoxScreen }) {
+  const desktopApps = box.desktop_apps ?? [];
+  if (box.programs.length === 0 && desktopApps.length === 0) return null;
+  return <section aria-labelledby="apps-on-this-computer">
+    <h2 id="apps-on-this-computer" className="dsk-apps-heading">On this computer</h2>
+    <ul className="dsk-apps-grid" aria-labelledby="apps-on-this-computer">{box.programs.map(program => <li key={program}>
+      <button type="button" className="dsk-apps-tile" aria-busy={box.opening.includes(program) || undefined} onClick={() => box.open(program)}>
+        <AppIcon app={boxProgramIcon(program)} source="computer" className="dsk-tile" size={44} />
+        <strong>{PROGRAM_LABELS[program]}</strong>
+        {program === 'files' && <span className="om-hint">USB sticks and folders</span>}
+      </button>
+    </li>)}
+      {desktopApps.map(app => <li key={`desktop:${app.id}`}>
+        <button type="button" className="dsk-apps-tile" aria-busy={box.opening.includes(`desktop:${app.id}`) || undefined}
+          onClick={() => box.openDebianApp(app)}>
+          {app.icon_png && /^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(app.icon_png)
+            ? <img alt="" width={44} height={44} src={`data:image/png;base64,${app.icon_png}`} />
+            : <ScreenTile id={app.id} icon="apps" size={44} />}
+          <strong>{app.name}</strong>
+        </button>
+      </li>)}
+    </ul>
+  </section>;
+}
+
 function LauncherGrid() {
   const { token } = useSignedIn();
   const { opening, open } = useOpenApp();
   const { view, role } = useShell();
   const gateway = useGateway(token);
   const { apps } = useHub();
+  const box = useBoxScreen();
   const builtins = useBuiltinApps();
   const signed = usePoll(() => readSystemApps(gateway), 30_000);
   const systemApps = new Map((signed.error ? [] : signed.data ?? []).map(app => [app.id, app]));
@@ -61,6 +90,7 @@ function LauncherGrid() {
 
   const add = (tile: AppTile) => {
     if (shownIds.has(tile.id) || entries.has(tile.to)) return;
+    if (tile.id === 'terminal' && box?.programs.includes('terminal')) return; // it is in "On this computer"
     if (unavailable.has(tile.id) || systemApps.get(tile.id)?.enabled === false) return;
     if (!tile.app) {
       const route = routeFor(tile.to);
@@ -99,6 +129,7 @@ function LauncherGrid() {
   }
 
   return <>
+    {box && <OnThisComputer box={box} />}
     {(signed.loading || builtins.loading || apps.loading) && <p className="om-hint" role="status">Checking available apps…</p>}
     {(signed.error || builtins.error || apps.error) && <p className="om-hint" role="status">Some app lists could not be loaded.</p>}
     <ul className="dsk-apps-grid" aria-label="OneMind apps">{Array.from(entries.values(), ({ id, name, to, app, screen, icon, status }) => {

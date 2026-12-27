@@ -145,7 +145,7 @@
 .omh-grip { width: 10px; height: 14px; background: radial-gradient(circle, currentColor 1.2px, transparent 1.6px) 0 0 / 5px 5px; }
 .omh-flip { transform: scaleX(-1); }
 .omh-sizes { display: inline-flex; gap: 2px; margin: 0 0 0 var(--om-space-1); padding: 2px; border: 1px solid var(--om-color-border-strong); border-radius: var(--om-radius-sm); background: var(--om-color-surface-sunken); }
-.omh-sizes label { position: relative; min-width: 24px; min-height: 26px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--om-radius-xs); font-size: var(--om-font-size-xs); font-weight: var(--om-font-weight-semibold); color: var(--om-color-text-muted); cursor: pointer; }
+.omh-sizes label { position: relative; padding: 0; min-width: 24px; min-height: 26px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--om-radius-xs); font-size: var(--om-font-size-xs); font-weight: var(--om-font-weight-semibold); color: var(--om-color-text-muted); cursor: pointer; }
 .omh-sizes input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
 .omh-sizes label.omh-size-on { background: var(--om-color-surface); color: var(--om-color-text); box-shadow: var(--om-shadow-1); }
 .omh-sizes label:has(input:focus-visible) { outline: 2px solid var(--om-color-focus); }

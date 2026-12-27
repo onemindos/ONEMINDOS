@@ -5,6 +5,8 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from 'react-router';
 import { ToastProvider } from '@onemind/ui';
 import { MockApi } from '../../api/mock';
+import { writeLastUse } from '../../lib/browserSession';
+import { gatewayFetch } from '../../lib/gateway';
 import { AppRoute } from '../../pages/AppRoute';
 import { SessionProvider, useSession } from '../../session';
 import { asksBeforeClose, WindowId } from '../../shell/wm/beforeClose';
@@ -300,6 +302,165 @@ describe('text that waits, and who is signed in', () => {
     expect(keptNotes('owner')).toHaveLength(1);
     await act(() => session.signIn('adult-demo'));
     await waitFor(() => expect(keptNotes('owner')).toEqual([]));
+  });
+});
+
+describe('text that waits, and a second tab of the same browser', () => {
+  const RECORD = 'onemind.sign-in';
+  let session: ReturnType<typeof useSession>;
+  let who = 'owner-demo'; // whom the hub names for this browser's cookie
+  function Gate() {
+    session = useSession();
+    return session.session ? (
+      <div style={{ display: session.waiting ? 'none' : 'contents' }}>
+        <Routes key={session.session.key /* as App.tsx: another sign-in starts afresh */}>
+          <Route path="/apps/:appId/*" element={<AppRoute />} />
+        </Routes>
+      </div>
+    ) : <p>{session.locked ? 'Locked' : session.waiting ? 'Asking' : 'Signed out'}</p>;
+  }
+  const tab = async () => {
+    const view = render(<MemoryRouter initialEntries={[at(1)]}>
+      <SessionProvider deps={{ mock: false, makeApi: () => new MockApi(who) }}><ToastProvider><Gate /></ToastProvider></SessionProvider>
+    </MemoryRouter>);
+    await screen.findByRole('textbox', { name: 'Title' });
+    return view;
+  };
+  const clean = () => {
+    forgetOthers();
+    localStorage.clear();
+    sessionStorage.clear();
+    document.cookie = 'onemind_csrf=; path=/; max-age=0';
+  };
+  const signedInBrowser = () => {
+    clean();
+    who = 'owner-demo';
+    document.cookie = 'onemind_csrf=one; path=/';
+    writeLastUse(Date.now());
+  };
+  beforeEach(() => hub([note(1, 'Garden')]));
+  afterEach(clean);
+
+  /** Everything tab A really writes for the other tabs while the person does this there. Tab A is gone before tab B
+   *  starts: both would share this test's memory, and what A forgets would then look forgotten in B. */
+  async function writtenByTabA(act_: () => void | Promise<void>): Promise<string[]> {
+    signedInBrowser();
+    const a = await tab();
+    const write = vi.spyOn(Storage.prototype, 'setItem');
+    await act(async () => { await act_(); });
+    await waitFor(() => expect(JSON.parse(localStorage.getItem(RECORD)!)).toMatchObject({ told: true }));
+    const written = write.mock.calls.filter(([key]) => key === RECORD).map(([, value]) => value);
+    write.mockRestore();
+    a.unmount();
+    return written;
+  }
+  const lock = () => session.lock({ boxName: 'box', waiting: 0 });
+  const heardInTabB = (values: string[]) => act(async () => {
+    for (const value of values) {
+      localStorage.setItem(RECORD, value);
+      window.dispatchEvent(new StorageEvent('storage', { key: RECORD, newValue: value }));
+    }
+  });
+  const signsInAgainInTabA = async (token: string) => {
+    who = token;
+    writeLastUse(Date.now());
+    await heardInTabB([JSON.stringify({ state: 'in', at: Date.now() })]);
+    await waitFor(() => expect(session.session).not.toBeNull());
+  };
+  /** Tab B: the note is open with a change that was not saved, and another text waits from before. */
+  const tabB = async () => {
+    signedInBrowser();
+    await tab();
+    await change(userEvent.setup());
+    keep('owner', { fields: { kind: 'note', title: 'Kitchen', body: '', node_id: null, place_id: null, tags: [], shared_roles: [], shared_agents: [] } });
+  };
+  const waiting = () => [keptText('owner', id(1))?.fields.title, keptText('owner')?.fields.title];
+
+  it.each([
+    ['on the page', () => session.leave()],
+    ['on the lock screen', async () => { await act(async () => lock()); session.leave(); }],
+  ] as const)('Sign out %s of tab A clears tab B, also for the same person who comes back', async (_, press) => {
+    const written = await writtenByTabA(press);
+    expect(written.map((value) => Object.keys(JSON.parse(value) as object).filter((key) => !['state', 'at', 'told', 'summary'].includes(key))).at(-1)).toEqual(['left']);
+    await tabB();
+    await heardInTabB(written);
+    expect(screen.getByText('Signed out')).toBeInTheDocument();
+    expect(waiting()).toEqual([undefined, undefined]);
+    expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(true);
+    await signsInAgainInTabA('owner-demo');
+    expect(await screen.findByRole('textbox', { name: 'Title' })).toHaveValue('Garden');
+    expect(screen.queryByText('Kept for you, not saved yet')).toBeNull();
+  });
+
+  it('clears tab B also when it hears the sign-out and the next sign-in in one go', async () => {
+    const written = await writtenByTabA(() => session.leave());
+    await tabB();
+    await heardInTabB([...written, JSON.stringify({ state: 'in', at: Date.now() })]);
+    expect(await screen.findByRole('textbox', { name: 'Title' })).toHaveValue('Garden');
+    expect(waiting()).toEqual([undefined, undefined]);
+  });
+
+  it('keeps the actual unsaved Notes editor mounted when this person returns from the box lock', async () => {
+    const backend = hub([note(1, 'Garden')], ({ path }) => path === '/v1/lock-probe'
+      ? json({ code: 'unauthenticated', reason: 'screen_locked', message: 'Screen locked' }, 401)
+      : undefined);
+    signedInBrowser();
+    await tab();
+    const user = userEvent.setup();
+    const draft = 'A new sentence remains unsaved.';
+    const editor = screen.getByRole('textbox', { name: 'Text' });
+    await user.type(editor, draft);
+    expect(backend.notes[0]?.body).toBe('');
+    const key = session.session?.key;
+
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await act(async () => { await gatewayFetch('/v1/lock-probe'); });
+      expect(session.waiting).toBe('screen_locked');
+      expect(editor).not.toBeVisible();
+      expect(editor).toHaveValue(draft);
+      await act(() => vi.advanceTimersByTimeAsync(3_000));
+      expect(session.waiting).toBeNull();
+      expect(session.session?.key).toBe(key);
+      expect(screen.getByRole('textbox', { name: 'Text' })).toBe(editor);
+      expect(editor).toHaveValue(draft);
+      expect(backend.notes[0]?.body).toBe('');
+    } finally {
+      vi.useRealTimers();
+    }
+    await user.click(screen.getByRole('button', { name: 'Save note' }));
+    await waitFor(() => expect(backend.notes[0]?.body).toBe(draft));
+  });
+
+  const ends = [
+    ['the page\'s lock', lock, 'Locked'],
+    ['a sign-in that ran out', () => session.signOut(), 'Signed out'],
+    ['Sign in again behind a lock', () => session.leaveLock(), 'Signed out'],
+  ] as const;
+  it.each(ends)('%s in tab A keeps the text in tab B for the same person', async (_, end, shows) => {
+    const written = await writtenByTabA(end);
+    expect(written.join()).not.toContain('left');
+    await tabB();
+    await heardInTabB(written);
+    expect(screen.getByText(shows)).toBeInTheDocument();
+    expect(waiting()).toEqual(['Garden beds', 'Kitchen']);
+    await signsInAgainInTabA('owner-demo');
+    expect(await screen.findByText('Kept for you, not saved yet')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Garden beds');
+  });
+
+  it.each(ends)('after %s in tab A somebody else never sees the text in tab B', async (_, end) => {
+    const written = await writtenByTabA(end);
+    await tabB();
+    await heardInTabB(written);
+    let seen = false;
+    const watch = new MutationObserver(() => { seen ||= /beds|Kitchen|Kept for you/.test(document.body.innerHTML) || [...document.querySelectorAll('input')].some((one) => one.value.includes('beds')); });
+    watch.observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true });
+    await signsInAgainInTabA('adult-demo');
+    expect(await screen.findByText('Garden', { selector: 'h1, h2, h3, h4' })).toBeInTheDocument();
+    watch.disconnect();
+    expect(seen).toBe(false);
+    await waitFor(() => expect(waiting()).toEqual([undefined, undefined]));
   });
 });
 

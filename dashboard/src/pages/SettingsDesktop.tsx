@@ -13,7 +13,6 @@ export function SettingsDesktop() {
   return <div className="dash-stack">
     <PageHeader title="Desktop" />
     <Card>
-      {enabled && <p><a href="/fabric">Open NATS Fabric</a></p>}
       <label>
         <input type="checkbox" checked={enabled} onChange={event => setEnabled(event.currentTarget.checked)} aria-describedby="spaces-desktop-hint" />{' '}
         Spaces desktop

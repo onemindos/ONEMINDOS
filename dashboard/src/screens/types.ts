@@ -36,6 +36,13 @@ export interface ScreenDef {
    * or a link (a path with a parameter has no nav entry), or one that only exists to say what is not built yet.
    */
   hidden?: boolean;
+  /**
+   * This page is one part of another app (its screen id): the same window, window title and dock tile, and no tile of
+   * its own, so it is `hidden` too. Its address and its `pro` gate stay its own.
+   */
+  partOf?: string;
+  /** More words that find it in the launcher, the Apps page and the command bar. */
+  words?: readonly string[];
   /** Available only on the opted-in Spaces desktop. */
   spacesOnly?: boolean;
   load: ScreenLoader;

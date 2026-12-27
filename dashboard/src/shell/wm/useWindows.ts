@@ -6,12 +6,12 @@ import { PRO_SETTINGS } from '../proSettings';
 import { personStorage } from '../../data/prefs';
 import { useSignedIn } from '../../session';
 import { useShell } from '../Shell';
-import { showsNav } from '../roles';
+import { showsPanel } from '../roles';
 import { SpacesStoreContext, useSpacesDesktop } from '../spacesDesktop';
 import { namedByList, useWindowNames } from '../windowIdentity';
 import { routeFor } from './ScreenRoutes';
 import { isSpaceWindowPath, type Space, type SpaceWindow } from '../spaces/model';
-import { close, LIMIT, minimise, onWorkspace, open, restore, save, sendTo, top, validWorkspace, type Rect, type Windows } from './store';
+import { close, fit, LIMIT, minimise, onWorkspace, open, restore, save, sendTo, top, validWorkspace, type Rect, type Windows } from './store';
 import { isLayout, tile, type Layout } from './tiling';
 
 const query = '(max-width: 720px)';
@@ -21,6 +21,8 @@ function watchWidth(notify: () => void) {
   return () => media?.removeEventListener?.('change', notify);
 }
 const isNarrow = () => window.matchMedia?.(query).matches ?? false;
+/** A layout saved at the hub: it refuses windows smaller than this share of the screen (SpaceWindowRect in core/onemind_core/spaces.py). */
+const HUB_MIN = { width: 25, height: 20 };
 const WINDOWS_KEY = 'shell.windows';
 const LEGACY_SPACE_KEY = 'shell.windows.migrated-space';
 type WindowSpace = Pick<Space, 'id' | 'active_layout_id' | 'saved_layouts'>;
@@ -88,13 +90,13 @@ export function useWindows(activeSpace?: WindowSpace) {
   const allowed = useCallback((path: string) => {
     const route = routeFor(path);
     if (route?.screen.id === 'spaces') return;
-    if (!route || (!spacesOn && route.screen.spacesOnly) || (route.owner && role !== 'owner') || !showsNav(route.screen.id, view, role)) return;
+    if (!route || (!spacesOn && route.screen.spacesOnly) || (route.owner && role !== 'owner') || !showsPanel(route.screen.id, view, role)) return;
     if (route.screen.id === 'settings' && route.section) {
       const section = SETTINGS_SECTIONS.find(s => s.id === route.section);
       if (!section || (view !== 'pro' && PRO_SETTINGS.has(section.id))) return;
     }
     if (route.screen.id === 'troubleshoot' && role !== 'owner') return;
-    return route.screen.id;
+    return route.window;
   }, [role, spacesOn, view]);
 
   const update = useCallback((next: Windows) => {
@@ -110,7 +112,7 @@ export function useWindows(activeSpace?: WindowSpace) {
   function captureSpaceWindows(): SpaceWindow[] {
     return onWorkspace(latest.current, wsRef.current).flatMap(({ path, rect, minimised, maximised }) => {
       const route = path.split(/[?#]/)[0]!;
-      return isSpaceWindowPath(route) && allowed(route) ? [{ path: route, rect, minimised, maximised }] : [];
+      return isSpaceWindowPath(route) && allowed(route) ? [{ path: route, rect: fit(rect, HUB_MIN.width, HUB_MIN.height), minimised, maximised }] : [];
     });
   }
 
@@ -130,7 +132,7 @@ export function useWindows(activeSpace?: WindowSpace) {
       // The current URL renders while the account or Space loads. Do not restore a different stack.
       if (waitingForSpace) pendingRestore.current = undefined;
       const match = atDesktop ? undefined : routeFor(path);
-      const next = match && (spacesOn || !match.screen.spacesOnly) ? open(latest.current, match.screen.id, path) : [];
+      const next = match && (spacesOn || !match.screen.spacesOnly) ? open(latest.current, match.window, path) : [];
       latest.current = next;
       setWindows(next);
       return;
@@ -166,10 +168,10 @@ export function useWindows(activeSpace?: WindowSpace) {
     // The router may still hold the old Space's focused URL. Load the new stack before routing it.
     const match = atDesktop || switchingSpace || pendingRestore.current ? undefined : routeFor(path);
     if (match && (spacesOn || !match.screen.spacesOnly)) {
-      if (next.length === LIMIT && !next.some(w => w.id === match.screen.id)) {
+      if (next.length === LIMIT && !next.some(w => w.id === match.window)) {
         toast.show({ title: `Closed ${identify(next[0]!.path).title || 'a window'} to make room` });
       }
-      next = open(next, match.screen.id, path, wsRef.current);
+      next = open(next, match.window, path, wsRef.current);
     }
     // At "/" the desktop has focus: the windows stay where they are over it (Atlas), none of them active.
     if (narrow) {
@@ -232,5 +234,13 @@ export function useWindows(activeSpace?: WindowSpace) {
     navigate(live[(at + step + live.length) % live.length]!.path);
   }
   const active = atDesktop ? undefined : top(windows, workspace)?.id;
-  return { windows, narrow, update, dismiss, active, workspace, switchWorkspace, sendWindow, tiling, setTiling, toggleTiling, tiles, cycle, captureSpaceWindows, restoreSpaceWindows };
+  /** How many windows are open in a Space: the ones here now, or the ones it was left with. */
+  function windowsIn(spaceId: string): number {
+    if (spaceId === space?.id) return windows.length;
+    const other = `${WINDOWS_KEY}.${spaceId}`;
+    try {
+      return (stacks.current.get(JSON.stringify([person, other])) ?? restore(storage?.getItem(other) ?? null, allowed)).filter(w => allowed(w.path)).length;
+    } catch { return 0; }
+  }
+  return { windowsIn, windows, narrow, update, dismiss, active, workspace, switchWorkspace, sendWindow, tiling, setTiling, toggleTiling, tiles, cycle, captureSpaceWindows, restoreSpaceWindows };
 }

@@ -43,9 +43,18 @@ export async function openSpaceMenu(user: UserEvent) {
   return within(screen.getByRole('group', { name: 'Space menu' }));
 }
 
-/** The chooser with the pictures of the layouts, from the link in the Control Centre (/spaces?chooser=1). */
+/** "Edit this Space", from the menu under its name. */
+export async function editSpace(user: UserEvent) {
+  await user.click((await openSpaceMenu(user)).getByRole('button', { name: 'Edit this Space' }));
+  return within(screen.getByRole('dialog', { name: 'Edit this Space' }));
+}
+
+/** The chooser with the pictures of the layouts, at its address (/spaces?chooser=1). */
 export async function openSpaceChooser(user: UserEvent) {
-  await user.click(screen.getByRole('button', { name: 'Control centre' }));
-  await user.click(await screen.findByRole('link', { name: /^Spaces: / }));
+  const link = document.createElement('a');
+  link.href = '/spaces?chooser=1';
+  screen.getByRole('main').append(link);
+  await user.click(link);
+  link.remove();
   return within(await screen.findByRole('dialog', { name: 'Spaces' }));
 }

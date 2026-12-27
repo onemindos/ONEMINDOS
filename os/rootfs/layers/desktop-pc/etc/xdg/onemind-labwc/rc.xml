@@ -14,8 +14,20 @@
     <keybind key="W-b">
       <action name="Execute" command="/usr/lib/onemind/onemind-desktop browser" />
     </keybind>
+    <!-- WO-71: the only two keys that work while the screen is locked, so a dim lock screen can be made readable. Each
+         runs one fixed command that changes the panel's brightness and nothing else (onemind_display.py). -->
+    <keybind key="XF86MonBrightnessUp" allowWhenLocked="yes">
+      <action name="Execute" command="/usr/lib/onemind/onemind-display brightness-up" />
+    </keybind>
+    <keybind key="XF86MonBrightnessDown" allowWhenLocked="yes">
+      <action name="Execute" command="/usr/lib/onemind/onemind-display brightness-down" />
+    </keybind>
   </keyboard>
   <windowRules>
+    <!-- Chromium's Wayland app ID is derived from the local app URL. -->
+    <windowRule identifier="chrome-localhost__-Default" type="normal" serverDecoration="no">
+      <action name="Maximize" />
+    </windowRule>
     <windowRule identifier="onemind-dashboard" serverDecoration="no" matchOnce="yes">
       <action name="Maximize" />
     </windowRule>

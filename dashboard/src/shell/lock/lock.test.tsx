@@ -4,10 +4,12 @@ import userEvent from '@testing-library/user-event';
 import axe from 'axe-core';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { OneMindApi } from '../../api/client';
+import { ApiError } from '../../api/types';
 import { usePoll } from '../../lib/hooks';
+import { readLastUse, writeLastUse } from '../../lib/browserSession';
 import { SessionProvider, useSession, useSignedIn } from '../../session';
 import { LockScreen } from './LockScreen';
-import { inKiosk, readIdleLock, readLock, saveIdleLock, useIdleLock } from './state';
+import { inKiosk, readIdleLock, readLock, saveIdleLock, useIdleLock, useNativeIdle } from './state';
 
 afterEach(() => {
   sessionStorage.clear();
@@ -54,7 +56,7 @@ it('clears the credential and destroys polls while locked; only fresh sign-in re
 
   const user = userEvent.setup();
   await user.click(screen.getByRole('button', { name: 'Unlock' }));
-  const username = screen.getByLabelText(/username/i);
+  const username = screen.getByLabelText('Name');
   const password = screen.getByLabelText(/^password$/i);
   await user.type(username, 'owner');
   await user.type(password, 'test-only-password');
@@ -89,6 +91,8 @@ it('a person signed in with an access token can unlock with a fresh token, and a
   fireEvent.click(screen.getByRole('button', { name: 'Lock now' }));
   const user = userEvent.setup();
   await user.click(screen.getByRole('button', { name: 'Unlock' }));
+  await user.click(screen.getByRole('button', { name: 'Need help?' }));
+  await user.click(screen.getByRole('button', { name: 'Sign in with an access token' }));
   const token = screen.getByLabelText('Access token');
   await user.type(token, 'fresh-token');
   fireEvent.submit(token.closest('form')!);
@@ -112,6 +116,47 @@ it('resets the idle clock on input and preserves each person’s selected timeou
   expect(lock).not.toHaveBeenCalled();
   act(() => vi.advanceTimersByTime(60_000));
   expect(lock).toHaveBeenCalledOnce();
+});
+
+it('starts one fallback idle period at the end of a validated native lease', async () => {
+  vi.useFakeTimers();
+  window.history.replaceState(null, '', '/?desktop=1');
+  const period = 5 * 60_000;
+  const lock = vi.fn();
+  let missed = 0;
+  let networkDown = false;
+  vi.stubGlobal('fetch', vi.fn(async () => {
+    if (!networkDown) return Response.json({ lease_ms: 7000, covered: false });
+    missed += 1;
+    throw new TypeError('Fixture connection unavailable');
+  }));
+  writeLastUse(Date.now());
+  const view = renderHook(() => {
+    const native = useNativeIdle(5, true);
+    useIdleLock(native ? 0 : 5, lock, true);
+    return native;
+  });
+  try {
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    await act(() => vi.advanceTimersByTimeAsync(period + 1000));
+    expect(view.result.current).toBe(true);
+    expect(lock).not.toHaveBeenCalled();
+    networkDown = true;
+    await act(() => vi.advanceTimersByTimeAsync(7500));
+    expect(missed).toBeGreaterThanOrEqual(2);
+    expect(view.result.current).toBe(false);
+    expect(lock).not.toHaveBeenCalled();
+    const rest = period - (Date.now() - (readLastUse() ?? 0));
+    expect(rest).toBeGreaterThan(0);
+    await act(() => vi.advanceTimersByTimeAsync(rest - 1));
+    expect(lock).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(lock).toHaveBeenCalledOnce();
+  } finally {
+    view.unmount();
+    window.history.replaceState(null, '', '/');
+    vi.unstubAllGlobals();
+  }
 });
 
 it('Atlas lock: welcomes the person back with their initials, shows the clock, the waiting count and where it signs in', async () => {
@@ -145,21 +190,26 @@ it('the lock snapshot keeps a display name only, trimmed, and stays valid withou
   expect(readLock()?.person).toHaveLength(64);
 });
 
-it('sign-in offers the password and authenticator code beside the passkey, not hidden behind it (D-034)', async () => {
+it('unlocking offers the password beside the passkey, not hidden behind it (D-034); the code comes when the hub asks', async () => {
   // A browser that can use passkeys (webauthnSupported reads these two).
   vi.stubGlobal('PublicKeyCredential', function PublicKeyCredential() {});
   if (!navigator.credentials) Object.defineProperty(navigator, 'credentials', { value: {}, configurable: true });
+  const loginPassword = vi.fn().mockRejectedValue(new ApiError(401, 'unauthenticated', 'enter the code from your authenticator app', 'totp_required'));
   const { SignIn } = await import('../../pages/SignIn');
   render(
-    <SessionProvider deps={{ mock: true, makeApi: () => ({ instance: vi.fn().mockResolvedValue({}) } as unknown as OneMindApi), knownPrincipal: () => undefined }}>
+    <SessionProvider deps={{ mock: true, makeApi: () => ({ instance: vi.fn().mockResolvedValue({}), loginPassword } as unknown as OneMindApi), knownPrincipal: () => undefined }}>
       <SignIn mock={false} lockedBox="Home Hub" />
     </SessionProvider>,
   );
-  expect(screen.getByRole('button', { name: 'Use my passkey' })).toBeVisible();
-  const username = screen.getByLabelText('Username');
-  expect(username.closest('details')).toBeNull();                 // a first choice, not "other ways"
-  expect(screen.getByLabelText('Authenticator code (if configured)')).toHaveAttribute('inputmode', 'numeric');
-  expect(screen.getByLabelText('Access token').closest('details')).not.toBeNull();
+  expect(screen.getByRole('button', { name: 'Use a passkey' })).toBeVisible();
+  const username = screen.getByLabelText('Name');
+  expect(username).toBeVisible();                                 // a first choice, not under "Need help?"
+  expect(screen.queryByLabelText('Access token')).toBeNull();
+  const user = userEvent.setup();
+  await user.type(username, 'owner');
+  await user.type(screen.getByLabelText('Password'), 'test-only-password');
+  await user.click(screen.getByRole('button', { name: 'Sign in' }));
+  expect(await screen.findByLabelText('Code from your phone')).toHaveAttribute('inputmode', 'numeric');
   vi.unstubAllGlobals();
 });
 

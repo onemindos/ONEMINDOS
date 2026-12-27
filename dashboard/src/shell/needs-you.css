@@ -1,22 +1,16 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-.om-dialog-backdrop:has(.dsk-needs-drawer) {
-  place-items: stretch end;
-  padding: 0;
-}
-.om-dialog:has(.dsk-needs-drawer) {
-  width: min(100%, 28rem);
-  max-height: 100dvh;
-  border-radius: 0;
-}
+.dsk-needs p { margin: 0; }
+.dsk-needs h4 { margin: var(--om-space-2) 0 var(--om-space-1); font-size: var(--om-font-size-xs); color: var(--om-color-text-muted); }
 .dsk-needs-rows {
   display: grid;
-  gap: var(--om-space-3);
+  gap: var(--om-space-2);
+  margin: 0;
   list-style: none;
   padding: 0;
 }
 .dsk-needs-rows li {
   border-bottom: 1px solid var(--om-color-border);
-  padding-bottom: var(--om-space-3);
+  padding-bottom: var(--om-space-2);
   overflow-wrap: anywhere;
 }
 .dsk-needs-rows p {

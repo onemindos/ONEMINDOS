@@ -43,7 +43,7 @@ it('updates the displayed hub mode and labels the scope of received events', asy
   }));
 
   const { unmount } = render(<HubModeProvider><FabricScreen /><ChangeMode /></HubModeProvider>);
-  const panel = within(screen.getByRole('region', { name: 'NATS Fabric' }));
+  const panel = within(screen.getByRole('region', { name: 'Live events' }));
   expect(await panel.findByText('Calm')).toBeVisible();
   expect(await panel.findByText('node.status')).toBeVisible();
   expect(panel.getByRole('status')).toHaveTextContent('the hub allows your account');
@@ -72,7 +72,7 @@ it('reports a dropped event stream during healthy hub reads and goes live after 
   }));
 
   const { unmount } = render(<HubModeProvider><FabricScreen /></HubModeProvider>);
-  const panel = within(screen.getByRole('region', { name: 'NATS Fabric' }));
+  const panel = within(screen.getByRole('region', { name: 'Live events' }));
   expect(await panel.findByText('node.status')).toBeVisible();
   expect(panel.getByRole('status')).toHaveTextContent('Event stream is live');
   act(() => sink.error(new Error('connection dropped')));

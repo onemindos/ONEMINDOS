@@ -27,6 +27,8 @@ export const KEYMAP: readonly KeyEntry[] = [
   { id: 'cycle-previous', group: 'Windows', description: 'Previous window on this workspace', keys: 'Alt [', bindings: [{ mod: 'alt', code: 'BracketLeft' }] },
   { id: 'snap-left', group: 'Windows', description: 'Snap the window to the left half', keys: 'Alt Shift ←', bindings: [{ mod: 'altshift', code: 'ArrowLeft' }] },
   { id: 'snap-right', group: 'Windows', description: 'Snap the window to the right half', keys: 'Alt Shift →', bindings: [{ mod: 'altshift', code: 'ArrowRight' }] },
+  { id: 'snap-up', group: 'Windows', description: 'Full size; from a half, its upper quarter', keys: 'Alt Shift ↑', bindings: [{ mod: 'altshift', code: 'ArrowUp' }] },
+  { id: 'snap-down', group: 'Windows', description: 'Back to its own size, then to the dock; from a half, its lower quarter', keys: 'Alt Shift ↓', bindings: [{ mod: 'altshift', code: 'ArrowDown' }] },
   ...digits.map((n): KeyEntry => ({ id: `workspace-${n}`, group: 'Workspaces', description: `Go to workspace ${n}`, keys: `Alt ${n}`, bindings: [{ mod: 'alt', code: `Digit${n}` }] })),
   ...digits.map((n): KeyEntry => ({ id: `send-${n}`, group: 'Workspaces', description: `Send the window to workspace ${n}`, keys: `Alt Shift ${n}`, bindings: [{ mod: 'altshift', code: `Digit${n}` }] })),
   { id: 'tiling', group: 'Tiling', description: 'Turn tiling on or off', keys: 'Alt T', bindings: [{ mod: 'alt', code: 'KeyT' }] },
