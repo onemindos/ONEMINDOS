@@ -4,7 +4,7 @@ import type { components } from '@onemind/sdk';
 import { Button, Card, PageHeader, StatusPill } from '@onemind/ui';
 import type { MachineRecord } from '../api/types';
 import type { SessionInfo, TokenInfo } from '../api/wiring';
-import { STOP_NOT_TAKEN } from '../data/agentStop';
+import { resumeCancelledMessage, STOP_NOT_TAKEN } from '../data/agentStop';
 import { useHub } from '../data/hub';
 import { useGateway } from '../lib/gateway';
 import { usePoll } from '../lib/hooks';
@@ -98,7 +98,9 @@ function StopPanel({ state }: { state: NonNullable<ReturnType<typeof useStopCont
         {global && <Button variant="secondary" disabled={!!pending} onClick={() => setConfirm({ kind: 'all', stop: false })}>Resume AI agents</Button>}
         <Button variant="ghost" disabled={!!pending} onClick={() => { void kill.reload(); void agents.reload(); void rules.reload(); void inventory.reload(); }}>Check hub state</Button>
       </div>}
-      {failed && <p role="alert">Stop change unconfirmed. {stopAgain ? STOP_NOT_TAKEN : failed.message}</p>}
+      {failed?.resumeCancelled
+        ? !pending && <p role="status">{resumeCancelledMessage(global)}</p>
+        : failed && <p role="alert">Stop change unconfirmed. {stopAgain ? STOP_NOT_TAKEN : failed.message}</p>}
     </Card>
     {owner && <StopHolds />}
     {owner && <StopMotion />}

@@ -3,9 +3,9 @@
 // Everyone signed in sees whether AI agents are stopped; only the owner gets the button. The
 // gateway is the boundary (it refuses anyone else, and refuses every agent while the switch is
 // on); the page only avoids offering what would be refused.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Card, Dialog, StatusPill } from '@onemind/ui';
-import { STOP_NOT_TAKEN, agentKillSwitch, stopAllAgents } from '../data/agentStop';
+import { STOP_NOT_TAKEN, agentKillSwitch, isResumeVerificationCancelled, resumeCancelledMessage, stopAllAgents } from '../data/agentStop';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { useShell } from '../shell/Shell';
@@ -26,7 +26,9 @@ function LiveAgentStop({ token, owner, roleKnown }: { token: string; owner: bool
   const [confirm, setConfirm] = useState<boolean>();
   const [reason, setReason] = useState('');
   const [refused, setRefused] = useState(false); // the box did not confirm the last press of Stop
-  const ask = (on: boolean | undefined) => { setRefused(false); setConfirm(on); };
+  const [resumeCancelled, setResumeCancelled] = useState(false);
+  const resumeInFlight = useRef(false);
+  const ask = (on: boolean | undefined) => { setRefused(false); setResumeCancelled(false); setConfirm(on); };
   const done = async () => {
     ask(undefined);
     setReason('');
@@ -43,11 +45,25 @@ function LiveAgentStop({ token, owner, roleKnown }: { token: string; owner: bool
     }
     await done();
   };
-  const resume = () =>
-    void run(async () => {
-      await agentKillSwitch(sdk, 'PUT', { on: false, ...(reason.trim() ? { reason: reason.trim() } : {}) });
-      await done();
-    }, 'Resume AI agents');
+  const resume = async () => {
+    if (resumeInFlight.current) return;
+    resumeInFlight.current = true;
+    try {
+      await run(async () => {
+        try {
+          await agentKillSwitch(sdk, 'PUT', { on: false, ...(reason.trim() ? { reason: reason.trim() } : {}) });
+        } catch (error) {
+          if (!isResumeVerificationCancelled(error)) throw error;
+          await done();
+          setResumeCancelled(true);
+          return;
+        }
+        await done();
+      }, 'Resume AI agents');
+    } finally {
+      resumeInFlight.current = false;
+    }
+  };
   // An answer can get lost after the box did stop the agents: once the box says so itself, there is nothing left to ask.
   const stoppedAfterAll = refused && state.data?.on === true;
   useEffect(() => {
@@ -65,7 +81,7 @@ function LiveAgentStop({ token, owner, roleKnown }: { token: string; owner: bool
               {s.on ? <StatusPill tone="bad" label="All agents stopped" /> : <StatusPill tone="ok" label="Agents running" />}{' '}
               {s.on
                 ? 'The hub refuses every request from an AI agent, and nothing an agent asked for can be approved, until the owner resumes them.'
-                : 'Stopping refuses every AI agent at once. People keep working; it is undone with one click.'}
+                : 'Stopping refuses every AI agent at once. People keep working. The box checks who the owner is before resuming AI.'}
             </p>
             {s.changed_by && (
               <p className="om-hint">
@@ -82,16 +98,17 @@ function LiveAgentStop({ token, owner, roleKnown }: { token: string; owner: bool
           </>
         )}
       </Load>
+      {resumeCancelled && <p role="status">{resumeCancelledMessage(state.error ? undefined : state.data?.on)}</p>}
       <Dialog
         role="alertdialog"
         open={confirm !== undefined}
         onClose={() => ask(undefined)}
         title={confirm ? 'Stop all AI agents?' : 'Resume AI agents?'}
-        description={confirm ? 'Every AI agent is refused until you resume them. This is written to the audit record.' : 'AI agents can ask again; anything they ask still waits for your approval. This is written to the audit record.'}
+        description={confirm ? 'Every AI agent is refused until you resume them. This is written to the audit record.' : 'The box checks who you are before AI agents can ask again. Anything they ask still waits for your approval. This is written to the audit record.'}
         actions={
           <>
             <Button variant="ghost" onClick={() => ask(undefined)}>Cancel</Button>
-            <Button variant={confirm ? 'danger' : 'primary'} onClick={() => { if (confirm) void stop(); else resume(); }}>{confirm ? 'Stop agents' : 'Resume agents'}</Button>
+            <Button variant={confirm ? 'danger' : 'primary'} onClick={() => { if (confirm) void stop(); else void resume(); }}>{confirm ? 'Stop agents' : 'Resume agents'}</Button>
           </>
         }
       >

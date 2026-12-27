@@ -2,7 +2,7 @@
 import { createContext, useContext, useRef, useState, type ReactNode } from 'react';
 import type { components } from '@onemind/sdk';
 import { Button, Dialog } from '@onemind/ui';
-import { agentKillSwitch } from '../../data/agentStop';
+import { agentKillSwitch, isResumeVerificationCancelled, resumeCancelledMessage } from '../../data/agentStop';
 import { useGateway, viaSdk } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
@@ -27,7 +27,7 @@ function label(change: Change) {
 function description(change: Change) {
   if (change.kind === 'all') return change.stop
     ? 'The kill switch blocks AI agent requests and their approvals until you resume. Work already dispatched may continue.'
-    : 'AI agents can request actions again. Physical actions still require a person’s approval.';
+    : 'The box checks who you are before AI agents can request actions again. Physical actions still require a person’s approval.';
   if (change.kind === 'agent') return change.stop
     ? 'This cancels queued requests and revokes the agent’s credentials. Work already dispatched may continue.'
     : 'This allows the agent to request actions again. Revoked credentials stay revoked.';
@@ -43,7 +43,7 @@ const possibleRule = (value: unknown): Rule | undefined => {
 };
 
 /** Why the last change was not confirmed. `stopRefused`: every agent should have stopped and the box did not take it. */
-type Failure = { message: string; stopRefused: boolean };
+type Failure = { message: string; stopRefused: boolean; resumeCancelled: boolean };
 
 type Controls = ReturnType<typeof useLiveControls>;
 const StopContext = createContext<Controls | null>(null);
@@ -108,7 +108,8 @@ function useLiveControls(active: boolean, owner: boolean, showing: boolean) {
         verify(paused(await sdk.call<unknown>({ method: 'GET', path })));
       }
     } catch (error) {
-      setFailed({ stopRefused, message: error instanceof Error ? error.message : 'The hub did not confirm the change.' });
+      const resumeCancelled = change.kind === 'all' && !change.stop && isResumeVerificationCancelled(error);
+      setFailed({ stopRefused, resumeCancelled, message: error instanceof Error ? error.message : 'The hub did not confirm the change.' });
       if (stopRefused) { // the button works again at once, not after a read that may have to wait its turn
         setPending(undefined);
         inFlight.current = false;
@@ -149,12 +150,14 @@ export function StopNotice() {
     ...(!rules.error ? (rules.data ?? []).filter(row => row.enabled === false && tracked.has(`rule:${row.id}`) && pending !== `rule:${row.id}`)
       .map(row => `${row.name} paused`) : []),
   ];
-  const uncertain = Boolean(failed || (kill.error && kill.data?.on) || (agents.error && tracked.size) || (rules.error && tracked.size));
-  if (!stopped.length && !uncertain && !pending) return null;
+  const resumeCancelled = failed?.resumeCancelled && !pending;
+  const uncertain = Boolean((failed && !failed.resumeCancelled) || (kill.error && kill.data?.on) || (agents.error && tracked.size) || (rules.error && tracked.size));
+  if (!stopped.length && !uncertain && !pending && !resumeCancelled) return null;
   return <aside className="stop-notice" data-confirmed={stopped.length > 0 || undefined} aria-label="Stop status">
     <span role="status">
       {stopped.length > 0 && <>Confirmed: {stopped.join(', ')}. </>}
       {pending && 'Waiting for confirmation. '}
+      {resumeCancelled && <>{resumeCancelledMessage(kill.error ? undefined : kill.data?.on)} </>}
       {uncertain && 'A Stop state is unconfirmed.'}
     </span>
     <a href="/stop">Review</a>
