@@ -221,6 +221,7 @@ export function OneMap({ sites, placement, initialSite, compact = false, placeHr
         {' · '}{feedStatus}
       </>} actions={<>
         {viewPicker}
+        {pro && <Link className="om-btn om-btn-secondary" to="/world">Map sources</Link>}
         {!mock && (packs.data !== undefined || packsFailed) && (
           <Button aria-pressed={showData} aria-controls="map-data" onClick={() => setDataOpen((v) => !v)}>Map data</Button>
         )}

@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { expect, it, vi } from 'vitest';
 import { renderApp } from '../test/helpers';
 import { preferenceStores } from '../data/prefs';
+import { layoutModeStore } from '../shell/layoutMode';
 import { HomeCommandBar } from './HomeCommandBar';
 
 it('opens the command palette and only offers chat for an installed agent with a launch URL', () => {
@@ -27,7 +28,7 @@ it('restores the run bar from the signed-in person’s appearance choice: in the
   const { store } = preferenceStores('owner', { token: 'owner-demo' });
   await waitFor(async () => expect((await store.load()).prefs.commandBar).toBe(true));
   appearance.unmount();
-  renderApp({ token: 'owner-demo', route: '/' });
+  const desktop = renderApp({ token: 'owner-demo', route: '/' });
   // The desktop restores the open Settings window across sessions. Close it to return Home.
   fireEvent.click(await screen.findByRole('button', { name: 'Close Settings' }));
   // On the desktop the bar lives in the dock, not on Home (no second copy of it).
@@ -38,8 +39,9 @@ it('restores the run bar from the signed-in person’s appearance choice: in the
   fireEvent.submit(bar);
   expect(await screen.findByRole('region', { name: 'Fabric' })).toBeInTheDocument();
   // The Console view (sidebar) has no dock: there the bar stays on Home and opens the palette.
-  fireEvent.click(screen.getByRole('button', { name: /Account/ }));
-  fireEvent.click(screen.getByRole('button', { name: 'Console view' }));
+  desktop.unmount();
+  layoutModeStore('owner').save('console');
+  renderApp({ token: 'owner-demo', route: '/fabric' });
   fireEvent.click((await screen.findAllByRole('link', { name: /^Home$/ }))[0]!);
   expect(await screen.findByRole('group', { name: 'Home commands' })).toBeVisible();
   expect(screen.queryByRole('search', { name: 'Run bar' })).toBeNull();

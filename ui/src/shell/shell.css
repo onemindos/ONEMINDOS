@@ -153,7 +153,7 @@
 .oms-nc-toggle { flex: none; margin: var(--om-space-2) var(--om-space-1) 0 0; width: 32px; height: 32px; }
 .oms-dot { width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--om-color-border-strong); }
 .oms-dot-on { background: var(--om-color-accent); border-color: var(--om-color-accent); }
-.oms-nc-foot { display: flex; justify-content: space-between; gap: var(--om-space-3); padding: var(--om-space-3) var(--om-space-5); border-top: 1px solid var(--om-color-border); font-size: var(--om-font-size-sm); background: var(--om-color-surface-sunken); }
+.oms-nc-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--om-space-3); padding: var(--om-space-3) var(--om-space-5); border-top: 1px solid var(--om-color-border); font-size: var(--om-font-size-sm); background: var(--om-color-surface-sunken); }
 
 /* ---------- onboarding ---------- */
 .oms-onb { position: fixed; inset: 0; z-index: var(--om-z-dialog); display: grid; grid-template-columns: minmax(360px, var(--oms-onb-side)) 1fr; grid-template-rows: auto minmax(0, 1fr); grid-template-areas: 'bar bar' 'main side'; background: var(--om-color-bg); color: var(--om-color-text); overflow: hidden; }

@@ -14,6 +14,7 @@ export interface Notices {
   covered: ReadonlySet<string>;
   state: 'ready' | 'stale' | 'offline';
   ageSeconds?: number;
+  alertsHref?: string;
   onRetry: () => void;
   onOpen: (item: ShellNotification) => void;
   onSetRead: (ids: string[], read: boolean) => void;
@@ -42,7 +43,7 @@ export function NotificationItem({ now, timeZone, notices }: { now: number; time
   </BarItem>;
 }
 
-function Centre({ day, now, notices: { items, covered, state, ageSeconds, onRetry, onOpen, onSetRead }, hasNeeds }: { day: string; now: number; notices: Notices; hasNeeds: boolean }) {
+function Centre({ day, now, notices: { items, covered, state, ageSeconds, alertsHref, onRetry, onOpen, onSetRead }, hasNeeds }: { day: string; now: number; notices: Notices; hasNeeds: boolean }) {
   const [earlier, setEarlier] = useState(false);
   const messages = items.filter(item => !covered.has(item.id));
   const fresh = messages.filter(item => !item.read);
@@ -71,6 +72,7 @@ function Centre({ day, now, notices: { items, covered, state, ageSeconds, onRetr
       {old > 0 && <button type="button" className="bar-link" aria-expanded={earlier} onClick={() => setEarlier(!earlier)}>{earlier ? 'Hide earlier messages' : `Show ${old} earlier`}</button>}
     </section>
     <Group label="More">
+      {alertsHref && <Row href={alertsHref}>All alerts</Row>}
       <Row href={href.activity}>All activity</Row>
       <Row href={href.setting('notifications')}>Notification settings</Row>
     </Group>

@@ -22,11 +22,11 @@ const SCOPES = {
   sessions: 'Other sessions',
   tokens: 'Agent and plugin tokens',
   network: 'Network',
-  physical: 'Physical actions',
+  physical: 'Things that move',
 } as const;
 type ScopeChoice = keyof typeof SCOPES;
 const LEVELS: Record<Level, string> = { pause: 'Pause', freeze: 'Freeze', safe_state: 'Safe state' };
-const DURATIONS: Record<Duration, string> = { '15m': '15 minutes', '1h': '1 hour', until_resumed: 'Until resumed' };
+const DURATIONS: Record<Duration, string> = { '15m': '15 minutes', '1h': '1 hour', until_resumed: 'Until I resume' };
 
 type Pending = { key: string } & ({ kind: 'apply'; request: StopRequest; choice: ScopeChoice } | { kind: 'release'; stop: StopView });
 
@@ -92,34 +92,35 @@ export function StopHolds() {
     }
   }
 
-  return <Card title="Scoped Stop">
-    <p>Hold one part of the hub, or everything. The hub lists each target and whether it confirmed the stop.</p>
+  return <Card title="Stop part of the box">
+    <p>Hold a category such as apps or virtual machines, or choose Everything for a wider hold. The hub reports which targets confirmed the stop.</p>
     <div className="stop-filters">
-      <label>Stop scope <select value={choice} onChange={event => setChoice(event.currentTarget.value as ScopeChoice)}>
+      <label>What <select value={choice} onChange={event => setChoice(event.currentTarget.value as ScopeChoice)}>
         {Object.entries(SCOPES).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
       </select></label>
-      <label>Stop level <select value={level} onChange={event => setLevel(event.currentTarget.value as Level)}>
+      <label>How <select value={level} onChange={event => setLevel(event.currentTarget.value as Level)}>
         {Object.entries(LEVELS).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
       </select></label>
-      <label>Hold for <select value={duration} onChange={event => setDuration(event.currentTarget.value as Duration)}>
+      <label>How long <select value={duration} onChange={event => setDuration(event.currentTarget.value as Duration)}>
         {Object.entries(DURATIONS).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
       </select></label>
-      <Button variant="danger" size="sm" disabled={busy} onClick={ask}>Apply Stop</Button>
+      <Button variant="danger" size="sm" disabled={busy} onClick={ask}>Stop</Button>
     </div>
     {failed && <p role="alert">Stop change unconfirmed. {failed}</p>}
     {stops.error ? <p role="status">Hub state unconfirmed for scoped Stops.</p>
       : !stops.data ? <p>Checking the hub…</p>
       : active.length === 0 ? <p>No scoped Stop is active.</p>
       : <ul className="stop-rows">{active.map(stop => {
+        const total = stop.targets.length;
         const confirmed = stop.targets.filter(target => target.status === 'confirmed').length;
         const name = `${scopeLabel(stop.scope)} · ${LEVELS[stop.level] ?? stop.level}`;
         return <li key={stop.id}>
           <strong>{name}</strong>
-          <StatusPill dot={false} tone={confirmed === stop.targets.length ? 'bad' : 'neutral'}
-            label={`${confirmed} of ${stop.targets.length} confirmed`} />
-          <span className="om-hint">{stop.expires_at ? `Until ${formatDate(stop.expires_at, { timeStyle: 'short' })}` : 'Until resumed'}</span>
-          <Button size="sm" variant="secondary" disabled={busy} aria-label={`Release ${name}`}
-            onClick={() => setPending({ kind: 'release', key: uuid4(), stop })}>Release</Button>
+          <StatusPill dot={false} tone={confirmed === total ? 'bad' : 'neutral'}
+            label={total === 0 ? 'Nothing was running' : `${confirmed} of ${total} have stopped`} />
+          <span className="om-hint">{stop.expires_at ? `Until ${formatDate(stop.expires_at, { timeStyle: 'short' })}` : DURATIONS.until_resumed}</span>
+          <Button size="sm" variant="secondary" disabled={busy} aria-label={`Resume ${name}`}
+            onClick={() => setPending({ kind: 'release', key: uuid4(), stop })}>Resume</Button>
           <details className="stop-targets">
             <summary>Targets</summary>
             <ul>{stop.targets.map(target => <li key={`${target.kind}:${target.id}`}>
@@ -131,12 +132,12 @@ export function StopHolds() {
     <Dialog open={!!pending} role="alertdialog" onClose={() => setPending(undefined)}
       title={pending?.kind === 'release' ? 'Release this Stop?' : 'Apply this Stop?'}
       description={pending && (pending.kind === 'apply'
-        ? `${SCOPES[pending.choice]}, ${LEVELS[pending.request.level]}, ${DURATIONS[pending.request.duration].toLowerCase()}. ${consequence(pending.choice, pending.request.level)} Work already dispatched may continue.`
+        ? `${SCOPES[pending.choice]}, ${LEVELS[pending.request.level]}, ${DURATIONS[pending.request.duration]}. ${consequence(pending.choice, pending.request.level)} Work already dispatched may continue.`
         : `${scopeLabel(pending.stop.scope)} can run again. The hub asks you to verify it is you first.`)}
       actions={<>
         <Button variant="ghost" onClick={() => setPending(undefined)}>Cancel</Button>
         {pending && <Button variant={pending.kind === 'apply' ? 'danger' : 'primary'} onClick={() => void run(pending)}>
-          {pending.kind === 'apply' ? 'Apply Stop' : 'Release Stop'}
+          {pending.kind === 'apply' ? 'Stop' : 'Release Stop'}
         </Button>}
       </>} />
   </Card>;

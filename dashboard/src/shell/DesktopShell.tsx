@@ -152,7 +152,7 @@ export function avatarInitial(displayName?: string, id?: string): string {
 }
 
 /** `usageHref`: on a phone the Live usage icon leaves the menu bar (it no longer fits) and lives here instead. */
-function PersonMenu({ person, displayName, demo, onConsoleView, onSignOut, onLock, usageHref }: Pick<DesktopShellProps, 'person' | 'displayName' | 'demo' | 'onConsoleView' | 'onSignOut' | 'onLock'> & { usageHref?: string }) {
+function PersonMenu({ person, displayName, demo, onConsoleView, onSignOut, onLock, usageHref }: Pick<DesktopShellProps, 'person' | 'displayName' | 'demo' | 'onSignOut' | 'onLock'> & { onConsoleView?: () => void; usageHref?: string }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const menuId = useId();
@@ -200,7 +200,7 @@ function PersonMenu({ person, displayName, demo, onConsoleView, onSignOut, onLoc
               <Icon name="gauge" size={16} /> Live usage
             </a>
           )}
-          <button
+          {onConsoleView && <button
             type="button"
             className="dsk-menu-item"
             onClick={() => {
@@ -209,7 +209,7 @@ function PersonMenu({ person, displayName, demo, onConsoleView, onSignOut, onLoc
             }}
           >
             <Icon name="menu" size={16} /> Console view
-          </button>
+          </button>}
           {onLock && <button type="button" className="dsk-menu-item" onClick={onLock}>Lock now</button>}
           <button type="button" className="dsk-menu-item dsk-menu-danger" onClick={onSignOut}>
             <Icon name="lock" size={16} /> Sign out
@@ -315,7 +315,8 @@ function DesktopShellContent(props: DesktopShellProps) {
     wm.update(wm.windows.map(item => showing.includes(item) ? { ...item, minimised: true } : item));
     void navigate('/');
   }
-  const account = <PersonMenu person={person} displayName={displayName} demo={demo} onConsoleView={onConsoleView} onSignOut={askToSignOut} onLock={onLock} usageHref={nav.some((n) => n.id === 'usage') ? '/usage' : undefined} />;
+  const consoleView = wm.narrow ? onConsoleView : undefined;
+  const account = <PersonMenu person={person} displayName={displayName} demo={demo} onConsoleView={consoleView} onSignOut={askToSignOut} onLock={onLock} usageHref={nav.some((n) => n.id === 'usage') ? '/usage' : undefined} />;
 
   // The window starts under the menu bar, which can wrap on phones: track its height.
   useEffect(() => {
@@ -398,7 +399,7 @@ function DesktopShellContent(props: DesktopShellProps) {
             person={{ initial: avatarInitial(displayName, person?.id), id: person?.id, name: displayName, role: person?.role }}
             recent={recent}
             onShowDesktop={showing.length ? showDesktop : undefined}
-            onConsoleView={onConsoleView}
+            onConsoleView={consoleView}
             onLock={onLock}
             onSwitchPerson={props.onSwitchPerson}
             onSignOut={askToSignOut}

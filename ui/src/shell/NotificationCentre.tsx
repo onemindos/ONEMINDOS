@@ -31,6 +31,7 @@ export interface NotificationCentreProps {
   initialFilter?: NotificationFilter;
   /** Link to the full alert centre page. */
   allHref?: string;
+  alertsHref?: string;
   settingsHref?: string;
   /** Heading level; 2 inside a popover. */
   headingId?: string;
@@ -49,6 +50,7 @@ export function NotificationCentre({
   onReadAll,
   initialFilter = 'all',
   allHref = '#/notifications',
+  alertsHref,
   settingsHref = '#/settings/notifications',
   headingId,
 }: NotificationCentreProps) {
@@ -147,6 +149,7 @@ export function NotificationCentre({
       </div>
       <footer className="oms-nc-foot">
         <a href={allHref}>Open alert centre</a>
+        {alertsHref && <a href={alertsHref}>All alerts</a>}
         <a href={settingsHref}>Where notifications go</a>
       </footer>
     </section>

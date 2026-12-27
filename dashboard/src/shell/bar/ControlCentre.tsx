@@ -19,7 +19,7 @@ export interface ControlCentreProps {
   onViewChoice: (choice: ViewChoice) => void;
   onSearch: () => void;
   onAsk: () => void;
-  onConsoleView: () => void;
+  onConsoleView?: () => void;
 }
 
 export function ControlCentre({ network, ...props }: ControlCentreProps & { network: ReturnType<typeof useNetwork> }) {
@@ -62,9 +62,9 @@ function Panel({ boxName, viewChoice, onViewChoice, onSearch, onAsk, onConsoleVi
         control={{ value: theme.prefs.theme === 'schedule' ? undefined : theme.prefs.theme, set: next => theme.update({ theme: next }) }} />}
       {pro && <Choice name="Screens" options={[['simple', 'Simple'], ['auto', 'Everything']] as const} control={{ value: view === 'simple' ? 'simple' : viewChoice, set: onViewChoice }} />}
     </Group>
-    <Group label="More">
+    {onConsoleView && <Group label="More">
       <Row icon="menu" onClick={() => run(onConsoleView)}>Console view</Row>
-    </Group>
+    </Group>}
   </>;
 }
 

@@ -261,9 +261,10 @@ function ShellContent({ children }: { children: ReactNode }) {
     markRead([n.id], true);
     go(n.href);
   };
+  const alertsHref = showsNav('alerts', view, role) ? href.alerts : undefined;
   const menuBar: BarFacts | undefined = previewMenu ? {
     viewChoice, onViewChoice: setViewChoice,
-    notices: { items: notifications, covered: mock ? new Set() : covered, state: reportState, ageSeconds: hub.ageS, onRetry: hub.reloadAll, onOpen: openNotice, onSetRead: markRead },
+    notices: { items: notifications, covered: mock ? new Set() : covered, state: reportState, ageSeconds: hub.ageS, alertsHref, onRetry: hub.reloadAll, onOpen: openNotice, onSetRead: markRead },
   } : undefined;
   const controlCentre = <QuickSettings role={role} view={view} viewChoice={viewChoice} onViewChoice={setViewChoice} />;
   const bell = (
@@ -277,6 +278,7 @@ function ShellContent({ children }: { children: ReactNode }) {
       onSetRead={markRead}
       onReadAll={readAll}
       allHref={href.activity}
+      alertsHref={alertsHref}
       settingsHref={href.setting('notifications')}
     />
   );
