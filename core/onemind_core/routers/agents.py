@@ -272,7 +272,10 @@ def register(app: FastAPI, gw: Gateway) -> None:
 
     @app.put("/v1/agents/kill-switch", operation_id="agents.kill_switch.set", tags=TAGS,
              response_model=KillSwitch, responses=error_responses(401, 403, 422))
-    def set_kill_switch(body: KillSwitchBody, p: Principal = Depends(principal)):
+    def set_kill_switch(body: KillSwitchBody, request: Request, p: Principal = Depends(principal)):
+        if not body.on and p.is_owner:
+            app.state.identity.require_step_up(ctx_of(request), p, "release Stop all AI",
+                                               op="stop.resume", target="agents:global")
         return stop.set(p, body.on, body.reason)
 
     # AIG-03 routes come after the kill switch so /v1/agents/kill-switch is not read as an agent name.
