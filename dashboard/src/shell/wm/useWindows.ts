@@ -6,7 +6,7 @@ import { PRO_SETTINGS } from '../proSettings';
 import { personStorage } from '../../data/prefs';
 import { useSignedIn } from '../../session';
 import { useShell } from '../Shell';
-import { showsNav } from '../roles';
+import { showsPanel } from '../roles';
 import { SpacesStoreContext, useSpacesDesktop } from '../spacesDesktop';
 import { namedByList, useWindowNames } from '../windowIdentity';
 import { routeFor } from './ScreenRoutes';
@@ -90,13 +90,13 @@ export function useWindows(activeSpace?: WindowSpace) {
   const allowed = useCallback((path: string) => {
     const route = routeFor(path);
     if (route?.screen.id === 'spaces') return;
-    if (!route || (!spacesOn && route.screen.spacesOnly) || (route.owner && role !== 'owner') || !showsNav(route.screen.id, view, role)) return;
+    if (!route || (!spacesOn && route.screen.spacesOnly) || (route.owner && role !== 'owner') || !showsPanel(route.screen.id, view, role)) return;
     if (route.screen.id === 'settings' && route.section) {
       const section = SETTINGS_SECTIONS.find(s => s.id === route.section);
       if (!section || (view !== 'pro' && PRO_SETTINGS.has(section.id))) return;
     }
     if (route.screen.id === 'troubleshoot' && role !== 'owner') return;
-    return route.screen.id;
+    return route.window;
   }, [role, spacesOn, view]);
 
   const update = useCallback((next: Windows) => {
@@ -132,7 +132,7 @@ export function useWindows(activeSpace?: WindowSpace) {
       // The current URL renders while the account or Space loads. Do not restore a different stack.
       if (waitingForSpace) pendingRestore.current = undefined;
       const match = atDesktop ? undefined : routeFor(path);
-      const next = match && (spacesOn || !match.screen.spacesOnly) ? open(latest.current, match.screen.id, path) : [];
+      const next = match && (spacesOn || !match.screen.spacesOnly) ? open(latest.current, match.window, path) : [];
       latest.current = next;
       setWindows(next);
       return;
@@ -168,10 +168,10 @@ export function useWindows(activeSpace?: WindowSpace) {
     // The router may still hold the old Space's focused URL. Load the new stack before routing it.
     const match = atDesktop || switchingSpace || pendingRestore.current ? undefined : routeFor(path);
     if (match && (spacesOn || !match.screen.spacesOnly)) {
-      if (next.length === LIMIT && !next.some(w => w.id === match.screen.id)) {
+      if (next.length === LIMIT && !next.some(w => w.id === match.window)) {
         toast.show({ title: `Closed ${identify(next[0]!.path).title || 'a window'} to make room` });
       }
-      next = open(next, match.screen.id, path, wsRef.current);
+      next = open(next, match.window, path, wsRef.current);
     }
     // At "/" the desktop has focus: the windows stay where they are over it (Atlas), none of them active.
     if (narrow) {

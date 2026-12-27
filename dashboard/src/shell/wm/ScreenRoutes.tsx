@@ -2,7 +2,7 @@
 import { lazy, Suspense, useEffect, type ComponentType, type LazyExoticComponent } from 'react';
 import { createPath, createRoutesFromElements, matchRoutes, Navigate, Route, Routes, useLocation } from 'react-router';
 import { StateView } from '@onemind/ui';
-import { SCREENS, SETTINGS_PAGES } from '../../screens/registry';
+import { appScreenOf, SCREENS, SETTINGS_PAGES } from '../../screens/registry';
 import type { ScreenLoader } from '../../screens/types';
 import { OwnerOnly, ProOnly } from '../ProOnly';
 import { useSpacesDesktop } from '../spacesDesktop';
@@ -37,7 +37,8 @@ const routes = createRoutesFromElements(screens);
 export function routeFor(path: string) {
   const match = matchRoutes(routes, path)?.at(-1);
   const handle = match?.route.handle as { screen: (typeof SCREENS)[number]; owner?: string } | undefined;
-  return handle && { ...handle, params: match!.params, section: match!.params.section };
+  // `screen` is the page and carries its permission; `window` is the app the page belongs to: one app, one window.
+  return handle && { ...handle, window: appScreenOf(handle.screen).id, params: match!.params, section: match!.params.section };
 }
 
 const loading = <StateView state="loading" what="This screen" skeleton="list" />;

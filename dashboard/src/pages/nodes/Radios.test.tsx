@@ -10,7 +10,7 @@ import { SessionProvider } from '../../session';
 
 function mount(token: string) {
   window.sessionStorage.setItem('onemind.token', token);
-  return render(<MemoryRouter initialEntries={['/nodes']}><SessionProvider deps={{ mock: false, makeApi: () => new MockApi(token), knownPrincipal: () => DEMO_TOKENS[token] }}><App mock={false} /></SessionProvider></MemoryRouter>);
+  return render(<MemoryRouter initialEntries={['/fabric/devices']}><SessionProvider deps={{ mock: false, makeApi: () => new MockApi(token), knownPrincipal: () => DEMO_TOKENS[token] }}><App mock={false} /></SessionProvider></MemoryRouter>);
 }
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const card = (confirmed: boolean) => ({ id: 'abc123.lora0', node_id: 'abc123', node_status: 'online', hostname: 'garage', kind: 'lora', model: 'T-Beam', match: 'x', tty: '/dev/ttyACM0', device: '/dev/onemind/lora0', usb_id: '303a:1001', usb_port: '1-1',

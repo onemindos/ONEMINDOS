@@ -33,19 +33,31 @@ export const DOCK_ORDER: readonly string[] = SCREENS.filter((s) => s.dock !== un
 
 export const HUES: Readonly<Record<string, readonly [string, string]>> = Object.fromEntries(SCREENS.map((s) => [s.id, s.hue]));
 
+const byId = new Map(SCREENS.map((s) => [s.id, s]));
+/** The app a screen belongs to: itself, or the app it is one part of. */
+export const appScreenOf = (screen: ScreenDef): ScreenDef => (screen.partOf && byId.get(screen.partOf)) || screen;
+/** The same for an id that may be an app's or anything else's. */
+export const appIdFor = (id: string): string => byId.get(id)?.partOf ?? id;
+
 const firstSegment = (path: string) => path.split('/').filter(Boolean)[0] ?? 'home';
 
 /** The screen a pathname belongs to (a detail page or tab counts), as a nav id. */
 export function navIdFor(pathname: string): string {
   const seg = firstSegment(pathname);
   const owner = SCREENS.find((s) => [s.path, ...(s.extra ?? []).map((e) => e.path)].some((p) => firstSegment(p) === seg));
-  return owner?.id ?? seg;
+  return owner ? appScreenOf(owner).id : seg;
+}
+
+/** The page itself, also when it is one part of another app: the id its permission goes by. */
+export function pageIdFor(pathname: string): string {
+  const seg = firstSegment(pathname);
+  return SCREENS.find((s) => [s.path, ...(s.extra ?? []).map((e) => e.path)].some((p) => firstSegment(p) === seg))?.id ?? seg;
 }
 
 /** The sidebar / Launchpad items; `waiting` fills the Approvals badge. */
 export function navItems(waiting: number): NavItem[] {
   return SCREENS.filter((s) => !s.hidden).map((s) => {
-    const item: NavItem = { id: s.id, label: s.title, href: s.path, icon: s.icon };
+    const item: NavItem = { id: s.id, label: s.title, href: s.path, icon: s.icon, ...(s.words && { words: s.words }) };
     if (s.section === 'primary') item.primary = true;
     else item.group = s.section;
     if (s.badge === 'approvals') {
@@ -74,6 +86,7 @@ export function screenProblems(defs: Record<string, ScreenDef | undefined>): str
     for (const k of ['id', 'path', 'title', 'icon', 'section', 'order', 'hue', 'load'] as const) if (d[k] === undefined || d[k] === '') out.push(`${file}: missing "${k}"`);
     if (typeof d.id !== 'string' || typeof d.path !== 'string') continue;
     if (!file.startsWith(`./${d.id}/`)) out.push(`${file}: id "${d.id}" must match the folder name`);
+    if (d.partOf && !(d.hidden && Object.values(defs).some((o) => !!o && o.id === d.partOf && !o.partOf))) out.push(`${file}: part of "${d.partOf}", so it must be hidden and that app must exist`);
     if (!d.path.startsWith('/')) out.push(`${file}: path "${d.path}" must start with "/"`);
     claim(ids, d.id, file, 'id');
     for (const p of [d.path, ...(d.extra ?? []).map((e) => e.path)]) claim(paths, p.replace(/^\//, ''), file, 'path');

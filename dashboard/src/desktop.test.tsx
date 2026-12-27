@@ -169,17 +169,17 @@ describe('desktop frame', () => {
     expect(dock.getByRole('link', { name: /Home/ })).toBeInTheDocument();
     const lp = await screensNav(userEvent.setup());
     expect(lp.getByRole('link', { name: /Activity/ })).toBeInTheDocument();
-    expect(lp.queryByRole('link', { name: /Nodes/ })).toBeNull();
+    expect(lp.queryByRole('link', { name: /Fabric/ })).toBeNull();
   });
 
   it('the launcher lists every screen, filters as you type, and closes with Esc', async () => {
     const u = userEvent.setup();
     renderApp({ token: 'owner-demo' });
     const lp = await screensNav(u);
-    expect(lp.getByRole('link', { name: /Control Hub/ })).toBeInTheDocument();
+    expect(lp.getByRole('link', { name: /Fabric/ })).toBeInTheDocument();
     await u.type(lp.getByRole('searchbox', { name: 'Find an app, screen, machine or command' }), 'back');
     expect(lp.getByRole('link', { name: /Backups/ })).toBeInTheDocument();
-    expect(lp.queryByRole('link', { name: /Control Hub/ })).toBeNull();
+    expect(lp.queryByRole('link', { name: /Fabric/ })).toBeNull();
     await u.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Launcher' })).toBeNull());
   });

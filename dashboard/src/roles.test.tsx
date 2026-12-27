@@ -17,7 +17,7 @@ import { paletteShows } from './shell/Shell';
 import { renderApp, screensNav, seriousViolations } from './test/helpers';
 
 const T = { timeout: 4000 };
-const PRO_LINKS = ['Nodes', 'Control Hub', 'AI & Agents', 'Storage', 'Backups'];
+const PRO_LINKS = ['Fabric', 'AI & Agents', 'Storage', 'Backups'];
 
 /** All screens offered to this person: Launchpad on the desktop (D-016). */
 async function mainNav() {
@@ -101,14 +101,14 @@ describe('role from GET /v1/me (real gateway: the session has no role)', () => {
   it('an owner gets the Pro nav once /v1/me answers', async () => {
     renderApp({ token: 'owner-demo', knownRole: false });
     const nav = await mainNav();
-    expect(await nav.findByRole('link', { name: /^Control Hub/ }, T)).toBeInTheDocument();
+    expect(await nav.findByRole('link', { name: /^Fabric/ }, T)).toBeInTheDocument();
   });
 
   it('a failed lookup is retried, so a network hiccup does not leave the owner in Simple', async () => {
     const me = vi.spyOn(MockWiringBase.prototype, 'me').mockRejectedValueOnce(new ApiError(0, 'network', 'hub unreachable'));
     renderApp({ token: 'owner-demo', knownRole: false });
     const nav = await mainNav();
-    expect(await nav.findByRole('link', { name: /^Control Hub/ }, T)).toBeInTheDocument();
+    expect(await nav.findByRole('link', { name: /^Fabric/ }, T)).toBeInTheDocument();
     expect(me.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
 
@@ -212,7 +212,7 @@ describe('Control Hub', () => {
   it('lists machines and workloads from the hub and files a request, never a direct change', async () => {
     const u = userEvent.setup();
     const { container } = renderApp({ token: 'owner-demo', route: '/control-hub' });
-    expect(await screen.findByRole('heading', { level: 1, name: 'Control Hub' }, T)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Apps and services' }, T)).toBeInTheDocument();
     const machines = await screen.findByRole('table', { name: 'Machines' }, T);
     expect(within(machines).getAllByRole('row').length).toBeGreaterThan(1);
     const workloads = await screen.findByRole('table', { name: 'Workloads' }, T);
@@ -260,7 +260,7 @@ describe('AI & Agents audit', () => {
 });
 
 describe('Settings sections by role', () => {
-  const PRO_SECTIONS = ['Users & roles', 'Agents & MCP', 'Devices & nodes'];
+  const PRO_SECTIONS = ['Users & roles', 'Agents & MCP', 'Devices & machines'];
   it('a child sees only the personal sections and a direct link shows the role notice', async () => {
     renderApp({ token: 'child-demo', route: '/settings/users' });
     expect(await screen.findByText(/for the people who run this box/, {}, T)).toBeInTheDocument();

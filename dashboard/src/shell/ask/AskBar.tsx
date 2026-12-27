@@ -215,7 +215,7 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
     }
 
     const screen = nav.find(screen => (
-      [screen.label, screen.id, screen.id === 'map' ? 'OneMap' : ''].some(item => normalize(item) === name)
+      [screen.label, screen.id, screen.id === 'map' ? 'OneMap' : '', ...(screen.words ?? [])].some(item => normalize(item) === name)
     ));
     if (screen) {
       open(screen.href);

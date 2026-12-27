@@ -3,7 +3,7 @@ import {
   Activity, Battery, Bluetooth, HeartPulse, LogOut, Power, RotateCcw, NotebookPen, Store, SunDim, Volume2, BatteryCharging, BatteryFull, BatteryLow, BatteryMedium, BatteryWarning, Bell, Check, ChevronRight,
   Clock, Copy, Minus, Square, DatabaseBackup, EthernetPort, ExternalLink, Gauge,
   Globe, Grid2x2, HardDrive, House, Info, Link2, Lock, Map, Menu, Mic, Monitor, Moon,
-  Network, Plus, QrCode, RefreshCw, Search, Server, ShieldCheck, SlidersHorizontal,
+  Layers, MessagesSquare, Network, Plus, RadioTower, ScrollText, Smartphone, List, Zap, QrCode, RefreshCw, Search, Server, ShieldCheck, SlidersHorizontal,
   Sparkles, Sun, Trash2, TriangleAlert, UserRound, UsersRound, Wifi, WifiOff, X, type LucideIcon,
 } from 'lucide-react';
 
@@ -61,6 +61,13 @@ const ICONS = {
   restart: RotateCcw,
   brightness: SunDim,
   sound: Volume2,
+  phone: Smartphone,
+  layers: Layers,
+  radio: RadioTower,
+  messages: MessagesSquare,
+  text: ScrollText,
+  list: List,
+  live: Zap,
   'window-minimise': Minus,
   'window-full': Square,
   'window-back': Copy,

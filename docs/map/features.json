@@ -1429,11 +1429,11 @@
     },
     {
       "area": "Fabric, agents and identity",
-      "feature": "Fabric screen: machines joining one OneMind",
+      "feature": "Fabric app: everything that belongs to this OneMind",
       "status": "works",
       "what": "Live view; one-time join ticket (QR); approved join gets a CA certificate.",
-      "reach": "Fabric screen; onemind fabric/join; /v1/fabric/*",
-      "proof": "core/tests/test_join_qr.py, test_ca.py, test_node_presence.py; fabric.test.tsx; cmd/onemind/cli/fabric_*_test.go",
+      "reach": "Dashboard /fabric (side list: Overview, Computers, Virtual machines, Phones, Devices, Apps and services, Messages, Live events, Logs, Secrets, Add); onemind fabric/join; /v1/fleet, /v1/fabric/*",
+      "proof": "core/tests/test_join_qr.py, test_ca.py, test_node_presence.py; fabric.test.tsx; cmd/onemind/cli/fabric_*_test.go, pages/fabric/app/*.test.tsx, ui/test/e2e/fabric.spec.ts",
       "refs": "#876, #1375",
       "gap": "No hardware proof of a second machine joining.",
       "alsoIn": []
@@ -1443,7 +1443,7 @@
       "feature": "Nodes list, presence, metrics, wake",
       "status": "works",
       "what": "Every machine, online state, capabilities, metrics, Wake-on-LAN.",
-      "reach": "Nodes screen; phone NodesScreen; onemind nodes; /v1/nodes",
+      "reach": "Fabric > Computers (/nodes); phone NodesScreen; onemind nodes; /v1/nodes",
       "proof": "core/tests/test_nodes_catalog.py, test_node_wake.py; Nodes.test.tsx",
       "refs": "#517, #251",
       "gap": "Devices list does not merge LAN discovery with mesh (#517); real wake not proven.",

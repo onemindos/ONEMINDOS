@@ -4,9 +4,10 @@
 // Nothing is lost silently: a place that is not pinned is still in the launcher, and one you just opened or
 // that is running shows in the dock until it falls off the recent list.
 import { personStorage } from '../data/prefs';
+import { appIdFor } from '../screens/registry';
 
 /** The Spaces dock defaults, filtered to the destinations available to each person. */
-export const DEFAULT_PINS: readonly string[] = ['home', 'map', 'approvals', 'files', 'market', 'backups', 'machines', 'fabric', 'notes', 'box-browser', 'terminal'];
+export const DEFAULT_PINS: readonly string[] = ['home', 'map', 'approvals', 'files', 'market', 'backups', 'fabric', 'notes', 'box-browser', 'terminal'];
 /**
  * Pins added after people had arranged their docks. An arranged dock gets them at its end, until the person removes
  * them (`removed`). The browser of the box's own screen (WO-75) exists only there; elsewhere the dock leaves it out.
@@ -31,7 +32,8 @@ const uniq = (ids: readonly string[]) => ids.filter((id, i) => ids.indexOf(id) =
 
 export function pinnedIds(prefs: DockPrefs, defaults: readonly string[] = DEFAULT_PINS): string[] {
   if (!prefs.pinned) return uniq(defaults);
-  return uniq([...prefs.pinned, ...LATER_PINS.filter((id) => !prefs.removed?.includes(id))]);
+  // A page that became a part of another app: that app's tile stands where the page's was.
+  return uniq([...prefs.pinned.map(appIdFor), ...LATER_PINS.filter((id) => !prefs.removed?.includes(id))]);
 }
 
 export function pin(prefs: DockPrefs, id: string, defaults: readonly string[] = DEFAULT_PINS): DockPrefs {

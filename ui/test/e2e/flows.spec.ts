@@ -32,7 +32,7 @@ test('dashboard: bad token refused, demo owner signs in, navigates and signs out
   // Desktop (D-016, Atlas): the dock holds the pinned places; the launcher (the OneMind logo tile) holds every screen.
   const nav = page.getByRole('navigation', { name: 'Main' });
   for (const [link, path, heading] of [
-    [/^Nodes/, '/nodes', 'Nodes'],
+    [/^Fabric/, '/fabric', 'Overview'],
     [/^Market/, '/market', 'Market'],
     [/^Approvals/, '/approvals', 'Approvals'],
     [/^Home/, '/', homeHeading],

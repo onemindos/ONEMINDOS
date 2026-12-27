@@ -66,7 +66,7 @@ npm run typecheck           # tsc --noEmit
 | `src/data/prefs.ts` | Per-person localStorage (appearance, Home layout, read notifications, recent commands). The slot is the principal id, or on a v0 gateway (no `GET /v1/me`) a short fingerprint of the token. A hub copy is not in §12; the switch to it waits behind a PROPOSED `me.preferences` feature |
 | `src/shell/` | `AppShell`, ⌘K palette, notification bell (fed by actions until the notifications API), jobs tray; ui hash links → routes |
 | `src/screens/` | The screen registry: one `screen.ts` per screen, one file per Settings sub-page, `registry.ts` that reads them |
-| `src/pages/` | Home, Market (+ app page), Installed (+ manage), Approvals, Activity, Nodes, Settings, Sign-in |
+| `src/pages/` | Home, Market (+ app page), Installed (+ manage), Approvals, Activity, Fabric, Settings, Sign-in |
 | `src/*.test.ts(x)` | vitest: adapters, routes, API client, mock rules, every screen with axe (63 tests) |
 
 ## How to add a screen: one file, no shared lists
@@ -83,6 +83,8 @@ const screen: ScreenDef = {
   // dock: 7,                     // only to put it in the dock; omit and it lives in Launchpad
   // pro: true,                   // owners and adults only (guarded by ProOnly, hidden from guests)
   load: () => import('../../pages/Photos').then((m) => ({ default: m.Photos })),
+  // partOf: 'files', hidden: true, // one page of another app: same window, name and tile, its own address and `pro` gate
+  // words: ['pictures'],         // more words that find it
   // extra: [{ path: '/photos/:albumId' }], redirects: [{ from: '/old', to: '/photos' }],
 };
 export default screen;
@@ -97,6 +99,20 @@ or a path is claimed twice, or a folder name differs from its id. Pages load laz
 
 Routes: `/`, `/market`, `/market/<app>`, `/installed`, `/installed/<app>`, `/approvals?highlight=<id>`,
 `/activity`, `/nodes`, `/settings/<section>`.
+
+## Fabric: one app for everything that belongs to this OneMind
+
+`/fabric` is one window with a side list (`src/pages/fabric/app/`). `parts.ts` is the list: what each part is called, who
+may open it, and which old address leads to it. The pages are the ones that were there before; `/nodes`, `/machines`,
+`/devices`, `/onefleet`, `/control-hub`, `/add-machine` and `/migrate` keep working and open their part, because each is
+still a screen of its own with `partOf: 'fabric'`. So a permission is never moved by moving a page.
+
+- **Overview** counts what `GET /v1/fleet` says joined, on a map or in a list. The hub's own web app is in that answer
+  too; it is part of the hub, so it is not counted (`isHubsOwn` in `pages/OneFleet.tsx`). "Not heard from yet" is said
+  only of things that should report; the hub never says how a browser is.
+- **A thing's page** (`/fabric/joined/<id>`) shows what the hub knows and only the actions the hub offers for it.
+- **Messages** reads what NATS says about itself (`GET /v1/engine`). Nothing can be changed there.
+- **Add** is one page for a computer, a virtual machine, a phone, a device or an old cluster, each with the way it had.
 
 ## What a window is called
 Every app opens at `/apps/<id>`, and to the router that is one screen, titled "App". So a window never uses the

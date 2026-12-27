@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Dialog } from '@onemind/ui';
 import { useEffect, useRef, useState } from 'react';
-import { showsNav } from '../roles';
+import { showsPanel } from '../roles';
 import { useShell } from '../Shell';
 import { decodeSpaceKit, encodeSpaceKit, MAX_SPACE_KIT_BYTES } from './kitFile';
 import { panelScreen, type Space } from './model';
@@ -29,7 +29,7 @@ export function NewSpacePicker({ install, close }: { install: (space: Space) => 
 
   function availablePanel(id: string) {
     const screen = panelScreen(id);
-    return screen !== undefined && !screen.path.includes(':') && showsNav(id, view, role);
+    return screen !== undefined && !screen.path.includes(':') && showsPanel(id, view, role);
   }
 
   async function importFile(file: File) {

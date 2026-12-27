@@ -117,14 +117,14 @@ export async function approveOnScreen(page: Page, title: string, timeout: number
  * the logo tile "launcher: all screens and apps", #1341) holds every screen; in the Console view the
  * sidebar holds them all.
  */
-export async function navTo(page: Page, screen: 'Home' | 'Nodes' | 'Market' | 'Approvals'): Promise<void> {
+export async function navTo(page: Page, screen: 'Home' | 'Fabric' | 'Market' | 'Approvals'): Promise<void> {
   const nav = page.getByRole('navigation', { name: 'Main' });
   const direct = nav.getByRole('link', { name: screen, exact: true });
   if ((await direct.count()) > 0) return direct.first().click();
   const launcher = nav.getByRole('button', { name: /screens and apps/ });
   if ((await launcher.count()) === 0) {
     // The Spaces desktop (default on a real hub, #1479) has no launcher: its dock pins the everyday places and
-    // Fabric replaces the Nodes list. Every other screen is one search away, through the palette's "Go to" group.
+    // Fabric. Every other screen is one search away, through the palette's "Go to" group.
     // The bar keeps Search as a tile in the Control centre (WO-100).
     const search = page.getByRole('button', { name: 'Search', exact: true });
     if ((await search.count()) > 0) await search.first().click();
@@ -136,7 +136,7 @@ export async function navTo(page: Page, screen: 'Home' | 'Nodes' | 'Market' | 'A
     await palette.getByRole('combobox').fill(screen);
     // Match on the options' text, not their accessible names. The palette wraps the matched part of a
     // title in <mark>, which gives no name to its content, so a matching "Go to" option has an empty
-    // name (the failed run's page snapshot shows `option [selected]` with only `mark: Nodes` inside).
+    // name (the failed run's page snapshot shows `option [selected]` with only `mark: Fabric` inside).
     // The group's label sits on a presentation element, so the group has no name either: find it by its
     // heading text. The Market entry is titled "Apps and Market".
     const title = screen === 'Market' ? 'Apps and Market' : screen;

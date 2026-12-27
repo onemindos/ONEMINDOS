@@ -10,9 +10,10 @@ const screen: ScreenDef = {
   icon: 'nodes',
   section: 'Your box',
   order: 61,
-  hidden: true,
   pro: true,
   hue: ['#3b8db5', '#1f5470'],
-  load: () => import('../../pages/OneFleet').then((m) => ({ default: m.OneFleet })),
+  partOf: 'fabric',
+  hidden: true,
+  load: () => import('../../pages/fabric/app/FabricApp').then((m) => ({ default: m.FabricApp })),
 };
 export default screen;
