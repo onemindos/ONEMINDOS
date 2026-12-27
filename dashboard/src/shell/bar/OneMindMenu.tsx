@@ -57,12 +57,12 @@ function Panel({ recent, front, person, onAbout, onPower, onShowDesktop, onClose
   const [more, setMore] = useState(false);
   const power = { sleep: useControl('sleep'), restart: useControl('restart'), shutdown: useControl('shutdown') };
   const why = (control: PowerControl | undefined) => control ? control.off : NOT_CONNECTED;
-  const name = person.name ?? person.id;
-  const facts = [...new Set([person.id, person.role])].filter(word => word && word !== name).join(' · ');
+  // Never the id: a hub gives people ids like "usr_01…", which say nothing to anybody.
+  const name = person.name ?? (person.id && 'Signed in');
   return <>
     <Group label="You">
       {name && <div className="bar-who"><span className="dsk-avatar dsk-avatar-lg" aria-hidden="true">{person.initial}</span>
-        <span><strong>{name}</strong>{facts && <span className="bar-hint">{facts}</span>}</span></div>}
+        <span><strong>{name}</strong>{person.role && <span className="bar-hint">{person.role[0]!.toUpperCase() + person.role.slice(1)}</span>}</span></div>}
       <Row icon="user" href={href.setting('account')}>Your account</Row>
     </Group>
     <Group label="This box">
@@ -84,7 +84,7 @@ function Panel({ recent, front, person, onAbout, onPower, onShowDesktop, onClose
     <Group label="Leave">
       {onSwitchPerson && <Row icon="people" onClick={onSwitchPerson}>Switch person</Row>}
       {onLock && <Row icon="lock" onClick={onLock}>Lock screen</Row>}
-      <Row icon="sign-out" onClick={onSignOut}>Sign out{name ? ` ${name}` : ''}</Row>
+      <Row icon="sign-out" onClick={onSignOut}>Sign out{person.name ? ` ${person.name}` : ''}</Row>
     </Group>
   </>;
 }

@@ -137,7 +137,7 @@ it('holds the person at its top and the ways to leave at its bottom', async () =
   await user.click(trigger);
   const you = within(screen.getByRole('group', { name: 'You' }));
   expect(you.getByText('Nia')).toBeVisible();
-  expect(you.getByText('nia · owner')).toBeVisible();
+  expect(you.getByText('Owner')).toBeVisible();
   expect(you.getByRole('link', { name: 'Your account' })).toHaveAttribute('href', '/settings/account');
   expect(within(screen.getByRole('group', { name: 'Leave' })).getAllByRole('button').map(button => button.textContent)).toEqual(['Switch person', 'Lock screen', 'Sign out Nia']);
   for (const [name, did] of [['Switch person', done.onSwitchPerson], ['Lock screen', done.onLock], ['Sign out Nia', done.onSignOut]] as const) {
@@ -181,4 +181,18 @@ it('clears one message or a whole app, and keeps the earlier ones within reach',
   expect(screen.queryByText('Seen before')).toBeNull();
   await user.click(screen.getByRole('button', { name: 'Show 1 earlier' }));
   expect(screen.getByText('Seen before')).toBeVisible();
+});
+
+it('shows a person by name and role, never by the id the hub gave them', async () => {
+  const user = userEvent.setup();
+  const show = (person: { initial: string; id?: string; name?: string; role?: string }) => render(<MemoryRouter><BarProvider><OneMindMenu boxName="Shed box" person={person} recent={[]} onSignOut={vi.fn()} /></BarProvider></MemoryRouter>);
+  const { unmount } = show({ initial: 'N', id: 'usr_01MASJ', name: 'Nia', role: 'owner' });
+  await user.click(screen.getByRole('button', { name: 'OneMind menu' }));
+  expect(screen.getByRole('group', { name: 'You' })).toHaveTextContent('NiaOwner');
+  expect(screen.queryByText(/usr_/)).toBeNull();
+  unmount();
+  show({ initial: 'U', id: 'usr_01MASJ', role: 'adult' });
+  await user.click(screen.getByRole('button', { name: 'OneMind menu' }));
+  expect(screen.getByRole('group', { name: 'You' })).toHaveTextContent('Adult');
+  expect(document.body).not.toHaveTextContent('usr_');
 });

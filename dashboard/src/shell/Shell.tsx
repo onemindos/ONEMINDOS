@@ -22,7 +22,7 @@ import {
   type PaletteCommand,
   type ShellNotification,
 } from '@onemind/ui';
-import { ALERT_PREFIX, isServerId, mergeNotifications, SERVER_PREFIX } from '../data/notificationFeed';
+import { ALERT_PREFIX, answered, isServerId, mergeNotifications, SERVER_PREFIX } from '../data/notificationFeed';
 import { useNotificationFeed } from '../data/useNotificationFeed';
 import { useDownloadToasts } from '../data/useDownloadToasts';
 import { useTipSearch } from '../data/useTipSearch';
@@ -163,7 +163,7 @@ function ShellContent({ children }: { children: ReactNode }) {
   // #693: a browser download that passed quarantine and reached Files shows once as a toast.
   useDownloadToasts(feed.notifications, (t) => toast.show({ tone: 'ok', ...t }), () => navigate('/files'));
   const notifications = useMemo(
-    () => mergeNotifications(feed.notifications, feed.alerts, notificationsFrom(hub.actionList, nodes.map((n) => ({ ...n, status: hub.nodeStatus(n) })), hub.appName, read), read),
+    () => answered(mergeNotifications(feed.notifications, feed.alerts, notificationsFrom(hub.actionList, nodes.map((n) => ({ ...n, status: hub.nodeStatus(n) })), hub.appName, read), read), hub.actions.data, hub.actions.fetchedAt),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [feed.notifications, feed.alerts, hub.actionList, hub.nodes.data, hub.appName, read, hub.now - (hub.now % 10_000)],
   );

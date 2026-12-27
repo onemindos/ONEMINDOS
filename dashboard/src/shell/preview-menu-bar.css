@@ -49,6 +49,9 @@
 }
 .dsk-preview-control { cursor: pointer; }
 .dsk-preview-control:hover, .dsk-preview-control[aria-expanded="true"] { background: var(--preview-bar-tint); }
+/* An item that warns keeps its own light ground while it is open or under the pointer: dark red on the dark bar cannot be read. */
+.dsk-preview-control[data-tone="bad"]:is(:hover, [aria-expanded="true"]) { background: var(--om-color-bad-bg); box-shadow: 0 0 0 2px var(--om-color-bad-border); }
+.dsk-preview-control[data-tone="warn"]:is(:hover, [aria-expanded="true"]) { background: var(--om-color-warn-bg); box-shadow: 0 0 0 2px var(--om-color-warn-border); }
 .dsk-preview-control:focus-visible { outline: 2px solid var(--preview-bar-ink); outline-offset: -2px; }
 .dsk-preview-brand { font-weight: var(--om-font-weight-bold); --om-color-logo-brain: var(--preview-bar-ink); }
 .dsk-preview-attention, .dsk-preview-hub-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }

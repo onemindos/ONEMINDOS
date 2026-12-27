@@ -50,15 +50,14 @@ export function PreviewMenuBar({
   // Demo data has no saved Spaces, so the bar keeps its own list of workspaces there.
   const spaces = !demo && !!routeFor('/spaces');
   const stop = routeFor('/stop') ? '/stop' : undefined;
-  // In the Space called Desktop with no app open, one "Desktop" says it.
-  const twice = !front && spaceName === 'Desktop';
 
   return <>
     <div className="dsk-preview-group dsk-preview-you" role="group" aria-label="OneMind, Space and app">
       <OneMindMenu boxName={boxName} person={person} recent={recent} front={front?.title} onShowDesktop={onShowDesktop} onClose={front?.onClose} onLock={onLock} onSwitchPerson={onSwitchPerson} onSignOut={onSignOut} />
       {/* The Space's name and its menu: the Space draws them here (spaces/SpaceMenu.tsx). */}
       {spaces ? <div className="dsk-space-slot" ref={spaceSlot} /> : <Workspaces current={workspace} onSwitch={onSwitchWorkspace} />}
-      {!twice && <AppMenu front={front} barApps={barApps} />}
+      {/* With no window in front the name of the Space says where one is: a second word beside it reads like another Space. */}
+      {(front || !spaceName) && <AppMenu front={front} barApps={barApps} />}
     </div>
     <div className="dsk-preview-group dsk-preview-place" role="group" aria-label="Your box">
       {!demo && <AppItems barApps={barApps} />}

@@ -51,6 +51,15 @@ async function start(route = '/', token = 'owner-demo') {
 }
 const names = (menu: Awaited<ReturnType<typeof openSpaceMenu>>) => menu.getAllByRole('button').map(item => item.textContent);
 
+it('says only the Space while no window is in front, and the app beside it when one is', async () => {
+  hub();
+  await start('/');
+  const left = within(screen.getByRole('group', { name: 'OneMind, Space and app' }));
+  expect(left.getAllByRole('button', { expanded: false }).map(item => item.getAttribute('aria-label'))).toEqual(['OneMind menu', 'Space menu, current Space: Work']);
+  await userEvent.click(screen.getByRole('link', { name: /^Approvals/ }));
+  expect(await left.findByRole('button', { name: 'Approvals menu' })).toBeVisible();
+});
+
 it('does everything with one click while an app is in front, and leaves the app open', async () => {
   const box = hub();
   const user = await start('/approvals');
