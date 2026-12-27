@@ -98,12 +98,13 @@ def left_over(runs: list[dict], signal: dict) -> list[str]:
         return gate._ts(r["created_at"]) >= start - seconds
     events = sum(r["path"] == SIGNAL and r["display_title"] != BACK_TO_DRAFT and since(r, SAME_EVENT_S) for r in runs)
     counted = [r for r in runs if r["path"] != SIGNAL and r["name"] not in gate.INFORMATIONAL | {gate.GATE_NAME}
+               and r.get("display_title") != gate.image_scope.IRRELEVANT_LABEL
                and since(r, gate.FRESH_WINDOW_S)]
     return [w["name"] for w in gate.latest_per_workflow(counted)
             if sum(r["workflow_id"] == w["workflow_id"] and since(r, SAME_EVENT_S) for r in counted) < events]
 
 
-def look(pulls: list[dict], runs: list[dict], now: float) -> tuple[str, str, float] | None:
+def look(pulls: list[dict], runs: list[dict], now: float, check_image) -> tuple[str, str, float] | None:
     """(state, description, seconds to wait before one more look), or None when nothing may be written."""
     if not pulls:
         print("gate-judge: not the head of an open pull request (any more); nothing to write")
@@ -115,7 +116,8 @@ def look(pulls: list[dict], runs: list[dict], now: float) -> tuple[str, str, flo
         print("gate-judge: no gate-signal run on this commit; its own merge-gate job decides")
         return None
     signal = max(signals, key=lambda r: r["id"])
-    if signal.get("display_title") != READY:
+    if not (signal.get("display_title") == READY
+            or signal.get("display_title", "").startswith(gate.image_scope.READY_PREFIX)):
         return "pending", "waiting for the checks of the ready pull request to start", 0
     v = gate.verdict(runs, signal["id"])
     if v["failed"]:
@@ -127,6 +129,10 @@ def look(pulls: list[dict], runs: list[dict], now: float) -> tuple[str, str, flo
     old = left_over(runs, signal)
     if old:
         return "pending", "waiting for a new run of: " + ", ".join(old), 0
+    for pull in pulls:
+        state, reason = check_image(pull["number"])
+        if state != "passing":
+            return ("failure" if state == "failed" else "pending"), reason, 0
     rest = QUIET_S - (now - newest_start(runs))
     if rest > 0:
         return "pending", "all ended well; making sure no other check starts", min(rest, QUIET_S) + 1
@@ -156,8 +162,10 @@ def judge(sha: str, repo: str, branch: str) -> int:
 
     def fresh():
         # The runs first, the pull request last: what GitHub says about the draft and the head is the newest.
-        runs = gate.fetch_runs(os.environ["REPO"], sha, "pull_request", os.environ["GH_TOKEN"])
-        return look(open_pulls(sha, repo, branch), runs, time.time())
+        target, token = os.environ["REPO"], os.environ["GH_TOKEN"]
+        runs = gate.fetch_runs(target, sha, "pull_request", token)
+        return look(open_pulls(sha, repo, branch), runs, time.time(),
+                    lambda pr: gate.check_image(runs, target, sha, token, pr, repo, branch))
 
     for last_look in (False, True):
         try:
