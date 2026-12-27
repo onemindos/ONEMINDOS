@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-.dsk-desktop.dsk-spaces-desktop { padding: 0; }
-/* 24px is the gap the desktop keeps above the dock; the panels add their own margin to it.
-   flow-root keeps that margin inside, or the page would scroll by it. */
-.spaces-workspace { display: flow-root; min-height: calc(100dvh - var(--dsk-bar-real, 44px) - var(--dsk-dock-h, 84px) - 24px); }
+/* Twice the class: Home's own padding (home-desktop.css) would frame the Space's wallpaper. */
+.dsk-desktop.dsk-spaces-desktop.dsk-spaces-desktop { padding: 0; }
+/* As tall as the room the desktop leaves above the dock (and above a waiting job, on a phone).
+   A flex column keeps the panels' margin inside, or the page would scroll by it. */
+.spaces-workspace { display: flex; flex-direction: column; min-height: 100%; }
 .spaces-workspace[data-wallpaper] {
   --space-wallpaper: var(--space-light-wallpaper); --space-dim: var(--space-light-dim);
   --space-veil: color-mix(in srgb, var(--om-color-bg) calc(var(--space-dim) * 100%), transparent);
@@ -14,6 +15,17 @@
 }
 /* The page stands free of the edge; the wallpaper reaches it. */
 .spaces-page { padding: var(--om-space-4) var(--dsk-gap) var(--om-space-6); }
+/* A long page scrolls inside itself, over a wallpaper that stays where it is. A phone scrolls the Space as one. */
+@media (min-width: 641px) {
+  .spaces-workspace { height: 100%; }
+  .spaces-page { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+}
+/* A plain desktop: the wallpaper, and one line above the dock (clear of the desktop's soft lower edge). */
+.spaces-desktop { flex: 1; display: flex; align-items: flex-end; justify-content: center; padding: var(--om-space-4) var(--om-space-4) var(--om-space-10); }
+.spaces-quiet {
+  margin: 0; padding: var(--om-space-1) var(--om-space-3); border-radius: var(--om-radius-pill);
+  background: var(--dsk-glass-strong); color: var(--om-color-text-muted); font-size: var(--om-font-size-sm);
+}
 .spaces-messages p {
   display: flex; align-items: center; flex-wrap: wrap; gap: var(--om-space-2); margin: 0; padding: var(--om-space-1) var(--om-space-3);
   background: var(--om-color-bad-bg); color: var(--om-color-bad-fg); border-bottom: 1px solid var(--om-color-bad-border);

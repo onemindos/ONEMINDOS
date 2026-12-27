@@ -269,3 +269,25 @@ it('opens the same New space dialog on Overview and in the chooser, and saves on
   await waitFor(() => expect(fixture.doc.spaces[3]).toMatchObject({ name: 'Full desktop', kind: 'desktop', slots: [] }));
   expect(fixture.doc.active_space_id).toBe(fixture.doc.spaces[3]?.id);
 });
+
+it('draws Home only in the Space Home; another desktop is the wallpaper, with one line until an app was opened there', async () => {
+  const fixture = setupSpaces({ ...space, kind: 'desktop' });
+  fixture.doc.spaces.push({ ...space, id: 'home', name: 'Home', kind: 'desktop' });
+  const { user } = fixture;
+  renderApp({ token: 'owner-demo', route: '/', mock: false }); // mount() would open Settings in this Space first
+  const line = 'Open an app from the dock.';
+  expect(await screen.findByText(line)).toBeVisible();
+  expect(document.querySelector('.omd-home')).toBeNull();
+  const dock = within(screen.getByRole('navigation', { name: 'Main' }));
+  expect(dock.getByRole('link', { name: /^Home/ })).not.toHaveAttribute('aria-current');
+
+  await user.click(dock.getByRole('link', { name: /^Files/ }));
+  await waitFor(() => expect(screen.queryByText(line)).toBeNull());
+  await user.click(await screen.findByRole('button', { name: 'Close Files' }));
+  await waitFor(() => expect(document.querySelector('[data-window-id=files]')).toBeNull());
+  expect(screen.queryByText(line)).toBeNull();
+
+  await user.click((await openSpaceMenu(user)).getByRole('button', { name: /^Home/ }));
+  await waitFor(() => expect(document.querySelector('.omd-home')).not.toBeNull());
+  expect(dock.getByRole('link', { name: /^Home/ })).toHaveAttribute('aria-current', 'page');
+});

@@ -10,6 +10,8 @@ import { useSignedIn } from '../../session';
 import { useWindowNames } from '../windowIdentity';
 import { routeFor, ScreenRoutes } from '../wm/ScreenRoutes';
 import { addPanel, clampSplit, editSpace, LAYOUTS, layoutSpace, MAX_SPACES, panelScreen, removePanelTab, selectSpace, SPLIT_MAX, SPLIT_MIN, standalonePanelScreen, type Layout, type Space } from './model';
+import { DESKTOP_ID, PAGE_DESKTOP } from './desktopFirst';
+import { PlainDesktop } from './PlainDesktop';
 import { useSpacesController } from './SpacesController';
 import { SavedLayouts, type LayoutWindows } from './SavedLayouts';
 import { MenuItem, MenuSection, SpaceMenu } from './SpaceMenu';
@@ -133,7 +135,7 @@ export interface SpaceSlots {
   messageSlot: HTMLElement | null;
 }
 
-export function SpacesWorkspace({ nav, captureWindows, restoreWindows, menuSlot, messageSlot }: { nav: NavItem[] } & LayoutWindows & SpaceSlots) {
+export function SpacesWorkspace({ nav, captureWindows, restoreWindows, hasWindows, menuSlot, messageSlot }: { nav: NavItem[]; hasWindows: boolean } & LayoutWindows & SpaceSlots) {
   const { token, mock } = useSignedIn();
   const client = useGateway(token);
   const store = useSpacesController();
@@ -239,6 +241,8 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows, menuSlot,
     return true;
   };
   const overview = space.id === 'overview';
+  // Nothing a person sets on the page's own Desktop would be kept, so it offers no settings yet.
+  const fixed = overview || (PAGE_DESKTOP && space.id === DESKTOP_ID);
   const pinnedDisplays = Object.entries(doc.display_pins ?? {}).filter(([, spaceId]) => spaceId === space.id);
   // Nothing is said about the place while the hub is still being asked for it.
   const placeName = space.place_id && !(sites.loading && !sites.data)
@@ -258,10 +262,10 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows, menuSlot,
     {(!overview || !routeFor('/overview')) && <h1 className="om-visually-hidden">{overview ? 'This is your OneMind' : space.name}</h1>}
     {menuSlot && createPortal(<SpaceMenu name={space.name} state={store} retry={store.retry} reload={reload} trigger={nameButton} takeFocus={takeFocus}>{(open, run) => <>
       {open && <MenuSection title="Spaces">
-        {doc.spaces.map((item, index) => <MenuItem key={item.id} chosen={item.id === space.id} shortcut={`Alt+${index}`} onClick={() => run(() => switchTo(item.id))}>{item.name}</MenuItem>)}
+        {doc.spaces.map((item, index) => <MenuItem key={item.id} chosen={item.id === space.id} shortcut={index < 10 ? `Alt+${index}` : undefined} onClick={() => run(() => switchTo(item.id))}>{item.name}</MenuItem>)}
         <MenuItem disabled={doc.spaces.length >= MAX_SPACES} onClick={() => run(openNewSpace)}>New Space</MenuItem>
       </MenuSection>}
-      {!overview && <div className="dsk-space-section" role="group" aria-label="This Space">
+      {!fixed && <div className="dsk-space-section" role="group" aria-label="This Space">
         {open && space.kind === 'panels' && <>
           <MenuItem onClick={() => run(() => setPicker(-1))}>Add a panel</MenuItem>
           <MenuItem hint={LAYOUTS[space.layout].label} onClick={() => run(() => setLayoutPicker(true))}>Arrange panels</MenuItem>
@@ -281,7 +285,8 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows, menuSlot,
       {issue && <p role="alert">{issue} <Button size="sm" variant="secondary" onClick={() => { nameButton.current?.focus(); setIssue(''); }}>Close this message</Button></p>}
     </aside>, messageSlot)}
     {overview ? <div className="spaces-page">{routeFor('/overview') ? <ScreenRoutes location="/overview" /> : <p>The overview is not connected yet.</p>}</div>
-      : space.kind === 'desktop' ? <div className="spaces-page"><ScreenRoutes location="/" /></div>
+      : space.kind === 'desktop' ? space.id === 'home' ? <div className="spaces-page"><ScreenRoutes location="/" /></div>
+        : <PlainDesktop key={space.id} id={space.id} hasWindows={hasWindows} />
         : space.slots.length ? <Panels space={space} update={change} pick={setPicker} />
           : <div className="spaces-empty"><p>This space is empty.</p><Button onClick={() => setPicker(-1)}>+ Panel</Button></div>}
     <Dialog open={choosing} title="Spaces" onClose={() => setChoosing(false)}>

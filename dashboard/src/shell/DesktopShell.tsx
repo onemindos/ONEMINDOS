@@ -231,6 +231,8 @@ function DesktopShellContent(props: DesktopShellProps) {
   const atHome = current === 'home' || (spacesOn && current === 'spaces');
   const { doc: spacesDoc, update: updateSpaces } = useSpacesController();
   const activeSpace = spacesOn ? spacesDoc?.spaces.find(space => space.id === spacesDoc?.active_space_id) : undefined;
+  // On a plain desktop no page is open, so the dock does not mark Home.
+  const plainDesktop = atHome && activeSpace?.kind === 'desktop' && activeSpace.id !== 'home';
   const { identify, marketRefused } = useWindowNames();
   const { pinned = [], apps = [] } = marketRefused ? {} : props;
   const wm = useWindows();
@@ -398,7 +400,7 @@ function DesktopShellContent(props: DesktopShellProps) {
           the bare wallpaper comes back to it. One element in both cases, so Home never remounts. */}
       {atHome || managed ? (
         <div id={managed ? undefined : 'om-main'} role={managed ? undefined : 'main'} tabIndex={-1} className={`dsk-desktop${spacesOn ? ' dsk-spaces-desktop' : ''}`} inert={managed} aria-hidden={managed || undefined}>
-          {spacesOn ? <Suspense fallback={<p role="status">Opening Spaces…</p>}><SpacesWorkspace nav={nav} captureWindows={wm.captureSpaceWindows} restoreWindows={wm.restoreSpaceWindows} menuSlot={menuSlot} messageSlot={messageSlot} /></Suspense>
+          {spacesOn ? <Suspense fallback={<p role="status">Opening Spaces…</p>}><SpacesWorkspace nav={nav} captureWindows={wm.captureSpaceWindows} restoreWindows={wm.restoreSpaceWindows} hasWindows={wm.windows.length > 0} menuSlot={menuSlot} messageSlot={messageSlot} /></Suspense>
             : (atHome || (desktopSeen && !wm.narrow)) && <ScreenRoutes location="/" />}
         </div>
       ) : <main id="om-main" tabIndex={-1} className="dsk-desktop">{children}</main>}
@@ -419,7 +421,7 @@ function DesktopShellContent(props: DesktopShellProps) {
       </div>
 
       {spacesOn ? <SpacesDock
-        current={location.pathname === '/files/trash' ? 'trash' : current}
+        current={location.pathname === '/files/trash' ? 'trash' : plainDesktop ? 'desktop' : current}
         waiting={waiting}
         canUseTrash={props.canUseTrash ?? false}
         dock={dock.map(item => {
