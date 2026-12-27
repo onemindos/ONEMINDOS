@@ -21,3 +21,15 @@ export async function openApp(api: Pick<OneMindApi, 'openAppSession'>, url: stri
   if (tab) tab.location.href = url;
   else win.open(url, '_blank', 'noopener');
 }
+
+/** Open the app relay in a window created directly by the dashboard gesture. */
+export async function openScreenApp(id: string, title: string): Promise<void> {
+  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(id) || window.location.origin !== 'http://localhost:8080') {
+    throw new Error('This app opens on the box’s own screen.');
+  }
+  const tab = window.open('about:blank', '_blank', 'popup');
+  if (!tab) throw new Error('Allow the app window to open.');
+  tab.opener = null;
+  tab.document.title = title;
+  tab.location.replace(`${window.location.origin}/.onemind/open-app/${id}`);
+}
