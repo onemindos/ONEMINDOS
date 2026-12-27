@@ -7,6 +7,7 @@ import { App } from '../../App';
 import { DEMO_TOKENS } from '../../api/fixtures';
 import { MockApi } from '../../api/mock';
 import { SessionProvider } from '../../session';
+import { withClassicDesktop } from '../../test/spacesHub';
 
 function mount(token: string) {
   window.sessionStorage.setItem('onemind.token', token);
@@ -15,7 +16,7 @@ function mount(token: string) {
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const win = { id: 'win_nightly', name: 'Nightly', tz: 'box', open_now: false, updated_at: '2026-11-26T00:00:00Z', ranges: [{ days: ['mon', 'tue'], start: '22:00', end: '06:00' }] };
 function gateway(puts: { path: string; body: Record<string, unknown> }[], putAnswer: () => Response = () => json({ ...win, name: 'Late' })) {
-  vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+  vi.stubGlobal('fetch', withClassicDesktop(vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(url)).pathname;
     if (path === '/v1/windows' && (init?.method ?? 'GET') === 'GET') return json([win]);
     if (path === '/v1/windows/win_nightly' && init?.method === 'PUT') { puts.push({ path, body: JSON.parse(String(init.body)) }); return putAnswer(); }
@@ -23,7 +24,7 @@ function gateway(puts: { path: string; body: Record<string, unknown> }[], putAns
     if (path === '/v1/automation/state') return json({ paused: false });
     if (path.startsWith('/v1/automation/')) return json([]);
     return json({ error: 'not_found', message: path }, 404);
-  }));
+  })));
 }
 afterEach(() => vi.unstubAllGlobals());
 
@@ -100,14 +101,14 @@ it('never replaces an existing window when a new one would get the same id', asy
 
 it('accepts a one-letter id, as the gateway does', async () => {
   const puts: { path: string; body: Record<string, unknown> }[] = [];
-  vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+  vi.stubGlobal('fetch', withClassicDesktop(vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(url)).pathname;
     if (path === '/v1/windows' && (init?.method ?? 'GET') === 'GET') return json([win]);
     if (path === '/v1/windows/win_a' && init?.method === 'PUT') { puts.push({ path, body: JSON.parse(String(init.body)) }); return json({ ...win, id: 'win_a', name: 'A' }); }
     if (path === '/v1/automation/state') return json({ paused: false });
     if (path.startsWith('/v1/automation/')) return json([]);
     return json({ error: 'not_found', message: path }, 404);
-  }));
+  })));
   mount('owner-demo');
   const u = userEvent.setup();
   await u.click(await screen.findByRole('button', { name: 'Add a window' }));

@@ -3,7 +3,7 @@
 //
 // A person signs in as a browser: the hub sets a cookie no script can read, and a second, readable one whose value
 // the page repeats in the OneMind-CSRF header on every change. So this app holds no credential of theirs. Its own
-// token string is '' then; only a token sign-in ("Other ways to sign in", the demo, a contact's or a recovery's own
+// token string is '' then; only a token sign-in ("Need help?" on the sign-in page, the demo, a contact's or a recovery's own
 // key) still sends an Authorization header, and such a request never carries the CSRF header.
 
 type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
@@ -93,6 +93,8 @@ export interface LockSummary {
   waiting?: number;
   /** The display name of the person who locked, for "Welcome back" (never a token or an id). */
   person?: string;
+  /** Open the switch-person form in the tab that requested it. */
+  switching?: boolean;
 }
 
 export function parseSummary(value: unknown): LockSummary | null {
@@ -137,7 +139,12 @@ export function readRecord(raw: string | null = read(RECORD)): BrowserRecord | n
   } catch { /* Not ours. */ }
   return null;
 }
-export function writeRecord(record: BrowserRecord) { write(RECORD, JSON.stringify(record)); }
+export function writeRecord(record: BrowserRecord) {
+  const saved = record.state === 'locked'
+    ? { ...record, summary: parseSummary(record.summary) ?? { boxName: 'OneMind' } }
+    : record;
+  write(RECORD, JSON.stringify(saved));
+}
 
 /** Hear what another tab of this browser wrote. */
 export function onRecord(listener: (record: BrowserRecord) => void): () => void {

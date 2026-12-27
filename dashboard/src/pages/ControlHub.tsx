@@ -5,8 +5,8 @@
 // Start, stop and restart file a request through the shared review dialog: nothing changes until
 // an owner approves it.
 import { useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
-import { Button, PageHeader, StatusPill, Table, formatAgo, secondsSince, type Column, type Tone } from '@onemind/ui';
+import { Link } from 'react-router';
+import { Button, StatusPill, Table, formatAgo, secondsSince, type Column, type Tone } from '@onemind/ui';
 import type { ActionType, CatalogApp, NodeRecord, NodeStatus } from '../api/types';
 import { useHub } from '../data/hub';
 import { useNow } from '../lib/hooks';
@@ -36,35 +36,8 @@ export function workloads(apps: CatalogApp[]): CatalogApp[] {
   return apps.filter((a) => a.installed || ON_BOX.has(a.status));
 }
 
-const TABS = [
-  { id: 'overview', label: 'Overview' },
-  { id: 'secrets', label: 'Secrets' },
-  { id: 'logs', label: 'Logs' },
-] as const;
-type TabId = (typeof TABS)[number]['id'];
-
-/** The page: tabs over the cluster view. Metrics, Database and Login arrive in later slices. */
-export function ControlHub() {
-  const [params, setParams] = useSearchParams();
-  const asked = params.get('tab');
-  const tab: TabId = TABS.some((t) => t.id === asked) ? (asked as TabId) : 'overview';
-  return (
-    <div className="dash-stack">
-      <PageHeader title="Control Hub" lede="Every machine and workload on this box. Each change files a request; nothing changes until an owner approves it." />
-      <div role="tablist" aria-label="Control Hub" className="dash-actions">
-        {TABS.map((t) => (
-          <Button key={t.id} role="tab" id={`ch-tab-${t.id}`} aria-selected={tab === t.id} aria-controls="ch-panel" size="sm" variant={tab === t.id ? 'primary' : 'ghost'} onClick={() => setParams(t.id === 'overview' ? {} : { tab: t.id }, { replace: true })}>{t.label}</Button>
-        ))}
-      </div>
-      <div role="tabpanel" id="ch-panel" aria-labelledby={`ch-tab-${tab}`} className="dash-stack">
-        {tab === 'overview' ? <Overview /> : <AppTab kind={tab} />}
-      </div>
-    </div>
-  );
-}
-
 /** Secrets and Logs act on one app: pick it, and the panel below is keyed on it so state never leaks across apps. */
-function AppTab({ kind }: { kind: 'secrets' | 'logs' }) {
+export function AppTab({ kind }: { kind: 'secrets' | 'logs' }) {
   const hub = useHub();
   const apps = workloads(hub.apps.data ?? []).filter((a) => a.installed);
   const [picked, setPicked] = useState<string>();
@@ -85,7 +58,7 @@ function AppTab({ kind }: { kind: 'secrets' | 'logs' }) {
   );
 }
 
-function Overview() {
+export function Overview() {
   const hub = useHub();
   const { requestApp, view } = useShell();
   const board = useBoard();

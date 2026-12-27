@@ -46,7 +46,7 @@ describe('adult without a known principal', () => {
     renderApp({ token: 'adult-demo', knownRole: false });
     await screen.findByRole('navigation', { name: 'Main' }, T);
     const all = await screensNav(userEvent.setup(), T.timeout);
-    expect(await all.findByRole('link', { name: /^Control Hub/ }, T)).toBeInTheDocument(); // the role is known: Pro
+    expect(await all.findByRole('link', { name: /^Fabric/ }, T)).toBeInTheDocument(); // the role is known: Pro (guests and children have no Fabric)
     expect(all.queryByRole('link', { name: /^Approvals/ })).not.toBeInTheDocument();
   });
 
@@ -64,7 +64,7 @@ describe('Home for an adult without a known principal', () => {
     await screen.findByRole('navigation', { name: 'Main' }, T);
     // Wait until the role is known (Pro nav) and the pending approval is on the page.
     const all = await screensNav(userEvent.setup(), T.timeout);
-    expect(await all.findByRole('link', { name: /^Control Hub/ }, T)).toBeInTheDocument();
+    expect(await all.findByRole('link', { name: /^Fabric/ }, T)).toBeInTheDocument();
     const buttons = await screen.findAllByRole('button', { name: /^(Approve|Deny)/ }, T);
     expect(buttons.length).toBeGreaterThan(0);
     for (const b of buttons) expect(b).toBeDisabled();

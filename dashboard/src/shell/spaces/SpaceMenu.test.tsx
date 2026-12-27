@@ -4,7 +4,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { renderApp, seriousViolations } from '../../test/helpers';
-import { openSpaceMenu, reportedDisplays, spaceName } from '../../test/spacesHub';
+import { editSpace, openSpaceMenu, reportedDisplays, spaceName } from '../../test/spacesHub';
 import type { Space, SpacesDocument } from './model';
 
 const work: Space = { id: 'work', name: 'Work', place_id: null, kind: 'panels', layout: 'one', split: 0.5, wallpaper: 'default', slots: [] };
@@ -51,6 +51,15 @@ async function start(route = '/', token = 'owner-demo') {
 }
 const names = (menu: Awaited<ReturnType<typeof openSpaceMenu>>) => menu.getAllByRole('button').map(item => item.textContent);
 
+it('says only the Space while no window is in front, and the app beside it when one is', async () => {
+  hub();
+  await start('/');
+  const left = within(screen.getByRole('group', { name: 'OneMind, Space and app' }));
+  expect(left.getAllByRole('button', { expanded: false }).map(item => item.getAttribute('aria-label'))).toEqual(['OneMind menu', 'Space menu, current Space: Work']);
+  await userEvent.click(screen.getByRole('link', { name: /^Approvals/ }));
+  expect(await left.findByRole('button', { name: 'Approvals menu' })).toBeVisible();
+});
+
 it('does everything with one click while an app is in front, and leaves the app open', async () => {
   const box = hub();
   const user = await start('/approvals');
@@ -58,31 +67,30 @@ it('does everything with one click while an app is in front, and leaves the app 
   const inFront = () => {
     expect(app).toBeVisible();
     expect(app.isConnected).toBe(true);
-    expect(screen.getByRole('button', { name: 'Approvals window menu' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Approvals menu' })).toBeVisible();
     expect(spaceName(box.doc.spaces[1]!.name)).toHaveFocus();
   };
   // The page behind is locked for the pointer and the keyboard; the menu is not part of it.
   const page = document.querySelector('.dsk-desktop')!;
   expect(page).toHaveAttribute('inert');
-  expect(page.contains((await openSpaceMenu(user)).getByRole('button', { name: 'Add a panel' }))).toBe(false);
+  expect(page.contains((await openSpaceMenu(user)).getByRole('button', { name: 'Edit this Space' }))).toBe(false);
 
-  await user.click((await openSpaceMenu(user)).getByRole('button', { name: 'Add a panel' }));
+  await user.click((await editSpace(user)).getByRole('button', { name: 'Add a panel' }));
   await user.click(within(screen.getByRole('dialog', { name: 'Choose a panel' })).getByRole('button', { name: 'Files' }));
   await waitFor(() => expect(box.doc.spaces[1]?.slots).toEqual([{ tabs: ['files'], active_tab: 0 }]));
   inFront();
 
-  await user.click((await openSpaceMenu(user)).getByRole('button', { name: 'Arrange panels One' }));
-  await user.click(within(screen.getByRole('dialog', { name: 'Space layout' })).getByRole('button', { name: 'Grid' }));
+  let edit = await editSpace(user);
+  await user.click(edit.getByRole('button', { name: 'Grid' }));
   await waitFor(() => expect(box.doc.spaces[1]?.layout).toBe('grid'));
-  inFront();
-
-  await user.click((await openSpaceMenu(user)).getByRole('button', { name: 'Save this layout' }));
-  await user.type(screen.getByRole('textbox', { name: 'Layout name' }), 'Morning{Enter}');
+  await user.type(edit.getByRole('textbox', { name: 'Layout name' }), 'Morning{Enter}');
+  expect(await edit.findByText('Saved as Morning.')).toBeVisible();
+  await user.keyboard('{Escape}');
   await waitFor(() => expect(box.doc.spaces[1]?.saved_layouts).toMatchObject([{ name: 'Morning', windows: [{ path: '/approvals' }] }]));
   inFront();
 
-  await user.click((await openSpaceMenu(user)).getByRole('button', { name: 'Customize this Space' }));
-  const name = within(screen.getByRole('dialog', { name: 'Customize space' })).getByRole('textbox', { name: 'Name' });
+  edit = await editSpace(user);
+  const name = edit.getByRole('textbox', { name: 'Name' });
   await user.clear(name);
   await user.type(name, 'Workshop');
   await user.tab();
@@ -91,7 +99,7 @@ it('does everything with one click while an app is in front, and leaves the app 
   inFront();
 
   // The layout was saved with this app open, so going back to it keeps the app open.
-  await user.click((await openSpaceMenu(user)).getByRole('button', { name: 'Go back to the saved layout' }));
+  await user.click((await editSpace(user)).getByRole('button', { name: 'Morning' }));
   expect(await screen.findByRole('region', { name: 'Approvals' })).toBeVisible();
 });
 
@@ -103,17 +111,17 @@ it('opens, moves and closes with the keyboard, and gives the focus back to the n
   await user.keyboard('{Enter}');
   const menu = screen.getByRole('group', { name: 'Space menu' });
   const item = (label: string | RegExp) => within(menu).getByRole('button', { name: label });
-  expect(item('Work Alt+1')).toHaveFocus();
+  expect(item('Work Alt 1')).toHaveFocus();
   await user.keyboard('{ArrowDown}');
   expect(item('New Space')).toHaveFocus();
   await user.keyboard('{ArrowUp}{ArrowUp}');
-  expect(item('Overview Alt+0')).toHaveFocus();
+  expect(item('Overview Alt 0')).toHaveFocus();
   await user.keyboard('{ArrowUp}');
-  expect(item('Customize this Space')).toHaveFocus();
+  expect(item('Edit this Space')).toHaveFocus();
   await user.keyboard('{Home}');
-  expect(item('Overview Alt+0')).toHaveFocus();
+  expect(item('Overview Alt 0')).toHaveFocus();
   await user.keyboard('{End}');
-  expect(item('Customize this Space')).toHaveFocus();
+  expect(item('Edit this Space')).toHaveFocus();
   expect(await seriousViolations()).toEqual([]);
   await user.keyboard('{Escape}');
   expect(menu).not.toBeVisible();
@@ -126,7 +134,7 @@ it('opens, moves and closes with the keyboard, and gives the focus back to the n
   expect(menu).not.toBeVisible();
 
   // The arrow keys belong to a dialog once it is open.
-  await user.click((await openSpaceMenu(user)).getByRole('button', { name: 'Save this layout' }));
+  await editSpace(user);
   const field = screen.getByRole('textbox', { name: 'Layout name' });
   await user.type(field, 'ab{Home}c');
   expect(field).toHaveValue('cab');
@@ -134,30 +142,43 @@ it('opens, moves and closes with the keyboard, and gives the focus back to the n
   expect(name).toHaveFocus();
 });
 
-it('offers only what fits: panels, a free desktop, and Overview', async () => {
+it('lists Spaces, New Space and one place to edit; the panel to edit offers only what fits', async () => {
   const layout = { id: 'a', name: 'Morning', kind: 'desktop', layout: 'one', split: 0.5, wallpaper: 'default', slots: [], display_id: null, windows: [] } as const;
   hub({}, { spaces: [overview, work, { ...work, id: 'free', name: 'Free', kind: 'desktop', place_id: 'shed', saved_layouts: [{ ...layout, slots: [], windows: [] }] }] });
   const user = await start();
-  const spaces = ['Overview Alt+0', 'Work Alt+1', 'Free Alt+2', 'New Space'];
-  expect(names(await openSpaceMenu(user))).toEqual([...spaces, 'Add a panel', 'Arrange panels One', 'Save this layout', 'Customize this Space']);
-  expect(screen.queryByText(/^Place · /)).toBeNull();
+  const spaces = ['Overview Alt 0', 'Work Alt 1', 'Free Alt 2', 'New Space'];
+  expect(names(await openSpaceMenu(user))).toEqual([...spaces, 'Edit this Space']);
+  let edit = await editSpace(user);
+  expect(edit.getByRole('button', { name: 'Grid' })).toBeVisible();
+  expect(edit.queryByRole('group', { name: 'Saved layouts' })).toBeNull();
+  expect(edit.getByRole('combobox', { name: 'Place' })).toHaveValue('');
+  await user.keyboard('{Escape}');
 
-  await user.click((await openSpaceMenu(user)).getByRole('button', { name: 'Free Alt+2' }));
-  expect(names(await openSpaceMenu(user))).toEqual([...spaces, 'Morning Ctrl+Alt+1', 'Save this layout', 'Customize this Space']);
-  expect(await screen.findByText('Place · Garden shed')).toBeVisible();
+  await user.click((await openSpaceMenu(user)).getByRole('button', { name: 'Free Alt 2' }));
+  expect(names(await openSpaceMenu(user))).toEqual([...spaces, 'Edit this Space']);
+  edit = await editSpace(user);
+  // No panels to lay out on a free desktop.
+  expect(edit.queryByRole('button', { name: 'Grid' })).toBeNull();
+  expect(edit.queryByRole('button', { name: 'Add a panel' })).toBeNull();
+  expect(edit.getByRole('button', { name: 'Morning' })).toBeVisible();
+  await waitFor(() => expect(edit.getByRole('combobox', { name: 'Place' })).toHaveDisplayValue('Garden shed'));
+  expect(await seriousViolations()).toEqual([]);
+  await user.keyboard('{Escape}');
   expect(screen.getByRole('heading', { level: 1, name: 'Free' })).toHaveClass('om-visually-hidden');
 
-  await user.click((await openSpaceMenu(user)).getByRole('button', { name: 'Overview Alt+0' }));
+  await user.click((await openSpaceMenu(user)).getByRole('button', { name: 'Overview Alt 0' }));
   expect(names(await openSpaceMenu(user))).toEqual(spaces);
   expect(document.querySelector('.spaces-toolbar')).toBeNull();
 });
 
-it('says nothing about a place when the Space has a display but no place', async () => {
-  hub({ display_id: 'HDMI-A-1' });
-  const user = await start();
-  const menu = await openSpaceMenu(user);
-  expect(menu.getByText(/^Layout display · /)).toBeVisible();
-  expect(menu.queryByText(/^Place/)).toBeNull();
+it('says how many windows are open in each Space, also in one that is not shown', async () => {
+  hub();
+  const user = await start('/approvals');
+  await screen.findByRole('region', { name: 'Approvals' });
+  expect(names(await openSpaceMenu(user))).toEqual(['Overview Alt 0', 'Work 1 window Alt 1', 'New Space', 'Edit this Space']);
+  await user.click((await openSpaceMenu(user)).getByRole('button', { name: 'Overview Alt 0' }));
+  await waitFor(() => expect(document.querySelector('[data-window-id=approvals]')).toBeNull());
+  expect(names(await openSpaceMenu(user))).toEqual(['Overview Alt 0', 'Work 1 window Alt 1', 'New Space']);
 });
 
 it('is quiet while saving, says "Saving…" only after a second, and goes quiet again', async () => {
@@ -166,8 +187,7 @@ it('is quiet while saving, says "Saving…" only after a second, and goes quiet 
   let release!: () => void;
   box.answer = () => new Promise<undefined>(done => { release = () => done(undefined); });
   const said = (text: string) => screen.getByText(text, { selector: '[role=status]' });
-  await user.click((await openSpaceMenu(user)).getByRole('button', { name: 'Arrange panels One' }));
-  const grid = within(screen.getByRole('dialog', { name: 'Space layout' })).getByRole('button', { name: 'Grid' });
+  const grid = (await editSpace(user)).getByRole('button', { name: 'Grid' });
   expect(said('Saved on hub')).toHaveClass('om-visually-hidden');
 
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
@@ -189,12 +209,12 @@ it('marks the name when the hub refuses, says why where it is seen, and tries ag
   const user = await start('/approvals');
   await screen.findByRole('region', { name: 'Approvals' });
   box.answer = refuse;
-  const arrange = async (from: string, to: string) => {
-    await user.click((await openSpaceMenu(user)).getByRole('button', { name: `Arrange panels ${from}` }));
-    await user.click(within(screen.getByRole('dialog', { name: 'Space layout' })).getByRole('button', { name: to }));
+  const arrange = async (to: string) => {
+    await user.click((await editSpace(user)).getByRole('button', { name: to }));
+    await user.keyboard('{Escape}');
   };
   const failed = () => screen.findByRole('button', { name: 'Space menu, current Space: Work, changes not saved' });
-  await arrange('One', 'Grid');
+  await arrange('Grid');
   const name = await failed();
   expect(screen.getByText('Changes not saved', { selector: '[role=status]' })).toBeInTheDocument();
   // Seen without opening the menu, over the app: not on the page behind it.
@@ -220,11 +240,11 @@ it('marks the name when the hub refuses, says why where it is seen, and tries ag
 
   // Reload drops the refused change and shows what the hub has.
   box.answer = refuse;
-  await arrange('Grid', 'Two');
+  await arrange('Two');
   await failed();
   await user.click((await openSpaceMenu(user)).getByRole('button', { name: 'Reload from hub' }));
   await waitFor(() => expect(spaceName('Work')).toHaveFocus());
-  expect((await openSpaceMenu(user)).getByRole('button', { name: 'Arrange panels Grid' })).toBeVisible();
+  expect((await editSpace(user)).getByRole('button', { name: 'Grid' })).toHaveAttribute('aria-pressed', 'true');
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
@@ -233,8 +253,8 @@ it('can be tried again over the app in front when the reload fails too', async (
   const user = await start('/approvals');
   const app = await screen.findByRole('region', { name: 'Approvals' });
   box.answer = refuse;
-  await user.click((await openSpaceMenu(user)).getByRole('button', { name: 'Arrange panels One' }));
-  await user.click(within(screen.getByRole('dialog', { name: 'Space layout' })).getByRole('button', { name: 'Grid' }));
+  await user.click((await editSpace(user)).getByRole('button', { name: 'Grid' }));
+  await user.keyboard('{Escape}');
   await screen.findByRole('button', { name: 'Space menu, current Space: Work, changes not saved' });
 
   box.down = true;
@@ -254,7 +274,7 @@ it('can be tried again over the app in front when the reload fails too', async (
   expect(screen.queryByRole('alert')).toBeNull();
   expect(app).toBeVisible();
   expect(app.isConnected).toBe(true);
-  expect(screen.getByRole('button', { name: 'Approvals window menu' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Approvals menu' })).toBeVisible();
 });
 
 it('shows a message about the Space over the app in front, until it is closed', async () => {
@@ -262,7 +282,7 @@ it('shows a message about the Space over the app in front, until it is closed', 
   hub({ layout: 'grid', slots: [full, full, full, full] });
   const user = await start('/approvals');
   await screen.findByRole('region', { name: 'Approvals' });
-  await user.click((await openSpaceMenu(user)).getByRole('button', { name: 'Add a panel' }));
+  await user.click((await editSpace(user)).getByRole('button', { name: 'Add a panel' }));
   await user.click(within(screen.getByRole('dialog', { name: 'Choose a panel' })).getByRole('button', { name: 'Files' }));
   const message = await screen.findByRole('alert');
   expect(message).toHaveTextContent('This panel has reached its tab limit.');
@@ -275,10 +295,10 @@ it('shows a message about the Space over the app in front, until it is closed', 
 it('gives a person who may only look their own Spaces, and nothing the owner alone may see', async () => {
   const box = hub({ display_id: 'HDMI-A-1' }, { display_pins: { 'HDMI-A-2': 'work' } });
   const user = await start('/', 'guest-demo');
-  const menu = await openSpaceMenu(user);
-  expect(names(menu)).toEqual(['Overview Alt+0', 'Work Alt+1', 'New Space', 'Add a panel', 'Arrange panels One', 'Save this layout', 'Customize this Space']);
-  // The names of the box's displays are the owner's to read: the menu asks for none and says it does not know.
-  expect(menu.getByText('Layout display · HDMI-A-1 (availability unknown)')).toBeVisible();
+  expect(names(await openSpaceMenu(user))).toEqual(['Overview Alt 0', 'Work Alt 1', 'New Space', 'Edit this Space']);
+  const menu = await editSpace(user);
+  // The names of the box's displays are the owner's to read: the panel asks for none and says it does not know.
+  expect(menu.getByRole('combobox', { name: 'Layout display' })).toHaveDisplayValue('HDMI-A-1 (availability unknown)');
   expect(menu.getByRole('link', { name: 'HDMI-A-2 (availability unknown)' })).toHaveAttribute('href', '/display/HDMI-A-2?kiosk=1');
   expect(box.asked).not.toContain('GET /v1/system/display');
 
@@ -288,7 +308,7 @@ it('gives a person who may only look their own Spaces, and nothing the owner alo
   await user.keyboard('{Escape}');
 
   box.answer = refuse;
-  await user.click((await openSpaceMenu(user)).getByRole('button', { name: 'Overview Alt+0' }));
+  await user.click((await openSpaceMenu(user)).getByRole('button', { name: 'Overview Alt 0' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('This account cannot save Spaces.');
   expect(box.doc.active_space_id).toBe('work');
 });

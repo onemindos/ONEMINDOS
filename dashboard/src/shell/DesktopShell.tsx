@@ -15,13 +15,13 @@ import { flushSync } from 'react-dom';
 import { asksBeforeClose } from './wm/beforeClose';
 import { WindowFrame } from './wm/WindowFrame';
 import { useWindows } from './wm/useWindows';
-import { WORKSPACES, onWorkspace, position, toggleMax } from './wm/store';
+import { WORKSPACES, onWorkspace, position, snap, toggleMax } from './wm/store';
 import { LAYOUT_LABELS, nextLayout } from './wm/tiling';
 import { useKeymap } from './keys/useKeymap';
 import { ShortcutSheet } from './keys/ShortcutSheet';
 import { routeFor, ScreenRoutes } from './wm/ScreenRoutes';
 import './wm/wm.css';
-import { AppIcon, BrandMark, Icon, useOptionalCustomize, type NavItem, type PaletteCommand } from '@onemind/ui';
+import { AppIcon, BrandMark, Button, Dialog, Icon, useOptionalCustomize, type NavItem, type PaletteCommand } from '@onemind/ui';
 import { Launchpad } from './Launchpad';
 import { EdgeSwipes } from './keys/EdgeSwipes';
 import { GESTURE_TARGETS, type GestureCommand } from './keys/gestures';
@@ -49,8 +49,11 @@ import { trackBarHeight } from './trackBarHeight';
 import { SpacesController, useSpacesController } from './spaces/SpacesController';
 import { addPanel, editSpace } from './spaces/model';
 import { ModeChip, ModeEffects } from './modes/ModeControls';
-import { NeedsYouMenu, NeedsYouProvider } from './NeedsYou';
-import { PreviewMenuBar } from './PreviewMenuBar';
+import { NeedsYouProvider } from './NeedsYou';
+import { PreviewMenuBar, type BarFacts } from './PreviewMenuBar';
+import { BarProvider } from './bar/barItem';
+import { useRecentApps } from './bar/recentApps';
+import { BoxScreenProvider, useBoxScreen, useScreenProgramCount } from './boxScreen';
 import { AskBar } from './ask/AskBar';
 import { StopNotice } from './stop/StopControls';
 
@@ -74,9 +77,9 @@ export interface DesktopShellProps {
   status?: ReactNode;
   /** The notification bell. */
   bell?: ReactNode;
-  previewMenuBar?: boolean;
+  /** Given on the Spaces desktop: its menu bar, and what the bar shows. */
+  menuBar?: BarFacts;
   controlCentre?: ReactNode;
-  knownAttention?: boolean;
   canStop?: boolean;
   nav: NavItem[];
   /** Nav id of the current route ('home' = the desktop). */
@@ -117,6 +120,8 @@ export interface DesktopShellProps {
   onConsoleView: () => void;
   onSignOut: () => void;
   onLock?: () => void;
+  /** Locks and starts at the sign-in for somebody else. */
+  onSwitchPerson?: () => void;
   children: ReactNode;
 }
 
@@ -215,12 +220,43 @@ function PersonMenu({ person, displayName, demo, onConsoleView, onSignOut, onLoc
 }
 
 export function DesktopShell(props: DesktopShellProps) {
-  const desktop = <DesktopShellContent {...props} />;
-  return <SpacesController><WindowNamesProvider>{props.previewMenuBar && !props.demo ? <NeedsYouProvider>{desktop}</NeedsYouProvider> : desktop}</WindowNamesProvider></SpacesController>;
+  // Only the Spaces desktop shows what the box's own screen has, so only it asks.
+  const content = <DesktopShellContent {...props} />;
+  const live = props.menuBar && !props.demo;
+  return <SpacesController><WindowNamesProvider><BarProvider>
+    {live ? <NeedsYouProvider><BoxScreenProvider>{content}</BoxScreenProvider></NeedsYouProvider> : content}
+  </BarProvider></WindowNamesProvider></SpacesController>;
 }
 
 function DesktopShellContent(props: DesktopShellProps) {
   const { boxName, status, bell, nav, current, now, timeZone, person, displayName, demo, onSearch, onConsoleView, onSignOut, onLock, children } = props;
+  const box = useBoxScreen();
+  const atBox = Boolean(box);
+  const readProgramCount = useScreenProgramCount();
+  const [signOutCount, setSignOutCount] = useState<number | 'unknown' | null>(null);
+  const askingToSignOut = useRef(false);
+  const active = useRef(false);
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; };
+  }, []);
+  const askToSignOut = async () => {
+    if (askingToSignOut.current) return;
+    askingToSignOut.current = true;
+    if (!atBox) {
+      onSignOut();
+      return;
+    }
+    const count = await readProgramCount();
+    if (!active.current) return;
+    // Only a clear 0 leaves without a question: no answer may be a program with unsaved work.
+    if (count === 0) onSignOut();
+    else setSignOutCount(count ?? 'unknown');
+  };
+  const cancelSignOut = () => {
+    askingToSignOut.current = false;
+    setSignOutCount(null);
+  };
   const { fleet, waiting, machines = [], commands = [], onRunCommand, onOpen, runBar = false, waitingRequests = [] } = props;
   const location = useLocation();
   const navigate = useNavigate();
@@ -228,6 +264,8 @@ function DesktopShellContent(props: DesktopShellProps) {
   const atHome = current === 'home' || (spacesOn && current === 'spaces');
   const { doc: spacesDoc, update: updateSpaces } = useSpacesController();
   const activeSpace = spacesOn ? spacesDoc?.spaces.find(space => space.id === spacesDoc?.active_space_id) : undefined;
+  // On a plain desktop no page is open, so the dock does not mark Home.
+  const plainDesktop = atHome && activeSpace?.kind === 'desktop' && activeSpace.id !== 'home';
   const { identify, marketRefused } = useWindowNames();
   const { pinned = [], apps = [] } = marketRefused ? {} : props;
   const wm = useWindows();
@@ -259,7 +297,21 @@ function DesktopShellContent(props: DesktopShellProps) {
   const runBarOn = !spacesOn && runBar && !!onRunCommand;
   const runRef = useRef<HTMLInputElement>(null);
   const front = wm.windows.find(item => item.id === wm.active);
-  const account = <PersonMenu person={person} displayName={displayName} demo={demo} onConsoleView={onConsoleView} onSignOut={onSignOut} onLock={onLock} usageHref={nav.some((n) => n.id === 'usage') ? '/usage' : undefined} />;
+  const recent = useRecentApps(front?.path, identify);
+  const showing = onWorkspace(wm.windows, wm.workspace).filter(item => !item.minimised);
+  /** A window becomes a panel of the Space it stands in, where that Space is made of panels. */
+  const makePanel = (id: string) => activeSpace?.kind === 'panels' && activeSpace.id !== 'overview' && id !== 'spaces' ? () => {
+    const next = addPanel(activeSpace, id);
+    if (!next) return;
+    updateSpaces(doc => editSpace(doc, next));
+    wm.dismiss(id);
+    void navigate('/');
+  } : undefined;
+  function showDesktop() {
+    wm.update(wm.windows.map(item => showing.includes(item) ? { ...item, minimised: true } : item));
+    void navigate('/');
+  }
+  const account = <PersonMenu person={person} displayName={displayName} demo={demo} onConsoleView={onConsoleView} onSignOut={askToSignOut} onLock={onLock} usageHref={nav.some((n) => n.id === 'usage') ? '/usage' : undefined} />;
 
   // The window starts under the menu bar, which can wrap on phones: track its height.
   useEffect(() => {
@@ -285,6 +337,15 @@ function DesktopShellContent(props: DesktopShellProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per ?open= value
   }, [openParam]);
 
+  useEffect(() => {
+    if (openParam !== 'sign-out' || !atBox) return;
+    askToSignOut();
+    const next = new URLSearchParams(location.search);
+    next.delete('open');
+    navigate({ pathname: location.pathname, search: [...next].length ? `?${next}` : '' }, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the consumed URL action must run once
+  }, [openParam, atBox]);
+
   // Every shortcut is an entry of shell/keys/keymap.ts; the palette (Ctrl/⌘ K) is bound in Shell.
   const [sheet, setSheet] = useState(false);
   const busy = () => launchpad || sheet || overlayOpen();
@@ -309,29 +370,49 @@ function DesktopShellContent(props: DesktopShellProps) {
   return (
     <DiscProvider enabled={spacesOn || ambientEnabled(inKiosk())}>
     <div ref={rootRef} className={atHome ? 'dsk dsk-at-home' : 'dsk dsk-in-window'}>
+      <Dialog open={signOutCount !== null} title="Sign out of this screen?"
+        onClose={cancelSignOut}
+        actions={<><Button variant="secondary" onClick={cancelSignOut}>Cancel</Button>
+          <Button variant="danger" onClick={() => { setSignOutCount(null); onSignOut(); }}>Sign out</Button></>}>
+        <p>{signOutCount === 'unknown' ? 'This closes every program that is open on this screen.'
+          : `This closes ${signOutCount} open ${signOutCount === 1 ? 'program' : 'programs'} on this screen.`}</p>
+        <p>Unsaved changes may be lost.</p>
+      </Dialog>
       <a href="#om-main" className="om-skip">
         Skip to content
       </a>
       <EdgeSwipes onCommand={gesture} />
       <div ref={barRef} className="dsk-stop-header">
-      <header className={props.previewMenuBar ? 'dsk-bar dsk-preview-bar' : 'dsk-bar'}>
-        {props.previewMenuBar ? (
+      <header className={props.menuBar ? 'dsk-bar dsk-preview-bar' : 'dsk-bar'}>
+        {props.menuBar ? (
           <PreviewMenuBar
             workspace={wm.workspace}
             onSwitchWorkspace={wm.switchWorkspace}
-            clock={<Clock now={now} timeZone={timeZone} />}
-            controlCentre={props.controlCentre}
-            notifications={demo ? bell : <NeedsYouMenu bell={bell} />}
-            account={account}
+            {...props.menuBar}
+            boxName={boxName}
+            now={now}
+            timeZone={timeZone}
+            person={{ initial: avatarInitial(displayName, person?.id), id: person?.id, name: displayName, role: person?.role }}
+            recent={recent}
+            onShowDesktop={showing.length ? showDesktop : undefined}
+            onConsoleView={onConsoleView}
+            onLock={onLock}
+            onSwitchPerson={props.onSwitchPerson}
+            onSignOut={askToSignOut}
             demo={demo}
-            attention={props.knownAttention}
             canStop={props.canStop}
             onSearch={onSearch}
+            onAsk={() => props.onOpen?.('/ask')}
             spaceSlot={setMenuSlot}
             front={front ? {
               id: front.id,
+              path: front.path,
               title: identify(front.path).title,
               maximised: front.maximised,
+              workspace: front.ws,
+              onSend: wm.narrow ? undefined : n => wm.sendWindow(front.id, n),
+              onSnap: wm.narrow || wm.tiles[front.id] ? undefined : rect => wm.update(snap(wm.windows, front.id, rect)),
+              onMakePanel: makePanel(front.id),
               onMinimise: () => wm.dismiss(front.id, true),
               onMaximise: wm.narrow ? undefined : () => wm.update(toggleMax(wm.windows, front.id)),
               onClose: () => closeWindow(front.id),
@@ -395,28 +476,23 @@ function DesktopShellContent(props: DesktopShellProps) {
           the bare wallpaper comes back to it. One element in both cases, so Home never remounts. */}
       {atHome || managed ? (
         <div id={managed ? undefined : 'om-main'} role={managed ? undefined : 'main'} tabIndex={-1} className={`dsk-desktop${spacesOn ? ' dsk-spaces-desktop' : ''}`} inert={managed} aria-hidden={managed || undefined}>
-          {spacesOn ? <Suspense fallback={<p role="status">Opening Spaces…</p>}><SpacesWorkspace nav={nav} captureWindows={wm.captureSpaceWindows} restoreWindows={wm.restoreSpaceWindows} menuSlot={menuSlot} messageSlot={messageSlot} /></Suspense>
+          {spacesOn ? <Suspense fallback={<p role="status">Opening Spaces…</p>}><SpacesWorkspace nav={nav} captureWindows={wm.captureSpaceWindows} restoreWindows={wm.restoreSpaceWindows} hasWindows={wm.windows.length > 0} windowsIn={wm.windowsIn} menuSlot={menuSlot} messageSlot={messageSlot} /></Suspense>
             : (atHome || (desktopSeen && !wm.narrow)) && <ScreenRoutes location="/" />}
         </div>
       ) : <main id="om-main" tabIndex={-1} className="dsk-desktop">{children}</main>}
       <div id={managed ? 'om-main' : undefined} role={managed ? 'main' : undefined} tabIndex={-1} className="dsk-stage wm-stage" hidden={!atHome && !managed}
         onClick={(e) => { if (managed && e.target === e.currentTarget) navigate('/'); }}>
         {[...wm.windows].reverse().map((item, index) => <WindowFrame z={wm.windows.length - index} key={item.id} item={item} active={wm.active === item.id} narrow={wm.narrow} here={item.ws === wm.workspace} tile={wm.tiles[item.id]}
-          onMakePanel={activeSpace?.kind === 'panels' && activeSpace.id !== 'overview' && item.id !== 'spaces' ? () => {
-            const next = addPanel(activeSpace, item.id);
-            if (!next) return;
-            updateSpaces(doc => editSpace(doc, next));
-            wm.dismiss(item.id);
-            navigate('/');
-          } : undefined}
-          onSend={n => wm.sendWindow(item.id, n)}
+          onMakePanel={props.menuBar ? undefined : makePanel(item.id)}
+          onSend={props.menuBar ? undefined : n => wm.sendWindow(item.id, n)}
+          onSnap={(rect, from) => wm.update(snap(wm.windows, item.id, rect, from))}
           onPosition={rect => wm.update(position(wm.windows, item.id, rect))}
           onMax={() => wm.update(toggleMax(wm.windows, item.id))}
           onMinimise={() => wm.dismiss(item.id, true)} onClose={() => closeWindow(item.id)} />)}
       </div>
 
       {spacesOn ? <SpacesDock
-        current={location.pathname === '/files/trash' ? 'trash' : current}
+        current={location.pathname === '/files/trash' ? 'trash' : plainDesktop ? 'desktop' : current}
         waiting={waiting}
         canUseTrash={props.canUseTrash ?? false}
         dock={dock.map(item => {

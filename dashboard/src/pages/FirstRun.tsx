@@ -85,7 +85,9 @@ export function placeOf(status: SavedPlace['status'], site: GeoSite): SavedPlace
 }
 
 const starterKits = SPACE_KITS.filter((kit) => kit.panels?.every((tabs) => tabs.every(standalonePanelScreen)) ?? true);
-export const FIRST_RUN_KITS = starterKits.map((kit) => ({ id: kitId(kit), name: kit.name, description: kit.description }));
+/** Not a first Space: pages about how the box runs. "New Space" still has them. */
+const LATER_KITS = ['nats-fabric', 'health'];
+export const FIRST_RUN_KITS = starterKits.filter((kit) => !LATER_KITS.includes(kitId(kit))).map((kit) => ({ id: kitId(kit), name: kit.name, description: kit.description }));
 
 /** The person's Spaces with the kit added as a new Space (its place the saved site) and made the active one. */
 export function withFirstSpace(doc: SpacesDocument, kit: string, placeId: string | null): { doc: SpacesDocument; name: string } {

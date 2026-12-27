@@ -7,7 +7,7 @@ import runpy
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 LAYER = ROOT / "os/rootfs/layers/desktop-pc"
@@ -17,6 +17,7 @@ RULES = LAYER / "usr/lib/udev/rules.d/70-onemind-touchscreen.rules"
 GESTURES_TS = ROOT / "dashboard/src/shell/keys/gestures.ts"
 KIOSK = ROOT / "os/rootfs/layers/onemind/usr/lib/onemind"
 # gestures.ts says which way the finger moves; lisgd names the same swipe by edge and direction.
+LIVE_SEAT = {"state": "live", "owner": True, "launch_generation": "a" * 32}
 LISGD_CODE = {("left", "right"): ("L", "LR"), ("right", "left"): ("R", "RL"), ("bottom", "up"): ("B", "DU")}
 
 
@@ -97,6 +98,15 @@ class OpenCommand(unittest.TestCase):
         with patch.object(sys, "path", [str(KIOSK), *sys.path]):
             self.desktop = runpy.run_path(str(DESKTOP))
 
+    def seat(self, *, unlocked):
+        """The environment of a desktop session whose person is signed in, and its unlocked mark when it has one."""
+        folder = tempfile.TemporaryDirectory(prefix="onemind-desktop-")
+        self.addCleanup(folder.cleanup)
+        ready = Path(folder.name) / "screen-ready"
+        if unlocked:
+            ready.touch()
+        return {"ONEMIND_DESKTOP_MODE": "desktop", "ONEMIND_SCREEN_READY": str(ready)}
+
     def test_open_hands_a_dashboard_address_to_the_running_browser(self):
         main = self.desktop["main"]
 
@@ -111,9 +121,12 @@ class OpenCommand(unittest.TestCase):
 
         env = {"ONEMIND_DESKTOP_PROFILE": "/run/user/965/x/browser", "XDG_RUNTIME_DIR": "/run/user/965"}
         url = "http://localhost:8080/approvals?kiosk=1"
-        for mode in ("desktop", "kiosk"):
+        # The desktop opens it only with the screen unlocked and a live seat; the kiosk has neither.
+        for mode, session, seat in (("desktop", self.seat(unlocked=True), LIVE_SEAT),
+                                    ("kiosk", {"ONEMIND_DESKTOP_MODE": "kiosk"}, None)):
             with patch.object(sys, "argv", [str(DESKTOP), "open", "approvals"]), \
-                    patch.dict(os.environ, {**env, "ONEMIND_DESKTOP_MODE": mode}), \
+                    patch.dict(os.environ, {**env, **session}), \
+                    patch.dict(main.__globals__, launch_seat=Mock(return_value=seat)), \
                     patch("os.geteuid", return_value=965), patch("os.execv", side_effect=hand_over):
                 with self.assertRaises(Handed):
                     main()
@@ -126,15 +139,35 @@ class OpenCommand(unittest.TestCase):
             else:
                 self.assertIn(f"--app={url}", args)
 
-    def test_only_the_three_known_screens_can_be_opened(self):
+    def test_a_locked_desktop_opens_nothing(self):
+        main = self.desktop["main"]
+        for unlocked, seat in ((False, LIVE_SEAT), (True, None), (True, {**LIVE_SEAT, "state": "locked"})):
+            env = {"ONEMIND_DESKTOP_PROFILE": "/run/user/965/x/browser", **self.seat(unlocked=unlocked)}
+            for screen in self.desktop["OPEN"]:
+                with self.subTest(unlocked=unlocked, seat=seat, screen=screen), \
+                        patch.object(sys, "argv", [str(DESKTOP), "open", screen]), patch.dict(os.environ, env), \
+                        patch.dict(main.__globals__, launch_seat=Mock(return_value=seat)), \
+                        patch("os.geteuid", return_value=965), patch("os.execv") as execv:
+                    with self.assertRaises(SystemExit):
+                        main()
+                    execv.assert_not_called()
+
+    def test_only_the_known_screens_can_be_opened(self):
         url = self.desktop["open_url"]
         self.assertEqual(url("launchpad"), "http://localhost:8080/?kiosk=1&open=launchpad")
         self.assertEqual(url("spaces"), "http://localhost:8080/spaces?kiosk=1")
+        self.assertEqual(url("sign-out"), "http://localhost:8080/?kiosk=1&open=sign-out")
         for bad in ("approve", "http://evil.example/", "../x", ""):
-            with self.assertRaises(SystemExit):
+            with self.assertRaises(SystemExit) as refused:
                 url(bad)
+            self.assertEqual(str(refused.exception), "Usage: onemind-desktop open " + "|".join(self.desktop["OPEN"]))
         ids = {command for _, _, _, command in dashboard_gestures()}
-        self.assertEqual(set(self.desktop["OPEN"]), ids)
+        # The gestures' screens, and sign-out, which only the box's own bar runs.
+        self.assertNotIn("sign-out", ids)
+        self.assertEqual(set(self.desktop["OPEN"]), ids | {"sign-out"})
+        bar = (LAYER / "etc/xdg/waybar/onemind.conf").read_text()
+        session = re.search(r'"image#session": \{[^}]*\}', bar)[0]
+        self.assertIn('"on-click": "/usr/lib/onemind/onemind-desktop open sign-out"', session)
 
 
 if __name__ == "__main__":

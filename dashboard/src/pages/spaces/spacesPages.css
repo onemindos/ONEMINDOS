@@ -7,6 +7,8 @@
   display: grid;
   gap: var(--om-space-3);
 }
+.dsk-apps-heading { margin: 0 0 var(--om-space-2); font-size: var(--om-font-size-md); }
+.dsk-apps-tile[aria-busy='true'] { opacity: 0.6; }
 .dsk-apps-grid { grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr)); }
 .dsk-apps-tile {
   display: flex;

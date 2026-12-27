@@ -1,0 +1,148 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: Apache-2.0
+"""Keep Waybar available beside native windows and whenever touch is possible."""
+
+import os
+from pathlib import Path
+import re
+from selectors import DefaultSelector, EVENT_READ
+import signal
+import subprocess
+import sys
+import time
+
+
+WAYBAR = ["/usr/bin/waybar", "-c", "/etc/xdg/waybar/onemind.conf", "-s", "/etc/xdg/waybar/onemind.css"]
+UDEV = "/usr/bin/udevadm"
+WLRCTL = ["/usr/bin/wlrctl", "toplevel"]
+# The dashboard has the bar inside it. The pages before it, in the same window, have none: there the box's bar must stay.
+DASHBOARD_TITLE = "title:OneMind"
+BEFORE_TITLES = ["title:OneMind is starting", "title:Opening OneMind"]
+EV_ABS = 0x8   # bit 3 of a device's EV: it sends positions, as every touch screen does (linux/input-event-codes.h)
+KNOWN_INPUT = {f"E: ID_INPUT_{kind}=1" for kind in
+               ("KEY", "KEYBOARD", "MOUSE", "TOUCHPAD", "TABLET", "TABLET_PAD", "JOYSTICK", "SWITCH", "ACCELEROMETER", "POINTINGSTICK")}
+
+
+def value(props, key):
+    return next((line.removeprefix(key) for line in props if line.startswith(key)), "")
+
+
+def no_touchscreen(database):
+    """True only after udev listed at least one event device and none is or may be touch. A device udev gave no kind
+    (a sound card's beeper) may be, unless its parent input record says that it sends no positions."""
+    records = [record.splitlines() for record in database.split("\n\n")]
+    inputs = [props for props in records if re.fullmatch(r"input/event[0-9]+", value(props, "N: "))]
+    events = {value(props, "P: "): value(props, "E: EV=") for props in records}
+
+    def may_be_touch(props):
+        if "E: ID_INPUT_TOUCHSCREEN=1" in props:
+            return True
+        if KNOWN_INPUT.intersection(props):
+            return False
+        sends = events.get(value(props, "P: ").rpartition("/")[0], "")
+        return not re.fullmatch(r"[0-9a-f]+", sends) or bool(int(sends, 16) & EV_ABS)
+
+    return bool(inputs) and not any(may_be_touch(props) for props in inputs)
+
+
+def can_hide_bar():
+    try:
+        # More than one output needs a panel controlled per output. Keep the return
+        # path on every output until that layout can be verified.
+        outputs = subprocess.check_output(["/usr/bin/wlrctl", "output", "list"], timeout=1).splitlines()
+        database = subprocess.check_output([UDEV, "info", "--export-db"], text=True, timeout=1)
+        return len(outputs) == 1 and no_touchscreen(database)
+    except (OSError, UnicodeError, subprocess.SubprocessError):
+        return False
+
+
+def dashboard_window():
+    """wlrctl compares whole names and titles; of several app_id: any one may match, and the title must match too."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))   # the same, read-only OS directory
+    from onemind_desktop_lifecycle import DASHBOARD_WINDOWS
+    return [f"app_id:{name}" for name in DASHBOARD_WINDOWS]
+
+
+def watch_commands(names, hidden):
+    """What ends when the answer to "is the dashboard in front?" may have changed. `waitfor` looks at a window again on
+    each of its events, so a page that moves on inside the same window, which changes only the title, is noticed.
+
+    Never ask whether the window fills the screen: the protocol's number for that state is 0, and wlrctl 0.2.2 takes a 0
+    for "not there" (contains_value() in its toplevel.c). It would never see the state, and always see its opposite.
+    labwc's rule makes the window fill the screen, and a smaller dashboard still has its own bar inside."""
+    if not hidden:
+        return [[*WLRCTL, "waitfor", *names, DASHBOARD_TITLE, "state:active"]]
+    return [[*WLRCTL, "waitfor", *names, DASHBOARD_TITLE, "state:inactive"],
+            [*WLRCTL, "waitfor", *names, *BEFORE_TITLES, "state:active"],
+            [*WLRCTL, "wait", *names, DASHBOARD_TITLE]]
+
+
+def watch_change(monitor, bar, commands):
+    """Block on Debian's device and window events. Return false on loss of either source."""
+    children = []
+    descriptors = []
+    try:
+        with DefaultSelector() as events:
+            events.register(monitor.stdout, EVENT_READ, "devices")
+            for command in commands:
+                children.append(subprocess.Popen(command, stdout=subprocess.DEVNULL))
+            for child, reason in [(bar, "bar"), *zip(children, (command[2] for command in commands), strict=True)]:
+                fd = os.pidfd_open(child.pid)
+                descriptors.append(fd)
+                events.register(fd, EVENT_READ, (child, reason))
+            for key, _ in events.select():
+                if key.data == "devices":
+                    if not os.read(key.fd, 8192):
+                        return False
+                else:
+                    child, reason = key.data
+                    if reason == "bar" or (child.wait() != 0 and reason == "waitfor"):
+                        return False
+        return True
+    finally:
+        for fd in descriptors:
+            os.close(fd)
+        for child in children:
+            if child.poll() is None:
+                child.terminate()
+            child.wait()
+
+
+def follow_desktop(bar, monitor):
+    hidden, looked = False, False
+    names = dashboard_window()
+    try:
+        while can_hide_bar():
+            active = subprocess.run([*WLRCTL, "find", *names, DASHBOARD_TITLE, "state:active"],
+                                    check=False, timeout=1, stdout=subprocess.DEVNULL).returncode == 0
+            if hidden != active:
+                bar.send_signal(signal.SIGUSR1)
+                hidden = active
+            elif looked:
+                # With two OneMind windows, the one behind ends the watch at once, every time: look once a second then.
+                time.sleep(1)
+            looked = True
+            if not watch_change(monitor, bar, watch_commands(names, hidden)):
+                break
+    finally:
+        if hidden and bar.poll() is None:
+            bar.send_signal(signal.SIGUSR2)  # Native Waybar reload restores its original visible configuration.
+
+
+def main():
+    with subprocess.Popen(WAYBAR) as bar:
+        try:
+            with subprocess.Popen([UDEV, "monitor", "--udev", "--subsystem-match=input", "--subsystem-match=drm"],
+                                  stdout=subprocess.PIPE) as monitor:
+                try:
+                    follow_desktop(bar, monitor)
+                finally:
+                    if monitor.poll() is None:
+                        monitor.terminate()
+        except (OSError, subprocess.SubprocessError):
+            pass  # Keep the native bar when capability cannot be established.
+        return bar.wait()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -131,16 +131,17 @@
   /* Sizes to its content, up to the stage; a long screen scrolls inside. */
   width: min(1120px, 100%); height: auto; max-height: 100%; min-height: 0;
   border-radius: var(--dsk-radius-window); overflow: hidden;
-  /* Slightly see-through, so the wallpaper glows at the edges. */
-  background: color-mix(in srgb, var(--om-color-surface) 82%, transparent);
+  /* Solid (founder, 2026-12-26): nothing behind a window shows through it, in front or not. The glass is for the bar and the dock. */
+  --dsk-glass: var(--om-color-surface); --dsk-glass-strong: var(--om-color-surface-raised);
+  --om-cz-glass-opacity: 100%; --om-cz-glass-blur: 0px;
+  background: var(--om-color-surface);
   border: 1px solid var(--dsk-hairline);
   /* Two soft layers: a close, tight one and a wide, faint one. */
   box-shadow: 0 2px 6px rgb(0 0 0 / 0.10), 0 28px 70px -24px rgb(0 0 0 / 0.38), 0 0 0 1px color-mix(in srgb, #fff 6%, transparent) inset;
-  backdrop-filter: saturate(160%) blur(40px); -webkit-backdrop-filter: saturate(160%) blur(40px);
   animation: dsk-open var(--dsk-t-base) var(--dsk-ease);
 }
-/* Short screens: a narrow window that sizes to its content, with more of the wallpaper showing through. */
-.dsk-window[data-size='compact'] { width: min(640px, 100%); background: color-mix(in srgb, var(--om-color-surface) 74%, transparent); }
+/* Short screens: a narrow window that sizes to its content. */
+.dsk-window[data-size='compact'] { width: min(640px, 100%); }
 /* Floating back and close buttons over the window's corners; no title bar, so the name is said once (the heading). */
 .dsk-window-bar {
   position: absolute; z-index: 2; top: var(--om-space-3); left: var(--om-space-3); right: var(--om-space-3);
@@ -164,7 +165,7 @@
 .dsk-window-body .om-page-title { font-size: clamp(1.75rem, 1.3rem + 1.4cqw, 2.375rem); font-weight: var(--om-font-weight-bold); letter-spacing: -0.03em; line-height: 1.1; }
 .dsk-window-body .om-page-lede { max-width: 68ch; color: var(--om-color-text-muted); font-size: var(--om-font-size-md); margin-top: var(--om-space-2); }
 .dsk-window-body .om-card {
-  background: color-mix(in srgb, var(--om-color-surface-raised) 82%, transparent);
+  background: var(--om-color-surface-raised);
   border: 1px solid var(--dsk-hairline); border-radius: 18px;
   box-shadow: 0 1px 0 color-mix(in srgb, #fff 5%, transparent) inset, 0 8px 24px -16px rgb(0 0 0 / 0.5);
 }

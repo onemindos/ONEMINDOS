@@ -639,10 +639,30 @@ def test_secrets_never_reach_the_audit(idc, settings):
     assert PASSWORD not in text and tok not in text and idc.cookies.get("onemind_session") not in text
 
 
-def test_signin_page_is_served_with_a_strict_csp(idc):
-    r = idc.get("/signin")
-    assert r.status_code == 200 and "frame-ancestors 'none'" in r.headers["content-security-policy"]
-    assert "/v1/auth/passkeys/register/options" in r.text
+def _signin(settings, clock, dist, path="/signin"):
+    with TestClient(create_app(replace(id_settings(settings), dashboard_dist=dist), clock=clock), client=LOCAL_PEER) as c:
+        return c.get(path, follow_redirects=False)
+
+
+def test_signin_page_is_served_with_a_strict_csp(settings, clock, tmp_path):
+    """A hub with no dashboard to serve: none is set, the folder is missing, or nothing was built into it."""
+    (tmp_path / "empty").mkdir()
+    for dist in (None, tmp_path / "missing", tmp_path / "empty"):
+        r = _signin(settings, clock, dist)
+        assert r.status_code == 200 and "frame-ancestors 'none'" in r.headers["content-security-policy"]
+        assert "/v1/auth/passkeys/register/options" in r.text
+
+
+def test_signin_leads_to_the_dashboard_when_there_is_one(settings, clock):
+    """WO-77: the address the hub and the CLI hand out opens the dashboard's sign-in page. The invite code is in the
+    part after #, which a browser keeps when Location has none of its own, and which no server ever sees."""
+    # A query is not passed on, and the way does not depend on what the request says about its host.
+    for path in ("/signin", "/signin?next=https://elsewhere.example/"):
+        r = _signin(settings, clock, settings.dashboard_dist, path)
+        assert r.status_code == 302 and r.headers["location"] == "/"
+        assert r.headers["cache-control"] == "no-store" and "set-cookie" not in r.headers
+    with TestClient(create_app(id_settings(settings), clock=clock), client=LOCAL_PEER) as c:
+        assert "onemind-test-dist" in c.get("/signin").text
 
 
 def test_only_identity_reads_cookies():

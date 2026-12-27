@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,7 +25,10 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 const (
@@ -146,20 +150,23 @@ func (s SystemdRunner) Prepare(ctx context.Context, appDir, folder string) error
 
 // Manager drives flatpak. One mutating call at a time.
 type Manager struct {
-	Run        Runner
-	InstallDir string // the Flatpak installation, including its AppStream cache
-	FilesDir   string // /data/onemind/desktop-apps: one granted folder per app
-	SessionDir string // /data/onemind/desktop-session: the launch file the streaming runtime reads
-	URL        string // the remote's .flatpakrepo (default RemoteURL; a test points it at a local repo)
+	Run          Runner
+	InstallDir   string // the Flatpak installation, including its AppStream cache
+	FilesDir     string // /data/onemind/desktop-apps: one granted folder per app
+	SessionDir   string // /data/onemind/desktop-session: the launch file the streaming runtime reads
+	ScreenAnswer string // screen account's native result for the approved screen request
+	ScreenUID    uint32 // owner of ScreenAnswer
+	URL          string // the remote's .flatpakrepo (default RemoteURL; a test points it at a local repo)
 	// Have reports whether a program is installed (default exec.LookPath).
 	Have func(string) bool
 	// Now is the clock for the update cache (default time.Now).
 	Now func() time.Time
 
-	mu    sync.Mutex
-	umu   sync.Mutex // guards the update cache
-	upd   map[string]bool
-	updAt time.Time
+	mu       sync.Mutex
+	screenMu sync.Mutex
+	umu      sync.Mutex // guards the update cache
+	upd      map[string]bool
+	updAt    time.Time
 }
 
 // updateTTL is how long the answer to "which apps have an update" is kept: asking the remote costs a network call
@@ -175,7 +182,8 @@ const (
 // NewDefault is the box's manager.
 func NewDefault() *Manager {
 	const dir, files, session = "/data/onemind/flatpak", "/data/onemind/desktop-apps", "/data/onemind/desktop-session"
-	return &Manager{Run: SystemdRunner{Dir: dir, FilesDir: files}, InstallDir: dir, FilesDir: files, SessionDir: session}
+	return &Manager{Run: SystemdRunner{Dir: dir, FilesDir: files}, InstallDir: dir, FilesDir: files, SessionDir: session,
+		ScreenAnswer: "/run/onemind-session/screen-launch-answer", ScreenUID: 965}
 }
 
 func (m *Manager) have(p string) bool {
@@ -544,20 +552,33 @@ const (
 // Launch hands an installed app to the box's screen session or to the streaming runtime. The file is written
 // atomically by root into SessionDir (root, 0755): the session can read it, never write one. The screen file carries
 // a fresh nonce so the session opens each approved launch once, and never again on a re-read.
-func (m *Manager) Launch(ctx context.Context, id, where string) error {
+func (m *Manager) Launch(ctx context.Context, id, where, launchGeneration string) error {
 	if err := m.ready(id); err != nil {
 		return err
 	}
 	name, line := "launch", id+"\n"
 	switch where {
 	case OnScreen, "":
-		name, line = ScreenLaunch, fmt.Sprintf("%s\t%d\n", id, m.now().UnixNano())
+		name = ScreenLaunch
 	case InStream:
 	default:
 		return &Refusal{"bad_target", "an app opens on the box's screen or in the stream"}
 	}
 	if ok, _ := m.isInstalled(ctx, id); !ok {
 		return &Refusal{"not_installed", id + " is not installed"}
+	}
+	var number string
+	if name == ScreenLaunch {
+		if !launchGenerationRE.MatchString(launchGeneration) || m.ScreenAnswer == "" {
+			return &Refusal{"not_opened", "The app did not open on this screen."}
+		}
+		m.screenMu.Lock()
+		defer m.screenMu.Unlock()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		number = fmt.Sprint(m.now().UnixNano())
+		line = fmt.Sprintf("%s\t%s\t%s\n", id, number, launchGeneration)
 	}
 	if err := os.MkdirAll(m.SessionDir, 0o755); err != nil {
 		return err
@@ -577,7 +598,67 @@ func (m *Manager) Launch(ctx context.Context, id, where string) error {
 	if err := os.Chmod(tmp.Name(), 0o644); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), filepath.Join(m.SessionDir, name))
+	request := filepath.Join(m.SessionDir, name)
+	if err := os.Rename(tmp.Name(), request); err != nil {
+		return err
+	}
+	if name == ScreenLaunch {
+		err := m.waitForScreen(ctx, number)
+		if err != nil {
+			if queued, readErr := os.ReadFile(request); readErr == nil && string(queued) == line {
+				_ = os.Remove(request)
+			}
+		}
+		return err
+	}
+	return nil
+}
+
+var launchGenerationRE = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+func (m *Manager) screenResult(number string) string {
+	fd, err := unix.Open(m.ScreenAnswer, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return ""
+	}
+	file := os.NewFile(uintptr(fd), "screen-launch-answer")
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Sys().(*syscall.Stat_t).Uid != m.ScreenUID {
+		return ""
+	}
+	answer, err := io.ReadAll(io.LimitReader(file, 48))
+	if err != nil {
+		return ""
+	}
+	request, result, ok := strings.Cut(strings.TrimSuffix(string(answer), "\n"), " ")
+	if !ok || request != number {
+		return ""
+	}
+	return result
+}
+
+func (m *Manager) waitForScreen(ctx context.Context, number string) error {
+	timeout := time.NewTimer(4 * time.Second)
+	defer timeout.Stop()
+	every := time.NewTicker(25 * time.Millisecond)
+	defer every.Stop()
+	refused := &Refusal{"not_opened", "The app did not open on this screen."}
+	for {
+		switch m.screenResult(number) {
+		case "opened":
+			return nil
+		case "failed":
+			return refused
+		}
+		select {
+		case <-ctx.Done():
+			return refused
+		case <-timeout.C:
+			return refused
+		case <-every.C:
+		}
+	}
 }
 
 // IsRefusal unwraps a *Refusal.

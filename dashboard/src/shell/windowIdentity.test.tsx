@@ -12,6 +12,7 @@ import type { BuiltinApp } from '../apps/registry';
 import { personStorage } from '../data/prefs';
 import { SessionProvider, useSession } from '../session';
 import { openScreen, renderApp, seriousViolations } from '../test/helpers';
+import { newSpacesDocument, spacesResponse } from '../test/spacesHub';
 import { identifyWindow } from './windowIdentity';
 
 const builtin = (id: string, name: string, icon: string, route = `/apps/${id}`, state = 'records') =>
@@ -50,6 +51,7 @@ function hub(list: (token: string) => BuiltinApp[] | Response | Promise<BuiltinA
       version: 1, classic_desktop: false, active_space_id: 'overview',
       spaces: [{ id: 'overview', name: 'Overview', kind: 'panels', layout: 'one', split: 0.5, wallpaper: 'default', slots: [] }],
     }, { headers: { etag: '"s1"' } });
+    if (path === '/v1/me/spaces') return spacesResponse(newSpacesDocument({ classic_desktop: true }));
     if (path === '/v1/builtin-apps') {
       const answer = await list(new Headers(init?.headers).get('authorization')?.replace(/^Bearer /, '') ?? '');
       return answer instanceof Response ? answer : Response.json(answer);
@@ -68,10 +70,10 @@ const appWindow = () => waitFor(() => {
 const dock = () => within(screen.getByRole('navigation', { name: 'Main' }));
 /** Nothing the desktop draws around the page is called "App". */
 function neverApp() {
-  for (const node of document.querySelectorAll('.wm-title-text, .dsk-dock-label, .dsk-preview-app, [data-window-id] > .om-visually-hidden')) {
+  for (const node of document.querySelectorAll('.wm-title-text, .dsk-dock-label, .bar-app-name, [data-window-id] > .om-visually-hidden')) {
     expect(node.textContent).not.toMatch(/^App\b(?! not found)/);
   }
-  expect(screen.queryByRole('button', { name: /\bApp( window menu)?$/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: /\bApp( menu)?$/ })).toBeNull();
 }
 
 it('names an app address after the app, and every other screen as before', () => {
@@ -118,8 +120,9 @@ it.each([
   for (const button of [`Move ${name}`, `Minimise ${name}`, `Maximise ${name}`, `Close ${name}`, `Resize ${name} (SE)`]) {
     expect(within(win).getByRole('button', { name: button })).toBeInTheDocument();
   }
-  expect(within(win).getByRole('button', { name: `Workspace 1: Send ${name} to workspace 2` })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: `${name} window menu` })).toHaveTextContent(name);
+  // Sending it to another workspace is in the window's menu, not a button that only says "1".
+  expect(within(win).queryByRole('button', { name: /workspace/ })).toBeNull();
+  expect(screen.getByRole('button', { name: `${name} menu` })).toHaveTextContent(name);
   const tile = dock().getByRole('link', { name });
   expect(tile).toHaveAttribute('aria-current', 'page');
   expect(tile).toHaveAttribute('href', route);
@@ -147,9 +150,9 @@ it('stays empty until the names are loaded, with buttons that still say what the
   const user = userEvent.setup();
   await user.click(screen.getByRole('button', { name: 'Window menu' }));
   await act(async () => answer(BUILTINS));
-  const trigger = await screen.findByRole('button', { name: 'Calendar window menu' });
+  const trigger = await screen.findByRole('button', { name: 'Calendar menu' });
   expect(trigger).toHaveAttribute('aria-expanded', 'true');
-  expect(trigger).toHaveFocus();
+  expect(screen.getByRole('group', { name: 'Calendar' })).toContainElement(document.activeElement as HTMLElement);
   expect(win.querySelector('.wm-title-text')).toHaveTextContent('Calendar');
   expect(dock().getByRole('link', { name: 'Calendar' })).toBeInTheDocument();
   expect(dock().queryByRole('link', { name: 'Open window' })).toBeNull();
@@ -282,7 +285,7 @@ describe.each([
       if (shown === 'gone') await waitFor(() => neverNamed(name));
       else {
         await screen.findByRole('region', { name });
-        expect(screen.getByRole('button', { name: `${name} window menu` })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: `${name} menu` })).toBeInTheDocument();
         expect(dock().getByRole('link', { name })).toBeInTheDocument();
       }
       neverApp();

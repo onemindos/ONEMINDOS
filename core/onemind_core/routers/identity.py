@@ -4,25 +4,31 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, Header, Request, Security
-from fastapi.responses import HTMLResponse, JSONResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.security import HTTPBearer
-from pydantic import BaseModel, Field, SecretStr, field_validator
+from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
+from starlette.concurrency import run_in_threadpool
 
+from .static import dashboard_index
 from ..apimodels import Action
 from ..auth import Principal
 from ..context import Gateway
 from ..errors import ApiError, error_responses
+from ..guard import reads_body
 from ..identity import IdentityService, ctx_of
 from ..identity import email as account_email
 from ..identity import remote_recovery
 from ..identity.approver_keys import KeyKind
 from ..identity.family_invites import FamilyInvites
+from ..identity.screenlock import FACTOR_COOKIE, FACTOR_LIFETIME, IDLE_LEASE_PATH
 from ..jsonbody import JsonBody
 from ..permissions.remember import RememberChoice
+from ..screenpeer import LOOPBACK_NAMES, from_box_screen, from_box_screen_program
 
 SIGNIN_HTML = Path(__file__).resolve().parent.parent / "identity" / "signin.html"
 
@@ -196,6 +202,47 @@ class LoginBody(BaseModel):
 
 class ScreenUnlockBody(BaseModel):
     password: str = Field(min_length=1, max_length=1024, description="the password of an owner, or of the person whose box screen session is locked")
+    # WO-72: who is signing in. At most one of the two; with neither, the password is tried for everyone who may open the screen.
+    person_id: str | None = Field(default=None, min_length=1, max_length=40, description="an id from GET /v1/auth/screen/people: only this person's password is checked")
+    username: str | None = Field(default=None, min_length=1, max_length=64, description="a typed sign-in name: only this person's password is checked")
+    completed_end: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$",
+                                     description="the local native helper's verified desktop cleanup receipt")
+
+    @model_validator(mode="after")
+    def _one_person(self):
+        if self.person_id is not None and self.username is not None:
+            raise ValueError("give person_id or username, not both")
+        return self
+
+
+class ScreenPerson(BaseModel):
+    id: str = Field(description="what POST /v1/auth/screen/unlock takes as person_id")
+    name: str
+
+
+class DesktopUnlockBody(ScreenUnlockBody):
+    resume_profile: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    next_profile: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    replace_person_id: str | None = Field(default=None, max_length=40)
+
+
+class DesktopRestartBody(BaseModel):
+    nonce: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
+class DesktopIdleBody(JsonBody):
+    minutes: Literal[0, 5, 15, 60]
+    arrival: bool = False
+
+
+class DesktopIdleActive(JsonBody):
+    profile: str = Field(pattern=r"^[0-9a-f]{32}$")
+    seconds: int = Field(ge=0, le=7200)
+    covered: bool = False
+
+
+class ScreenPeople(BaseModel):
+    people: list[ScreenPerson] = Field(description="who could open the box's screen now, the person who used it last first")
 
 
 class ScreenLockResult(BaseModel):
@@ -544,9 +591,11 @@ def register(app: FastAPI, gw: Gateway) -> None:
             raise svc.deny(p, "use an account's sign-in and recovery settings", reason="session_required")
         return ctx
 
-    def session_response(body: dict, status: int = 200) -> JSONResponse:
+    def session_response(body: dict, status: int = 200, *, to_dashboard: bool = False) -> Response:
         cookies = body.pop("_cookies", None)
-        resp = JSONResponse(status_code=status, content=body, headers={"Cache-Control": "no-store"})
+        headers = {"Cache-Control": "no-store"}
+        resp = (RedirectResponse("/?kiosk=1&desktop=1", status_code=303, headers=headers) if to_dashboard
+                else JSONResponse(status_code=status, content=body, headers=headers))
         if cookies:
             common = dict(max_age=cookies["max_age"], secure=cfg.cookie_secure, samesite="strict", path="/")
             resp.set_cookie(svc.cookie, cookies["session"], httponly=True, **common)
@@ -693,11 +742,159 @@ def register(app: FastAPI, gw: Gateway) -> None:
         return svc.screen.lock(p, "screen" if at_box and p is None else "owner" if p is not None and p.is_owner else "person")
 
     @app.post("/v1/auth/screen/unlock", operation_id="auth.screen.unlock", tags=["auth"], response_model=ScreenUnlockResult,
-              responses=R(401, 403, 422, 429))
+              responses=R(401, 403, 409, 422, 429))
     def screen_unlock(body: ScreenUnlockBody, request: Request) -> dict:
-        """At the box only (loopback, no proxy): the screen lock's PAM helper sends the typed password. An owner's
-        password unlocks every screen session; anyone else's their own. Rate limited like sign-in; audited."""
-        return svc.screen.unlock(request, body.password)
+        """At the box only (loopback, no proxy): the box's sign-in screen sends the chosen person or the typed name with
+        the password, and only that person's password is checked; the fallback lock's PAM helper sends the password
+        alone. The tracked desktop opens only for its signed-in person. To change people, use the native sign-in screen.
+        403 owner_only: the password is right, but this person may not open the screen now. One limit for the whole screen;
+        audited."""
+        return svc.screen.unlock(request, body.password, body.person_id, body.username, completed_end=body.completed_end)
+
+    # Private native desktop/Chromium protocol. The shared SDK has no caller for these endpoints.
+    @app.post("/v1/auth/screen/handoff/unlock", include_in_schema=False)
+    def desktop_unlock(body: DesktopUnlockBody, request: Request) -> Response:
+        result = svc.screen.unlock(request, body.password, body.person_id, body.username, handoff=True,
+                                   resume_profile=body.resume_profile, next_profile=body.next_profile,
+                                   replace_person_id=body.replace_person_id, completed_end=body.completed_end)
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+    @app.post("/v1/auth/screen/handoff/restart", include_in_schema=False)
+    def desktop_restart(body: DesktopRestartBody, request: Request) -> Response:
+        started = svc.screen.request_desktop_restart(request, body.nonce)
+        return Response(status_code=204 if started else 208, headers={"Cache-Control": "no-store"})
+
+    @app.get("/v1/auth/screen/handoff/state", include_in_schema=False)
+    def desktop_state(request: Request) -> Response:
+        return JSONResponse(svc.screen.handoff_state(request), headers={"Cache-Control": "no-store"})
+
+    fallback_path = "/v1/auth/screen/handoff/fallback-lock"
+
+    def require_fallback_page(request: Request) -> None:
+        origin = request.headers.get("origin")
+        own_origin = str(request.base_url).rstrip("/")
+        if (not from_box_screen(request) or request.url.hostname not in LOOPBACK_NAMES
+                or request.headers.get("sec-fetch-site") != "same-origin"
+                or (origin != own_origin and (request.method != "GET" or origin is not None))):
+            raise ApiError(404, "not_found", "no such resource")
+
+    @app.get(fallback_path, include_in_schema=False)
+    def desktop_fallback_status(request: Request) -> Response:
+        require_fallback_page(request)
+        with svc.screen.transition:
+            if not svc.screen.desktop_fallback_pending():
+                raise ApiError(404, "not_found", "no such resource")
+        return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+    @app.post(fallback_path, include_in_schema=False)
+    def desktop_fallback_lock(request: Request) -> Response:
+        require_fallback_page(request)
+        with svc.screen.transition:
+            if not svc.screen.desktop_fallback_pending():
+                try:
+                    principal(request)
+                except ApiError:
+                    raise ApiError(404, "not_found", "no such resource") from None
+                ctx = ctx_of(request)
+                if (ctx is None or ctx.session is None or ctx.session.id != svc.screen.seat_session
+                        or ctx.session.locked_at or ctx.session.page_locked_at or not svc.screen.idle_lease_ms()):
+                    raise ApiError(404, "not_found", "no such resource")
+            svc.screen.lock(None, "dashboard_fallback")
+        return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+    @app.post(IDLE_LEASE_PATH, include_in_schema=False)
+    def desktop_idle(body: DesktopIdleBody, request: Request) -> Response:
+        if not from_box_screen(request) or request.url.hostname not in LOOPBACK_NAMES:
+            raise ApiError(404, "not_found", "no such resource")
+        principal(request)  # authenticates the cookie and CSRF without extending the session
+        ctx = ctx_of(request)
+        remaining, covered, fresh = svc.screen.desktop_idle_preference(
+            request, ctx.session if ctx else None, body.minutes, body.arrival,
+        )
+        state = {"lease_ms": remaining, "covered": covered}
+        if body.arrival:
+            state["fresh"] = fresh
+        return JSONResponse(state, headers={"Cache-Control": "no-store"})
+
+    @app.post("/v1/auth/screen/handoff/idle-active", include_in_schema=False)
+    def desktop_idle_active(body: DesktopIdleActive, request: Request) -> Response:
+        svc.screen.desktop_idle_active(request, body.profile, body.seconds, body.covered)
+        return Response(status_code=204)
+
+    async def handoff_body(request: Request, pattern: bytes, size: int) -> str:
+        media_type = request.headers.get("content-type", "").partition(";")[0].strip()
+        data = bytearray()
+        if media_type == "application/x-www-form-urlencoded":
+            async for part in request.stream():
+                if len(data) + len(part) > size:
+                    break
+                data.extend(part)
+                if not part:
+                    match = re.fullmatch(pattern, data)
+                    if match:
+                        return match[1].decode("ascii")
+        return ""
+
+    @app.post("/v1/auth/screen/handoff/open", include_in_schema=False)
+    @reads_body
+    async def desktop_open(request: Request) -> Response:
+        code = await handoff_body(request, rb"grant=([A-Za-z0-9_-]{43})", 49)
+        await run_in_threadpool(svc.screen.handoff_opened, request, code)
+        return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+    @app.post("/v1/auth/screen/handoff/cleanup", include_in_schema=False)
+    @reads_body
+    async def desktop_cleanup(request: Request) -> Response:
+        code = await handoff_body(request, rb"grant=([A-Za-z0-9_-]{43})", 49)
+        await run_in_threadpool(svc.screen.handoff_cleanup, request, code)
+        return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+    @app.post("/v1/auth/screen/handoff/redeem", include_in_schema=False)
+    @reads_body
+    async def desktop_redeem(request: Request) -> Response:
+        if not from_box_screen(request) or request.url.hostname not in LOOPBACK_NAMES:
+            raise svc.screen.handoff_refused("not_box_window")
+        # The new incognito app starts at the gated local file. No other page is a handoff entry point.
+        if (request.headers.get("origin"), request.headers.get("sec-fetch-site"),
+                request.headers.get("sec-fetch-mode"), request.headers.get("sec-fetch-dest")) != (
+                    "null", "cross-site", "navigate", "document",
+                ):
+            svc.screen.handoff_refused("not_box_window")
+            return RedirectResponse("/?kiosk=1", status_code=303, headers={"Cache-Control": "no-store"})
+        code = await handoff_body(request, rb"grant=([A-Za-z0-9_-]{43})", 49)
+        try:
+            body = await run_in_threadpool(svc.screen.redeem_handoff, request, code)
+        except ApiError:
+            with svc.screen.transition:
+                recovery = svc.screen.desktop_fallback_pending()
+            path = "/?kiosk=1&desktop-fallback=1" if recovery else "/?kiosk=1"
+            return RedirectResponse(path, status_code=303, headers={"Cache-Control": "no-store"})
+        challenge = body.pop("factor_challenge", None)
+        if challenge:
+            response = RedirectResponse("/?screen-factor=1&kiosk=1", status_code=303, headers={"Cache-Control": "no-store"})
+            response.set_cookie(FACTOR_COOKIE, challenge, max_age=int(FACTOR_LIFETIME.total_seconds()),
+                                secure=True, httponly=True, samesite="strict", path="/")
+            return response
+        return session_response(body, to_dashboard=True)
+
+    @app.post("/v1/auth/screen/handoff/factor", include_in_schema=False)
+    @reads_body
+    async def desktop_factor(request: Request) -> Response:
+        code = await handoff_body(request, rb"code=([0-9]{6})", 11)
+        body = await run_in_threadpool(svc.screen.complete_factor, request, code)
+        response = session_response(body, to_dashboard=True)
+        response.delete_cookie(FACTOR_COOKIE, path="/", secure=True, httponly=True, samesite="strict")
+        return response
+
+    @app.get("/v1/auth/screen/people", operation_id="auth.screen.people", tags=["auth"], response_model=ScreenPeople,
+             responses=R(404))
+    def screen_people(request: Request):
+        """The names on the box's own sign-in screen (WO-72): only the people who could open the screen now. Answers
+        only a program of that screen's own account, over loopback; everyone else (the home network, apps, other local
+        accounts, and web pages in the box's own browser) gets the same 404 as for an address that does not exist."""
+        if not from_box_screen_program(request):
+            raise ApiError(404, "not_found", "no such resource")  # word for word errors.py's answer to an unknown path
+        return JSONResponse({"people": svc.screen.people()}, headers={"Cache-Control": "no-store"})
 
     @app.get("/v1/auth/sessions", operation_id="auth.sessions.list", tags=["auth"], responses=R(401, 403))
     def sessions(request: Request, p: Principal = Depends(principal)):
@@ -925,9 +1122,15 @@ def register(app: FastAPI, gw: Gateway) -> None:
     def rescue_verify(body: RescueVerifyBody, request: Request, p: Principal = Depends(principal)):
         return svc.rescue_verify(request, p, body.credential)
 
-    # ---- the minimal sign-in page (until the new UI wires its own screens) ---------------------------
+    # ---- the sign-in address ---------------------------------------------------------------------------
+    # The hub and the CLI hand out /signin and /signin#enrol=CODE. With a dashboard to serve they lead to its
+    # sign-in page: a browser keeps the part after # across the redirect and never sends it here, so the hub
+    # neither sees nor logs an invite code. The small page below stays for a hub without a dashboard.
     @app.get("/signin", include_in_schema=False)
     def signin_page():
+        if dashboard_index(gw.settings) is not None:
+            return RedirectResponse("/", status_code=302,
+                                    headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
         return HTMLResponse(SIGNIN_HTML.read_text(), headers={
             "Cache-Control": "no-cache",
             "Content-Security-Policy": "default-src 'none'; script-src 'self' 'unsafe-inline'; "

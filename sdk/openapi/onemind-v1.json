@@ -5517,6 +5517,91 @@
         "title": "BoxPosition",
         "type": "object"
       },
+      "BoxScreen": {
+        "properties": {
+          "battery": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScreenBattery"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null: no battery, or its state is not known now"
+          },
+          "desktop_apps": {
+            "description": "Debian apps available to an owner signed in on this screen",
+            "items": {
+              "$ref": "#/components/schemas/NativeApp"
+            },
+            "title": "Desktop Apps",
+            "type": "array"
+          },
+          "network": {
+            "anyOf": [
+              {
+                "enum": [
+                  "wired",
+                  "wifi",
+                  "offline"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "how the box is connected; null when it is not known now",
+            "title": "Network"
+          },
+          "open_program_count": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "managed program count for the live desktop session when explicitly requested and available",
+            "title": "Open Program Count"
+          },
+          "programs": {
+            "description": "the box's own programs this screen can open now",
+            "items": {
+              "enum": [
+                "browser",
+                "terminal",
+                "files"
+              ],
+              "type": "string"
+            },
+            "title": "Programs",
+            "type": "array"
+          },
+          "recovery_gesture": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "notification of a recent denied native launcher gesture on this screen",
+            "title": "Recovery Gesture"
+          }
+        },
+        "required": [
+          "programs",
+          "battery",
+          "network"
+        ],
+        "title": "BoxScreen",
+        "type": "object"
+      },
       "BrandView": {
         "additionalProperties": false,
         "properties": {
@@ -18236,6 +18321,160 @@
         "title": "KitMember",
         "type": "object"
       },
+      "KitPrincipal": {
+        "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "role",
+          "display_name"
+        ],
+        "title": "KitPrincipal",
+        "type": "object"
+      },
+      "KitRedeemBody": {
+        "additionalProperties": false,
+        "properties": {
+          "client": {
+            "default": "browser",
+            "description": "browser: the answer sets the sign-in cookies. app or cli: it carries tokens instead.",
+            "pattern": "^(browser|app|cli)$",
+            "title": "Client",
+            "type": "string"
+          },
+          "code": {
+            "description": "The code the box's console shows after the owner recovery key was typed there: 12 letters and digits, hyphens and case ignored. Works once, for 15 minutes.",
+            "maxLength": 32,
+            "minLength": 12,
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "KitRedeemBody",
+        "type": "object"
+      },
+      "KitSession": {
+        "properties": {
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "expires_at"
+        ],
+        "title": "KitSession",
+        "type": "object"
+      },
+      "KitSignIn": {
+        "description": "The owner's new session, as after a password sign-in (IdentityService.start_session).",
+        "properties": {
+          "access_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "App and CLI only.",
+            "title": "Access Token"
+          },
+          "csrf_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Browser only: repeat it in OneMind-CSRF on every change.",
+            "title": "Csrf Token"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "App and CLI only: when access_token ends.",
+            "title": "Expires At"
+          },
+          "principal": {
+            "$ref": "#/components/schemas/KitPrincipal"
+          },
+          "refresh_expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "App and CLI only.",
+            "title": "Refresh Expires At"
+          },
+          "refresh_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "App and CLI only.",
+            "title": "Refresh Token"
+          },
+          "session": {
+            "$ref": "#/components/schemas/KitSession"
+          }
+        },
+        "required": [
+          "session",
+          "principal"
+        ],
+        "title": "KitSignIn",
+        "type": "object"
+      },
       "KitState": {
         "properties": {
           "confirmed_at": {
@@ -22109,6 +22348,40 @@
           "name"
         ],
         "title": "NamedPlace",
+        "type": "object"
+      },
+      "NativeApp": {
+        "properties": {
+          "icon_png": {
+            "anyOf": [
+              {
+                "maxLength": 21848,
+                "pattern": "^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Png"
+          },
+          "id": {
+            "pattern": "^[a-z0-9][a-z0-9.-]{0,39}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "NativeApp",
         "type": "object"
       },
       "NatsKeyBody": {
@@ -27228,6 +27501,65 @@
         "title": "PrincipalRef",
         "type": "object"
       },
+      "ProgramOpen": {
+        "additionalProperties": false,
+        "properties": {
+          "program": {
+            "anyOf": [
+              {
+                "enum": [
+                  "browser",
+                  "terminal",
+                  "files"
+                ],
+                "type": "string"
+              },
+              {
+                "pattern": "^desktop:[a-z0-9][a-z0-9.-]{0,39}$",
+                "type": "string"
+              }
+            ],
+            "title": "Program"
+          }
+        },
+        "required": [
+          "program"
+        ],
+        "title": "ProgramOpen",
+        "type": "object"
+      },
+      "ProgramOpened": {
+        "properties": {
+          "came_forward": {
+            "description": "true when it was open already and came to the front",
+            "title": "Came Forward",
+            "type": "boolean"
+          },
+          "program": {
+            "anyOf": [
+              {
+                "enum": [
+                  "browser",
+                  "terminal",
+                  "files"
+                ],
+                "type": "string"
+              },
+              {
+                "pattern": "^desktop:[a-z0-9][a-z0-9.-]{0,39}$",
+                "type": "string"
+              }
+            ],
+            "title": "Program"
+          }
+        },
+        "required": [
+          "program",
+          "came_forward"
+        ],
+        "title": "ProgramOpened",
+        "type": "object"
+      },
       "Project": {
         "additionalProperties": false,
         "properties": {
@@ -30696,7 +31028,7 @@
             "items": {
               "$ref": "#/components/schemas/SpaceWindow"
             },
-            "maxItems": 8,
+            "maxItems": 40,
             "title": "Windows",
             "type": "array"
           }
@@ -30944,6 +31276,27 @@
         "title": "SceneDocument",
         "type": "object"
       },
+      "ScreenBattery": {
+        "properties": {
+          "charging": {
+            "description": "true while the box runs on its charger",
+            "title": "Charging",
+            "type": "boolean"
+          },
+          "percent": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Percent",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "percent",
+          "charging"
+        ],
+        "title": "ScreenBattery",
+        "type": "object"
+      },
       "ScreenBoxCode": {
         "properties": {
           "code": {
@@ -31035,6 +31388,42 @@
         "title": "ScreenLockResult",
         "type": "object"
       },
+      "ScreenPeople": {
+        "properties": {
+          "people": {
+            "description": "who could open the box's screen now, the person who used it last first",
+            "items": {
+              "$ref": "#/components/schemas/ScreenPerson"
+            },
+            "title": "People",
+            "type": "array"
+          }
+        },
+        "required": [
+          "people"
+        ],
+        "title": "ScreenPeople",
+        "type": "object"
+      },
+      "ScreenPerson": {
+        "properties": {
+          "id": {
+            "description": "what POST /v1/auth/screen/unlock takes as person_id",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "ScreenPerson",
+        "type": "object"
+      },
       "ScreenPhonePair": {
         "properties": {
           "expires_at": {
@@ -31056,12 +31445,53 @@
       },
       "ScreenUnlockBody": {
         "properties": {
+          "completed_end": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the local native helper's verified desktop cleanup receipt",
+            "title": "Completed End"
+          },
           "password": {
             "description": "the password of an owner, or of the person whose box screen session is locked",
             "maxLength": 1024,
             "minLength": 1,
             "title": "Password",
             "type": "string"
+          },
+          "person_id": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "an id from GET /v1/auth/screen/people: only this person's password is checked",
+            "title": "Person Id"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "a typed sign-in name: only this person's password is checked",
+            "title": "Username"
           }
         },
         "required": [
@@ -49758,6 +50188,78 @@
         ]
       }
     },
+    "/v1/auth/recovery/kit/redeem": {
+      "post": {
+        "description": "From any device: a one-time code from the box's console signs its owner in, as a normal owner session at\npassword level (auth_method \"kit\", the normal lifetime; design path 2), so they can add a new passkey. It is\nnot a passkey step-up, so approvals that need a passkey still ask for one.",
+        "operationId": "auth.recovery.kit.redeem",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KitRedeemBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KitSignIn"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too many requests, attempts or open streams, or the pending-action cap (rate_limited); see Retry-After"
+          }
+        },
+        "summary": "Kit Redeem",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/v1/auth/recovery/options": {
       "post": {
         "operationId": "auth.recovery.options",
@@ -50734,9 +51236,41 @@
         ]
       }
     },
+    "/v1/auth/screen/people": {
+      "get": {
+        "description": "The names on the box's own sign-in screen (WO-72): only the people who could open the screen now. Answers\nonly a program of that screen's own account, over loopback; everyone else (the home network, apps, other local\naccounts, and web pages in the box's own browser) gets the same 404 as for an address that does not exist.",
+        "operationId": "auth.screen.people",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenPeople"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          }
+        },
+        "summary": "Screen People",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/v1/auth/screen/unlock": {
       "post": {
-        "description": "At the box only (loopback, no proxy): the screen lock's PAM helper sends the typed password. An owner's\npassword unlocks every screen session; anyone else's their own. Rate limited like sign-in; audited.",
+        "description": "At the box only (loopback, no proxy): the box's sign-in screen sends the chosen person or the typed name with\nthe password, and only that person's password is checked; the fallback lock's PAM helper sends the password\nalone. The tracked desktop opens only for its signed-in person. To change people, use the native sign-in screen.\n403 owner_only: the password is right, but this person may not open the screen now. One limit for the whole screen;\naudited.",
         "operationId": "auth.screen.unlock",
         "requestBody": {
           "content": {
@@ -50778,6 +51312,16 @@
               }
             },
             "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
           },
           "413": {
             "content": {
@@ -68394,6 +68938,179 @@
         ]
       }
     },
+    "/v1/instance/screen": {
+      "get": {
+        "description": "What OneMind's page on the box's own screen shows there and nowhere else. It names no address, network or\nmachine. 404 to everyone else, so a page can also learn from it where it runs.",
+        "operationId": "instance.screen.get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "count_programs",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Count Programs",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoxScreen"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "summary": "Get Screen",
+        "tags": [
+          "instance"
+        ]
+      }
+    },
+    "/v1/instance/screen/open": {
+      "post": {
+        "description": "Open one of the box's own programs on the box's screen, or bring it to the front when it is open already.\nAnswers within five seconds, also when it did not open.",
+        "operationId": "instance.screen.open",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProgramOpen"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgramOpened"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too many requests, attempts or open streams, or the pending-action cap (rate_limited); see Retry-After"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Open Program",
+        "tags": [
+          "instance"
+        ]
+      }
+    },
     "/v1/integration-devices": {
       "get": {
         "operationId": "integrationdevices.list",
@@ -74447,6 +75164,7 @@
         ]
       },
       "put": {
+        "description": "New or changed layouts accept at most eight windows. Existing larger layouts can be kept unchanged.\n\nA larger layout that is left out of the list is kept as well.",
         "operationId": "me.spaces.save",
         "parameters": [
           {

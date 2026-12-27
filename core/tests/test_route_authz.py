@@ -44,6 +44,7 @@ PUBLIC = {
     ("POST", "/v1/auth/setup"),                # first owner; screen code or headless install token
     ("GET", "/v1/auth/setup/status"),          # no account fields, just whether the box is ready
     ("GET", "/v1/instance/kiosk/screen"),      # 404 unless the kernel says the box screen's own account called over loopback
+    ("GET", "/v1/instance/screen"),            # WO-75: 404 unless OneMind's own page on the box's screen asks; no address or name in it
     ("POST", "/v1/system/screen-keys"),        # WO-71: 404 unless OneMind's own program on the box's screen asks; changes nothing
     ("POST", "/v1/auth/setup/options"),        # code stays on the screen
     ("POST", "/v1/auth/recovery/options"),     # no user data, screen is on the home network
@@ -53,6 +54,18 @@ PUBLIC = {
     ("POST", "/v1/auth/enrol"),                # one-time enrolment code in the body; rate limited
     ("POST", "/v1/auth/refresh"),              # refresh token in the body; rate limited
     ("POST", "/v1/auth/screen/unlock"),        # worklist 60: at the box only (403 elsewhere); the password in the body is the credential; rate limited
+    ("POST", "/v1/auth/screen/handoff/unlock"),  # WO-73: native screen peer and named password
+    ("POST", "/v1/auth/screen/handoff/open"),    # WO-73: native screen peer and one-time body grant
+    ("POST", "/v1/auth/screen/handoff/redeem"),  # WO-73: local browser form and opened one-time body grant
+    ("POST", "/v1/auth/screen/handoff/factor"),  # WO-73: local same-origin factor cookie and authenticator code
+    ("POST", "/v1/auth/screen/handoff/idle"),    # screen cookie and strict local peer
+    ("POST", "/v1/auth/screen/handoff/idle-active"),    # native compositor only
+    ("GET", "/v1/auth/screen/handoff/fallback-lock"),   # no data outside the verified local page
+    ("POST", "/v1/auth/screen/handoff/fallback-lock"),  # unauthenticated same-origin box screen only
+    ("POST", "/v1/auth/screen/handoff/restart"),  # WO-84: exact native transition only
+    ("GET", "/v1/auth/screen/handoff/state"),   # WO-73: native screen peer only
+    ("POST", "/v1/auth/screen/handoff/cleanup"), # WO-73: native keeper confirms former work was shut
+    ("GET", "/v1/auth/screen/people"),         # WO-72: 404 unless a program of the box screen's own account asks, never a web page (screenpeer.py)
     ("GET", "/signin"),                        # static sign-in page
     ("POST", "/v1/fabric/join-requests"),      # a joining node: the one-time join code authenticates; files node.join only; rate limited
     ("POST", "/v1/fabric/phone-pairings/claim"),  # a phone's one-time code in the body is the only credential; unknown code is 401; grants no session; rate limited

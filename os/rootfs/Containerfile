@@ -541,6 +541,14 @@ RUN set -eu; \
     rm -f /usr/sbin/policy-rc.d /etc/dpkg/dpkg.cfg.d/onemind-build-speedup /etc/apt/apt.conf.d/docker-* /etc/dpkg/dpkg.cfg.d/docker-*; \
     test ! -e /etc/ssl/private/ssl-cert-snakeoil.key -a ! -e /etc/ssl/certs/ssl-cert-snakeoil.pem; \
     test -z "$(find /etc/cups/ssl /usr/lib/onemind/cups-default/ssl -mindepth 1 -print -quit)"; \
+    # Fontconfig stores directory mtimes with nanoseconds. Match the whole-second image timestamps before caching. \
+    if [ "${LEG}" = debian ]; then \
+      font_epoch="${SOURCE_DATE_EPOCH:-$(date +%s)}"; \
+      for font_dir in /usr/share/fonts /usr/local/share/fonts; do \
+        if [ -d "$font_dir" ]; then find "$font_dir" -type d -exec touch -m -d "@$font_epoch" {} +; fi; \
+      done; \
+      fc-cache -sf; \
+    fi; \
     cat /usr/lib/onemind/build-info.txt
 
 # Third-party notices (final review 2, C-06): written from what this image really holds (the dpkg list above, each

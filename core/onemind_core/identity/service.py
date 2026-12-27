@@ -73,7 +73,7 @@ from .models import (
 )
 from .onboarding import SETUP_PATHS, AccountSetup
 from .presence import BoxPresence
-from .screenlock import ScreenLock
+from .screenlock import IDLE_LEASE_PATH, ScreenLock
 from .settings import IdentitySettings
 from .verification import Verification
 
@@ -138,6 +138,11 @@ def named_cookie(request: Request, name: str) -> str:
     """The raw value of one named cookie, or "". H-16: identity is the only module that reads cookies; a caller
     gets a value to revoke or check, never an authenticated principal from it (cookie auth needs CSRF defence)."""
     return request.cookies.get(name, "")
+
+
+def carries_sign_in(request: Request) -> bool:
+    """Whether the request brings any cookie or credential at all: a reason to ask who it is, never an answer to that."""
+    return bool(request.cookies or request.headers.get("authorization"))
 
 
 def source_of(request: Request) -> str:
@@ -453,6 +458,7 @@ class IdentityService:
         s = self.repo.one(select(SessionRow).where(SessionRow.secret_hash == sha256_hex(raw)))
         user = self._browser_user(s, now)
         if user is None:
+            self.screen.refuse_aged_seat_cookie(request, s)
             return None
         if s.screen:
             self.screen.refuse_if_locked(request, s, user, now)  # worklist 60: the box screen's lock
@@ -465,7 +471,8 @@ class IdentityService:
                 self.emit("authz", "denied", {"attempted": f"{request.method} {request.url.path}", "reason": "csrf"},
                           self.principal_for(user), severity="warning")
                 raise ApiError(403, "permission_denied", "missing or wrong OneMind-CSRF header", reason="csrf")
-        if s.page_locked_at is None:  # signing out or locking again is no use of a locked session
+        # A native lock lease heartbeat by itself cannot keep a signed-in session alive.
+        if s.page_locked_at is None and request.url.path != IDLE_LEASE_PATH:
             self._touch_session(s, user, now)
         return AuthContext(self.principal_for(user), self._session_scopes(user), user=user, session=s)
 
@@ -543,12 +550,13 @@ class IdentityService:
         return label[:200]
 
     def start_session(self, request: Request, user: UserRow, method: str, client: str | None,
-                      bearer: bool, passkey: bool, install_id: str | None = None) -> dict:
+                      bearer: bool, passkey: bool, install_id: str | None = None, *,
+                      replaces_screen_session: str | None = None) -> dict:
         """Create a session; returns the body, with secrets, and `_cookies` for the router to set."""
         now = self.now()
         sid = new_id("ses")
         out: dict = {}
-        ended = None if bearer else self._locked_in_this_browser(request, user)
+        ended = None if bearer else replaces_screen_session or self._locked_in_this_browser(request, user)
         cred_id = getattr(request.state, "onemind_passkey_id", None) if passkey else None
         common = dict(id=sid, user_id=user.id, client=self._client_label(request, client), auth_method=method,
                       passkey_at=now if passkey else None, totp_at=now if method == "password+totp" else None,
@@ -633,7 +641,12 @@ class IdentityService:
         mine = s is not None and ctx is not None and ctx.user is not None and s.user_id == ctx.user.id
         if s is None or not (mine or self._owner_wide(ctx, p)):
             raise ApiError(404, "not_found", "no such session")
-        self.repo.update(SessionRow, [SessionRow.id == s.id, SessionRow.revoked_at.is_(None)], {"revoked_at": self.now()})
+        with self.screen.transition:
+            if s.screen:
+                self.screen.forget_seat_eligibility(s.user_id)
+                self.screen.invalidate_handoff(s.user_id)
+            self.repo.update(SessionRow, [SessionRow.id == s.id, SessionRow.revoked_at.is_(None)], {"revoked_at": self.now()})
+            self.screen.session_revoked(s.id)
         self.emit("auth", "session.revoked", {"session_id": s.id, "user_id": s.user_id}, p)
 
     def lock_session(self, ctx: AuthContext | None) -> None:
@@ -648,7 +661,11 @@ class IdentityService:
     def logout(self, ctx: AuthContext | None) -> None:
         if ctx is None or ctx.session is None:
             raise ApiError(409, "conflict", "this credential is not a session", reason="not_a_session")
-        self.repo.update(SessionRow, [SessionRow.id == ctx.session.id], {"revoked_at": self.now()})
+        with self.screen.transition:
+            self.screen.invalidate_handoff(ctx.session.user_id)
+            self.screen.forget_seat_eligibility(ctx.session.user_id)
+            self.repo.update(SessionRow, [SessionRow.id == ctx.session.id], {"revoked_at": self.now()})
+            self.screen.session_revoked(ctx.session.id)
         self.emit("auth", "logout", {"session_id": ctx.session.id}, ctx.principal)
 
     def refresh(self, request: Request, refresh_token: str) -> dict:
@@ -690,7 +707,7 @@ class IdentityService:
             raise ApiError(401, "unauthenticated", "wrong username or password", reason="bad_credentials")
         return u
 
-    def _consume_totp(self, request: Request, user: UserRow, totp: str | None) -> None:
+    def _consume_totp(self, request: Request, user: UserRow, totp: str | None, *, account_only: bool = False) -> None:
         if not totp or not user.totp_secret:
             raise ApiError(401, "unauthenticated", "sign in with an authenticator code",
                            reason="totp_required")
@@ -704,7 +721,8 @@ class IdentityService:
             or_(UserRow.totp_last_step.is_(None), UserRow.totp_last_step < step),
         ], {"totp_last_step": step}):
             return
-        for key in (src, f"account:{user.username}"):
+        keys = (f"account:{user.username}",) if account_only else (src, f"account:{user.username}")
+        for key in keys:
             self.limiter.fail(key, now)
         self.emit("auth", "login.failed", {"user_id": user.id, "method": "password+totp",
                                            "source": src, "reason": "totp_invalid"}, severity="warning")
@@ -1910,9 +1928,12 @@ class IdentityService:
             raise ApiError(404, "not_found", "no such user")
         self._last_owner_guard(u, True)
         now = self.now()  # removing power is a direct write: no step-up (§12.1)
-        self.repo.update(UserRow, [UserRow.id == u.id], {"disabled": True, "updated_at": now})
-        sessions = self.repo.update(SessionRow, [SessionRow.user_id == u.id, SessionRow.revoked_at.is_(None)],
-                                    {"revoked_at": now})
+        with self.screen.transition:
+            self.screen.invalidate_handoff(u.id)
+            self.screen.forget_seat_eligibility(u.id)
+            self.repo.update(UserRow, [UserRow.id == u.id], {"disabled": True, "updated_at": now})
+            sessions = self.repo.update(SessionRow, [SessionRow.user_id == u.id, SessionRow.revoked_at.is_(None)],
+                                        {"revoked_at": now})
         tokens = self.repo.update(TokenRow, [or_(TokenRow.owner_user_id == u.id, TokenRow.principal_id == u.id),
                                              TokenRow.revoked_at.is_(None)], {"revoked_at": now})
         for agent in sorted({t.principal_id for t in self.repo.all(select(TokenRow).where(TokenRow.id.in_(tokens)))

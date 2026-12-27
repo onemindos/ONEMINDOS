@@ -27,7 +27,7 @@ test('a wrong token is refused on the sign-in screen', async ({ page }) => {
   await page.goto('/');
   await openTokenForm(page);
   await page.getByLabel('Access token').fill('not-a-real-token-0000000000000000');
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('alert')).toHaveText('That token was not accepted by the hub.');
 });
 
@@ -52,8 +52,10 @@ test('the owner signs in and sees the hub node online', async ({ page, request }
   const node = (await hub.nodes()).find((n) => n.role === 'hub' && n.status === 'online')!;
 
   await signIn(page, E.ownerToken);
-  await navTo(page, 'Nodes');
-  const card = page.getByRole('article', { name: node.hostname, exact: true });
+  await navTo(page, 'Fabric');
+  const fabric = page.getByRole('region', { name: 'Fabric', exact: true });
+  await fabric.getByRole('navigation', { name: 'Fabric' }).getByRole('link', { name: 'Computers', exact: true }).click();
+  const card = fabric.getByRole('article', { name: node.hostname, exact: true });
   await expect(card).toBeVisible();
   await expect(card).toContainText('Hub');
   await expect(card).toContainText('Online');

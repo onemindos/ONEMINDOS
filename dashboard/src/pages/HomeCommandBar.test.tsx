@@ -36,7 +36,7 @@ it('restores the run bar from the signed-in person’s appearance choice: in the
   const input = within(bar).getByRole('textbox', { name: 'Run a command or ask an agent' });
   fireEvent.change(input, { target: { value: 'nodes' } });
   fireEvent.submit(bar);
-  expect(await screen.findByRole('region', { name: 'Nodes' })).toBeInTheDocument();
+  expect(await screen.findByRole('region', { name: 'Fabric' })).toBeInTheDocument();
   // The Console view (sidebar) has no dock: there the bar stays on Home and opens the palette.
   fireEvent.click(screen.getByRole('button', { name: /Account/ }));
   fireEvent.click(screen.getByRole('button', { name: 'Console view' }));

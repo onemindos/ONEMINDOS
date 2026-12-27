@@ -57,7 +57,13 @@ it('keeps every previous settings route: each is a section with a page or a scre
       expect(screen?.redirects ?? [], id).toContainEqual({ from: `/settings/${id}`, to: page.to });
     } else expect(page.load, id).toBeTypeOf('function');
   }
-  expect(SETTINGS_SECTIONS).toHaveLength(PREVIOUS_ROUTES.length);
+  expect(SETTINGS_SECTIONS.map((section) => section.id).sort()).toEqual([...PREVIOUS_ROUTES, 'lock-screen'].sort());
+});
+
+it.each(['lock', 'password', 'screen', 'sleep', 'idle', 'timeout'])('finds Lock screen by searching for %s', async (term) => {
+  mount('/settings');
+  await userEvent.setup().type(await screen.findByRole('searchbox', { name: 'Search settings' }), term);
+  expect(screen.getByRole('link', { name: 'Lock screen' })).toHaveAttribute('href', '/settings/lock-screen');
 });
 
 it('has no loose Settings route outside the tree', () => {

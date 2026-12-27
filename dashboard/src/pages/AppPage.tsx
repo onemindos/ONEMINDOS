@@ -201,7 +201,7 @@ const NEXT: Record<AppDot, string> = {
   warn: 'Open the Logs and Alerts tabs to see why, then ask for a restart from the manage page if it keeps happening.',
   bad: 'Read the Logs tab, then ask for a restart from the manage page. An owner approves it.',
   neutral: 'It is stopped. Ask for a start from the manage page.',
-  unknown: 'The hub could not tell. Try again in a minute; if it stays unknown, check the box under Machines.',
+  unknown: 'The hub could not tell. Try again in a minute; if it stays unknown, check the box under Fabric.',
 };
 
 function HelpTab({ app, dot }: { app: CatalogApp; dot: AppDot }) {

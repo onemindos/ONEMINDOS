@@ -2,6 +2,7 @@
 import type { DisplayView, SpacesDocument } from '@onemind/sdk';
 import { screen, within } from '@testing-library/react';
 import type { UserEvent } from '@testing-library/user-event';
+import { vi } from 'vitest';
 
 /** The Spaces document a new person gets from the box: the Spaces desktop is on. */
 export function newSpacesDocument(overrides: Partial<SpacesDocument> = {}): SpacesDocument {
@@ -16,6 +17,22 @@ export function newSpacesDocument(overrides: Partial<SpacesDocument> = {}): Spac
 /** Answer GET /v1/me/spaces like the box does, with a revision header. */
 export function spacesResponse(doc: SpacesDocument = newSpacesDocument()): Response {
   return Response.json(doc, { headers: { ETag: '"1"' } });
+}
+
+/**
+ * Put this around a test's own hub when its page is meant to open on the classic desktop: GET /v1/me/spaces then says
+ * the person chose that desktop, which only the box can confirm. The test's hub still gets every request, this one too,
+ * so what a test counts stays the same. A test about Spaces, or about a hub that does not answer for them, leaves it out.
+ */
+export function withClassicDesktop(hub: (...args: never[]) => unknown) {
+  const answer = hub as (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
+  return vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+    const own = answer(input, init);
+    const path = new URL(input instanceof Request ? input.url : String(input), window.location.origin).pathname;
+    if (path !== '/v1/me/spaces' || (init?.method ?? 'GET') !== 'GET') return own;
+    await Promise.resolve(own).catch(() => undefined); // a hub that knows no such path may refuse it
+    return spacesResponse(newSpacesDocument({ classic_desktop: true }));
+  });
 }
 
 export const reportedDisplays: DisplayView = {
@@ -43,9 +60,18 @@ export async function openSpaceMenu(user: UserEvent) {
   return within(screen.getByRole('group', { name: 'Space menu' }));
 }
 
-/** The chooser with the pictures of the layouts, from the link in the Control Centre (/spaces?chooser=1). */
+/** "Edit this Space", from the menu under its name. */
+export async function editSpace(user: UserEvent) {
+  await user.click((await openSpaceMenu(user)).getByRole('button', { name: 'Edit this Space' }));
+  return within(screen.getByRole('dialog', { name: 'Edit this Space' }));
+}
+
+/** The chooser with the pictures of the layouts, at its address (/spaces?chooser=1). */
 export async function openSpaceChooser(user: UserEvent) {
-  await user.click(screen.getByRole('button', { name: 'Control centre' }));
-  await user.click(await screen.findByRole('link', { name: /^Spaces: / }));
+  const link = document.createElement('a');
+  link.href = '/spaces?chooser=1';
+  screen.getByRole('main').append(link);
+  await user.click(link);
+  link.remove();
   return within(await screen.findByRole('dialog', { name: 'Spaces' }));
 }

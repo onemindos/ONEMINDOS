@@ -22,6 +22,10 @@ Layout = Literal["one", "two", "main-side", "main-two", "grid"]
 CAPACITY: dict[Layout, int] = {"one": 1, "two": 2, "main-side": 2, "main-two": 3, "grid": 4}
 WINDOW_PATH = r"^/[A-Za-z0-9._~-]+(?:/[A-Za-z0-9._~-]+)*/?$"
 RESERVED_PATHS = {"api", "action", "actions", "auth", "healthz", "openapi.json"}
+DESKTOP_ID = "desktop"
+MAX_SPACES = 10
+# New or changed layouts must remain readable by the rollback slot.
+MAX_WRITTEN_WINDOWS = 8
 
 
 class SpaceSlot(JsonBody):
@@ -96,7 +100,7 @@ class SpaceWindow(JsonBody):
 
 class SavedSpaceLayout(NamedLayout):
     display_id: DisplayID | None
-    windows: list[SpaceWindow] = Field(max_length=8)
+    windows: list[SpaceWindow] = Field(max_length=40)
 
     @model_validator(mode="after")
     def unique_windows(self) -> Self:
@@ -126,7 +130,7 @@ class SpacesDocument(JsonBody):
     model_config = ConfigDict(extra="forbid", strict=True)
     version: Literal[1]
     active_space_id: SpaceID
-    spaces: list[Space] = Field(min_length=1, max_length=10)
+    spaces: list[Space] = Field(min_length=1, max_length=MAX_SPACES)
     display_pins: dict[DisplayID, SpaceID] = Field(default_factory=dict, max_length=16)
     # The Spaces desktop is the default. A person who prefers the classic layout sets this on the box.
     classic_desktop: bool = False
@@ -138,8 +142,11 @@ class SpacesDocument(JsonBody):
         ids = [space.id for space in self.spaces]
         if len(set(ids)) != len(ids):
             raise ValueError("space ids must be unique")
-        if ids[0] != "overview":
-            raise ValueError("Overview must be the first space")
+        first = self.spaces[0]
+        if "overview" not in ids:
+            raise ValueError("Overview must be present for older readers")
+        if first.id != "overview" and (first.id != DESKTOP_ID or first.kind != "desktop"):
+            raise ValueError("Desktop or Overview must be the first Space")
         if self.active_space_id not in ids:
             raise ValueError("active_space_id must reference an existing space")
         return self
@@ -155,11 +162,23 @@ class SpacesDocument(JsonBody):
                 continue
             missing = extended - incoming.model_fields_set
             slot.update(previous.model_dump(include=missing))
-            if "active_layout_id" in missing and "saved_layouts" not in missing:
-                # An explicitly removed layout cannot stay selected.
-                if slot["active_layout_id"] not in {layout.id for layout in incoming.saved_layouts}:
+            if "saved_layouts" not in missing:
+                ids = {layout.id for layout in incoming.saved_layouts}
+                for index, layout in enumerate(previous.saved_layouts):
+                    if layout.id not in ids and len(layout.windows) > MAX_WRITTEN_WINDOWS:
+                        slot["saved_layouts"].insert(index, layout.model_dump())
+                        ids.add(layout.id)
+                if "active_layout_id" in missing and slot["active_layout_id"] not in ids:
+                    # An explicitly removed layout cannot stay selected.
                     slot["active_layout_id"] = None
         return type(self).model_validate(document)
+
+    def has_new_large_layout(self, current: Self) -> bool:
+        existing = {(space.id, layout.id): layout for space in current.spaces for layout in space.saved_layouts}
+        return any(
+            len(layout.windows) > MAX_WRITTEN_WINDOWS and layout != existing.get((space.id, layout.id))
+            for space in self.spaces for layout in space.saved_layouts
+        )
 
 
 def default_spaces(role: str | None = None) -> SpacesDocument:
@@ -181,6 +200,36 @@ def default_spaces(role: str | None = None) -> SpacesDocument:
         space("health", "Health", "ripple", ("health",)),
         space("apps", "Apps", "tide", ("apps",)),
     ])
+
+
+def desktop_view(document: SpacesDocument, role: str | None, *, fresh: bool = False) -> SpacesDocument:
+    """Present Desktop first while leaving the saved legacy document untouched."""
+    spaces = document.spaces
+    active = document.active_space_id
+    desktop = next((space for space in spaces if space.id == DESKTOP_ID), None)
+    if desktop is not None:
+        if desktop.kind != "desktop":
+            return document  # This person already uses the ID for a panel Space.
+        return document.model_copy(update={"spaces": [desktop, *(space for space in spaces if space.id != DESKTOP_ID)]})
+
+    if fresh:
+        spaces = [space for space in spaces if space.id != "home"]
+    pinned = set(document.display_pins.values())
+    defaults = {space.id: space for space in default_spaces(role).spaces}
+    untouched = {space.id for space in spaces if space.id not in pinned and space == defaults.get(space.id)}
+    if len(spaces) == MAX_SPACES:
+        replaceable = {"home", "system", "health", "apps"}
+        replace = next((space.id for space in spaces if space.id in untouched & replaceable), None)
+        if replace is None:
+            return document
+        spaces = [space for space in spaces if space.id != replace]
+
+    desktop = Space(id=DESKTOP_ID, name="Desktop", kind="desktop", layout="one",
+                    split=0.6, wallpaper="default", slots=[], place_id=None)
+    return document.model_copy(update={
+        "spaces": [desktop, *spaces],
+        "active_space_id": DESKTOP_ID if active in untouched else active,
+    })
 
 
 class SpacesRow(Base):
@@ -224,6 +273,10 @@ class SpacesStore(SqlRepository):
             return layout.model_copy(update={"display_pins": pins, "classic_desktop": bool(classic)}), row.revision
 
     def save(self, person_id: str, spaces: SpacesDocument, now: datetime, previous: int) -> SpacesDocument | None:
+        # Keep the rollback slot's required on-disk ordering. The route projects Desktop first.
+        if spaces.spaces[0].id != "overview":
+            overview = next(space for space in spaces.spaces if space.id == "overview")
+            spaces = spaces.model_copy(update={"spaces": [overview, *(space for space in spaces.spaces if space.id != "overview")]})
         values = {"doc": spaces.model_dump(exclude={"updated_at", "display_pins", "classic_desktop"}), "revision": previous + 1, "updated_at": now}
         with self.db.session.begin() as session:
             if previous == 0:

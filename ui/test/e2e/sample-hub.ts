@@ -41,6 +41,21 @@ const SPACES = {
     { id: 'wall', name: 'Kitchen wall', place_id: null, kind: 'panels', layout: 'two', split: 0.5, wallpaper: 'default', display_id: 'HDMI-A-1', slots: [{ active_tab: 0, tabs: ['activity'] }, { active_tab: 0, tabs: ['nodes'] }] },
   ],
 };
+/** What a hub hands out that starts everybody on the Desktop: the Desktop first, and one Space of each other sort. */
+const plain = { place_id: null, split: 0.5, wallpaper: 'dawn', slots: [] };
+const DESKTOP_FIRST = {
+  ...SPACES, classic_desktop: false, active_space_id: 'desktop', display_pins: {},
+  spaces: [
+    { ...plain, id: 'desktop', name: 'Desktop', kind: 'desktop', layout: 'one' }, { ...plain, id: 'home', name: 'Home', kind: 'desktop', layout: 'one' },
+    { ...plain, id: 'work', name: LONG_WORD, kind: 'panels', layout: 'two', slots: [{ active_tab: 0, tabs: ['activity'] }, { active_tab: 0, tabs: ['nodes'] }] },
+    { ...plain, id: 'overview', name: 'Overview', kind: 'panels', layout: 'one' },
+  ],
+};
+const joined = (id: string, kind: string, name: string, health = 'online') => ({ id, kind, name, health, last_seen: ago(90), detail: null, role: null, os: null, rollout: null, location: null, actions: [] });
+const JOINED = [
+  joined('node:hub', 'hub', 'living-room-cupboard-top-shelf-hub'), joined('node:garage', 'node', 'garage-workbench-raspberry-pi', 'offline'), joined('vm:web', 'vm', LONG_WORD),
+  joined('phone:nia', 'phone', `Phone of ${LONG_PERSON}`), joined('app:dashboard', 'app_device', 'dashboard', 'unknown'),
+];
 const SAMPLES: Record<string, unknown> = {
   '/v1/me': {
     principal: { id: 'owner', kind: 'person', role: 'owner', display_name: LONG_PERSON, username: 'owner' }, token: null, session: { id: 's1', expires_at: ago(-86400), auth_method: 'password', passkey_at: null },
@@ -62,6 +77,7 @@ const SAMPLES: Record<string, unknown> = {
     action('4', 'app.install', 'succeeded', { app_id: 'paperwork' }, { decided_by: { id: 'owner', kind: 'person', role: 'owner' }, updated_at: ago(80000), result: { outcome: 'succeeded', message: 'applied', steps: [] } }),
   ],
   '/v1/users': [person('owner', LONG_PERSON, 'owner'), person('alex', LONG_WORD, 'adult'), person('kai', 'Kai', 'child', { enrolled: false, last_seen_at: null }), person('sam', 'Samantha Featherstonehaugh', 'guest', { disabled: true })],
+  '/v1/fleet': { members: JOINED, sources: [{ name: 'nodes', state: 'ok' }], counts: { total: JOINED.length, online: 3 }, versions: [], active_rollout_id: null },
   '/v1/agents': [],
   '/v1/alerts': [],
   '/v1/notifications': [],
@@ -129,8 +145,8 @@ function emptyLists(): Record<string, unknown> {
 /** The one place in the built main file that turns the demo on (dashboard/src/main.tsx). */
 const DEMO_SWITCH = /mock:[\w$]+,makeApi:[\w$]+=>new [\w$]+\([\w$]+,\{stepMs:\w+\}\)/g;
 
-/** Opens the dashboard as it runs on a box, with the sample answers and `more` of them. Every other list is empty with `lists`, else not found. Call it before page.goto(). */
-export async function liveHub(page: Page, { spaces = false, wallpaper = 'dawn', more = {} as Record<string, unknown>, lists = false } = {}): Promise<{ switched: () => number }> {
+/** Opens the dashboard with the sample answers and optional overrides. Call it before page.goto(). */
+export async function liveHub(page: Page, { spaces = false, wallpaper = 'dawn', desktop = false, more = {} as Record<string, unknown>, lists = false } = {}): Promise<{ switched: () => number }> {
   let switched = 0;
   const empty = lists ? emptyLists() : {};
   await page.route(/\/assets\/index-[^/]+\.js$/, async (route) => {
@@ -143,7 +159,9 @@ export async function liveHub(page: Page, { spaces = false, wallpaper = 'dawn', 
   await page.route('**/v1/**', async (route) => {
     const { pathname } = new URL(route.request().url());
     const answer = more[pathname] ?? SAMPLES[pathname] ?? empty[pathname];
-    const sample = pathname === '/v1/me/spaces' ? { ...SPACES, classic_desktop: !spaces, spaces: SPACES.spaces.map((s) => (s.id === 'overview' ? { ...s, wallpaper } : s)) } : answer;
+    const sample = pathname === '/v1/me/spaces'
+      ? desktop ? DESKTOP_FIRST : { ...SPACES, classic_desktop: !spaces, spaces: SPACES.spaces.map((s) => (s.id === 'overview' ? { ...s, wallpaper } : s)) }
+      : answer;
     await route.fulfill(sample === undefined || route.request().method() !== 'GET'
       ? { status: 404, json: { error: 'not_found', message: 'The sample hub has no answer for this.' } }
       : { status: 200, json: sample, headers: { etag: '"1"' } });

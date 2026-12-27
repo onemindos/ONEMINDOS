@@ -8,6 +8,7 @@ import { MockApi } from '../api/mock';
 import * as webauthn from '../lib/webauthn';
 import { SessionProvider } from '../session';
 import { seriousViolations } from '../test/helpers';
+import { newSpacesDocument, spacesResponse } from '../test/spacesHub';
 import { postDocument } from '../files/office';
 
 const roots = [{ root: 'home:owner', kind: 'home', name: 'My files', path: '/', access: 'read-write', writable: true, used_bytes: 2000, quota_bytes: null, free_bytes: 5_000_000 }];
@@ -23,6 +24,25 @@ const createdShare = {
   one_time: { token: 'oms_x', path: '/v1/share/oms_x', url: 'https://hub.test/v1/share/oms_x' },
 };
 
+const classicSpaces = (call: Call) => call.method === 'GET' && call.path === '/v1/me/spaces'
+  ? spacesResponse(newSpacesDocument({ classic_desktop: true })) : undefined;
+
+// The shell can start these reads before the valid classic preference is known.
+const startupReads = [
+  '/v1/agents/kill-switch', '/v1/alerts', '/v1/builtin-apps', '/v1/instance/mode', '/v1/instance/screen',
+  '/v1/me', '/v1/me/spaces', '/v1/sites', '/v1/status',
+];
+
+async function waitForClassicDesktop() {
+  await screen.findByRole('button', { name: /screens and apps/ });
+}
+
+function expectOnlyFileReads(calls: Call[], additionalReads: string[]) {
+  const unexpected = calls.filter(call => call.method !== 'GET'
+    || (!call.path.startsWith('/v1/files/') && ![...startupReads, ...additionalReads].includes(call.path)));
+  expect(unexpected.map(({ method, path }) => [method, path])).toEqual([]);
+}
+
 function mount(handler: (c: Call) => Response | Promise<Response> | undefined = () => undefined, who = 'owner-demo', meReady?: Promise<void>, route = '/files') {
   const calls: Call[] = [];
   const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
@@ -31,6 +51,8 @@ function mount(handler: (c: Call) => Response | Promise<Response> | undefined = 
     calls.push(c);
     const custom = handler(c);
     if (custom) return custom;
+    if (c.method === 'GET' && c.path === '/v1/me/spaces') return spacesResponse();
+    if (c.method === 'GET' && c.path === '/v1/builtin-apps') return json([]);
     const one = c.method === 'GET' ? /^\/v1\/files\/requests\/([^/]+)$/.exec(c.path) : null;
     if (one) { // GET /v1/files/requests/{id}: the request as the list this test serves holds it
       const listed = handler({ ...c, path: '/v1/files/requests' });
@@ -148,7 +170,8 @@ it.each(['button', 'menu'])('restores the same Trash entry via %s', async via =>
 });
 
 it('browses real folders from the routes, previews a text file and passes axe', async () => {
-  const calls = mount();
+  const calls = mount(classicSpaces);
+  await waitForClassicDesktop();
   const u = userEvent.setup();
   expect(await screen.findByRole('heading', { level: 1, name: 'Files' })).toBeInTheDocument();
   await u.click(await screen.findByRole('button', { name: 'Preview notes.txt' }));
@@ -157,7 +180,10 @@ it('browses real folders from the routes, previews a text file and passes axe', 
   expect(await screen.findByText('This folder is empty.')).toBeInTheDocument();
   expect(calls.find((c) => c.path === '/v1/files/list' && c.search.get('path') === '/Docs')?.search.get('root')).toBe('home:owner');
   // Atlas 07: the sidebar and Copies column also read the backup status and (owners) disk health; nothing else, and only reads.
-  expect(calls.every((c) => c.path.startsWith('/v1/files/') || (c.method === 'GET' && ['/v1/backups/status', '/v1/backups/runs', '/v1/storage/devices', '/v1/me/spaces'].includes(c.path)))).toBe(true);
+  expectOnlyFileReads(calls, [
+    '/v1/backups/status', '/v1/backups/runs', '/v1/storage/devices', '/v1/system/display',
+    '/v1/stop', '/v1/physical/lockout', '/v1/network', // Owner-only shell status reads.
+  ]);
   expect(await seriousViolations(screen.getByRole('main'))).toEqual([]);
 });
 
@@ -263,7 +289,8 @@ it('files a grant request with approve=false', async () => {
 it('waits for /v1/me before showing the owner Files controls', async () => {
   let resolveMe!: () => void;
   const meReady = new Promise<void>((resolve) => { resolveMe = resolve; });
-  const calls = mount(undefined, 'owner-demo', meReady);
+  const calls = mount(classicSpaces, 'owner-demo', meReady);
+  await waitForClassicDesktop();
   const u = userEvent.setup();
   await u.click(await screen.findByRole('button', { name: 'Sharing' }));
   expect(await screen.findByText(/app photos gets read-only access/)).toBeInTheDocument();
@@ -618,7 +645,8 @@ it('offers a share link for regular files but not symlinks', async () => {
 // #1232: every household role opens Files and sees only what the hub lists for it; only the owner has the owner tabs.
 it.each([['adult-demo', 'alex'], ['teen-demo', 'tess'], ['child-demo', 'kai']])('lets %s browse and upload in their own Files, without the owner tabs or a Review button', async (who, id) => {
   const home = { ...roots[0]!, root: `home:${id}` };
-  const calls = mount((c) => c.path === '/v1/files/roots' ? json([home]) : undefined, who);
+  const calls = mount((c) => c.path === '/v1/files/roots' ? json([home]) : classicSpaces(c), who);
+  await waitForClassicDesktop();
   const u = userEvent.setup();
   expect(await screen.findByRole('button', { name: 'Preview notes.txt' })).toBeInTheDocument();
   expect(screen.queryByText(/not allowed/i)).not.toBeInTheDocument();
@@ -630,13 +658,14 @@ it.each([['adult-demo', 'alex'], ['teen-demo', 'tess'], ['child-demo', 'kai']])(
   expect(await screen.findByText(/app photos gets read-only access/)).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Review request frq_1' })).not.toBeInTheDocument();
   // Atlas Files (#1350) shows backup facts to the roles the gateway lets read them: an adult's two GETs, nobody else's.
-  const backupReads = who === 'adult-demo' ? ['/v1/backups/status', '/v1/backups/runs', '/v1/me/spaces'] : ['/v1/me/spaces'];
-  expect(calls.every((c) => c.path.startsWith('/v1/files/') || (c.method === 'GET' && backupReads.includes(c.path)))).toBe(true);
+  const backupReads = who === 'adult-demo' ? ['/v1/backups/status', '/v1/backups/runs'] : [];
+  expectOnlyFileReads(calls, backupReads);
   expect(calls.some((c) => c.path === '/v1/files/quotas')).toBe(false);
 });
 
 it('shows a guest only the shared folder, read-only, with no trash of their own', async () => {
-  mount((c) => c.path === '/v1/files/roots' ? json([{ root: 'shared', kind: 'shared', name: 'Shared', path: '/', access: 'read', writable: false, used_bytes: 0, quota_bytes: null, free_bytes: null }]) : undefined, 'guest-demo');
+  mount((c) => c.path === '/v1/files/roots' ? json([{ root: 'shared', kind: 'shared', name: 'Shared', path: '/', access: 'read', writable: false, used_bytes: 0, quota_bytes: null, free_bytes: null }]) : classicSpaces(c), 'guest-demo');
+  await waitForClassicDesktop();
   expect(await screen.findByRole('button', { name: 'Preview notes.txt' })).toBeInTheDocument();
   expect(screen.getByText('Read-only here.')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Upload files' })).not.toBeInTheDocument();
@@ -646,7 +675,8 @@ it('shows a guest only the shared folder, read-only, with no trash of their own'
 
 
 it.each(['adult-demo', 'teen-demo', 'child-demo', 'guest-demo'])('shows only the Files controls allowed for %s', async (who) => {
-  mount(undefined, who);
+  mount(who === 'guest-demo' ? classicSpaces : undefined, who);
+  if (who === 'guest-demo') await waitForClassicDesktop();
   const u = userEvent.setup();
   await u.click(await screen.findByRole('button', { name: 'Sharing' }));
   expect(await screen.findByText(/app photos gets read-only access/)).toBeInTheDocument();

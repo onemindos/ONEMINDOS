@@ -18,7 +18,7 @@ export function DevicesSection({ data, now, onIntent, onRetry }: SectionProps<De
   const [role, setRole] = useState<NodeRole>('worker');
   return (
     <>
-      <SectionHead icon="nodes" title="Devices & nodes" lede="The machines that make up this OneMind. A new machine joins by scanning a code; the join waits in Approvals." />
+      <SectionHead icon="nodes" title="Devices & machines" lede="The machines that make up this OneMind. A new machine joins by scanning a code; the join waits in Approvals." />
       <Async value={data} label="nodes" now={now} onRetry={onRetry} rows={4}>
         {(d, live) => (
           <>

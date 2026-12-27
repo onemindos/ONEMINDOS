@@ -29,7 +29,12 @@ register_route_scope("POST", r"/v1/desktop-apps/[^/]+/launch", ("system:admin",)
 
 
 def register(app: FastAPI, gw: Gateway) -> None:
-    svc = DesktopAppsService(gw)
+    def screen_generation():
+        screen = app.state.identity.screen
+        with screen.transition:
+            return screen.desktop_launch_generation()
+
+    svc = DesktopAppsService(gw, screen_generation=screen_generation)
     svc.register()
     app.state.desktop_apps = svc
 

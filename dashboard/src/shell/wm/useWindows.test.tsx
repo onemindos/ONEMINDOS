@@ -6,7 +6,7 @@ import { MemoryRouter, useLocation, useNavigate } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
 import { personStorage } from '../../data/prefs';
 import type { SavedSpaceLayout } from '../spaces/model';
-import { position } from './store';
+import { position, toggleMax } from './store';
 import { useWindows } from './useWindows';
 
 const desktop = vi.hoisted(() => ({ spacesEnabled: false }));
@@ -102,4 +102,40 @@ it('waits for the active hub Space before restoring a focused window', () => {
   rerender({ active: { id: 'work' } });
   expect(result.current.location.pathname).toBe('/nodes');
   expect(result.current.windows.map(window => window.path)).toEqual(['/nodes']);
+});
+
+function openWhileWaiting() {
+  desktop.spacesEnabled = true;
+  personStorage('owner')!.setItem('shell.windows.work', JSON.stringify([{ path: '/market', rect }, { path: '/nodes', rect }]));
+  const hook = renderHook(({ active }) => ({ navigate: useNavigate(), desktop: useWindows(active) }),
+    { wrapper, initialProps: { active: undefined as Parameters<typeof useWindows>[0] } });
+  act(() => { void hook.result.current.navigate('/nodes'); });
+  expect(hook.result.current.desktop.windows).toMatchObject([{ path: '/nodes', maximised: false }]);
+  return hook;
+}
+
+it('keeps what the person did to a window while the Space was still on its way', () => {
+  const { result, rerender } = openWhileWaiting();
+  const id = result.current.desktop.windows[0]!.id;
+  act(() => result.current.desktop.update(toggleMax(result.current.desktop.windows, id)));
+  rerender({ active: { id: 'work' } });
+  expect(result.current.desktop.windows).toMatchObject([{ path: '/market', rect, maximised: false }, { path: '/nodes', maximised: true }]);
+  // Kept once: the next Space opens its own window as it remembers it.
+  personStorage('owner')!.setItem('shell.windows.home', JSON.stringify([{ path: '/nodes', rect }]));
+  rerender({ active: { id: 'home' } });
+  expect(result.current.desktop.windows).toMatchObject([{ path: '/nodes', rect, maximised: false }]);
+});
+
+it('keeps the place a window was moved to while the Space was still on its way', () => {
+  const { result, rerender } = openWhileWaiting();
+  const id = result.current.desktop.windows[0]!.id, moved = { ...rect, x: 20 };
+  act(() => result.current.desktop.update(position(result.current.desktop.windows, id, moved)));
+  rerender({ active: { id: 'work' } });
+  expect(result.current.desktop.windows).toMatchObject([{ path: '/market', rect }, { path: '/nodes', rect: moved }]);
+});
+
+it('opens a window nobody touched as the Space remembers it', () => {
+  const { result, rerender } = openWhileWaiting();
+  rerender({ active: { id: 'work' } });
+  expect(result.current.desktop.windows).toMatchObject([{ path: '/market', rect }, { path: '/nodes', rect, maximised: false }]);
 });

@@ -5,12 +5,13 @@ import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ModeChip, ModeControls, ModeEffects } from './ModeControls';
 import { HubModeProvider } from './hubMode';
-import { PreviewMenuBar } from '../PreviewMenuBar';
+import { BarProvider } from '../bar/barItem';
+import { ControlCentre } from '../bar/ControlCentre';
 
 const state = vi.hoisted(() => ({ enabled: true, mock: false, role: 'owner', now: 0, mode: 'calm', previous: 'calm', expiry: 0, refuse: false,
   writes: [] as string[], signOut: vi.fn() }));
 vi.mock('../spacesDesktop', () => ({ useSpacesDesktop: () => ({ enabled: state.enabled }) }));
-vi.mock('../Shell', () => ({ useShell: () => ({ role: state.role }) }));
+vi.mock('../Shell', () => ({ useShell: () => ({ role: state.role, view: 'pro', nav: [] }) }));
 vi.mock('../../data/hub', () => ({ useHub: () => ({ now: state.now, freshness: 'live' }) }));
 vi.mock('../../session', () => ({
   useSignedIn: () => ({ token: 'fixture', mock: state.mock, signOut: state.signOut, api: {} }),
@@ -43,37 +44,36 @@ function CurrentSpace() {
   return <main aria-label="Current Space">{useLocation().pathname}</main>;
 }
 
-it('opens the live chooser from the menu bar, keeps the Space visible and traps Omni behind confirmation', async () => {
+it('opens the live chooser from the control centre, keeps the Space visible and traps Omni behind confirmation', async () => {
   const user = userEvent.setup();
   render(<MemoryRouter initialEntries={['/spaces']}><HubModeProvider>
-    <PreviewMenuBar workspace={0} onSwitchWorkspace={vi.fn()} clock={null} controlCentre={null}
-      notifications={null} account={null} onSearch={vi.fn()} />
+    <BarProvider><ControlCentre boxName="Box" network={{ link: 'unknown', ports: [] }} viewChoice="auto" onViewChoice={vi.fn()}
+      onSearch={vi.fn()} onAsk={vi.fn()} onConsoleView={vi.fn()} /></BarProvider>
     <CurrentSpace />
   </HubModeProvider></MemoryRouter>);
-  const chip = await screen.findByRole('button', { name: 'Mode: Calm' });
-  await user.click(chip);
+  const centre = screen.getByRole('button', { name: 'Control centre' });
+  const pressMode = async (name: string) => { await user.click(centre); await user.click(await screen.findByRole('button', { name })); };
+  await pressMode('Mode: Calm');
   let chooser = within(screen.getByRole('dialog', { name: 'Mode' }));
   expect(chooser.getByRole('button', { name: /^Calm/ })).toHaveAttribute('aria-pressed', 'true');
   expect(screen.getByRole('main', { name: 'Current Space' })).toHaveTextContent('/spaces');
   state.refuse = true;
   await user.click(chooser.getByRole('button', { name: /^Night/ }));
   expect(await chooser.findByRole('alert')).toHaveTextContent('The hub refused this mode.');
-  expect(chip).toHaveAccessibleName('Mode: Calm');
   await user.click(chooser.getByRole('button', { name: /^Omni Emergency/ }));
   expect(screen.getAllByRole('dialog')).toHaveLength(1);
   expect(screen.getByRole('dialog', { name: 'Activate Omni mode?' })).toBeVisible();
   await user.keyboard('{Escape}');
   expect(screen.queryByRole('dialog')).toBeNull();
-  expect(chip).toHaveFocus();
+  expect(centre).toHaveFocus();
   expect(state.writes).toEqual([]);
 
   state.refuse = false;
-  await user.click(chip);
+  await pressMode('Mode: Calm');
   chooser = within(screen.getByRole('dialog', { name: 'Mode' }));
   await user.click(chooser.getByRole('button', { name: /^Omni Emergency/ }));
   await user.click(within(screen.getByRole('dialog', { name: 'Activate Omni mode?' })).getByRole('button', { name: 'Activate Omni' }));
-  expect(await screen.findByRole('button', { name: 'Mode: Omni' })).toBeVisible();
-  expect(within(screen.getByRole('dialog', { name: 'Mode' })).getByRole('timer')).toHaveTextContent('30:00');
+  expect(await within(await screen.findByRole('dialog', { name: 'Mode' })).findByRole('timer')).toHaveTextContent('30:00');
   expect(state.writes).toEqual(['omni']);
 });
 

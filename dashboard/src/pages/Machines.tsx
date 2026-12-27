@@ -131,7 +131,7 @@ export function Machines() {
   return (
     <>
       <PageHeader
-        title="Machines"
+        title="Virtual machines"
         lede="Virtual machines on this box. Every change here is a request: it waits in Approvals and nothing runs until an owner approves it."
         actions={on
           ? <Button variant="primary" disabled={!supported || blocked || eligible !== true} onClick={() => setCreating(true)}>Request a machine</Button>
@@ -151,7 +151,7 @@ export function Machines() {
       {supported && (
         <Load res={list} what="Loading machines">
           {(machines) => machines.length === 0 && waitingCreates.length === 0 ? (
-            <EmptyState icon="nodes" title="No machines yet">
+            <EmptyState icon="nodes" title="No virtual machines yet">
               <p>A machine is created stopped. Starting it is a second request, so nothing uses memory before you say so.</p>
             </EmptyState>
           ) : (

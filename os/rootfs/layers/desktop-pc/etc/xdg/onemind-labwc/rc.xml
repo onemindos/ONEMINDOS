@@ -24,6 +24,17 @@
     </keybind>
   </keyboard>
   <windowRules>
+    <!-- Chromium's Wayland app ID is derived from the address the window was opened with: the hub, the starting page of a
+         slow hub, or the form of a sign-in at the lock. The same three as DASHBOARD_WINDOWS (onemind_desktop_lifecycle.py). -->
+    <windowRule identifier="chrome-localhost__-Default" type="normal" serverDecoration="no">
+      <action name="Maximize" />
+    </windowRule>
+    <windowRule identifier="chrome-__usr_share_onemind_screen_starting.html-Default" type="normal" serverDecoration="no">
+      <action name="Maximize" />
+    </windowRule>
+    <windowRule identifier="chrome-__run_onemind-session_handoff_start.html-Default" type="normal" serverDecoration="no">
+      <action name="Maximize" />
+    </windowRule>
     <windowRule identifier="onemind-dashboard" serverDecoration="no" matchOnce="yes">
       <action name="Maximize" />
     </windowRule>
