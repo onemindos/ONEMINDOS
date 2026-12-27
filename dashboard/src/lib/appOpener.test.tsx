@@ -4,7 +4,7 @@
 import { ToastProvider } from '@onemind/ui';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 import { MemoryRouter, useLocation } from 'react-router';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appOpening, boxAddress, onBox } from '../data/adapters';
@@ -30,12 +30,12 @@ const api = vi.hoisted(() => ({
   instanceAddress: vi.fn(), openAppSession: vi.fn(), appSettings: vi.fn(async () => ({ fields: [], values: {} })), appLogs: vi.fn(async () => ''),
 }));
 const signedIn = { api, token: 't', mock: false, principal: { id: 'owner', role: 'owner' } };
-const permissions = { canRequest: 'yes', actionList: [] as { params: { app_id: string }; state: string }[] };
+const permissions = { canRequest: 'yes', freshness: 'live', actionList: [] as { params: { app_id: string }; state: string }[] };
 const requestApp = vi.fn();
 vi.mock('../session', () => ({ useSignedIn: () => signedIn, useSession: () => ({ signOut: vi.fn() }) }));
 vi.mock('../data/hub', async (real) => ({ ...(await real<object>()), useHub: () => ({
   instance: { data: {} }, nodes: { data: [] }, actions: { data: [] }, apps: { data: APPS, loading: false },
-  ...permissions, freshness: 'live', now: Date.now(), asOf: new Date().toISOString(), reloadAll: vi.fn(), appName: (id: string) => id,
+  ...permissions, now: Date.now(), asOf: new Date().toISOString(), reloadAll: vi.fn(), appName: (id: string) => id,
 }) }));
 vi.mock('../shell/Shell', () => ({ useShell: () => ({ role: 'owner', view: 'pro', nav: [], requestApp, openPalette: vi.fn() }), useActivity: () => ({ events: [] }) }));
 vi.mock('../shell/spacesDesktop', async (real) => ({ ...(await real<object>()), useSpacesDesktop: () => ({ enabled: true }) }));
@@ -52,6 +52,7 @@ let tab: { opener: unknown; close: ReturnType<typeof vi.fn>; location: { href: s
 
 beforeEach(() => {
   permissions.canRequest = 'yes';
+  permissions.freshness = 'live';
   permissions.actionList = [];
   requestApp.mockClear();
   api.instanceAddress.mockReset().mockResolvedValue(BOX);
@@ -196,6 +197,12 @@ it.each([
   show(BOX.url, <><AppsSpace /><AppManagement appId={app.id} /></>);
   const tile = within(screen.getByRole('list', { name: 'OneMind apps' })).getByText(app.name);
   fireEvent.contextMenu(tile);
+  if (label === 'Start') {
+    expect(screen.getByRole('menuitem', { name: 'Restart' })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('button', { name: 'Restart' })).toBeDisabled();
+    expect(screen.getByRole('menuitem', { name: 'Start' })).not.toHaveAttribute('aria-disabled');
+    expect(screen.getByRole('button', { name: 'Start' })).toBeEnabled();
+  }
   fireEvent.click(screen.getByRole('menuitem', { name: label }));
   fireEvent.click(screen.getByRole('button', { name: label }));
   expect(requestApp.mock.calls).toEqual([[action, app.id], [action, app.id]]);
@@ -216,6 +223,29 @@ it('hides management for an account without requests and explains a pending requ
   expect(screen.getByRole('button', { name: 'Restart' })).toBeDisabled();
   fireEvent.click(restart);
   expect(requestApp).not.toHaveBeenCalled();
+});
+
+it('disables app requests on stale answers in the tile menu and management page', () => {
+  permissions.freshness = 'stale';
+  show(BOX.url, <><AppsSpace /><AppManagement appId="cyberchef" /></>);
+  fireEvent.contextMenu(within(screen.getByRole('list', { name: 'OneMind apps' })).getByText('CyberChef'));
+  for (const label of ['Restart', 'Stop', 'Remove…']) {
+    expect(screen.getByRole('menuitem', { name: label })).toHaveAttribute('aria-disabled', 'true');
+    expect(screen.getByRole('button', { name: label })).toBeDisabled();
+  }
+});
+
+it('closes Launchpad when App settings opens the management route', async () => {
+  function Launcher() {
+    const [open, setOpen] = useState(true);
+    return open ? <Launchpad nav={[]} apps={[{ id: 'cyberchef', name: 'CyberChef', href: '/installed/cyberchef' }]}
+      onClose={() => setOpen(false)} onShortcuts={() => {}} /> : null;
+  }
+  show(BOX.url, <Launcher />);
+  fireEvent.contextMenu(await screen.findByRole('button', { name: 'CyberChef' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'App settings' }));
+  expect(screen.queryByRole('dialog', { name: 'Launcher' })).toBeNull();
+  expect(screen.getByTestId('path')).toHaveTextContent('/installed/cyberchef');
 });
 
 describe('the message', () => {

@@ -62,7 +62,11 @@ it('moves through unavailable items, announces why, and activates eligible items
   }
   expect(open).toHaveBeenCalledTimes(2);
   fireEvent.contextMenu(target);
-  fireEvent.click(screen.getByRole('menu').parentElement!);
+  const backdrop = screen.getByRole('menu').parentElement!;
+  fireEvent.click(backdrop);
+  expect(screen.getByRole('menu')).toBeVisible();
+  fireEvent(backdrop, Object.assign(new Event('pointerdown', { bubbles: true }), { button: 0 }));
+  fireEvent.click(backdrop);
   expect(screen.queryByRole('menu')).toBeNull();
   expect(target).toHaveFocus();
 });

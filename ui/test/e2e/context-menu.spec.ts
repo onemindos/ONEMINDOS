@@ -3,6 +3,33 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import { DASH_TOKEN, DASH_URL } from './screens';
 
+test('Chromium injected touch opens a menu that survives release and dismisses on a new right-click', async ({ browserName, page, baseURL }, info) => {
+  test.skip(browserName !== 'chromium', 'Input.dispatchTouchEvent uses the Chromium DevTools protocol');
+  await page.setViewportSize({ width: 360, height: 720 });
+  await page.addInitScript(token => sessionStorage.setItem('onemind.token', token), DASH_TOKEN);
+  await page.goto(new URL('?open=launchpad', baseURL ?? DASH_URL).href);
+  const launcher = page.getByRole('dialog', { name: 'Launcher' });
+  const tile = launcher.getByRole('link', { name: 'Files', exact: true });
+  await tile.scrollIntoViewIfNeeded();
+  const box = (await tile.boundingBox())!;
+  const client = await page.context().newCDPSession(page);
+  await client.send('Input.dispatchTouchEvent', {
+    type: 'touchStart', touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }],
+  });
+  const menu = launcher.getByRole('menu', { name: 'Files', exact: true });
+  await expect(menu).toBeVisible();
+  await page.evaluate(() => {
+    document.addEventListener('click', () => { document.documentElement.dataset.touchReleased = 'true'; }, { capture: true, once: true });
+  });
+  await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await expect(page.locator('html')).toHaveAttribute('data-touch-released', 'true');
+  await expect(menu).toBeVisible();
+  if (!process.env.CI) await page.screenshot({ path: info.outputPath('injected-touch-after-release.png') });
+  await page.mouse.click(4, 4, { button: 'right' });
+  await expect(menu).toBeHidden();
+  await expect(launcher).toBeVisible();
+});
+
 test('launcher menus fit each corner and become a 44 px bottom sheet in both themes', async ({ page, baseURL }, info) => {
   await page.addInitScript(token => sessionStorage.setItem('onemind.token', token), DASH_TOKEN);
   await page.goto(new URL('?open=launchpad', baseURL ?? DASH_URL).href);

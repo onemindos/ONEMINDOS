@@ -95,7 +95,11 @@ it('greys the same transfer actions on the box and leaves the browser menu on an
   const file = await screen.findByRole('button', { name: 'Preview notes.txt' });
   expect(screen.getByRole('button', { name: 'Download notes.txt' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Upload files' })).toBeDisabled();
-  expect(fireEvent.contextMenu(screen.getByRole('heading', { name: 'Files', level: 1 }), { shiftKey: true })).toBe(false);
+  const heading = screen.getByRole('heading', { name: 'Files', level: 1 });
+  expect(fireEvent.contextMenu(heading, { shiftKey: true })).toBe(false);
+  window.sessionStorage.removeItem('onemind.kiosk');
+  expect(fireEvent.contextMenu(heading)).toBe(true);
+  window.sessionStorage.setItem('onemind.kiosk', '1');
   fireEvent.contextMenu(file, { shiftKey: true });
   const download = screen.getByRole('menuitem', { name: 'Download' });
   expect(download).toHaveAccessibleDescription("Not at the box's own screen.");
@@ -113,6 +117,25 @@ async function fileAction(u: ReturnType<typeof userEvent.setup>, entry: string, 
     await u.click(within(screen.getByRole('menu', { name: entry })).getByRole('menuitem', { name: label }));
   }
 }
+
+it('keeps Shift+F10 in an existing file menu', async () => {
+  mount();
+  fireEvent.contextMenu(await screen.findByRole('button', { name: 'Preview notes.txt' }));
+  const menu = screen.getByRole('menu', { name: 'notes.txt' });
+  const send = within(menu).getByRole('menuitem', { name: 'Send to…' });
+  fireEvent.keyDown(send, { key: 'F10', shiftKey: true });
+  expect(screen.getAllByRole('menu')).toEqual([menu]);
+});
+
+it.each(['right-click', 'Shift+F10'])('keeps %s in the Send to dialog', async gesture => {
+  mount(c => c.path === '/v1/share/targets' ? json({ type: 'file', targets: [] }) : undefined);
+  fireEvent.click(await screen.findByRole('button', { name: 'Send notes.txt to an app' }));
+  const dialog = await screen.findByRole('dialog', { name: /send notes.txt/i });
+  if (gesture === 'right-click') fireEvent.contextMenu(dialog);
+  else fireEvent.keyDown(dialog, { key: 'F10', shiftKey: true });
+  expect(screen.queryByRole('menu')).toBeNull();
+  expect(dialog).toBeVisible();
+});
 
 it.each(['button', 'menu'])('restores the same Trash entry via %s', async via => {
   const calls = mount(c => c.path === '/v1/files/ops' ? json({}) : undefined);

@@ -3,7 +3,7 @@
 // one shared hub poll (HubProvider), the shell, and the screens of docs/design/IA.md.
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { ScreenRoutes } from './shell/wm/ScreenRoutes';
-import { CustomizeProvider, ToastProvider, WallpaperLayer, clearPreferences } from '@onemind/ui';
+import { CustomizeProvider, ToastProvider, WallpaperLayer, clearPreferences, nativeContextMenu } from '@onemind/ui';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { TrialBanner } from './components/TrialBanner';
 import { UpdateNeeded } from './components/UpdateNeeded';
@@ -19,6 +19,7 @@ import { BoxCodeHost } from './lib/boxcode';
 import { VerificationHost } from './lib/verification';
 import { Shell } from './shell/Shell';
 import { LockScreen } from './shell/lock/LockScreen';
+import { inKiosk } from './shell/lock/state';
 import { KioskKeyboard } from './shell/keyboard/KioskKeyboard';
 import { KioskScreenCode } from './shell/KioskScreenCode';
 import { DevLayerBanner } from './components/DevLayerBanner';
@@ -79,6 +80,13 @@ export function App({ mock }: { mock: boolean }) {
   const { session, locked } = useSession();
   const [newMember, setNewMember] = useState(false);
   useEffect(() => { if (!session) setNewMember(false); }, [session]);
+  useEffect(() => {
+    const onContextMenu = (e: MouseEvent) => {
+      if (inKiosk() && !e.defaultPrevented && !nativeContextMenu(e.target, e.clientX, e.clientY)) e.preventDefault();
+    };
+    window.addEventListener('contextmenu', onContextMenu);
+    return () => window.removeEventListener('contextmenu', onContextMenu);
+  }, []);
   const update = useUpdateNeeded();
   return (
     <LocaleProvider person={session?.person ?? null}>

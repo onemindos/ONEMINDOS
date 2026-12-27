@@ -17,7 +17,6 @@ import {
   PaletteTrigger,
   buildPaletteCommands,
   formatAgo,
-  nativeContextMenu,
   pushRecentCommand,
   useOptionalCustomize,
   useToast,
@@ -52,7 +51,7 @@ import { href, navId, toRoute } from './routes';
 import { decideState, meRetryDelay, roleOf, showsNav, viewFor, type View } from './roles';
 import { usePoll } from '../lib/hooks';
 import { useDisplayName } from '../data/homeMe';
-import { inKiosk, useIdleLock, useIdleLockPreference } from './lock/state';
+import { useIdleLock, useIdleLockPreference } from './lock/state';
 import { routeFor, StandaloneScreen } from './wm/ScreenRoutes';
 
 interface ShellApi {
@@ -321,9 +320,7 @@ function ShellContent({ children }: { children: ReactNode }) {
   return (
     <ShellCtx.Provider value={api}>
       <StopProvider active={spacesOn && !mock} owner={role === 'owner'} showing={location.pathname === '/stop'}>
-      <div onClickCapture={onClickCapture} onContextMenu={e => {
-        if (inKiosk() && !e.defaultPrevented && !nativeContextMenu(e.target, e.clientX, e.clientY)) e.preventDefault();
-      }} className={layout === 'desktop' ? 'dash-root dash-desktop' : 'dash-root'} data-jobs={jobsShown ? '' : undefined} style={jobsStackStyle(jobsShown)}>
+      <div onClickCapture={onClickCapture} className={layout === 'desktop' ? 'dash-root dash-desktop' : 'dash-root'} data-jobs={jobsShown ? '' : undefined} style={jobsStackStyle(jobsShown)}>
         {layout === 'desktop' ? (
           <DesktopShell
             boxName={boxName}

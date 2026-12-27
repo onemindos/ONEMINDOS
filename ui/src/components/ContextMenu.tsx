@@ -19,6 +19,10 @@ type Hint = Pick<HTMLAttributes<HTMLElement>, 'aria-haspopup' | 'aria-expanded' 
   { 'data-context-trigger': '' };
 type Opening = { x: number; y: number; opener: HTMLElement };
 
+function fromSurface(e: { currentTarget: HTMLElement; target: EventTarget | null }): boolean {
+  return e.target instanceof Node && e.currentTarget.contains(e.target);
+}
+
 export function nativeContextMenu(target: EventTarget | null, x: number, y: number): boolean {
   if (!(target instanceof Element)) return false;
   if (target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return true;
@@ -50,6 +54,7 @@ export function ContextMenu({ label, actions, kiosk = false, children }: {
   const [menu, setMenu] = useState<Opening>();
   const panel = useRef<HTMLDivElement>(null);
   const backdrop = useRef<HTMLDivElement>(null);
+  const backdropButton = useRef<number | null>(null);
   const press = useRef<{ id: number; x: number; y: number; timer: number } | undefined>(undefined);
   const held = useRef<HTMLElement | undefined>(undefined);
   const moved = useRef(false);
@@ -70,6 +75,7 @@ export function ContextMenu({ label, actions, kiosk = false, children }: {
 
   const items = () => Array.from(panel.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
   const close = () => {
+    release();
     menu?.opener.focus({ preventScroll: true });
     setMenu(undefined);
   };
@@ -77,6 +83,7 @@ export function ContextMenu({ label, actions, kiosk = false, children }: {
     if (!menu || !panel.current) return;
     const el = panel.current;
     const layer = backdrop.current;
+    backdropButton.current = null;
     layer?.showPopover?.();
     const position = () => {
       el.style.setProperty('--context-left', `${Math.max(EDGE, Math.min(menu.x, document.documentElement.clientWidth - el.offsetWidth - EDGE))}px`);
@@ -106,6 +113,7 @@ export function ContextMenu({ label, actions, kiosk = false, children }: {
   };
 
   const handleContext = (e: MouseEvent<HTMLElement>) => {
+    if (!fromSurface(e)) return;
     if (e.defaultPrevented || (!kiosk && e.shiftKey) || nativeContextMenu(e.target, e.clientX, e.clientY)) return;
     e.preventDefault();
     e.stopPropagation();
@@ -119,6 +127,7 @@ export function ContextMenu({ label, actions, kiosk = false, children }: {
     'data-context-surface': '',
     onContextMenu: handleContext,
     onKeyDown: e => {
+      if (!fromSurface(e)) return;
       if (e.defaultPrevented || e.repeat || (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10'))) return;
       if (nativeContextMenu(e.target, 0, 0)) return;
       e.preventDefault();
@@ -126,6 +135,7 @@ export function ContextMenu({ label, actions, kiosk = false, children }: {
       setMenu(at(e));
     },
     onPointerDown: e => {
+      if (!fromSurface(e)) return;
       release();
       moved.current = false;
       if (e.pointerType !== 'touch' || !e.isPrimary || nativeContextMenu(e.target, e.clientX, e.clientY)) return;
@@ -140,18 +150,21 @@ export function ContextMenu({ label, actions, kiosk = false, children }: {
       }, HOLD_MS) };
     },
     onPointerMove: e => {
+      if (!fromSurface(e)) return;
       const p = press.current;
       if (p && p.id === e.pointerId && Math.hypot(e.clientX - p.x, e.clientY - p.y) > DRIFT) {
         moved.current = true;
         cancel();
       }
     },
-    onPointerUp: cancel,
-    onPointerCancel: () => {
+    onPointerUp: e => { if (fromSurface(e)) cancel(); },
+    onPointerCancel: e => {
+      if (!fromSurface(e)) return;
       if (press.current) moved.current = true;
       cancel();
     },
     onClickCapture: e => {
+      if (!fromSurface(e)) return;
       if (!held.current || e.detail === 0) return;
       release();
       e.preventDefault();
@@ -197,10 +210,28 @@ export function ContextMenu({ label, actions, kiosk = false, children }: {
     })}
     {menu && createPortal(
       <div ref={backdrop} className="om-context-backdrop" popover={typeof HTMLElement.prototype.showPopover === 'function' ? 'manual' : undefined}
-        onPointerDown={e => e.stopPropagation()}
-        onContextMenu={e => { if (kiosk || !e.shiftKey) e.preventDefault(); e.stopPropagation(); }}
+        onPointerDown={e => {
+          backdropButton.current = e.target === e.currentTarget ? e.button : null;
+          e.stopPropagation();
+        }}
+        onPointerCancel={() => { backdropButton.current = null; }}
+        onContextMenu={e => {
+          if (kiosk || !e.shiftKey) e.preventDefault();
+          e.stopPropagation();
+          const beganOutside = backdropButton.current === 2;
+          backdropButton.current = null;
+          if (beganOutside && e.target === e.currentTarget) close();
+        }}
         onMouseDown={e => { if (e.target === e.currentTarget) e.preventDefault(); }}
-        onClick={e => { e.stopPropagation(); if (e.target === e.currentTarget) close(); }}>
+        onClick={e => {
+          e.stopPropagation();
+          const beganOutside = backdropButton.current === 0;
+          backdropButton.current = null;
+          if (e.target === e.currentTarget) {
+            release();
+            if (beganOutside) close();
+          }
+        }}>
         <div id={id} ref={panel} className="om-context-menu" role="menu" aria-label={label} onKeyDown={onKey}>
           {actions.map(({ label, unavailable, description, run }, i) => {
             const reason = unavailable ?? description;
