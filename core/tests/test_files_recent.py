@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Recent file changes, cursor scope and bounded ordering on a large catalogue."""
 
+import re
 from datetime import timedelta
 from time import perf_counter
 from urllib.parse import parse_qs, urlsplit
@@ -93,17 +94,27 @@ def test_recent_uses_bounded_index_order_on_one_hundred_thousand_files(fc, clock
             ])
     with db.session() as session:
         assert session.scalar(select(IndexRootRow.revision)) == 100_000
+        postgres = db.engine.dialect.name == "postgresql"
+        if postgres:
+            session.execute(text("ANALYZE files_index"))  # its planner goes by these counts
+        explain, live = ("EXPLAIN", "deleted IS FALSE") if postgres else ("EXPLAIN QUERY PLAN", "deleted IS 0")
         plans = [
-            session.execute(text(
-                "EXPLAIN QUERY PLAN SELECT file_id FROM files_index "
-                "WHERE root='shared' AND deleted IS 0 AND type='file' AND changed_at <= CURRENT_TIMESTAMP "
+            [str(row[-1]) for row in session.execute(text(
+                f"{explain} SELECT file_id FROM files_index "
+                f"WHERE root='shared' AND {live} AND type='file' AND changed_at <= CURRENT_TIMESTAMP "
                 + boundary + " ORDER BY changed_at DESC, file_id DESC LIMIT 101"
-            )).all()
+            ))]
             for boundary in ("", "AND (changed_at, file_id) < (CURRENT_TIMESTAMP, 'fil_bound')")
         ]
+    # Both databases seek in the index and read it in order: no table scan and no sorting.
     for plan in plans:
-        assert any("SEARCH" in row[3] and "ix_files_index_recent" in row[3] for row in plan)
-        assert all("TEMP B-TREE" not in row[3] for row in plan)
+        if postgres:
+            assert any(re.search(r"Index (Only )?Scan using ix_files_index_recent ", line) for line in plan), plan
+            assert any("Index Cond:" in line and "root" in line and "changed_at" in line for line in plan), plan
+            assert not any("Sort" in line or "Seq Scan" in line for line in plan), plan
+        else:
+            assert any("SEARCH" in line and "ix_files_index_recent" in line for line in plan), plan
+            assert all("TEMP B-TREE" not in line for line in plan), plan
 
     start = perf_counter()
     first = recent(fc, limit=100)
