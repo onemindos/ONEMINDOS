@@ -221,7 +221,7 @@ it('lists the three programs under "On this computer", and a removed Browser com
   expect(within(group).getAllByRole('button').map((b) => b.querySelector('strong')!.textContent)).toEqual(['Browser', 'Terminal', 'Files on this computer']);
   // The page "Terminal" would be a second entry with the same name. It is in the hub's list, so wait for that.
   await waitFor(() => expect(screen.queryByText('Checking available apps…')).toBeNull());
-  expect(within(screen.getByRole('list', { name: 'OneMind apps' })).queryByText('Terminal')).toBeNull();
+  expect(within(screen.getByRole('region', { name: 'OneMind apps' })).queryByText('Terminal')).toBeNull();
   await user.click(within(group).getByRole('button', { name: /^Files on this computer/ }));
   await user.click(within(group).getByRole('button', { name: 'Browser' }));
   await waitFor(() => expect(labels(nav, 'Running and recent')).toContain('Browser'));
@@ -234,9 +234,9 @@ it('lists the three programs under "On this computer", and a removed Browser com
 it('has no such group in the Apps list on another device', async () => {
   hub.screen = 404;
   await dock({ route: '/spaces-apps' });
-  const apps = await screen.findByRole('list', { name: 'OneMind apps' }, { timeout: 4000 });
+  const apps = await screen.findByRole('region', { name: 'OneMind apps' }, { timeout: 4000 });
   expect(await within(apps).findByRole('link', { name: 'Terminal' })).toHaveAttribute('href', '/terminal');
-  expect(screen.queryByText('On this computer')).toBeNull();
+  expect(screen.queryByRole('list', { name: 'On this computer' })).toBeNull();
 });
 
 it('opens an installed Debian entry with its theme icon from the same Apps group', async () => {

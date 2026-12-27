@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { components } from '@onemind/sdk';
-import { SCREENS } from '../../screens/registry';
+import { getAppIdentity } from '@onemind/ui';
+import { appIdFor, SCREENS } from '../../screens/registry';
 
 export const panelScreen = (id: string) => SCREENS.find(screen => screen.id === id);
 
 /** A Space tab stores only a screen ID, so it cannot open a route that needs parameters. */
 export function standalonePanelScreen(id: string) {
-  const screen = panelScreen(id);
+  const screen = panelScreen(id) ?? panelScreen(getAppIdentity(id)?.id ?? id);
   return screen?.path.includes(':') ? undefined : screen;
 }
 
@@ -52,6 +53,23 @@ export function layoutSpace(space: Space, layout: Layout): Space | undefined {
     slots[size - 1] = { ...last, tabs };
   }
   return { ...space, layout, slots, split: layout === space.layout ? space.split : layout.startsWith('main-') ? 0.66 : 0.5 };
+}
+
+/** Existing older IDs count as the same app. The stored tab still keeps its own page. */
+export function panelPlacement(space: Space, id: string): { slot: number; tab: number } | undefined {
+  const canonical = (tab: string) => appIdFor(getAppIdentity(tab)?.id ?? tab);
+  const wanted = canonical(id);
+  for (const [slot, item] of space.slots.entries()) {
+    const tab = item.tabs.findIndex(tab => canonical(tab) === wanted);
+    if (tab >= 0) return { slot, tab };
+  }
+  return undefined;
+}
+
+export function focusPanelTab(space: Space, slot: number, tab: number): Space {
+  const current = space.slots[slot];
+  if (!current?.tabs[tab] || current.active_tab === tab) return space;
+  return { ...space, slots: space.slots.map((item, index) => index === slot ? { ...item, active_tab: tab } : item) };
 }
 
 export function addPanel(space: Space, tab: string, to?: number): Space | undefined {
