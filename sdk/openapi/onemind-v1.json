@@ -30945,7 +30945,7 @@
             "items": {
               "$ref": "#/components/schemas/SpaceWindow"
             },
-            "maxItems": 8,
+            "maxItems": 40,
             "title": "Windows",
             "type": "array"
           }
@@ -75036,6 +75036,7 @@
         ]
       },
       "put": {
+        "description": "New or changed layouts accept at most eight windows. Existing larger layouts can be kept unchanged.\n\nA larger layout that is left out of the list is kept as well.",
         "operationId": "me.spaces.save",
         "parameters": [
           {
