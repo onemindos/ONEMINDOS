@@ -191,3 +191,16 @@ test/qemu/CRITERIA-FIRSTBOOT.md	10\.0\.2\.2	B-FP-17
 test/unit/test_calls_relay.py	10\.0\.2\.(2|15)	B-FP-17
 # R-FP-1 (reviewed 2026-12-07): news-site citation URLs whose path has a "/home/" section (techradar.com/home/..., digitaltrends.com/home/...); not a home directory.
 research-output/competitors-2026-12/groups/*.md	/home/(smart-home|amazons-alexa-assistant-needs-more-restraints-and-it-must-set-an-example|apples-299-homeview-is-finally-in-stores-with-a-smarter-siri-still-in-beta)	R-FP-1
+# B-FP-21: our own names that only look like a home directory: the gateway route of a person's Home pages (under /v1/me)
+# and, in AppMenu.tsx, the import of the Home screen's targets module. One row for each file, nothing general for /home.
+core/onemind_core/routers/home_pages.py	/home/pages	B-FP-21
+core/onemind_core/surfaces/parity.py	/home/pages	B-FP-21
+core/tests/sec_policy.py	/home/pages	B-FP-21
+core/tests/test_backup_builtin_units.py	/home/pages	B-FP-21
+core/tests/test_home_pages.py	/home/pages	B-FP-21
+core/tests/test_route_scope_registration.py	/home/pages	B-FP-21
+dashboard/src/screens/home/modernPages.test.ts	/home/pages	B-FP-21
+dashboard/src/screens/home/modernPages.ts	/home/pages	B-FP-21
+sdk/openapi/onemind-v1.json	/home/pages	B-FP-21
+dashboard/src/shell/bar/AppMenu.tsx	/home/targets	B-FP-21
+scripts/hygiene-allow.tsv	/home/(pages|targets|modernPages(\.test)?\.ts)	B-FP-21

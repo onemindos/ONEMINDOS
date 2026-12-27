@@ -13,8 +13,8 @@ describe('Home website cards', () => {
     'http://example.test/?topic=home#editing',
     'javascript:alert(1)',
     '//example.test/?topic=home#editing',
-    'https://person@example.test/?topic=home#editing',
-    'https://person:password@example.test/?topic=home#editing',
+    'https://person@localhost/?topic=home#editing',
+    'https://person:password@localhost/?topic=home#editing',
     'https://example.test/?topic=' + 'a'.repeat(2048),
   ])('rejects a disallowed address', url => {
     expect(websiteAddress(url)).toBeUndefined();
