@@ -7,6 +7,7 @@ import { App } from '../App';
 import { DEMO_TOKENS } from '../api/fixtures';
 import { MockApi } from '../api/mock';
 import { SessionProvider } from '../session';
+import { newSpacesDocument, spacesResponse } from '../test/spacesHub';
 
 // Addresses are RFC 5737 / RFC 3849 documentation ranges; the MAC is in the documentation range of RFC 7042.
 const view = {
@@ -45,7 +46,7 @@ function response(value: unknown, code = 200) { return new Response(JSON.stringi
 function mount(answer: () => Response, token = 'owner-demo', firewall: () => Response = () => response(fwView)) {
   const fetch = vi.fn(async (url: string | URL | Request) => {
     const path = new URL(String(url)).pathname;
-    if (path === '/v1/me/spaces') return response({}, 404);
+    if (path === '/v1/me/spaces') return spacesResponse(newSpacesDocument({ classic_desktop: true }));
     expect(['/v1/network', '/v1/domains', '/v1/network/firewall', '/v1/mesh/devices', '/v1/mesh']).toContain(path); // the screen reads only these routes
     if (path === '/v1/domains') return response({ enabled: false, acme: { account_thumbprint: null, issuance: 'not_available_yet' }, domains: [] });
     if (path === '/v1/mesh/devices') return response({ mesh: 'off', control: 'off', devices: [], pending_keys: [] });
@@ -166,7 +167,7 @@ function mountWithWrites(fw: unknown, write: (path: string, method: string, body
   const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(url)).pathname;
     const method = init?.method ?? 'GET';
-    if (path === '/v1/me/spaces') return response({}, 404); // the shell's own read, not a Network call
+    if (path === '/v1/me/spaces') return spacesResponse(newSpacesDocument({ classic_desktop: true })); // the shell's own read, not a Network call
     if (path === '/v1/network') return response(view);
     if (path === '/v1/network/firewall' && method === 'GET') return response(fw);
     if (path === '/v1/domains' && method === 'GET') return response({ enabled: false, acme: { account_thumbprint: null, issuance: 'not_available_yet' }, domains: [] }); // DomainsCard (release/next)

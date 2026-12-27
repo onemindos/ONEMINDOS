@@ -12,6 +12,7 @@ import { MockApi } from '../api/mock';
 import { FilesApi } from '../files/api';
 import type { Action } from '../api/types';
 import { SessionProvider } from '../session';
+import { withClassicDesktop } from '../test/spacesHub';
 
 const row = (name: string, state: string) => ({ name, node_id: 'hub-1', ram_mb: 2048, cpus: 2, disk_gb: 20, state, created_at: '2026-11-18T00:00:00Z', updated_at: '2026-11-18T00:00:00Z' });
 const caps = (eligible: boolean, ext = 'ready') => ({
@@ -45,7 +46,7 @@ function setup(opts: { eligible?: boolean; machines?: unknown[]; failFirst?: boo
     }
     return Response.json({ error: 'not_found', message: 'no' }, { status: 404 });
   });
-  if (!vi.isMockFunction(globalThis.fetch)) vi.stubGlobal('fetch', fetchFn); // a test that stubbed its own fetch keeps it
+  if (!vi.isMockFunction(globalThis.fetch)) vi.stubGlobal('fetch', withClassicDesktop(fetchFn)); // a test that stubbed its own fetch keeps it
   const http = new HttpApi({ token: 'test-only', fetchFn });
   const pending = opts.pendingAction;
   const api = Object.assign(new MockApi('owner-demo'), {
@@ -76,7 +77,7 @@ describe('Machines screen', () => {
     expect(screen.queryByRole('button', { name: 'Request stop of db' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Request stop of web' })).toBeEnabled();
     const refuse = vi.fn<(url: string) => Promise<Response>>(async () => Response.json({ error: 'conflict' }, { status: 409 }));
-    vi.stubGlobal('fetch', refuse);
+    vi.stubGlobal('fetch', withClassicDesktop(refuse));
     await userEvent.setup().click(consoles[0]!);
     expect(await screen.findByRole('heading', { name: 'web console' })).toBeVisible();
     expect(await screen.findByText('Start the machine before opening its console.')).toBeVisible();
@@ -237,7 +238,7 @@ it('stages both Windows ISO files, reviews firmware and hashes, and files one re
     if (row && init?.method === 'GET') return Response.json({ ...row, state: 'done' });
     throw new Error(`Unexpected request ${url}`);
   });
-  vi.stubGlobal('fetch', fetchMedia);
+  vi.stubGlobal('fetch', withClassicDesktop(fetchMedia));
   const { writes, user } = setup();
   await user.click(await screen.findByRole('button', { name: 'Request a machine' }));
   const form = within(await screen.findByRole('dialog'));
@@ -269,7 +270,7 @@ it('stages both Windows ISO files, reviews firmware and hashes, and files one re
 it('shows the checked digest after transferring media for an approved machine', async () => {
   const hash = 'b'.repeat(64);
   const transfer = vi.fn(async () => Response.json({ name: 'db', media: [{ volume: 'db-disk', sha256: hash, size_bytes: 4 }] }));
-  vi.stubGlobal('fetch', transfer);
+  vi.stubGlobal('fetch', withClassicDesktop(transfer));
   const { user, writes } = setup({ machines: [row('db', 'needs_media')] });
   await user.click(await screen.findByRole('button', { name: 'Transfer media' }));
   expect(await screen.findByText(`db-disk · SHA-256 ${hash}`)).toBeInTheDocument();

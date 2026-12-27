@@ -4,7 +4,7 @@
 // box in their Spaces document (`classic_desktop`), so it follows them to every browser. A browser
 // with no hub (the demo) has nowhere to save it on a box, so it keeps the classic layout unless the
 // person turns Spaces on, remembered in this browser only.
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { matchPath, useLocation } from 'react-router';
 import { personStorage } from '../data/prefs';
 import { useGateway } from '../lib/gateway';
@@ -13,6 +13,8 @@ import { DISPLAY_PATH } from '../screens/display/screen';
 import { useSpaces } from './spaces/useSpaces';
 
 const KEY = 'desktop.spaces-preview';
+/** How long a page waits for the box to say which desktop this person chose, before it opens the Spaces desktop. */
+export const CHOICE_WAIT_MS = 1_000;
 type Store = ReturnType<typeof useSpaces>;
 const DesktopContext = createContext<{ enabled: boolean; setEnabled(enabled: boolean): void }>({
   enabled: false,
@@ -35,6 +37,15 @@ export function SpacesDesktopProvider({ person, children }: { person: string; ch
   });
   // Until the box confirms a classic preference, keep the Spaces shell and its Stop bar available.
   const enabled = mock ? local : store.doc?.classic_desktop !== true;
+  // Changing the desktop mounts the page anew and loses what was typed, so the first answer is worth a moment. Only a
+  // moment: a box that refuses, or says nothing, gets the Spaces shell with its Stop bar.
+  const [waiting, setWaiting] = useState(!mock && !onDisplay);
+  if (waiting && (mock || onDisplay || store.doc || store.error)) setWaiting(false);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = window.setTimeout(() => setWaiting(false), CHOICE_WAIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [waiting]);
   function update(next: boolean) {
     if (mock) {
       setLocal(next);
@@ -45,7 +56,9 @@ export function SpacesDesktopProvider({ person, children }: { person: string; ch
     store.update(doc => doc.classic_desktop === !next ? doc : { ...doc, classic_desktop: !next });
   }
   return <SpacesStoreContext.Provider value={store}>
-    <DesktopContext.Provider value={{ enabled, setEnabled: update }}>{children}</DesktopContext.Provider>
+    <DesktopContext.Provider value={{ enabled, setEnabled: update }}>
+      {waiting ? <p role="status">Opening your desktop…</p> : children}
+    </DesktopContext.Provider>
   </SpacesStoreContext.Provider>;
 }
 

@@ -12,6 +12,7 @@ import type { BuiltinApp } from '../apps/registry';
 import { personStorage } from '../data/prefs';
 import { SessionProvider, useSession } from '../session';
 import { openScreen, renderApp, seriousViolations } from '../test/helpers';
+import { newSpacesDocument, spacesResponse } from '../test/spacesHub';
 import { identifyWindow } from './windowIdentity';
 
 const builtin = (id: string, name: string, icon: string, route = `/apps/${id}`, state = 'records') =>
@@ -50,6 +51,7 @@ function hub(list: (token: string) => BuiltinApp[] | Response | Promise<BuiltinA
       version: 1, classic_desktop: false, active_space_id: 'overview',
       spaces: [{ id: 'overview', name: 'Overview', kind: 'panels', layout: 'one', split: 0.5, wallpaper: 'default', slots: [] }],
     }, { headers: { etag: '"s1"' } });
+    if (path === '/v1/me/spaces') return spacesResponse(newSpacesDocument({ classic_desktop: true }));
     if (path === '/v1/builtin-apps') {
       const answer = await list(new Headers(init?.headers).get('authorization')?.replace(/^Bearer /, '') ?? '');
       return answer instanceof Response ? answer : Response.json(answer);

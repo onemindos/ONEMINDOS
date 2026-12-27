@@ -8,6 +8,7 @@ import { MockApi } from '../../api/mock';
 import type { CatalogApp } from '../../api/types';
 import * as adapters from '../../data/adapters';
 import { SessionProvider } from '../../session';
+import { withClassicDesktop } from '../../test/spacesHub';
 
 const openUrl = adapters.openUrl;
 const FRIGATE = {
@@ -22,7 +23,7 @@ function mount(app: CatalogApp, who = 'owner-demo') {
   const request = vi.fn(async () => new Response(JSON.stringify([{ id: 'cameras' }]), {
     headers: { 'Content-Type': 'application/json' },
   }));
-  vi.stubGlobal('fetch', request);
+  vi.stubGlobal('fetch', withClassicDesktop(request));
   vi.spyOn(adapters, 'openUrl').mockImplementation((entry) => openUrl(entry, { protocol: 'https:', hostname: 'hub.local' }));
   render(<MemoryRouter initialEntries={['/cameras']}>
     <SessionProvider deps={{ mock: false, makeApi: () => api, knownPrincipal: () => DEMO_TOKENS[who] }}>

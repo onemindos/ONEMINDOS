@@ -7,6 +7,7 @@ import { App } from '../App';
 import { DEMO_TOKENS } from '../api/fixtures';
 import { MockApi } from '../api/mock';
 import { SessionProvider } from '../session';
+import { withClassicDesktop } from '../test/spacesHub';
 
 const mounted = vi.hoisted(() => ({ elements: [] as unknown[], taps: [] as ((ev: unknown) => void)[] }));
 vi.mock('cytoscape', () => ({
@@ -27,7 +28,7 @@ function gateway(answer: (url: URL) => Response) {
     const u = new URL(String(url));
     return u.pathname === '/v1/graph' ? answer(u) : json({ error: 'not_found', message: u.pathname }, 404);
   });
-  vi.stubGlobal('fetch', fetch);
+  vi.stubGlobal('fetch', withClassicDesktop(fetch));
   return fetch;
 }
 afterEach(() => { vi.unstubAllGlobals(); mounted.elements = []; mounted.taps = []; });

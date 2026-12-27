@@ -7,6 +7,7 @@ import { App } from '../../App';
 import { DEMO_TOKENS } from '../../api/fixtures';
 import { MockApi } from '../../api/mock';
 import { SessionProvider } from '../../session';
+import { withClassicDesktop } from '../../test/spacesHub';
 
 function mount(token: string) {
   window.sessionStorage.setItem('onemind.token', token);
@@ -16,7 +17,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const card = (confirmed: boolean) => ({ id: 'abc123.lora0', node_id: 'abc123', node_status: 'online', hostname: 'garage', kind: 'lora', model: 'T-Beam', match: 'x', tty: '/dev/ttyACM0', device: '/dev/onemind/lora0', usb_id: '303a:1001', usb_port: '1-1',
   confirm: { profile: 'meshcore-companion-usb', label: 'MeshCore companion (USB)', confirmed, confirmed_at: confirmed ? '2026-11-26T10:00:00Z' : null } });
 function gateway(state: { confirmed: boolean }, posts: { path: string; body: unknown }[], confirmStatus = 200) {
-  vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+  vi.stubGlobal('fetch', withClassicDesktop(vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(url)).pathname;
     if (path === '/v1/radios') return json([card(state.confirmed)]);
     if (path === '/v1/radios/abc123.lora0/confirm' && init?.method === 'POST') {
@@ -26,7 +27,7 @@ function gateway(state: { confirmed: boolean }, posts: { path: string; body: unk
       return json(card(true));
     }
     return json({ error: 'not_found', message: path }, 404);
-  }));
+  })));
 }
 afterEach(() => vi.unstubAllGlobals());
 

@@ -8,6 +8,7 @@ import { App } from '../App';
 import { DEMO_TOKENS } from '../api/fixtures';
 import { MockApi } from '../api/mock';
 import { SessionProvider } from '../session';
+import { withClassicDesktop } from '../test/spacesHub';
 
 const summary = { node_id: 'storage-node', enabled: true, available: true, state: 'healthy', encrypted: true, used_bytes: 42, at: '2026-11-14T12:00:00Z', members: [{ devid: 1, missing: false, size_bytes: 100, allocated_bytes: 55, errors: {} }], reasons: [] };
 function response(value: unknown, status = 200) { return new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json' } }); }
@@ -17,7 +18,7 @@ function mount(override?: (path: string) => Response | Promise<Response>) {
     if (override) return override(path);
     return response(path === '/v1/storage' ? summary : [{ id: 'disk-1', path: '/dev/testdisk', model: 'Test disk', serial_tail: '1234', size_bytes: 100, role: 'member', health: { verdict: 'warning', temperature_c: 63, reasons: ['temperature above warning limit'] } }]);
   });
-  vi.stubGlobal('fetch', fetch);
+  vi.stubGlobal('fetch', withClassicDesktop(fetch));
   window.sessionStorage.setItem('onemind.token', 'owner-demo');
   render(<MemoryRouter initialEntries={['/storage']}><SessionProvider deps={{ mock: false, makeApi: () => new MockApi('owner-demo'), knownPrincipal: () => DEMO_TOKENS['owner-demo'] }}><App mock={false} /></SessionProvider></MemoryRouter>);
   return fetch;

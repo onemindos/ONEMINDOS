@@ -7,6 +7,7 @@ import { DEMO_TOKENS } from '../api/fixtures';
 import { MockApi } from '../api/mock';
 import { SessionProvider } from '../session';
 import { seriousViolations } from '../test/helpers';
+import { withClassicDesktop } from '../test/spacesHub';
 
 const live = {
   at: '2026-11-20T10:00:00Z',
@@ -25,7 +26,7 @@ function response(value: unknown, code = 200) { return new Response(JSON.stringi
 
 function mount(route: (path: string) => Response, mock = false) {
   const fetch = vi.fn(async (url: string | URL | Request) => route(new URL(String(url)).pathname));
-  vi.stubGlobal('fetch', fetch);
+  vi.stubGlobal('fetch', withClassicDesktop(fetch));
   window.sessionStorage.setItem('onemind.token', 'owner-demo');
   const utils = render(<MemoryRouter initialEntries={['/usage']}><SessionProvider deps={{ mock, makeApi: () => new MockApi('owner-demo'), knownPrincipal: () => DEMO_TOKENS['owner-demo'] }}><App mock={mock} /></SessionProvider></MemoryRouter>);
   return { fetch, ...utils };

@@ -7,6 +7,7 @@ import { App } from '../App';
 import { DEMO_TOKENS } from '../api/fixtures';
 import { MockApi } from '../api/mock';
 import { SessionProvider } from '../session';
+import { withClassicDesktop } from '../test/spacesHub';
 
 // P-08. Addresses are RFC 5737 documentation ranges.
 const base = {
@@ -30,7 +31,7 @@ function mount(changes: unknown | (() => unknown), answer: (c: Call) => Response
     if (call.method === 'GET' && call.path === '/v1/network') return json({ ...base, changes: typeof changes === 'function' ? (changes as () => unknown)() : changes });
     return answer(call) ?? json({ error: 'not_found', message: 'unexpected call' }, 404);
   });
-  vi.stubGlobal('fetch', fetch);
+  vi.stubGlobal('fetch', withClassicDesktop(fetch));
   window.sessionStorage.setItem('onemind.token', 'owner-demo');
   render(<MemoryRouter initialEntries={['/network']}><SessionProvider deps={{ mock: false, makeApi: () => new MockApi('owner-demo'), knownPrincipal: () => DEMO_TOKENS['owner-demo'] }}><App mock={false} /></SessionProvider></MemoryRouter>);
   return calls;
