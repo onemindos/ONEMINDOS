@@ -12,7 +12,9 @@ LAYERS = os.path.join(ROOT, "os", "rootfs", "layers")
 def load(name, *path):
     spec = importlib.util.spec_from_file_location(name, os.path.join(LAYERS, *path))
     mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    # Unit discovery must not leave binary caches inside the image layer that desktop tests scan.
+    with unittest.mock.patch.object(sys, "dont_write_bytecode", True):
+        spec.loader.exec_module(mod)
     return mod
 
 

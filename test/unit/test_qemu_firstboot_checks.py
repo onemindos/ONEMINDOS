@@ -756,7 +756,9 @@ class F81F83ScreenLock(unittest.TestCase):
         path = os.path.join(ROOT, "os/rootfs/layers/desktop-pc/usr/lib/onemind/onemind_sign_in.py")
         spec = importlib.util.spec_from_file_location("onemind_sign_in", path)
         program = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(program)
+        # This source is in the image layer, which desktop tests scan for startup commands.
+        with unittest.mock.patch.object(sys, "dont_write_bytecode", True):
+            spec.loader.exec_module(program)
         rgb = {tuple(bytes.fromhex(v[1:])) for v in program.COLORS.values()}
         self.assertEqual(set(self.fb.SIGN_IN_COLOURS), rgb | {self.fb.MARK_RED, (255, 255, 255)})
         self.assertEqual(self.fb.SIGN_IN_BACKGROUND, tuple(bytes.fromhex(program.COLORS["bg"][1:])))
