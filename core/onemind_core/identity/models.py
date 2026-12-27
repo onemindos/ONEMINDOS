@@ -138,6 +138,14 @@ def _identity_v10(conn) -> None:
                 conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {typ}"))
 
 
+@SCHEMA.step(11, "browser sessions: when the signed-in page locked its own session")
+def _identity_v11(conn) -> None:
+    from sqlalchemy import inspect, text
+
+    if "page_locked_at" not in {c["name"] for c in inspect(conn).get_columns("identity_sessions")}:
+        conn.execute(text("ALTER TABLE identity_sessions ADD COLUMN page_locked_at TIMESTAMP WITH TIME ZONE"))
+
+
 T = TypeVar("T", bound=Base)
 
 
@@ -288,6 +296,9 @@ class SessionRow(Base):
     # locked it (identity/screenlock.py). A locked session is refused until its person or an owner unlocks it.
     screen: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     locked_at: Mapped[datetime | None] = mapped_column(TS, nullable=True)
+    # When the signed-in page locked this session itself (identity/screenlock.py). Apart from locked_at, because
+    # unlocking the box's screen must not open it: only signing in again does, and that ends this session.
+    page_locked_at: Mapped[datetime | None] = mapped_column(TS, nullable=True)
 
 
 class TokenRow(Base):

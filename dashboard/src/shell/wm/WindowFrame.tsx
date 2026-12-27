@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEve
 import { useNavigate } from 'react-router';
 import { AppIcon, Icon } from '@onemind/ui';
 import { COMPACT_WINDOWS, parentPath } from '../DesktopShell';
+import { WindowId } from './beforeClose';
 import { ScreenRoutes } from './ScreenRoutes';
 import { useWindowNames } from '../windowIdentity';
 import { useKeymap } from '../keys/useKeymap';
@@ -143,7 +144,7 @@ export function WindowFrame({ item, z, active, narrow, here, tile, onSend, onPos
       <button className="dsk-wbtn dsk-close" aria-label={`Close ${called}`} onClick={onClose}><Icon name="x" size={18} /></button>
     </div>
     <div inert={!active} aria-hidden={!active || undefined} tabIndex={0} className="dsk-window-body">
-      <ScreenRoutes location={path} />
+      <WindowId.Provider value={id}><ScreenRoutes location={path} /></WindowId.Provider>
     </div>
     {!full && edges.map(edge => <button key={edge} className="wm-edge" data-edge={edge} aria-label={`Resize ${called} (${edge.toUpperCase()})`} {...interaction(edge)} />)}
   </section>;

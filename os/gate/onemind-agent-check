@@ -1,0 +1,124 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# OneMind health gate on a worker that runs the hub's k3s agent (WO-56): one round of checks, the third
+# beside onemind-k3s-check (a hub) and onemind-leaf-check (an edge). An agent has no API server, no admin
+# login and no core pods of its own, so the k3s check would reject every update on it. The gate calls this
+# when the role is worker and /data/onemind/etc/k3s-agent.yaml exists. It prints one line:
+#   "ok (...)"          exit 0  healthy on this boot
+#   "fail G<n>: ..."    exit 1  the local part failed, whatever the hub does
+#   "fail C<n>: ..."    exit 1  the cluster part failed although the hub answers
+#   "wait C<n>: ..."    exit 2  the cluster part failed and the hub does not answer: neither a pass nor a failure
+# The local part, always needed, all from this boot:
+#   G1 onemindd answers with this boot's boot_id     G2 no hub service and no k3s server; the agent is up or waiting
+#   G3 the bus link (once joined) is healthy         G5 /data read-write      G6 the local OneMind API answers
+# The cluster part, once this machine has reached the hub's cluster:
+#   C1 the local app engine answers                  C2 the hub's cluster shows this machine Ready since this boot
+#
+# Why a silent hub never lets an update through: from this machine "the hub is off" and "this update broke my
+# network" look the same. Keeping the new version could cut the machine off for good. So the gate waits, and
+# at its time limit goes back to the old version and calls it environment-bad (offered again, at most 3 times),
+# not image-bad (never again). No app loses data: k3s starts its engine only after it has reached the hub.
+# Only the hub's own cluster certificate counts as "the hub answers"; anything else at its address is silence.
+# Like the other checks there is NO switch that turns freshness off. ONEMIND_GATE_ROOT only moves the files
+# and programs it uses under another root, for the unit tests (test/unit/test_agent_check.py).
+[ -f /etc/default/onemind-health-gate ] && . /etc/default/onemind-health-gate
+R=${ONEMIND_GATE_ROOT:-}
+AGENT=$R/data/k3s/agent; CONF=$R/data/onemind/etc/k3s-agent.yaml
+# Every step that could hang has its own limit, so a stuck step is a failure of this round and not a round without a line.
+limit() { timeout --kill-after=1 "$@"; }
+k3s() { K3S_DATA_DIR=$R/data/k3s limit 8 "$R/usr/local/bin/k3s" "$@" 2>/dev/null; }
+fail() { echo "fail $1: $2"; exit 1; }
+BOOT=$(awk '/^btime/{print $2}' "$R/proc/stat")
+BOOT_ID=$(cat "$R/proc/sys/kernel/random/boot_id")
+fresh() { [ -n "$1" ] && [ "$(date -d "$1" +%s 2>/dev/null || echo 0)" -ge "$BOOT" ]; }
+
+# ---- the local part ------------------------------------------------------------------------------------
+# G1. onemindd runs and its local API reports this boot (a process from before a reboot cannot).
+systemctl is-active --quiet onemindd.service || fail G1 "onemindd is not active"
+H=$(curl -fsS -m 3 http://127.0.0.1:7480/healthz 2>/dev/null) || fail G1 "onemindd /healthz not answering"
+case $H in *"\"boot_id\":\"$BOOT_ID\""*|*"\"boot_id\": \"$BOOT_ID\""*) ;; *) fail G1 "onemindd /healthz is not from this boot" ;; esac
+
+# G2. No hub service, and no k3s server in any state but stopped: one that is still starting is wrong too.
+for u in onemind-gateway onemind-gateway-kube onemind-nats onemind-headscale onemind-mesh-setup onemind-starting; do
+  systemctl is-active --quiet "$u.service" && fail G2 "hub service $u is running on a worker"
+done
+S=$(systemctl show -p ActiveState --value k3s.service 2>/dev/null)
+case $S in inactive|failed) ;; *) fail G2 "a k3s server runs on a worker (k3s.service is ${S:-unknown})" ;; esac
+# The agent may wait for its hub as long as it takes (k3s retries for ever), but it must not fall over again and
+# again. systemd's restart count alone cannot tell: while the mesh has no address, the unit's own wait for it ends
+# after 120 s and systemd starts it again. So a restart counts against the agent when its program has run for less
+# than a minute, or when it is not running although the mesh is up.
+A=$(systemctl show -p ActiveState -p MainPID -p NRestarts -p ExecMainStartTimestampMonotonic k3s-agent.service 2>/dev/null)
+val() { printf '%s\n' "$A" | sed -n "s/^$1=\([a-z0-9-]*\)$/\1/p"; }
+case $(val ActiveState) in active) agent="agent up" ;; activating|reloading) agent="agent waiting" ;;
+  *) fail G2 "the k3s agent is not running (k3s-agent.service is $(val ActiveState))" ;; esac
+N=$(val NRestarts)
+if [ "${N:-0}" -gt 0 ]; then
+  PID=$(val MainPID)
+  if [ "${PID:-0}" -gt 0 ]; then
+    read -r UP _ < "$R/proc/uptime"; START=$(val ExecMainStartTimestampMonotonic)
+    RAN=$(( ${UP%%.*} - ${START:-0} / 1000000 ))
+    [ "$RAN" -ge 60 ] || fail G2 "the k3s agent keeps falling over ($N restarts, now running for ${RAN}s)"
+  elif limit 5 "$R/usr/bin/onemindd" mesh wait-ip --timeout 1s >/dev/null 2>&1; then
+    fail G2 "the k3s agent keeps falling over ($N restarts, not running although the mesh is up)"
+  fi
+fi
+
+# G3. The bus link (the same local NATS as on an edge, and the same rules as onemind-leaf-check): its own process,
+# never its link to the hub. leaf.conf is written by `onemind fabric join`; before that there is none.
+LEAF=$R/data/onemind/etc/nats/leaf.conf
+bus="bus link not joined yet"
+if [ -f "$LEAF" ]; then
+  MON=$(sed -n 's/^http: *"\{0,1\}\([0-9.:]*\)"\{0,1\} *$/\1/p' "$LEAF" | head -n1); MON=${MON:-127.0.0.1:8222}
+  CODE=$(sed -e 's/#.*//' "$LEAF")
+  case $CODE in *no_auth_user*) fail G3 "bus link config has no_auth_user: any local program could use the bus" ;; esac
+  case $CODE in *"authorization {"*"{nkey:"*) ;; *) fail G3 "bus link config has no local nkey users: any local program could use the bus" ;; esac
+  systemctl is-active --quiet onemind-nats-leaf.service || fail G3 "bus link is not active"
+  curl -fsS -m 3 "http://$MON/healthz?js-enabled-only=true" 2>/dev/null | grep -q '"status": *"ok"' \
+    || fail G3 "bus link /healthz (JetStream) not ok"
+  ST=$(curl -fsS -m 3 "http://$MON/varz" 2>/dev/null | grep -o '"start": *"[^"]*"' | head -n1 | sed 's/.*"\([^"]*\)"$/\1/')
+  fresh "$ST" || fail G3 "bus link start ${ST:-unknown} is older than this boot (stale)"
+  bus="bus link since $ST"
+fi
+
+# G5. Data partition read-write: mount flag and a real write + fsync + read-back.
+findmnt -no OPTIONS /data | grep -qE '(^|,)rw(,|$)' || fail G5 "/data not mounted rw"
+P=$R/data/onemind/.rw-probe
+echo "$BOOT_ID $(date +%s%N)" > "$P.new" 2>/dev/null && limit 10 sync "$P.new" && mv "$P.new" "$P" \
+  && grep -q "$BOOT_ID" "$P" || fail G5 "/data write/read-back failed"
+
+# G6. Local OneMind API answers with this boot's ID (as in the other checks).
+curl -fsS -m 3 http://127.0.0.1:7070/health 2>/dev/null | grep -q "boot_id=$BOOT_ID" || fail G6 "local OneMind API not answering for this boot"
+LOCAL="onemindd boot_id, no hub services, $agent, $bus, data rw, api"
+
+# ---- the cluster part ----------------------------------------------------------------------------------
+# k3s writes these files at first contact with the hub's cluster. None of them there: the machine was approved but
+# has never been in, so there is nothing to compare with. Any one of them is enough to ask for the cluster part.
+if [ ! -e "$AGENT/server-ca.crt" ] && [ ! -e "$AGENT/client-kubelet.crt" ] && [ ! -e "$AGENT/kubelet.kubeconfig" ]; then
+  echo "ok (fresh: $LOCAL; judged by the local part alone: this machine never reached the hub's cluster)"; exit 0
+fi
+# The machine's name in the cluster, as k3s picks it: its settings file, K3S_NODE_NAME, the host name; in lower case.
+NODE=$(sed -n "s/^node-name: *[\"']\{0,1\}\([A-Za-z0-9.-]*\).*/\1/p" "$CONF" 2>/dev/null | head -n1)
+[ -n "$NODE" ] || NODE=$(sed -n 's/^K3S_NODE_NAME=//p' "$R/data/onemind/etc/k3s.env" 2>/dev/null | head -n1)
+NODE=$(printf '%s' "${NODE:-$(hostname)}" | tr '[:upper:]' '[:lower:]')
+
+if ! k3s ctr --address "$R/run/k3s/containerd/containerd.sock" version >/dev/null; then
+  why="C1: the app engine does not answer"
+else
+  # Read with the machine's own login, which may see its own entry and change nothing but that.
+  read -r RS HB < <(k3s kubectl --kubeconfig "$AGENT/kubelet.kubeconfig" --request-timeout=5s get node "$NODE" \
+    -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}{" "}{.status.conditions[?(@.type=="Ready")].lastHeartbeatTime}')
+  case $RS in True|False|Unknown|"") ;; *) RS=unreadable ;; esac   # the hub's words go into the log only if they are these
+  if [ "$RS" != True ]; then why="C2: the hub's cluster does not show this machine Ready (${RS:-no answer})"
+  elif ! fresh "$HB"; then why="C2: the cluster's report on this machine, ${HB:-none}, is older than this boot (stale)"
+  else echo "ok (fresh: $LOCAL, app engine, Ready in the hub's cluster at $HB)"; exit 0; fi
+fi
+
+# Something in the cluster part failed. Is it this machine, or is the hub away? /ping on the cluster's port needs no
+# login. --capath: curl would otherwise also trust the system's public certificates.
+HUB=$(sed -n "s/^server: *[\"']\{0,1\}\(https:\/\/[][A-Za-z0-9.:-]*\)\/\{0,1\}[\"']\{0,1\} *$/\1/p" "$CONF" 2>/dev/null | head -n1)
+[ -n "$HUB" ] || fail "${why%%:*}" "${why#*: }; the settings file names no hub to ask"
+if curl -gfsS -m 3 --noproxy '*' --cacert "$AGENT/server-ca.crt" --capath "$AGENT" "$HUB/ping" 2>/dev/null | grep -qx pong; then
+  fail "${why%%:*}" "${why#*: }, and the hub answers"
+fi
+echo "wait $why; waiting for the hub, which does not answer (local part ok: $LOCAL)"; exit 2

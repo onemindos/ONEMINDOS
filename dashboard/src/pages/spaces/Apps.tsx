@@ -2,13 +2,13 @@
 import { Link } from 'react-router';
 import { AppIcon, BrandMark, PageHeader, StatusPill } from '@onemind/ui';
 import { useBuiltinApps } from '../../apps/registry';
-import { openUrl } from '../../data/adapters';
+import { onBox, type OpenableApp } from '../../data/adapters';
 import { useHub } from '../../data/hub';
 import { readSystemApps } from '../../data/systemApps';
 import { appWebPath, builtInScreenPath } from '../../lib/appLinks';
 import { useGateway } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
-import { openAppOrSay } from '../../lib/openApp';
+import { OpenNote, useOpenApp } from '../../lib/appOpener';
 import { SCREENS, SETTINGS_PAGES } from '../../screens/registry';
 import type { ScreenDef } from '../../screens/types';
 import { useSignedIn } from '../../session';
@@ -29,7 +29,8 @@ interface AppTile {
   id: string;
   name: string;
   to: string;
-  external?: boolean;
+  /** An installed app: where it opens is useOpenApp's answer, not a path. */
+  app?: OpenableApp;
   screen?: ScreenDef;
   icon?: string | null;
   status?: string | null;
@@ -45,7 +46,8 @@ export function AppsSpace() {
 }
 
 function LauncherGrid() {
-  const { api, token } = useSignedIn();
+  const { token } = useSignedIn();
+  const { opening, open } = useOpenApp();
   const { view, role } = useShell();
   const gateway = useGateway(token);
   const { apps } = useHub();
@@ -60,7 +62,7 @@ function LauncherGrid() {
   const add = (tile: AppTile) => {
     if (shownIds.has(tile.id) || entries.has(tile.to)) return;
     if (unavailable.has(tile.id) || systemApps.get(tile.id)?.enabled === false) return;
-    if (!tile.external) {
+    if (!tile.app) {
       const route = routeFor(tile.to);
       const screen = route?.screen ?? (tile.to === '/' ? SCREENS.find(item => item.id === 'home') : undefined);
       if (!screen || !showsNav(screen.id, view, role) || systemApps.get(screen.id)?.enabled === false) return;
@@ -87,25 +89,32 @@ function LauncherGrid() {
     if (to) add({ id: app.id, name: app.name, to, status: app.status });
   }
   for (const app of apps.error ? [] : apps.data ?? []) {
-    if (!app.installed || !appWebPath(app.id)) continue;
-    const to = app.browser ? href.browser(app.id) : openUrl(app);
-    if (to) add({ id: app.id, name: app.name ?? systemApps.get(app.id)?.name ?? app.id, to, external: !app.browser,
+    if (!onBox(app) || !appWebPath(app.id)) continue;
+    const name = app.name ?? systemApps.get(app.id)?.name ?? app.id;
+    const how = opening({ ...app, name });
+    // A window has a route of its own; an app that cannot open leads to its page in OneMind. It is never left out.
+    const to = how.kind === 'window' ? how.path : href.manage(app.id);
+    add({ id: app.id, name, to, app: how.kind === 'window' ? undefined : { ...app, name },
       icon: app.icon, status: app.status ?? systemApps.get(app.id)?.status });
   }
 
   return <>
     {(signed.loading || builtins.loading || apps.loading) && <p className="om-hint" role="status">Checking available apps…</p>}
     {(signed.error || builtins.error || apps.error) && <p className="om-hint" role="status">Some app lists could not be loaded.</p>}
-    <ul className="dsk-apps-grid" aria-label="OneMind apps">{Array.from(entries.values(), ({ id, name, to, external, screen, icon, status }) => {
+    <ul className="dsk-apps-grid" aria-label="OneMind apps">{Array.from(entries.values(), ({ id, name, to, app, screen, icon, status }) => {
+      const how = app && opening(app);
+      const note = how && 'reason' in how ? `app-note-${id}` : undefined;
       const contents = <>
         {id === 'home' ? <BrandMark size={38} /> : screen ? <ScreenTile id={screen.id} icon={screen.icon} size={44} />
           : <AppIcon size={44} app={{ id, name, icon: icon ?? null }} />}
         <strong>{name}</strong>
         {status && <StatusPill tone={['failed', 'unhealthy'].includes(status) ? 'bad' : 'info'} label={status.replaceAll('_', ' ')} />}
       </>;
-      return <li key={id}>{external
-        ? <button type="button" className="dsk-apps-tile" onClick={() => openAppOrSay(api, name, to)}>{contents}</button>
-        : <Link className="dsk-apps-tile" to={to}>{contents}</Link>}
+      const asks = how && how.kind !== 'no-page' && how.kind !== 'not-running';
+      return <li key={id}>{asks
+        ? <button type="button" className="dsk-apps-tile" aria-describedby={note} onClick={() => open(app!)}>{contents}</button>
+        : <Link className="dsk-apps-tile" to={to} aria-describedby={note}>{contents}</Link>}
+        {how && note && <OpenNote id={note} opening={how} />}
       </li>;
     })}</ul>
   </>;

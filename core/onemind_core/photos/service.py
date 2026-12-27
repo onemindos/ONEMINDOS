@@ -15,7 +15,7 @@ Guarantees, each with a test in core/tests/test_photos.py:
 - **Dedupe without a hash oracle:** `check` answers `have` only from the asking person's own
   photos. Bytes another person holds are stored once, but only after this person uploaded and
   verified all of them, and the answer is the same as if nobody else had them.
-- **Receipt levels:** on_box, in_backup, in_verified_backup, from backup.* events.
+- **Receipt levels:** on_box, in_backup, in_verified_backup, from the backup service's events and run records.
 """
 
 from __future__ import annotations
@@ -34,9 +34,12 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
 
 from ..auth import Principal
+from ..backups.store import BackupsRepository
+from ..backups.units import snapshots_holding
 from ..errors import ApiError
 from ..events import EventHub
 from ..ledger import iso, utc
+from ..sections import env_name
 from .db import PhotosRepository, Source, Upload
 from .files import PhotoFiles, person_folder, safe_file_name, sha256_file, source_folder
 from .settings import PhotosSettings
@@ -51,7 +54,7 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 CURSOR_RE = re.compile(r"^(\d{1,17})\.(ast_[0-9A-Z]{26})$")
 PERSON_ROLES = ("owner", "adult", "teen", "child")  # every household role with a Home; a guest has none (#1232)
 MAX_CHECK = 500
-PHOTOS_UNIT = "photos"  # the backup unit that holds ONEMIND_PHOTOS_DIR (PHOTOS.md §5)
+PHOTOS_UNIT = "photos"  # a backup unit of the photo folder's own, where the agent has one (PHOTOS.md §5)
 LEVELS = ("on_box", "in_backup", "in_verified_backup")
 _CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
@@ -110,11 +113,6 @@ def _time(value: object) -> datetime | None:
     except ValueError:
         return None
     return utc(dt) if dt.tzinfo is not None else None
-
-
-def _covers_photos(data: dict) -> bool:
-    units = data.get("units")
-    return (isinstance(units, list) and PHOTOS_UNIT in units) or data.get("unit") == PHOTOS_UNIT
 
 
 class AppendSession:
@@ -189,12 +187,14 @@ class PhotosService:
         clock: Callable[[], datetime],
         events: EventHub,
         audit,
+        backup_runs: BackupsRepository,
     ):
         self.settings = settings
         self.repo = repo
         self.clock = clock
         self.events = events
         self.audit = audit  # the gateway audit log: a refused caller is recorded as authz.denied
+        self.backup_runs = backup_runs  # what the backup service recorded: which run made which snapshot
         self.files = PhotoFiles(settings.dir or Path("photos-disabled"))
         self.ttl = timedelta(seconds=settings.upload_ttl_s)
         self.hashers = HasherCache()
@@ -447,9 +447,15 @@ class PhotosService:
         return done
 
     # ---- coverage and receipt levels ---------------------------------------------------------
+    def _snapshot_cuts(self) -> tuple[datetime | None, datetime | None]:
+        """Only backup places the box still has count. Asked when a level is read, not on
+        backup.destination.removed: a run that was still copying when its place was removed is recorded after
+        that event, and would count for good."""
+        return self.repo.snapshot_cuts(d.id for d in self.backup_runs.destinations())
+
     def coverage(self, p: Principal, source_id: str) -> dict:
         src = self._source(self.person(p), source_id)
-        backed, verified = self.repo.snapshot_cuts()
+        backed, verified = self._snapshot_cuts()
         total, b, v = self.repo.coverage(src.id, backed, verified)
         # Until Trash exists (UMB-PHOTO-5) every receipt's photo is on the box.
         return {"total": total, "on_box": total, "backed_up": b, "verified": v, "as_of": iso(self.clock())}
@@ -458,7 +464,7 @@ class PhotosService:
         src = self._source(self.person(p), source_id)
         if cursor is not None and not KEY_RE.match(cursor):
             raise PhotosError(422, "conflict", "cursor must be a next_cursor value from this list")
-        backed, verified = self.repo.snapshot_cuts()
+        backed, verified = self._snapshot_cuts()
         rows = self.repo.receipts_page(src.id, cursor, limit + 1)
         items = []
         for key, h, received_at, asset_at in rows[:limit]:
@@ -482,7 +488,7 @@ class PhotosService:
                 after = (_EPOCH + timedelta(microseconds=int(m.group(1))), m.group(2))
             except (OverflowError, OSError, ValueError):
                 raise PhotosError(422, "conflict", "cursor must be a next_cursor value from this list") from None
-        backed, verified = self.repo.snapshot_cuts()
+        backed, verified = self._snapshot_cuts()
         rows = self.repo.library_page(owner, after, limit + 1)
         items = []
         for aid, name, shown, size, stored in rows[:limit]:
@@ -511,28 +517,25 @@ class PhotosService:
             raise PhotosError(404, "not_found", "this photo's file is missing on the box") from None
 
     def on_backup_run(self, envelope: dict) -> None:
-        """backup.run.finished: a succeeded snapshot that holds the photos unit counts as backed up."""
-        data = envelope.get("data") or {}
-        if not self.settings.active or data.get("result") != "succeeded" or not _covers_photos(data):
+        """backup.run.finished: what was stored before this run started is backed up, if the run copied the
+        photo folder. The event only names the run. Its record says which snapshot holds which folder, so
+        Photos never guesses a box's backup units (backups/units.py snapshots_holding)."""
+        if not self.settings.active:
             return
-        snapshot, started = data.get("snapshot_id"), _time(data.get("started_at"))
-        if not isinstance(snapshot, str) or not snapshot or len(snapshot) > 128 or started is None:
-            log.warning("backup.run.finished without snapshot_id or started_at; photos coverage unchanged")
+        run = self.backup_runs.run((envelope.get("data") or {}).get("run_id") or "")
+        if run is None:
+            log.warning("backup.run.finished names no recorded run; photo backup levels unchanged")
             return
-        target = str(data.get("target_id") or "")[:128]
-        self.repo.record_snapshot(target, snapshot, started, _time(data.get("finished_at")) or self.clock())
+        for snapshot in snapshots_holding(run, env_name("photos", "dir"), self.settings.dir, PHOTOS_UNIT):
+            self.repo.record_snapshot(run.destination_id or "", snapshot, utc(run.started_at), utc(run.finished_at))
 
     def on_backup_verify(self, envelope: dict) -> None:
-        """backup.verify.finished: a passed restore check of a known snapshot makes it verified."""
-        data = envelope.get("data") or {}
-        if not self.settings.active or data.get("result") != "passed" or not _covers_photos(data):
+        """backup.verify.finished: `passed` names each snapshot that was restored and read back whole, even
+        when another unit's check failed. Only the ones on_backup_run recorded hold photos."""
+        if not self.settings.active:
             return
-        snapshot = data.get("snapshot_id")
-        if not isinstance(snapshot, str) or not snapshot:
-            return
-        target = str(data.get("target_id") or "")[:128]
-        if not self.repo.mark_verified(target, snapshot, _time(data.get("finished_at")) or self.clock()):
-            log.info("backup.verify.finished for a snapshot photos has not seen (or already verified): %s", snapshot[:40])
+        for passed in (envelope.get("data") or {}).get("passed") or []:
+            self.repo.mark_verified(passed["snapshot_id"], self.clock())
 
     def on_snapshot_removed(self, envelope: dict) -> None:
         """backup.snapshot.removed: a deleted or pruned snapshot no longer protects anything."""

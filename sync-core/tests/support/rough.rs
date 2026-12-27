@@ -26,6 +26,10 @@ pub struct Rough {
     pub twins_vouch: bool,
     /// Counts a file as deleted on the other side without deleting it there.
     pub skips_deletes: bool,
+    /// A folder that cannot be read looks empty.
+    pub unread_is_empty: bool,
+    /// A missing disk looks like an empty folder.
+    pub gone_is_empty: bool,
 }
 
 /// One round at work.
@@ -131,7 +135,13 @@ impl Work<'_> {
                 known.insert(path.clone(), (stamp, hash));
             }
         }
-        let mut scan = self.folder.scan(&known).map_err(|e| format!("{e:?}"))?;
+        let mut scan = match self.folder.scan(&known) {
+            Err(FolderError::Gone) if self.rules.gone_is_empty => Scan::default(),
+            scan => scan.map_err(|e| format!("{e:?}"))?,
+        };
+        if self.rules.unread_is_empty {
+            scan.unread.clear();
+        }
         if self.rules.size_and_time {
             for e in &mut scan.entries {
                 if let Some((old, hash)) = known.get(&e.path) {

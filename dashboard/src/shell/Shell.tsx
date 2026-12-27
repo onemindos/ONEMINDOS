@@ -28,7 +28,7 @@ import { countOpenAlerts, isServerId, mergeNotifications, SERVER_PREFIX } from '
 import { useNotificationFeed } from '../data/useNotificationFeed';
 import { useDownloadToasts } from '../data/useDownloadToasts';
 import { useTipSearch } from '../data/useTipSearch';
-import { activityFrom, notificationsFrom, toActionSummary, toPaletteApp } from '../data/adapters';
+import { activityFrom, notificationsFrom, onBox, toActionSummary, toPaletteApp } from '../data/adapters';
 import { ActionJobs, jobsStackStyle } from './ActionJobs';
 import { useHub } from '../data/hub';
 import { useAppRequest } from './useAppRequest';
@@ -83,7 +83,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
 function ShellContent({ children }: { children: ReactNode }) {
   const hub = useHub();
-  const { principal, account: signedInAccount, person, signOut, lock, mock, api: client } = useSignedIn();
+  const { principal, account: signedInAccount, person, leave, lock, mock, api: client } = useSignedIn();
   const navigate = useNavigate();
   const location = useLocation();
   const route = routeFor(location.pathname);
@@ -289,7 +289,7 @@ function ShellContent({ children }: { children: ReactNode }) {
         Desktop view
       </Button>
       {canLock && <Button size="sm" variant="ghost" onClick={lockNow}>Lock now</Button>}
-      <Button size="sm" variant="ghost" onClick={signOut}>
+      <Button size="sm" variant="ghost" onClick={leave}>
         Sign out
       </Button>
     </>
@@ -302,12 +302,12 @@ function ShellContent({ children }: { children: ReactNode }) {
 
   // Apps pinned on Home go in the dock (Home hides its own dock on the desktop).
   const pinnedIds = layout === 'desktop' ? (homeLayoutStore().load(person)?.pinned ?? []) : [];
-  const dockApp = (a: (typeof apps)[number]): DockApp => ({ id: a.id, name: a.name ?? a.id, icon: a.icon, href: a.installed ? href.manage(a.id) : href.app(a.id) });
+  const dockApp = (a: (typeof apps)[number]): DockApp => ({ id: a.id, name: a.name ?? a.id, icon: a.icon, href: onBox(a) ? href.manage(a.id) : href.app(a.id) });
   const pinned: DockApp[] = pinnedIds.flatMap((id) => {
     const a = apps.find((x) => x.id === id);
     return a ? [dockApp(a)] : [];
   });
-  const installedApps: DockApp[] = layout === 'desktop' ? apps.filter((a) => a.installed).map(dockApp) : [];
+  const installedApps: DockApp[] = layout === 'desktop' ? apps.filter(onBox).map(dockApp) : [];
   // The strip's counts: real answers only. Nothing is drawn before GET /v1/nodes and GET /v1/actions first answer.
   const fleet = hub.nodes.data ? fleetCounts(nodes.map((n) => hub.nodeStatus(n))) : undefined;
   const waitingKnown = hub.actions.data !== undefined ? waiting : undefined;
@@ -349,7 +349,7 @@ function ShellContent({ children }: { children: ReactNode }) {
             askOpen={spacesOn && askOpen}
             onAskClose={() => setAskOpen(false)}
             onConsoleView={() => setLayout('console')}
-            onSignOut={signOut}
+            onSignOut={leave}
             onLock={canLock ? lockNow : undefined}
           >
             {children}

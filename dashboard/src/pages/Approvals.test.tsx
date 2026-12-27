@@ -96,6 +96,22 @@ describe('Approvals page', () => {
     }
   });
 
+  it.each([
+    [{ from_version: null }, 'Bring this deleted item back as it was.'],
+    [{ from_version: 2 }, /Make version 2 the newest version\./],
+  ])('says what bringing a built-in record back will do: %j', async (extra, words) => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      change: 'restore', record_id: 'rec-1', version: 4, ...extra,
+    }), { headers: { 'Content-Type': 'application/json' } })));
+    try {
+      setup({ who: { action: { type: 'builtin_record.change' as Action['type'],
+        params: { app_id: 'notes', change: 'restore', record_id: 'rec-1' }, plan: null, plan_sha256: undefined } } });
+      expect(await screen.findByText(words, {}, T)).toBeInTheDocument();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('shows the contact, waits and potential export before a legacy invite is approved', async () => {
     setup({ legacy: true });
     const approve = await screen.findByRole('button', { name: 'Approve Add legacy contact Ana' }, T);

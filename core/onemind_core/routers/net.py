@@ -37,7 +37,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ..actions import FeatureAction
 from ..agent_callout import CalloutService
-from ..appsession import AppSessions, load_key as load_app_session_key
+from ..appsession import (
+    COOKIE, COOKIE_WITHOUT_TLS, AppSessions, SealedSession, load_key as load_app_session_key,
+)
 from ..auth import Principal
 from ..ca import MESH_NETS, BoxCA, box_name_from_hostname
 from ..context import Gateway
@@ -46,7 +48,7 @@ from ..executors import ExecResult
 from ..backups.jobs import load_or_create_job_key, public_pem
 from ..backups.settings import BackupsSettings
 from ..fabric import FabricDeps, FabricService, JoinRequestBody, JoinTicketIssued, K3sBootstrapTokens, TicketRequest
-from ..identity import ctx_of, named_cookie
+from ..identity import IdentitySettings, ctx_of, named_cookie
 from ..identity.scopes import register_route_scope
 from ..jsonbody import JsonBody
 from ..lan import AvahiPublisher, desired_names
@@ -64,7 +66,7 @@ from ..phonepair import PhoneDisplay
 from ..reach import ReachBody, ReachParams, ReachService
 from ..netpath import PathClassifier, parse_networks
 from ..proxy import (
-    SESSION_COOKIE, AppProxy, AppProxyMiddleware, KubectlServiceResolver, gateway_session_resolver, sharing_check,
+    AppProxy, AppProxyMiddleware, KubectlServiceResolver, gateway_session_resolver, sharing_check, sign_in_watch,
 )
 
 
@@ -343,14 +345,18 @@ def register(app: FastAPI, gw: Gateway) -> None:
         return app.state.appstore.repo.get_exposure(app_id)[0]
 
     # The app-host cookie's own credential (appsession.py): sealed by this box, app hosts only, short-lived.
-    app_sessions = AppSessions(load_app_session_key(settings.audit_path.parent / "app-session.key"), gw.clock)
+    app_cookie = COOKIE if settings.section(IdentitySettings).cookie_secure else COOKIE_WITHOUT_TLS
+    app_sessions = AppSessions(load_app_session_key(settings.audit_path.parent / "app-session.key"), gw.clock, app_cookie)
     app.state.app_sessions = app_sessions
+    open_session = app.state.identity.app_session  # a browser sign-in, asked again at every use
     classify = PathClassifier(parse_networks(net.trusted_proxies))  # the tier is enforced by network path too (#285)
     proxy = AppProxy(
         gw.catalog, lambda i: (st := gw.repo.get_app_state(i)) and st.status,
-        gateway_session_resolver(gw.tokens, gw.authenticators, app_sessions=app_sessions), KubectlServiceResolver(settings.kubectl),
+        gateway_session_resolver(gw.tokens, gw.authenticators, app_cookie, app_sessions, open_session),
+        KubectlServiceResolver(settings.kubectl),
         box_domains=net.box_domains(), audit=gw.audit.append, path_routes=net.path_routes,
-        exposure=exposure_of, shared=sharing_check(gw.authenticators, gw.app_filters, app_sessions=app_sessions),
+        exposure=exposure_of, shared=sharing_check(gw.authenticators, gw.app_filters, app_cookie, app_sessions, open_session),
+        watch=sign_in_watch(gw.app_filters, app_sessions, open_session, app_cookie),
         classify=classify, path_aware_sessions=True,
         browsers=getattr(app.state, "browsers", None),  # routers/browsers.py (#692)
     )
@@ -831,18 +837,23 @@ def register(app: FastAPI, gw: Gateway) -> None:
     def app_session(request: Request, p: Principal = Depends(principal)):
         """Set the HttpOnly cookie app hosts accept, for the box domain this request came in on.
 
-        Bearer-only (a cookie cannot call it), so a cross-site page cannot plant a session. The proxy
-        strips this cookie before a request reaches an app (proxy.py).
+        A bearer token or a browser session may call it. The browser session needs its OneMind-CSRF header, as for
+        every change, so a cross-site page cannot plant a session. The proxy strips this cookie before a request
+        reaches an app (proxy.py).
         """
         if p.kind != "person":
             gw.audit.append("authz.denied", p.as_dict(), None, {"attempted": "open an app session", "reason": "permission_denied"})
             raise ApiError(403, "permission_denied", "only people open apps")
-        scheme, _, token = request.headers.get("authorization", "").partition(" ")
+        ctx = ctx_of(request)
+        browser = ctx.session if ctx is not None and ctx.session is not None and ctx.session.transport == "cookie" else None
+        token = request.headers.get("authorization", "").partition(" ")[2].strip()
+        if browser is None and not token:
+            raise ApiError(401, "unauthenticated", "sign in first")  # nothing an app credential could stand for
         domain = _cookie_domain(request)
-        # Never the caller's own token: a separate credential the proxy alone accepts (appsession.py).
-        value, ttl = app_sessions.mint(token.strip(), domain)
+        # Never the caller's own token or cookie: a separate credential the proxy alone accepts (appsession.py).
+        value, ttl = app_sessions.mint(SealedSession(browser.id) if browser is not None else token, domain)
         resp = Response(status_code=204)
-        resp.set_cookie(SESSION_COOKIE, value, max_age=ttl, path="/",
+        resp.set_cookie(app_cookie, value, max_age=ttl, path="/",
                         domain=domain, secure=True, httponly=True, samesite="lax")
         gw.audit.append("auth.app_session.set", p.as_dict(), None, {"domain": domain, "ttl_s": ttl})
         return resp
@@ -850,9 +861,9 @@ def register(app: FastAPI, gw: Gateway) -> None:
     @app.delete("/v1/auth/app-session", operation_id="auth.app_session_clear", tags=["auth"], status_code=204)
     def app_session_clear(request: Request):
         """Clear the app-host cookie and revoke the credential it held, so a copy of it opens nothing either."""
-        if app_sessions.revoke(named_cookie(request, SESSION_COOKIE)):
+        if app_sessions.revoke(named_cookie(request, app_cookie)):
             gw.audit.append("auth.app_session.cleared", None, None, {"domain": _cookie_domain(request)})
         resp = Response(status_code=204)
-        resp.delete_cookie(SESSION_COOKIE, path="/", domain=_cookie_domain(request), secure=True, httponly=True,
+        resp.delete_cookie(app_cookie, path="/", domain=_cookie_domain(request), secure=True, httponly=True,
                            samesite="lax")
         return resp

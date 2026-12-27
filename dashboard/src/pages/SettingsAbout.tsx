@@ -19,7 +19,7 @@ import { UpsCard } from './UpsCard';
 
 export function SettingsAbout() {
   const hub = useHub();
-  const { api, signOut } = useSignedIn();
+  const { api, leave } = useSignedIn();
   const i = hub.instance.data;
   // Demo mode has no device facts, a child has no nodes:read: the card then shows the name and version only.
   const about = usePoll(async () => (api.about ? api.about() : Promise.reject(new Error('unsupported'))), 30_000);
@@ -28,7 +28,7 @@ export function SettingsAbout() {
     <>
       <PageHeader title="About" lede="This box at a glance." />
       {i ? (
-        <DeviceCard name={i.name ?? 'OneMind'} version={i.version} node={node} onLogOut={signOut} />
+        <DeviceCard name={i.name ?? 'OneMind'} version={i.version} node={node} onLogOut={leave} />
       ) : (
         <p className="om-hint">{hub.instance.error ? `Could not read this box: ${hub.instance.error.message}` : 'Loading…'}</p>
       )}

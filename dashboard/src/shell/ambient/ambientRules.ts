@@ -6,6 +6,9 @@
 /** How long nobody touches the screen before ambient mode starts. */
 export const AMBIENT_IDLE_MS = 2 * 60_000;
 
+/** How often the page asks who has the keyboard while a frame inside it holds it (no event tells it then). */
+export const FRAME_LOOK_MS = 1000;
+
 const PREF = 'onemind.ambient';
 const PRIVATE = 'onemind.ambient.brief';
 

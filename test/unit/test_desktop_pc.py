@@ -11,6 +11,7 @@ import tempfile
 import tomllib
 import unittest
 from unittest.mock import patch
+from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[2]
 LAYERS = ROOT / "os/rootfs/layers"
@@ -360,6 +361,61 @@ class EverydayApps(unittest.TestCase):
         self.assertEqual(gtk["Settings"]["gtk-theme-name"], "OneMind")
         self.assertTrue((LAYER / "usr/share/themes/OneMind/gtk-3.0/gtk.css").is_file())
 
+    # WO-102: Debian's typefaces and small desktop tools, only on the PC image.
+    TYPEFACES = {"fonts-inter", "fonts-jetbrains-mono", "fonts-liberation", "fonts-noto-color-emoji",
+                 "fonts-noto-core", "fonts-unifont"}
+    TOOLS = {"cliphist", "libnotify-bin", "slurp", "swappy", "wf-recorder", "wlsunset", "wob", "xdg-user-dirs"}
+
+    def test_typefaces_and_small_tools_are_on_the_pc_image_only_and_licence_watched(self):
+        def names(path):
+            return [word for line in path.read_text().splitlines() for word in line.partition("#")[0].split()]
+
+        wanted = self.TYPEFACES | self.TOOLS
+        self.assertEqual(len(wanted), 14)
+        pc = ROOT / "os/boards/x86_64-efi/packages-debian.txt"
+        watch = names(ROOT / "os/update/licence-watch.txt")
+        for package in sorted(wanted):
+            self.assertEqual(names(pc).count(package), 1, package)
+            self.assertEqual(watch.count(package), 1, package)
+        # wdisplays goes past the gateway, xdg-terminal-exec is one more way to a terminal, lxpolkit needs polkitd (F24).
+        left_out = {"wdisplays", "xdg-terminal-exec", "lxpolkit", "polkitd"}
+        self.assertFalse(left_out & (set(names(pc)) | set(watch)))
+        lists = {*(ROOT / "os/boards").glob("*/*.txt"), *(ROOT / "os/rootfs/packages").glob("*.txt")} - {pc}
+        self.assertGreater(len(lists), 5)
+        for path in sorted(lists):
+            self.assertFalse((wanted | left_out) & set(names(path)), path)
+
+    def test_the_desktop_uses_one_typeface_and_the_terminal_its_own(self):
+        xdg = LAYER / "etc/xdg"
+        css = (xdg / "waybar/onemind.css").read_text()
+        self.assertIn('* { font-family: "Inter"; font-size: 12px; }', css.splitlines())
+        self.assertIn('#clock { font-feature-settings: "tnum"; }', css.splitlines())   # the minute never moves the bar
+        for file, line in (("fuzzel/fuzzel.ini", "font=Inter:size=11"), ("mako/onemind.conf", "font=Inter 11"),
+                           ("gtk-3.0/settings.ini", "gtk-font-name=Inter 11"),
+                           ("onemind-foot/foot.ini", "font=JetBrains Mono:size=11")):
+            self.assertIn(line, (xdg / file).read_text().splitlines(), file)
+        for path in xdg.rglob("*"):
+            if path.is_file():
+                self.assertNotIn("DejaVu", path.read_text(), path)
+        # fontconfig never reports a missing typeface, so the image build compares its answers.
+        build = (ROOT / "os/boards/x86_64-efi/post-install.sh").read_text()
+        self.assertIn("for want in 'Inter=Inter' 'emoji=Noto Color Emoji' 'JetBrains Mono=JetBrains Mono'; do", build)
+        self.assertIn("got=$(fc-match -f '%{family[0]}' \"${want%%=*}\")", build)
+
+    def test_the_small_tools_start_nothing_by_themselves(self):
+        build = (ROOT / "os/boards/x86_64-efi/post-install.sh").read_text().splitlines()
+        named = next(i for i, line in enumerate(build)
+                     if line.startswith('login_start="app-$(systemd-escape xdg-user-dirs)@autostart.service"'))
+        self.assertEqual(build[named + 1:named + 3], [
+            'systemctl --global mask "$login_start"',
+            'test "$(readlink "/etc/systemd/user/$login_start")" = /dev/null'])
+        # No key, no autostart line, no bar button and no unit of the desktop names one of them: no copy history either.
+        commands = {"cliphist", "notify-send", "slurp", "swappy", "wf-recorder", "wlsunset", "wob", "xdg-user-dirs-update"}
+        pattern = re.compile(r"(?<![\w-])(%s)(?![\w-])" % "|".join(sorted(commands)))
+        for path in LAYER.rglob("*"):
+            if path.is_file():
+                self.assertIsNone(pattern.search(path.read_text()), path)
+
     def test_the_bar_is_decluttered_and_launches_the_everyday_apps_with_vendored_icons(self):
         """Founder 2026-12-06: a decluttered top bar and a dock of Files, Terminal, Browser and the dashboard."""
         import json
@@ -524,6 +580,87 @@ class NativeApps(unittest.TestCase):
         go = (ROOT / "internal/flatpak/flatpak.go").read_text()
         self.assertIn('ScreenLaunch = "screen-launch"', go)
 
+
+
+class BoxMenus(unittest.TestCase):
+    """WO-87: the two menus labwc draws itself, on a program's title bar and on the bare desktop, are OneMind's own.
+    labwc 0.8.3 puts its built-in menu, with Reconfigure and Exit, wherever menu.xml is missing, broken or empty."""
+
+    FOLDER = LAYER / "etc/xdg/onemind-labwc"
+    DESKTOP = "/usr/lib/onemind/onemind-desktop "
+
+    def menus(self):
+        # labwc joins the file's lines without a space before it parses them (menu.c parse_stream), so do the same.
+        root = ElementTree.fromstring((self.FOLDER / "menu.xml").read_text().replace("\n", ""))
+        self.assertEqual(root.tag, "openbox_menu")
+        self.assertEqual([(e.tag, e.attrib) for e in root], [("menu", {"id": "client-menu"}), ("menu", {"id": "root-menu"})])
+        return root
+
+    def test_both_menus_hold_exactly_the_plain_entries(self):
+        # The whole tree is compared: one more entry, action, submenu or attribute fails here.
+        def tree(e):
+            # labwc reads an action's attributes in the order they are written: its name has to come first.
+            return e.tag, list(e.attrib.items()), [tree(c) for c in e]
+
+        def item(label, name, **more):
+            return "item", [("label", label)], [("action", [("name", name), *more.items()], [])]
+
+        title_bar, desktop = self.menus()
+        self.assertEqual([tree(e) for e in title_bar], [
+            item("Maximise or restore", "ToggleMaximize"),
+            item("Minimise", "Iconify"),
+            item("Left half", "SnapToEdge", direction="left"),
+            item("Right half", "SnapToEdge", direction="right"),
+            item("Close window", "Close"),
+        ])
+        self.assertEqual([tree(e) for e in desktop], [
+            item("Open OneMind", "Execute", command=self.DESKTOP + "dashboard"),
+            item("Programs", "Execute", command=self.DESKTOP + "launcher"),
+            # labwc fills this one itself. Without a label it would leave the entry out (labwc-menu(5)).
+            ("menu", [("id", "client-list-combined-menu"), ("label", "Open windows")], []),
+        ])
+
+    def test_nothing_in_them_ends_the_session_or_goes_past_the_launcher(self):
+        elements = list(self.menus().iter())
+        actions = {e.get("name") for e in elements if e.tag == "action"}
+        self.assertEqual(actions & {"Exit", "Reconfigure", "Kill", "Debug", "ToggleDecorations"}, set())
+        for e in elements:
+            self.assertNotIn("execute", {e.tag.lower(), *(k.lower() for k in e.attrib)})   # no menu made by a program
+            if "command" in e.attrib:
+                self.assertTrue(e.get("command").startswith(self.DESKTOP), e.get("command"))
+
+    def test_the_programs_entry_opens_nothing_until_the_screen_is_unlocked(self):
+        with patch.object(sys, "path", [str(KIOSK), *sys.path]):
+            launcher = runpy.run_path(str(LAUNCHER))
+        command = next(e[0].get("command") for e in self.menus().iter("item") if e.get("label") == "Programs")
+        with tempfile.TemporaryDirectory() as tmp:
+            ready = Path(tmp) / "screen-ready"
+            with (patch.object(sys, "argv", command.split()), patch("os.geteuid", return_value=965),
+                  patch.dict(os.environ, ONEMIND_SCREEN_READY=str(ready)),
+                  patch("os.execv", side_effect=SystemExit(0)) as execv):   # a real one never returns either
+                with self.assertRaises(SystemExit) as refused:
+                    launcher["main"]()
+                self.assertEqual(refused.exception.code, launcher["NOT_READY"])
+                execv.assert_not_called()
+                ready.write_text("locked\n")
+                with self.assertRaises(SystemExit):
+                    launcher["main"]()
+                execv.assert_called_once_with("/usr/bin/fuzzel", ["/usr/bin/fuzzel"])
+
+    def test_they_have_the_colours_of_the_box_bar(self):
+        lines = [line for line in (self.FOLDER / "themerc-override").read_text().splitlines()
+                 if line and not line.startswith("#")]
+        theme = dict(line.split(": ") for line in lines)
+        self.assertEqual(len(theme), len(lines))
+        self.assertTrue(all(key.startswith("menu.") and key.endswith(".color") for key in theme), theme)
+        self.assertEqual({k: theme[k] for k in ("menu.items.bg.color", "menu.items.text.color",
+                                                "menu.items.active.bg.color", "menu.items.active.text.color")},
+                         {"menu.items.bg.color": "#132229", "menu.items.text.color": "#eaf5f3",
+                          "menu.items.active.bg.color": "#27434c", "menu.items.active.text.color": "#eaf5f3"})
+        bar = (LAYER / "etc/xdg/waybar/onemind.css").read_text()
+        for key, colour in theme.items():
+            self.assertRegex(colour, r"\A#[0-9a-f]{6}\Z")
+            self.assertIn(colour, bar, key)
 
 
 class StartsLocked(unittest.TestCase):

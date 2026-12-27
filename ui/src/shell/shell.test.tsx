@@ -118,6 +118,13 @@ describe('palette logic', () => {
     expect(parseQuery('@pi')).toEqual({ scope: 'nodes', text: 'pi' });
     expect(parseQuery('#media')).toEqual({ scope: 'category', text: 'media' });
   });
+  it('offers a stopped app as itself: no install, and no restart', () => {
+    const ids = (status: PaletteApp['status']) => buildCommands({ now: NOW, apps: [{ ...apps[0]!, status }], nodes: [], pending: [], canApprove: true }).map((c) => c.id);
+    expect(ids('running')).toContain('req:restart:home-assistant');
+    expect(ids('stopped')).toContain('app:home-assistant');
+    expect(ids('stopped')).not.toContain('req:restart:home-assistant');
+    expect(ids('stopped')).not.toContain('req:install:home-assistant');
+  });
   it('ranks prefix over in-order letters and needs every word to match', () => {
     const c: PaletteCommand = { id: 'x', group: 'Apps', title: 'Home Assistant', icon: 'home' };
     expect(scoreCommand(c, 'home')).toBeGreaterThan(scoreCommand(c, 'hmast'));

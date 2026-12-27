@@ -30,7 +30,7 @@ const PAGES: Record<string, Line> = {
   activity: { styled: true }, 'add-machine': {}, agents: {}, alerts: {}, app: { path: '/apps/uptime-kuma', styled: true },
   approvals: { live: LONG_WORD, styled: true }, apps: {}, ask: {}, automation: {}, backups: { live: LONG_WORD, styled: true }, browser: { path: '/browser/uptime-kuma' },
   cameras: {}, connectors: {}, 'control-hub': {}, 'daily-ops': {}, dashboards: {}, 'desktop-apps': {}, devices: {}, display: { path: '/display/HDMI-A-1', on: 'display', live: 'Activity', styled: true },
-  fabric: {}, feed: {}, 'file-sharing': {}, files: { live: LONG_WORD, styled: true }, graph: {}, health: {}, home: { on: 'desktop', styled: true }, installed: { styled: true },
+  fabric: {}, feed: {}, 'file-sharing': {}, files: { live: LONG_WORD, styled: true }, graph: {}, health: {}, help: {}, home: { on: 'desktop', styled: true }, installed: { styled: true },
   legacy: { styled: true }, library: {}, machines: {}, map: { styled: true }, market: { live: LONG_WORD, styled: true }, migrate: {}, modes: {}, network: { live: '2001:db8:85a3', styled: true },
   nodes: {}, onefleet: {}, onemcp: {}, oneradio: {}, overview: { path: '/', on: 'desktop', live: 'This is your OneMind', styled: true }, photos: {}, plugins: { live: LONG_WORD, styled: true },
   search: {}, settings: { live: 'Appearance', styled: true }, spaces: { path: '/spaces' }, spatial: {}, stop: {}, storage: {}, studio: {}, tak: {}, terminal: {}, tips: {}, troubleshoot: {},

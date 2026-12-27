@@ -63,6 +63,11 @@ class Redactor:
         return text
 
 
+def redact_text(text: str) -> str:
+    r = Redactor()  # line by line, so a PEM block spread over lines is redacted whole
+    return "\n".join(r.line(x) for x in text.split("\n"))
+
+
 def redact_lines(lines: list[str]) -> list[str]:
     r = Redactor()
     return [r.line(x) for x in lines]

@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useState } from 'react';
-import { useNavigate } from 'react-router';
 import { Button, PageHeader } from '@onemind/ui';
-import { openUrl } from '../data/adapters';
-import { openAppOrSay } from '../lib/openApp';
+import { onBox } from '../data/adapters';
+import { OpenElsewhere, useOpenApp } from '../lib/appOpener';
 import { useHub } from '../data/hub';
 import { useSignedIn } from '../session';
 import { usePoll } from '../lib/hooks';
@@ -18,7 +17,7 @@ export function AppManagement({ appId }: { appId: string }) {
   const hub = useHub();
   const { api } = useSignedIn();
   const shell = useShell();
-  const navigate = useNavigate();
+  const { opening, open } = useOpenApp();
   const app = hub.apps.data?.find((a) => a.id === appId);
   const [changed, setChanged] = useState<NonNullable<AppSettings['values']>>({});
   const [invalid, setInvalid] = useState<string>();
@@ -34,19 +33,23 @@ export function AppManagement({ appId }: { appId: string }) {
   const busy = hub.actionList.some((a) => a.params.app_id === appId && ['requested', 'awaiting_approval', 'accepted', 'dispatched'].includes(a.state));
   const disabled = busy || hub.canRequest === 'no' || !!hub.apps.error || hub.freshness !== 'live';
   if (!app) return <p role="status">{hub.apps.error?.message ?? (hub.apps.loading ? 'Loading app…' : 'App not found.')}</p>;
-  const present = app.installed || ['stopped', 'failed', 'unknown', 'starting', 'stopping', 'restarting', 'updating', 'rolling_back', 'configuring'].includes(app.status);
+  const present = onBox(app) && app.status !== 'removing';
+  const how = opening(app);
+  const canOpen = how.kind !== 'no-page' && how.kind !== 'not-running';
   return <>
     <a href={href.installed}>Installed apps</a> · <a href={appPageHref(appId)}>Health, usage, alerts and access</a>
     <PageHeader title={app.name || app.id} lede={`Gateway status: ${app.status}. Every change waits for owner approval.`} />
     <div role="group" aria-label={`${app.name || app.id} actions`}>
-      {app.browser
-        ? <Button disabled={!app.installed} onClick={() => navigate(href.browser(app.id))}>Open in a window</Button>
-        : <Button disabled={!openUrl(app)} onClick={() => { const url = openUrl(app); if (url) openAppOrSay(api, app.name || app.id, url); }}>Open</Button>}
+      {canOpen && <Button aria-describedby={'reason' in how ? 'app-open-reason' : undefined} onClick={() => open(app)}>{app.browser ? 'Open in a window' : 'Open'}</Button>}
       <Button disabled={disabled || !present || app.status === 'stopped'} onClick={() => void shell.requestApp('app.restart', appId)}>Restart</Button>
       <Button disabled={disabled || !present} onClick={() => void shell.requestApp(app.status === 'stopped' ? 'app.start' : 'app.stop', appId)}>{app.status === 'stopped' ? 'Start' : 'Stop'}</Button>
       <Button disabled={disabled || !present || app.status === 'stopped'} onClick={() => void shell.requestApp('app.update', appId)}>Review update</Button>
       <Button disabled={disabled || !present} onClick={() => void shell.requestApp('app.remove', appId)}>Remove…</Button>
     </div>
+    {present && 'reason' in how && <div className="om-note om-tone-info">
+      <p id="app-open-reason">{how.reason}</p>
+      {how.kind === 'elsewhere' && <OpenElsewhere opening={how} />}
+    </div>}
     <p className="om-hint">Open goes through the OneMind sign-in: it opens the app at its own name on this box, and only people who may use the app get in. Removal keeps app data; deleting data is a separate operation.</p>
     {job && <p role="status">{job.type}: {job.state.replace(/_/g, ' ')}{job.progress ? ` — ${job.progress.step} (${job.progress.pct}%)` : ''}{job.result?.message ? ` — ${job.result.message}` : ''}</p>}
     {busy && <p role="status">A request for this app is in progress.</p>}

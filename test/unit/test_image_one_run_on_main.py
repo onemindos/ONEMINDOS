@@ -11,7 +11,7 @@ IMAGE = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "image.y
 class OneImageRunOnMain(unittest.TestCase):
     def test_one_image_run_at_a_time_on_main(self):
         c = yaml.safe_load(IMAGE.read_text())["concurrency"]
-        self.assertEqual(c["group"], "image-${{ github.event_name == 'pull_request' && github.ref || "
+        self.assertEqual(c["group"], "image-${{ github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'image:full') && github.ref || "
                          "(github.event_name == 'push' && github.ref == 'refs/heads/release/next' && 'release-next') || "
                          "(github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main') || "
                          "github.run_id }}")        # nightly and manual runs keep their own group

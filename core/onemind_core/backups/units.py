@@ -57,6 +57,7 @@ from ..store import SchemaVersionRow, registered_schemas
 
 FORMAT = "onemind.builtin-units/v1"
 GATEWAY_UNIT = "gateway"
+SYSTEM_UNIT = "system"  # the agent's unit that copies the gateway database, the built-ins' export and their folders
 TABLE_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
 BATCH = 500
 
@@ -100,7 +101,7 @@ def unit_set(gw, registry, *, export: bool = False, agent_dirs: frozenset[str] =
     `agent_paths`: when set, the folders it really copies (a setting pointing elsewhere is not carried).
     Include switched-off Photos in a recovery export so switching it off cannot strand existing data."""
     have = set(inspect(gw.db.engine).get_table_names())
-    out = [{"unit": GATEWAY_UNIT, "kind": "database", "engine": gw.db.engine.dialect.name, "snapshot_unit": "system"}]
+    out = [{"unit": GATEWAY_UNIT, "kind": "database", "engine": gw.db.engine.dialect.name, "snapshot_unit": SYSTEM_UNIT}]
     descriptors = registry.enabled() if registry is not None else []
     if include_off_photos and registry is not None and "photos" in registry.descriptors:
         photos = registry.descriptors["photos"]
@@ -123,7 +124,7 @@ def unit_set(gw, registry, *, export: bool = False, agent_dirs: frozenset[str] =
         # snapshot_unit None: no agent unit carries this built-in's export (no export folder is set), so its
         # rows live only in the whole-database copy. The status must not read as "backed up".
         out.append({"unit": f"builtin:{d.id}", "kind": "builtin", "app_id": d.id, "tables": tables, "dirs": dirs,
-                    "problems": problems, "snapshot_unit": "system" if export else None})
+                    "problems": problems, "snapshot_unit": SYSTEM_UNIT if export else None})
     return out
 
 
@@ -150,6 +151,30 @@ def public_view(units: list[dict], snapshotted: set[str] = frozenset(),
                         for x in u["dirs"] if x["path"] is not None))
         out.append(v)
     return out
+
+
+def export_record(run) -> dict | None:
+    """The hook of a run (store.RunRow) that wrote the built-ins' export, or None. Its `carried` says which
+    folders the run's `system` snapshot holds: {setting: dir_fingerprint}."""
+    return next((h for h in run.hooks or [] if h.get("unit") == "builtins"
+                 and h.get("command") == EXPORT_FILE and h.get("ok")), None)
+
+
+def snapshots_holding(run, setting: str, path: Path, own_unit: str) -> list[str]:
+    """The snapshots of a finished run that hold the folder `setting` points at (`path`), for a built-in
+    that shows people which of their files are backed up.
+
+    The folder is in the `system` snapshot only when the run itself recorded that it carried it: on a box
+    first boot tells the gateway which folders the agent copies, in development nothing does. `own_unit` is
+    the unit that copies nothing but this folder, where the agent has one. A unit that failed holds nothing
+    to count on, even when it names a snapshot: the agent keeps a copy that missed files."""
+    if run.state not in ("succeeded", "partial"):
+        return []
+    holders = {own_unit}
+    if ((export_record(run) or {}).get("carried") or {}).get(setting) == dir_fingerprint(str(path)):
+        holders.add(SYSTEM_UNIT)
+    return [u["snapshot_id"] for u in run.units or []
+            if u.get("unit") in holders and u.get("state") == "succeeded" and u.get("snapshot_id")]
 
 
 def feature_of(table: str) -> str:
