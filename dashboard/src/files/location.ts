@@ -18,8 +18,9 @@ export function fileLocation(query: URLSearchParams): FileLocation | undefined {
   return { root, path };
 }
 
-export function fileLocationPath({ root, path }: FileLocation): string {
-  return `/files?${new URLSearchParams({ root, path })}`;
+/** select=1 reveals a file in its folder instead of opening its viewer. Existing links keep opening it. */
+export function fileLocationPath({ root, path }: FileLocation, select = false): string {
+  return `/files?${new URLSearchParams({ root, path, ...(select ? { select: '1' } : {}) })}`;
 }
 
 export function fileLocationRoot(target: FileLocation, roots: FileRoot[]): FileRoot | undefined {

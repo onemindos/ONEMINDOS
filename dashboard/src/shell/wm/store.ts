@@ -2,7 +2,7 @@
 // Back to front is also least to most recently focused; geometry is a percentage of the usable stage.
 export interface Rect { x: number; y: number; width: number; height: number }
 /** `ws` is the workspace (0 to WORKSPACES - 1) the window lives on. `own` is the size and place it goes back to while it stands on a half or a quarter. */
-export interface DesktopWindow { id: string; path: string; rect: Rect; minimised: boolean; maximised: boolean; ws: number; own?: Rect }
+export interface DesktopWindow { id: string; path: string; rect: Rect; minimised: boolean; maximised: boolean; ws: number; own?: Rect; needsInitialSize?: true }
 export type Windows = DesktopWindow[];
 /** Windows open at once in one Space. At the limit a new one does not open: opening a window never closes another. */
 export const LIMIT = 40;
@@ -24,12 +24,12 @@ export const close = (windows: Windows, id: string) => windows.filter(w => w.id 
 export const minimise = (windows: Windows, id: string) => windows.map(w => w.id === id ? { ...w, minimised: true } : w);
 export const toggleMax = (windows: Windows, id: string) => windows.map(w => w.id === id ? { ...w, maximised: !w.maximised } : w);
 /** Placing a window (drag, keys, a snap layout) gives it that rectangle; a maximised window comes back down into it. */
-export const position = (windows: Windows, id: string, rect: Rect) => windows.map(w => w.id === id ? { ...w, rect: fit(rect), maximised: false, own: undefined } : w);
+export const position = (windows: Windows, id: string, rect: Rect) => windows.map(w => w.id === id ? { ...w, rect: fit(rect), maximised: false, own: undefined, needsInitialSize: undefined } : w);
 /** Onto a ready-made place: a half, a quarter, or the whole stage, which is full size. It goes back to `from` (where a drag began) or to where it stands. */
 export const snap = (windows: Windows, id: string, rect: Rect, from?: Rect) => windows.map(w => {
   if (w.id !== id) return w;
-  if (rect.width === 100 && rect.height === 100) return { ...w, rect: from ?? w.rect, maximised: true };
-  return { ...w, own: from ?? w.own ?? w.rect, rect: fit(rect), maximised: false };
+  if (rect.width === 100 && rect.height === 100) return { ...w, rect: from ?? w.rect, maximised: true, needsInitialSize: undefined };
+  return { ...w, own: from ?? w.own ?? w.rect, rect: fit(rect), maximised: false, needsInitialSize: undefined };
 });
 /** The most recently focused open window, on one workspace when `ws` is given. */
 export const top = (windows: Windows, ws?: number) => windows.filter(w => !w.minimised && (ws === undefined || w.ws === ws)).at(-1);
@@ -52,7 +52,7 @@ export function open(windows: Windows, id: string, path: string, ws?: number): W
   // New windows open right of Home's tile column (Atlas screen 01), cascading a little each time.
   const step = (windows.length % 5) * 2;
   const rect = { x: HOME_COLUMN + step, y: 2 + step, width: ['storage', 'backups'].includes(id) ? 40 : 100 - HOME_COLUMN - 10, height: 84 };
-  return [...close(windows, id), { rect, maximised: false, ws: 0, ...existing, id, path, minimised: false, ...(ws === undefined ? {} : { ws }) }];
+  return [...close(windows, id), { rect, maximised: false, ws: 0, ...existing, ...(!existing && id === 'files' ? { needsInitialSize: true as const } : {}), id, path, minimised: false, ...(ws === undefined ? {} : { ws }) }];
 }
 export function focus(windows: Windows, id: string): Windows {
   const existing = windows.find(w => w.id === id);

@@ -33,6 +33,8 @@ const P = {
   share: '/v1/files/shares/{share_id}',
 } as const satisfies Record<string, keyof paths>;
 
+// The Mac preview's SDK can predate this optional hub route. Decode its array at the edge.
+const RECENT_PATH = '/v1/files/recent';
 const SHARE = { targets: '/v1/share/targets', send: '/v1/share', types: '/v1/share/types' } as const satisfies Record<string, keyof paths>;
 
 type Json = Record<string, unknown>;
@@ -46,7 +48,7 @@ export type ShareBody = components['schemas']['ShareIn'];
 export type ShareResult = components['schemas']['ShareOut'];
 
 export interface FileRoot { root: string; kind: string; name: string; path: string; access: string; writable: boolean; used_bytes: number | null; quota_bytes: number | null; free_bytes: number | null }
-export interface Entry { name: string; path: string; type: 'file' | 'dir' | string; size: number | null; mtime: string; /** ctime from the box, for the backup copy count; absent on an older gateway. */ changed_at?: string; mime?: string }
+export interface Entry { name: string; path: string; type: 'file' | 'dir' | string; size: number | null; mtime: string; /** ctime from the box, for the backup copy count; absent on an older gateway. */ changed_at?: string; mime?: string; hidden?: boolean }
 export interface TrashItem { id: string; trash: 'home' | 'shared'; root: string; path: string; name: string; type: string; size: number; trashed_at: string; purge_at: string }
 export interface Grant { id: string; subject: { kind: string; id: string }; slot: string | null; root: string; path: string; access: string; revoked_at: string | null }
 export interface FileRequest { id: string; type: string; plan: { summary?: string; password?: boolean; items?: { root?: string; path?: string; hash?: string; kind?: string }[] }; risk: string; state: string; reason: string | null; requested_by: { id: string; kind: string }; expires_at: string; plan_sha256: string; deny_reason: string | null }
@@ -74,6 +76,15 @@ function list<T>(v: unknown, what: string, ok: (j: Json) => boolean): T[] {
   return v.map((x) => { const j = obj(x, what); if (!ok(j)) throw new Error(`The hub returned an invalid ${what}.`); return j as unknown as T; });
 }
 const str = (v: unknown) => typeof v === 'string';
+function recentEntry(value: unknown) {
+  const { id, root, path, name, type, size, mtime, changed_at, parent_id } = obj(value, 'recent file');
+  if (!str(id) || !str(root) || !str(path) || !str(name) || type !== 'file' || typeof size !== 'number'
+      || !str(mtime) || !str(changed_at) || (parent_id !== null && !str(parent_id))) {
+    throw new Error('The hub returned an invalid recent file.');
+  }
+  return { id, root, path, name, type, size, mtime, changed_at, parent_id };
+}
+type RecentEntry = ReturnType<typeof recentEntry>;
 const fill = (path: string, key: string, id: string) => path.replace(`{${key}}`, encodeURIComponent(id));
 
 export function toApiError(e: unknown): unknown {
@@ -139,13 +150,74 @@ export class FilesApi {
       });
     } catch (e) { throw toApiError(e); }
   }
-  async listPage(root: string, path: string, cursor?: string) {
+  async listPage(root: string, path: string, cursor?: string, limit?: number) {
     try {
       const { body, headers } = await this.sdk.callWithHeaders<unknown>({
-        method: 'GET', path: P.list + q({ root, path, cursor }),
+        method: 'GET', path: P.list + q({ root, path, cursor, limit: limit === undefined ? undefined : String(limit) }),
       });
-      return { entries: list<Entry>(body, 'entry', (j) => str(j.name) && str(j.path) && str(j.type)), next: nextCursor(headers) };
+      const next = nextCursor(headers);
+      if ((next && !/^[A-Za-z0-9_-]{1,64}$/.test(next)) || (!next && /rel\s*=\s*"?next"?/i.test(headers.get('Link') ?? ''))) {
+        throw new Error('The hub returned an invalid folder cursor.');
+      }
+      return { entries: list<Entry>(body, 'entry', (j) => str(j.name) && str(j.path) && str(j.type)), next };
     } catch (e) { throw toApiError(e); }
+  }
+  /** Read a complete folder, or report that its complete listing could not be read. */
+  async folder(root: string, path: string) {
+    const entries = new Map<string, Entry>();
+    const visited = new Set<string>();
+    let cursor: string | undefined;
+    do {
+      const page = await this.listPage(root, path, cursor, 500);
+      for (const entry of page.entries) {
+        if (entries.has(entry.path)) throw new Error('The folder changed while it was being read. Refresh to try again.');
+        entries.set(entry.path, entry);
+      }
+      cursor = page.next ?? undefined;
+      if (cursor && (visited.has(cursor) || visited.size >= 40)) {
+        throw new Error('Could not read the whole folder. Refresh to try again.');
+      }
+      if (cursor) visited.add(cursor);
+    } while (cursor);
+    return [...entries.values()];
+  }
+  async recentPage(cursor?: string) {
+    try {
+      const { body, headers } = await this.sdk.callWithHeaders<unknown>({
+        method: 'GET', path: RECENT_PATH + q({ cursor, limit: '100' }),
+      });
+      const next = nextCursor(headers);
+      if ((next && !/^[A-Za-z0-9_-]{1,256}$/.test(next)) || (!next && /rel\s*=\s*"?next"?/i.test(headers.get('Link') ?? ''))) {
+        throw new Error('The hub returned an invalid recent files cursor.');
+      }
+      if (!Array.isArray(body)) throw new Error('The hub returned an invalid recent file list.');
+      return { entries: body.map(recentEntry), next };
+    } catch (e) { throw toApiError(e); }
+  }
+  /** Recent is a newest-first hub listing. An older hub has no route. */
+  async recent() {
+    const entries = new Map<string, RecentEntry>();
+    const visited = new Set<string>();
+    let cursor: string | undefined;
+    for (let pageIndex = 0; pageIndex < 40; pageIndex++) {
+      let page: Awaited<ReturnType<FilesApi['recentPage']>>;
+      try { page = await this.recentPage(cursor); }
+      catch (error) {
+        if (!cursor && error instanceof ApiError && error.status === 404) return null;
+        throw error;
+      }
+      for (const entry of page.entries) {
+        const key = JSON.stringify([entry.root, entry.id]);
+        if (!entries.has(key)) entries.set(key, entry);
+      }
+      if (!page.next) return [...entries.values()];
+      if (visited.has(page.next)) {
+        throw new Error('Could not read the whole recent files list. Try again.');
+      }
+      visited.add(page.next);
+      cursor = page.next;
+    }
+    throw new Error('Could not read the whole recent files list. Try again.');
   }
   async stat(root: string, path: string): Promise<Entry> {
     const entry = obj(await this.get(`/v1/files/stat${q({ root, path })}` satisfies `${keyof paths}?${string}`), 'file entry');
@@ -223,7 +295,17 @@ export class FilesApi {
     return { ...r, id: r.id };
   }
   async mkdir(root: string, path: string) { await this.post(P.ops, { op: 'mkdir', root, path }); }
-  async trash(root: string, path: string) { await this.post(P.ops, { op: 'trash', root, path }); }
+  async move(from: { root: string; path: string }, to: { root: string; path: string }) {
+    const data = obj(await this.post(P.ops, { op: 'move', ...from, to_root: to.root, to_path: to.path }), 'move result');
+    if (data.root !== to.root || data.path !== to.path) throw new Error('The hub did not confirm where the file moved.');
+    return data as unknown as Entry & { root: string };
+  }
+  async trash(root: string, path: string) {
+    const data = await this.post(P.ops, { op: 'trash', root, path });
+    // Older hubs may confirm the write without returning an ID we can safely restore.
+    if (!data || typeof data !== 'object' || !('id' in data) || typeof data.id !== 'string') return undefined;
+    return data.id;
+  }
   async restore(trashId: string) { await this.post(P.ops, { op: 'restore_trash', trash_id: trashId }); }
   /** The "Send to" list for one type: switched-on apps you can see that accept it and hold its data grant. */
   async shareTargets(type: string) {
@@ -274,6 +356,49 @@ export class FilesApi {
   }
 
   /** The file's bytes (inline=true for a browser-safe type), for a download or an image preview. */
+  downloadUrl(root: string, path: string, inline = false) {
+    return P.download + q({ root, path, inline: inline ? 'true' : undefined });
+  }
+  thumbnailUrl(root: string, path: string, size: number) {
+    return P.thumbnail + q({ root, path, size: String(size) });
+  }
+  /** A native media element cannot send a bearer header. Match the cookie-only identity to the
+   * Files account before rendering any credential-free endpoint. Never try the cookie for agents. */
+  async cookieFor(person: string) {
+    try {
+      // Browser sign-in sets this readable companion alongside its HttpOnly cookie.
+      // A bearer-only tab does not need a cookie-only request.
+      if (!document.cookie.split(';').some(cookie => /^(?:__Host-)?onemind_csrf=/.test(cookie.trimStart()))) return false;
+      const response = await fetch('/v1/me', { credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
+      if (!response.ok) return false;
+      const me = await response.json() as components['schemas']['Me'];
+      return me.principal?.kind === 'person' && me.principal.id === person && !!me.session;
+    } catch { return false; }
+  }
+  /** Source excerpt for active document formats. Read a bounded amount even if Range is ignored. */
+  async source(root: string, path: string, size: number, signal: AbortSignal) {
+    const limit = 1024 * 1024;
+    const response = await this.fetchImpl(this.downloadUrl(root, path), {
+      headers: this.auth({ Range: `bytes=0-${limit - 1}` }), signal,
+    });
+    if (!response.ok) throw await failure(response);
+    const reader = response.body?.getReader();
+    if (!reader) return { excerpt: '', truncated: size > 0 };
+    let remaining = limit;
+    const parts: Uint8Array[] = [];
+    try {
+      while (remaining > 0) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const chunk = value.subarray(0, remaining);
+        parts.push(chunk);
+        remaining -= chunk.byteLength;
+      }
+    } finally { await reader.cancel().catch(() => undefined); }
+    const decoder = new TextDecoder();
+    const excerpt = parts.map(chunk => decoder.decode(chunk, { stream: true })).join('') + (size > limit ? '' : decoder.decode());
+    return { excerpt, truncated: size > limit };
+  }
   async fetchBlob(root: string, path: string, inline = false): Promise<Blob> {
     const res = await this.fetchImpl(P.download + q({ root, path, inline: inline ? 'true' : undefined }), { headers: this.auth() });
     if (!res.ok) throw await failure(res);

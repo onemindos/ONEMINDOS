@@ -78,3 +78,12 @@ it('opens new windows right of Home’s tile column and inside the stage, cascad
   }
   expect(new Set(windows.map(w => w.rect.x)).size).toBeGreaterThan(1);
 });
+
+it('sizes only newly opened Files windows even when a saved size matches the default', () => {
+  const fresh = open([], 'files', '/files');
+  expect(fresh[0]?.needsInitialSize).toBe(true);
+  const saved = restore(save(fresh), () => 'files');
+  expect(saved[0]?.rect).toEqual(fresh[0]?.rect);
+  expect(open(saved, 'files', '/files')[0]?.needsInitialSize).toBeUndefined();
+  expect(position(fresh, 'files', { x: 20, y: 10, width: 55, height: 65 })[0]?.needsInitialSize).toBeUndefined();
+});

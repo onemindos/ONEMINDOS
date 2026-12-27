@@ -14,6 +14,11 @@ import { HOME_COLUMN, WORKSPACES, type DesktopWindow, type Rect } from './store'
 import { SNAP_LAYOUTS, snapRect, step } from './tiling';
 import './snap.css';
 
+const INITIAL_WINDOW_SIZE: Readonly<Partial<Record<string, { width: number; height: number }>>> = {
+  home: { width: 1040, height: 680 },
+  files: { width: 960, height: 640 },
+};
+
 const HOVER_OPEN_MS = 350;
 const HOVER_CLOSE_MS = 250;
 const HALVES = SNAP_LAYOUTS[0]!.zones;
@@ -98,18 +103,20 @@ export function WindowFrame({ item, z, active, narrow, here, unseen, tile, onSen
     'snap-down': () => (active && here && canSnap ? place('down') : false),
   });
   const up = parentPath(path.split(/[?#]/)[0]!);
-  const sizedHome = useRef(false);
+  const sizedWindow = useRef(false);
   useLayoutEffect(() => {
-    if (id !== 'home' || narrow || maximised || tile || sizedHome.current) return;
+    const initial = INITIAL_WINDOW_SIZE[id];
+    if (!initial || narrow || maximised || tile || sizedWindow.current) return;
     const stage = frame.current?.parentElement?.getBoundingClientRect();
     if (!stage?.width || !stage.height) return;
-    sizedHome.current = true;
-    // The stock window is smaller. Keep a position the person already chose.
-    if (rect.x < HOME_COLUMN || rect.width !== 100 - HOME_COLUMN - 10 || rect.height !== 84) return;
-    const width = Math.min(100, 104000 / stage.width);
-    const height = Math.min(100, 68000 / stage.height);
+    sizedWindow.current = true;
+    // Files can tell a fresh window from a saved rectangle, even when the rectangles match.
+    if (id === 'files' && !item.needsInitialSize) return;
+    if (id === 'home' && (rect.x < HOME_COLUMN || rect.width !== 100 - HOME_COLUMN - 10 || rect.height !== 84)) return;
+    const width = Math.min(100, initial.width * 100 / stage.width);
+    const height = Math.min(100, initial.height * 100 / stage.height);
     onPosition({ x: (100 - width) / 2, y: (100 - height) / 2, width, height });
-  }, [id, maximised, narrow, onPosition, rect, tile]);
+  }, [id, item.needsInitialSize, maximised, narrow, onPosition, rect, tile]);
   const stageOf = () => frame.current?.parentElement?.getBoundingClientRect();
   function pointerDown(e: PointerEvent<HTMLButtonElement>, handle: Handle) {
     if (e.button !== 0 || narrow || tile || (maximised && handle !== 'move')) return;
