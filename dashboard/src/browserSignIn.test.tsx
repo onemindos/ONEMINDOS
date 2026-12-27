@@ -817,7 +817,7 @@ describe('text of a note that was not saved', () => {
   it('leaves on Sign out on the lock screen', async () => {
     await lock();
     await press('Sign out');
-    expect(screen.getByLabelText('Username')).toBeVisible();
+    expect(screen.getByLabelText('Name')).toBeVisible();
     expect(waits()).toBeUndefined();
     expect(hub.session).toBeNull();
   });
@@ -832,7 +832,7 @@ describe('text of a note that was not saved', () => {
     await signIn('u-owner');
     hub.session = null; // over at the hub
     await settle(60_000);
-    expect(screen.getByLabelText('Username')).toBeVisible();
+    expect(screen.getByLabelText('Name')).toBeVisible();
     expect(waits()).toBe('Half a thought');
   });
 });
