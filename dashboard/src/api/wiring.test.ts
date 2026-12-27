@@ -27,7 +27,7 @@ describe('HttpApi §12 routes', () => {
     const { anon, calls } = rig({ access_token: 'x' });
     await anon.loginPassword({ username: 'a', password: 'b' });
     expect(hdr(calls[0]!, 'Authorization')).toBeUndefined();
-    expect(JSON.parse(String(calls[0]!.init.body))).toMatchObject({ client: 'app' });
+    expect(JSON.parse(String(calls[0]!.init.body))).toMatchObject({ client: 'browser' });
   });
   it('setup sends the setup token as the bearer, not the (empty) session token', async () => {
     const { anon, calls } = rig({ access_token: 'x' });

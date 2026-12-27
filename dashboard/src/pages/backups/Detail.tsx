@@ -8,6 +8,7 @@ import { Link } from 'react-router';
 import type { OneMind } from '@onemind/sdk';
 import { Button, Dialog, StatusPill } from '@onemind/ui';
 import { usePoll } from '../../lib/hooks';
+import { bearer } from '../../lib/browserSession';
 import { gatewayFetch } from '../../lib/gateway';
 import { href } from '../../shell/routes';
 import { Load } from '../parts';
@@ -59,7 +60,7 @@ export function SnapshotBrowser({ sdk, token, id, owner, onClose }: { sdk: OneMi
   const download = async (e: Entry) => {
     setFailed('');
     try {
-      const res = await gatewayFetch(`${window.location.origin}/v1/backups/snapshots/${encodeURIComponent(id)}/file?path=${encodeURIComponent(e.path)}`, { headers: { Authorization: `Bearer ${token}` } });
+      const res = await gatewayFetch(`${window.location.origin}/v1/backups/snapshots/${encodeURIComponent(id)}/file?path=${encodeURIComponent(e.path)}`, { headers: bearer(token) });
       if (!res.ok) throw new Error(res.status === 403 ? 'Only an owner can download from a backup.' : `The box could not give out ${e.name} (${res.status}).`);
       const url = URL.createObjectURL(await res.blob());
       const a = document.createElement('a');

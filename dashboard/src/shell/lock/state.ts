@@ -1,19 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useRef, useState } from 'react';
 import { personStorage } from '../../data/prefs';
+import { inFuture, onLastUse, parseSummary, readLastUse, writeLastUse, type LockSummary } from '../../lib/browserSession';
 
-export interface LockSummary {
-  boxName: string;
-  waiting: number;
-  /** The display name of the person who locked, for "Welcome back" (never a token or an id). */
-  person?: string;
-}
+export type { LockSummary };
 
 const storedLock = 'onemind.locked';
 const idlePreference = 'idle-lock-minutes';
 export const idleOptions = [0, 5, 15, 60] as const;
 export type IdleMinutes = (typeof idleOptions)[number];
 
+/** The lock of a token sign-in, which is this tab's own. A browser sign-in's lock is every tab's (lib/browserSession.ts). */
 export function saveLock(summary: LockSummary | null) {
   try {
     if (summary) window.sessionStorage.setItem(storedLock, JSON.stringify(summary));
@@ -23,12 +20,7 @@ export function saveLock(summary: LockSummary | null) {
 
 export function readLock(): LockSummary | null {
   try {
-    const value = window.sessionStorage.getItem(storedLock);
-    if (!value) return null;
-    const { boxName, waiting, person } = JSON.parse(value);
-    if (typeof boxName === 'string' && Number.isSafeInteger(waiting) && waiting >= 0) {
-      return typeof person === 'string' && person.trim() ? { boxName, waiting, person: person.trim().slice(0, 64) } : { boxName, waiting };
-    }
+    return parseSummary(JSON.parse(window.sessionStorage.getItem(storedLock) ?? 'null'));
   } catch { /* No usable snapshot. */ }
   return null;
 }
@@ -81,22 +73,65 @@ export function useIdleLockPreference(person: string | undefined, isOwner: boole
   return readIdleLock(person, isOwner);
 }
 
-export function useIdleLock(minutes: IdleMinutes, lock: () => void) {
+const NOTE_EVERY_MS = 5_000; // a moving pointer need not write to storage on every event
+
+/** Lock after `minutes` without a touch (0 = never). `everyTab`: the browser sign-in, which one lock ends in every tab,
+ *  so a touch in any tab counts, and the last one is kept for the next time the page opens. A computer that slept locks
+ *  when it wakes: the first touch after the limit finds the time already over.
+ *
+ *  Two clocks measure the time since the last touch, and the page locks when either says it is over. The computer's
+ *  clock (Date.now) also counts a sleep, but it can be set back; the page's own (performance.now) cannot be set, but
+ *  may stand still in a sleep. */
+export function useIdleLock(minutes: IdleMinutes, lock: () => void, everyTab = false) {
   const onLock = useRef(lock);
   onLock.current = lock;
   useEffect(() => {
-    if (!minutes) return;
-    let timer: number;
-    function activity() {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => onLock.current(), minutes * 60_000);
+    if (!minutes && !everyTab) return;
+    const limit = minutes ? minutes * 60_000 : Infinity;
+    let timer: number | undefined;
+    // How far the computer's clock was ahead of the page's, at most: a time from storage maps to no later than it was.
+    let ahead = Date.now() - performance.now();
+    let seen = everyTab ? readLastUse() : null;
+    let noted = seen ?? 0;
+    let last = seen === null ? { at: Date.now(), tick: performance.now() }
+      : inFuture(seen) ? { at: -Infinity, tick: -Infinity }
+        : { at: Math.min(seen, Date.now()), tick: performance.now() - Math.max(0, Date.now() - seen) };
+    /** A touch in another tab. Heard as it was written (`now`), or found later: then its time is all there is to go by.
+     *  One from the future is no use, and does not become one when the clock gets there. */
+    function lookElsewhere(now = false) {
+      ahead = Math.max(ahead, Date.now() - performance.now());
+      const at = everyTab ? readLastUse() : null;
+      if (at === null || at === seen) return;
+      seen = at;
+      if (inFuture(at)) return;
+      const tick = now ? performance.now() - Math.max(0, Date.now() - at) : Math.min(performance.now(), at - ahead);
+      if (tick > last.tick) last = { at: Math.min(at, Date.now()), tick };
     }
+    const left = () => limit - Math.max(Date.now() - last.at, performance.now() - last.tick);
+    function check() {
+      window.clearTimeout(timer);
+      if (!minutes) return;
+      lookElsewhere();
+      const rest = left();
+      if (rest <= 0) onLock.current();
+      else timer = window.setTimeout(check, rest);
+    }
+    function activity() {
+      lookElsewhere();
+      if (left() <= 0) return check();
+      last = { at: Date.now(), tick: performance.now() };
+      if (everyTab && Math.abs(last.at - noted) >= NOTE_EVERY_MS) writeLastUse((noted = seen = last.at));
+    }
+    const stopLastUse = everyTab ? onLastUse(() => lookElsewhere(true)) : undefined;
     const events = ['pointerdown', 'pointermove', 'keydown', 'wheel'] as const;
     events.forEach((event) => window.addEventListener(event, activity, { passive: true }));
-    activity();
+    document.addEventListener('visibilitychange', check);
+    check();
     return () => {
       window.clearTimeout(timer);
+      stopLastUse?.();
       events.forEach((event) => window.removeEventListener(event, activity));
+      document.removeEventListener('visibilitychange', check);
     };
-  }, [minutes]);
+  }, [minutes, everyTab]);
 }
