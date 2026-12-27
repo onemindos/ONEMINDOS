@@ -60,6 +60,7 @@ class SealedSession:
 
     id: str
     hour_over: bool = False  # the credential's own hour has passed (asked for only by an open WebSocket)
+    screen_epoch: str | None = None
 
 
 def load_key(path: Path) -> bytes:
@@ -95,13 +96,17 @@ class AppSessions:
     def _now(self) -> float:
         return self.clock().timestamp()
 
-    def mint(self, credential: str | SealedSession, domain: str | None) -> tuple[str, int]:
+    def mint(self, credential: str | SealedSession, domain: str | None, *, screen_host: str | None = None) -> tuple[str, int]:
         """(cookie value, lifetime in seconds) for this sign-in on this box domain. There is no credential for
         no sign-in: an empty one raises."""
         stands_for = {"s": credential.id} if isinstance(credential, SealedSession) else {"t": credential}
         if not all(stands_for.values()):
             raise ValueError("an app session stands for a sign-in; there is none here")
+        if screen_host is not None and (not isinstance(credential, SealedSession) or not credential.screen_epoch):
+            raise ValueError("screen app requires a browser session")
         exp = int(self._now()) + TTL_S
+        if screen_host is not None:
+            stands_for.update(h=screen_host, g=credential.screen_epoch)
         body = json.dumps({**stands_for, "d": domain, "e": exp, "j": secrets.token_hex(8)},
                           separators=(",", ":")).encode()
         nonce = secrets.token_bytes(12)
@@ -121,12 +126,17 @@ class AppSessions:
             return None  # exactly one sign-in, never an empty one
         return body
 
-    def credential(self, value: str, *, past_hour: bool = False) -> str | SealedSession | None:
+    def credential(self, value: str, *, past_hour: bool = False, host: str | None = None,
+                   screen_only: bool = False) -> str | SealedSession | None:
         """The sign-in this cookie stands for (a token, or a browser session by id), when it is genuine, current and
         not revoked; else None (not signed in). `past_hour` also answers for one whose hour is over, and says so:
         only the check of a connection that is already open asks for that."""
         body = self._open(value)
         if body is None:
+            return None
+        if "h" in body and (body["h"] != host or not body.get("g")):
+            return None
+        if screen_only and "h" not in body:
             return None
         hour_over = body["e"] <= self._now()
         if hour_over and not past_hour:
@@ -134,7 +144,7 @@ class AppSessions:
         with self._lock:
             if body.get("j") in self._revoked:
                 return None
-        return SealedSession(body["s"], hour_over) if "s" in body else body["t"]
+        return SealedSession(body["s"], hour_over, body.get("g")) if "s" in body else body["t"]
 
     def of_browser(self, value: str) -> bool:
         """Whether this cookie was sealed for a browser sign-in, also once it is over or cleared. What a cookie stands

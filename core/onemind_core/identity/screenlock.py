@@ -52,7 +52,7 @@ from threading import RLock
 from typing import TYPE_CHECKING
 
 from fastapi import Request
-from sqlalchemy import select
+from sqlalchemy import case, select
 
 from ..auth import Principal
 from ..errors import ApiError, ValidSignInRefused
@@ -517,7 +517,7 @@ class ScreenLock:
                     or (s.id == self.seat_session and self.idle_lease_ms())):
                 return
             # Nobody used it for the lock-after time: lock it now (the fallback for a screen with no idle timer).
-            self.svc.repo.update(SessionRow, [SessionRow.id == s.id, SessionRow.locked_at.is_(None)], {"locked_at": now})
+            self.svc.repo.update(SessionRow, [SessionRow.id == s.id, SessionRow.locked_at.is_(None)], self._locked_values(now))
             self.svc.emit("auth", "screen.locked", {"session_ids": [s.id], "by": "idle", "user_id": user.id},
                           self.svc.principal_for(user))
         # The page behind the lock goes on asking. Counted as failed sign-ins, its questions would shut out this address,
@@ -536,6 +536,13 @@ class ScreenLock:
         screen does not lock (it would stay locked for good)."""
         return self.svc.repo.one(select(UserRow.id).where(
             UserRow.disabled.is_(False), UserRow.password_hash.is_not(None)).limit(1)) is not None
+
+    @staticmethod
+    def _locked_values(now: datetime) -> dict:
+        # A new lock invalidates prior app cookies but cannot restore the grant
+        # eligibility of a desktop session already replaced by another person.
+        return {"locked_at": now, "screen_app_epoch": case(
+            (SessionRow.screen_app_epoch.is_not(None), secrets.token_hex(16)), else_=None)}
 
     def _live_screen_sessions(self, now: datetime) -> list[SessionRow]:
         rows = self.svc.repo.all(select(SessionRow).where(SessionRow.screen.is_(True), SessionRow.revoked_at.is_(None)))
@@ -556,7 +563,7 @@ class ScreenLock:
         lock_screen = self.can_unlock()
         ids = [s.id for s in self._live_screen_sessions(now) if s.locked_at is None]
         if ids:
-            self.svc.repo.update(SessionRow, [SessionRow.id.in_(ids), SessionRow.locked_at.is_(None)], {"locked_at": now})
+            self.svc.repo.update(SessionRow, [SessionRow.id.in_(ids), SessionRow.locked_at.is_(None)], self._locked_values(now))
         if lock_screen and by != "screen":
             self._request_screen_lock(now)
         self.svc.emit("auth", "screen.locked", {"session_ids": ids, "by": by, "screen_lock": lock_screen}, p)
