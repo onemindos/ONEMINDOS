@@ -162,6 +162,8 @@ it('drops the key when the gateway no longer accepts it, and cancelling removes 
 it('is reachable from the sign-in page', async () => {
   stub((c) => (c.path === '/v1/setup/status' ? json({ state: 'ready', screen: false }) : undefined));
   render(<MemoryRouter><SessionProvider deps={{ mock: false, makeApi: () => new MockApi('') , knownPrincipal: () => DEMO_TOKENS['owner-demo'] }}><App mock={false} /></SessionProvider></MemoryRouter>);
-  await userEvent.setup().click(await screen.findByRole('button', { name: 'Locked out? Recover your account' }));
+  const u = userEvent.setup();
+  await u.click(await screen.findByRole('button', { name: 'Need help?' }));
+  await u.click(screen.getByRole('button', { name: 'I am locked out' }));
   expect(await screen.findByRole('heading', { name: 'Recover your account' })).toBeInTheDocument();
 });

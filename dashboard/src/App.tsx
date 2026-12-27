@@ -7,12 +7,13 @@ import { Button, CustomizeProvider, ToastProvider, WallpaperLayer, clearPreferen
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { TrialBanner } from './components/TrialBanner';
 import { UpdateNeeded } from './components/UpdateNeeded';
+import { takeInvite } from './lib/invite';
 import { useUpdateNeeded } from './lib/protocol';
 import { OpenAppProvider } from './lib/appOpener';
 import { HubProvider, useHub } from './data/hub';
 import { preferenceStores } from './data/prefs';
 import { FirstRun, useWizardPending } from './pages/FirstRun';
-import { SignIn, SignInCard } from './pages/SignIn';
+import { SignIn, SignInCard, type Arrival } from './pages/SignIn';
 import { LocaleProvider } from './i18n/LocaleProvider';
 import { useSession, useSignedIn, type Waiting } from './session';
 import { t } from './i18n';
@@ -66,14 +67,14 @@ function Appliance() {
   );
 }
 
-export function SignedInApp({ newMember, onEnrolled }: { newMember?: boolean; onEnrolled?: () => void } = {}) {
+export function SignedInApp({ arrival, onArrivalDone }: { arrival?: Arrival; onArrivalDone?: () => void } = {}) {
   const { setupPending } = useSignedIn();
   const [setupDone, setSetupDone] = useState(false);
   const waiting = <p role="status">Checking account setup…</p>;
   if (setupPending === undefined) return waiting;
   const owner = setupPending && !setupDone;
-  if (owner || newMember) return <Suspense fallback={waiting}>
-    <IdentitySetup owner={owner} onDone={owner ? () => setSetupDone(true) : () => onEnrolled?.()} />
+  if (owner || arrival) return <Suspense fallback={waiting}>
+    <IdentitySetup owner={owner} arrival={arrival} onDone={owner ? () => setSetupDone(true) : () => onArrivalDone?.()} />
   </Suspense>;
   return <Appliance />;
 }
@@ -99,10 +100,24 @@ function WaitingScreen({ waiting, workOpen, onSignIn }: { waiting: Waiting; work
   </SignInCard>;
 }
 
-export function App({ mock }: { mock: boolean }) {
+/** An invite link, opened in a browser where somebody is signed in: say so, instead of passing the invite by. */
+function InviteWhileSignedIn({ onStay }: { onStay: () => void }) {
+  const { account, principal, leave } = useSignedIn();
+  const name = account?.display_name ?? account?.username ?? principal?.id;
+  return <SignInCard>
+    <h1>{t('enrol.other.title')}</h1>
+    {name && <p>{t('enrol.other.who', { name })}</p>}
+    <Button variant="primary" onClick={leave}>{t('enrol.other.use')}</Button>
+    <Button onClick={onStay}>{t('enrol.other.stay')}</Button>
+  </SignInCard>;
+}
+
+/** `invite`: the code main.tsx took out of the address before anything else read it. */
+export function App({ mock, invite: opened }: { mock: boolean; invite?: string }) {
   const { session, locked, waiting, leaveLock, leave } = useSession();
-  const [newMember, setNewMember] = useState(false);
-  useEffect(() => { if (!session) setNewMember(false); }, [session]);
+  const [invite, setInvite] = useState(() => opened ?? takeInvite());
+  const [arrival, setArrival] = useState<Arrival>();
+  useEffect(() => { if (!session) setArrival(undefined); }, [session]);
   useEffect(() => {
     const onContextMenu = (e: MouseEvent) => {
       if (inKiosk() && !e.defaultPrevented && !nativeContextMenu(e.target, e.clientX, e.clientY)) e.preventDefault();
@@ -122,8 +137,9 @@ export function App({ mock }: { mock: boolean }) {
           {locked ? <LockScreen summary={locked} mock={mock} onSignOut={leave} /> : update ? <UpdateNeeded state={update} /> : <>
             {waiting && <WaitingScreen waiting={waiting} workOpen={!!session} onSignIn={leaveLock} />}
             {/* The open work stays as it is behind the lock; nothing of it is shown. */}
-            {session ? <div style={{ display: waiting ? 'none' : 'contents' }}><SignedInApp key={session.key} newMember={newMember} onEnrolled={() => setNewMember(false)} /></div>
-              : !waiting && <SignIn mock={mock} onEnrolled={() => setNewMember(true)} />}
+            {session ? <div style={{ display: waiting ? 'none' : 'contents' }}>{invite ? <InviteWhileSignedIn onStay={() => setInvite('')} />
+              : <SignedInApp key={session.key} arrival={arrival} onArrivalDone={() => setArrival(undefined)} />}</div>
+              : !waiting && <SignIn mock={mock} invite={invite} onInviteDone={() => setInvite('')} onArrived={setArrival} />}
           </>}
         </ToastProvider>
       </ErrorBoundary>
