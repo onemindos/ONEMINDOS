@@ -17,6 +17,7 @@ import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { useShell } from '../shell/Shell';
 import { href } from '../shell/routes';
+import { bearer } from '../lib/browserSession';
 import { gatewayFetch, useGateway } from '../lib/gateway';
 
 type Contact = components['schemas']['ContactView'];
@@ -294,7 +295,7 @@ function LegacyClaims({ owner }: { owner: boolean }) {
   const certificate = async (c: Claim) => {
     setError('');
     try {
-      const res = await gatewayFetch(`${window.location.origin}/v1/auth/legacy/claims/${encodeURIComponent(c.id)}/certificate`, { method: 'GET', headers: { Authorization: `Bearer ${token}` } });
+      const res = await gatewayFetch(`${window.location.origin}/v1/auth/legacy/claims/${encodeURIComponent(c.id)}/certificate`, { method: 'GET', headers: bearer(token) });
       if (!res.ok) throw new ApiError(res.status, res.status === 403 ? 'permission_denied' : 'unknown', res.status === 404 ? 'That certificate is no longer on the box.' : res.status === 403 ? 'Only an owner or an adult in the household can look at it.' : 'The certificate could not be downloaded. You can retry.');
       const blob = await res.blob();
       const link = document.createElement('a');

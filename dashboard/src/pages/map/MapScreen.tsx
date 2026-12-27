@@ -63,9 +63,9 @@ export function MapScreen() {
 }
 
 export function useMapPlacement() {
-  const { token, api, mock } = useSignedIn();
+  const { token, api, mock, waiting } = useSignedIn();
   const sdk = useGateway(token);
-  const stream = useAssetStream(sdk, !mock);
+  const stream = useAssetStream(sdk, !mock, token ? undefined : waiting);
   // Owner-placed positions and the box's own GNSS fix are separate from live asset reports.
   const twin = usePoll(() => (mock ? Promise.resolve([]) : readTwin(sdk)), 60_000);
   const position = usePoll(async () => (mock || !api.position ? undefined : api.position()), 60_000);
