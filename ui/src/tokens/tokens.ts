@@ -315,12 +315,14 @@ export function toCss(): string {
   const header =
     '/* SPDX-License-Identifier: Apache-2.0 */\n' +
     '/* Generated from src/tokens/tokens.ts by `npm run tokens`. Do not edit by hand. */\n';
+  // Dock tiles use the same signal red in every theme, independent of the button colour preference.
+  const fixedVars = block({ ...scaleVars(), '--om-color-dock-tile': p.signal[600] }, '  ');
   const lightVars = block(themeVars(light, shadow.light), '  ');
   const darkVars = block(themeVars(dark, shadow.dark), '    ');
   const darkForced = block(themeVars(dark, shadow.dark), '  ');
   return (
     header +
-    `:root {\n${block(scaleVars(), '  ')}\n${lightVars}\n  color-scheme: light;\n}\n\n` +
+    `:root {\n${fixedVars}\n${lightVars}\n  color-scheme: light;\n}\n\n` +
     `@media (prefers-color-scheme: dark) {\n  :root:not([data-theme='light']) {\n${darkVars}\n    color-scheme: dark;\n  }\n}\n\n` +
     `:root[data-theme='dark'] {\n${darkForced}\n  color-scheme: dark;\n}\n\n` +
     `@media (prefers-reduced-motion: reduce) {\n  :root {\n    --om-motion-duration-fast: 0ms;\n    --om-motion-duration-base: 0ms;\n    --om-motion-duration-slow: 0ms;\n  }\n}\n`

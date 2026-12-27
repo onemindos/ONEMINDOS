@@ -3,11 +3,12 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { renderApp } from '../test/helpers';
+import { openSpaceChooser, openSpaceMenu, spaceName } from '../test/spacesHub';
 import type { Space, SpacesDocument } from './spaces/model';
 
 afterEach(() => vi.unstubAllGlobals());
 
-it('opens the saved Spaces chooser from the menu bar beside a front window', async () => {
+it('switches Spaces from the menu bar beside a front window, in the menu and in the chooser', async () => {
   const space: Space = { id: 'work', name: 'Work', place_id: null, kind: 'panels', layout: 'one', split: 0.5, wallpaper: 'default', slots: [] };
   let doc: SpacesDocument = { version: 1, classic_desktop: false, active_space_id: 'work',
     spaces: [{ ...space, id: 'overview', name: 'Overview' }, space] };
@@ -30,9 +31,8 @@ it('opens the saved Spaces chooser from the menu bar beside a front window', asy
   if (!(toggle as HTMLInputElement).checked) await user.click(toggle);
   await user.click(await screen.findByRole('button', { name: 'Close Settings' }));
 
-  const switcher = (name: string) => screen.getByRole('link', { name: `Switch Spaces, current Space: ${name}` });
   const desk = within(await screen.findByRole('region', { name: 'Spaces desktop' }));
-  await user.click(desk.getByRole('button', { name: 'Customize' }));
+  await user.click((await openSpaceMenu(user)).getByRole('button', { name: 'Customize this Space' }));
   const name = within(screen.getByRole('dialog', { name: 'Customize space' })).getByRole('textbox', { name: 'Name' });
   await user.clear(name);
   await user.type(name, 'Workshop');
@@ -40,23 +40,31 @@ it('opens the saved Spaces chooser from the menu bar beside a front window', asy
   await user.keyboard('{Escape}');
   await waitFor(() => expect(doc.spaces[1]?.name).toBe('Workshop'));
 
-  await user.click(desk.getAllByRole('button', { name: '+ Panel' })[0]!);
+  await user.click((await openSpaceMenu(user)).getByRole('button', { name: 'Add a panel' }));
   await user.click(within(screen.getByRole('dialog', { name: 'Choose a panel' })).getByRole('button', { name: 'Approvals' }));
   await user.click(desk.getByRole('button', { name: 'Pop out Approvals' }));
   expect(await screen.findByRole('button', { name: 'Approvals window menu' })).toBeVisible();
 
-  switcher('Workshop').focus();
+  spaceName('Workshop').focus();
   await user.keyboard('{Enter}');
-  const picker = await screen.findByRole('dialog', { name: 'Spaces' });
-  expect(picker).toContainElement(document.activeElement as HTMLElement);
-  expect(within(picker).getByRole('button', { name: /Workshop/ })).toHaveAttribute('aria-pressed', 'true');
+  const menu = screen.getByRole('group', { name: 'Space menu' });
+  expect(menu).toContainElement(document.activeElement as HTMLElement);
+  expect(within(menu).getByRole('button', { name: /Workshop/ })).toHaveAttribute('aria-pressed', 'true');
   await user.keyboard('{Escape}');
-  expect(switcher('Workshop')).toHaveFocus();
-  await user.click(switcher('Workshop'));
-  await user.click(within(await screen.findByRole('dialog', { name: 'Spaces' })).getByRole('button', { name: /Overview/ }));
-  expect(switcher('Overview')).toBeVisible();
+  expect(spaceName('Workshop')).toHaveFocus();
+  await user.click((await openSpaceMenu(user)).getByRole('button', { name: /Overview/ }));
+  expect(spaceName('Overview')).toBeVisible();
   await waitFor(() => expect(doc.active_space_id).toBe('overview'));
 
   await user.keyboard('{Alt>}1{/Alt}');
-  expect(switcher('Workshop')).toBeVisible();
+  expect(spaceName('Workshop')).toBeVisible();
+  // Every Space keeps its own windows: the app is still open where the person left it.
+  expect(await screen.findByRole('region', { name: 'Approvals' })).toBeVisible();
+
+  // The chooser with the pictures stays at its address.
+  const picker = await openSpaceChooser(user);
+  expect(screen.getByRole('dialog', { name: 'Spaces' })).toContainElement(document.activeElement as HTMLElement);
+  expect(picker.getByRole('button', { name: /Workshop/ })).toHaveAttribute('aria-pressed', 'true');
+  await user.click(picker.getByRole('button', { name: /Overview/ }));
+  expect(spaceName('Overview')).toBeVisible();
 });

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // "Open" for an installed app (UMB-P02, #139). The app lives at its own name behind the OneMind
 // sign-in, so before the new tab loads the gateway gives this browser the app-host cookie.
+// Screens do not call this: they ask useOpenApp (appOpener.tsx), which knows whether the app opens from here at all.
 import type { OneMindApi } from '../api/client';
 
 /**
@@ -19,11 +20,4 @@ export async function openApp(api: Pick<OneMindApi, 'openAppSession'>, url: stri
   }
   if (tab) tab.location.href = url;
   else win.open(url, '_blank', 'noopener');
-}
-
-/** Click handler wrapper: a failed sign-in is said out loud, not swallowed. */
-export function openAppOrSay(api: Pick<OneMindApi, 'openAppSession'>, name: string, url: string): void {
-  openApp(api, url).catch((e: unknown) => {
-    window.alert(`OneMind could not open ${name}: ${e instanceof Error ? e.message : 'sign-in failed'}`);
-  });
 }

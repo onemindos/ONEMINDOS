@@ -8,6 +8,7 @@ import { getPasskey } from '../lib/webauthn';
 import { askBoxCode } from '../lib/boxcode';
 import { askVerification } from '../lib/verification';
 import { approveWithStepUp } from '../lib/approve';
+import { bearer } from '../lib/browserSession';
 import { gatewayFetch } from '../lib/gateway';
 
 const P = {
@@ -122,7 +123,7 @@ export class FilesApi {
   private async post<T = unknown>(path: string, body: unknown, key?: string) {
     try { return await this.sdk.call<T>({ method: 'POST', path, body, retry: key !== undefined, headers: key ? { 'Idempotency-Key': key } : undefined }); } catch (e) { throw toApiError(e); }
   }
-  private auth = (extra: Record<string, string> = {}) => ({ Authorization: `Bearer ${this.token}`, [PROTOCOL_HEADER]: String(PROTOCOL_VERSION), ...extra });
+  private auth = (extra: Record<string, string> = {}) => ({ ...bearer(this.token), [PROTOCOL_HEADER]: String(PROTOCOL_VERSION), ...extra });
 
   async roots() { return list<FileRoot>(await this.get(P.roots), 'space', (j) => str(j.root) && str(j.name)); }
   async list(root: string, path: string) { return list<Entry>(await this.get(P.list + q({ root, path, limit: '500' })), 'entry', (j) => str(j.name) && str(j.path) && str(j.type)); }

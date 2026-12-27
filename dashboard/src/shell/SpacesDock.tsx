@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import { AppIcon, Dialog, LegacyMark, type NavItem } from '@onemind/ui';
+import { AppIcon, Dialog, LegacyMark, type AppIconProps, type NavItem } from '@onemind/ui';
 import { useEffect, useMemo, useState } from 'react';
-import { useLocation } from 'react-router';
-import { useBuiltinApps } from '../apps/registry';
+import { appScreen } from '../lib/appScreens';
 import { useSignedIn } from '../session';
 import type { DockApp } from './DesktopShell';
 import { useShell } from './Shell';
 import { Badge, ScreenTile } from './tiles';
+import { useWindowNames } from './windowIdentity';
 import { routeFor } from './wm/ScreenRoutes';
 import { OneMindDisc } from './disc/OneMindDisc';
 import { useDisc } from './disc/DiscProvider';
@@ -14,7 +14,7 @@ import { DEFAULT_PINS, dockView, loadDockPrefs, move, moveBefore, pin, pinnedIds
 
 export const SPACES_DOCK_ORDER = [...DEFAULT_PINS];
 
-type DockLink = NavItem & { open?: boolean; app?: DockApp };
+export type DockLink = NavItem & { open?: boolean; app?: AppIconProps['app'] };
 
 function DockItem({ item, current, onUnavailable, children }: {
   item: DockLink; current: string; onUnavailable: (label: string) => void; children?: React.ReactNode;
@@ -25,7 +25,7 @@ function DockItem({ item, current, onUnavailable, children }: {
     <Badge item={item} />
   </>;
   return item.href ? (
-    <a href={item.href} className="dsk-dock-item" data-open={item.open || undefined} aria-current={item.id === current ? 'page' : undefined} title={item.label}>{contents}</a>
+    <a href={item.href} className="dsk-dock-item" data-open={item.open || undefined} aria-current={item.id === current ? 'page' : undefined} aria-label={item.label ? undefined : 'Open window'} title={item.label || undefined}>{contents}</a>
   ) : (
     <button type="button" className="dsk-dock-item" aria-haspopup="dialog" onClick={() => onUnavailable(item.label)}>{contents}</button>
   );
@@ -40,13 +40,12 @@ function spacesLink(id: string, label: string, icon: NavItem['icon']): DockLink 
 /** Fixed tiles beside the pins: the OneMind disc, Legacy, Apps and the Trash. They are not pinnable or movable. */
 const FIXED = ['overview', 'legacy', 'apps', 'trash'];
 
-/** The dock id of an item: an app window or installed app is `app:<id>`, a screen is its own id. */
-const dockId = (item: DockLink) => (item.app ? `app:${item.app.id}` : item.id);
-const NOTES_PATH = '/apps/notes';
-const isNotesPath = (href: string) => {
-  const path = href.split(/[?#]/, 1)[0];
-  return path === NOTES_PATH || path?.startsWith(`${NOTES_PATH}/`) === true;
-};
+/** An app is `app:<id>` in the dock. Notes keeps the short id that the shipped and the saved pins already use. */
+const appDockId = (id: string) => (id === 'notes' ? id : `app:${id}`);
+/** The dock id of an item: an app has its own, a screen is its own id. */
+const dockId = (item: DockLink) => (item.app ? appDockId(item.app.id) : item.id);
+/** The window every app opens in. It is one app's tile once the name is known; by itself it is no place to remember. */
+const APP_WINDOW = 'app';
 
 interface MenuState { id: string; x: number; y: number }
 
@@ -81,13 +80,10 @@ export function SpacesDock({ dock, running, current, canUseTrash, more = [], app
   const [unavailable, setUnavailable] = useState('');
   const spacesAvailable = !!routeFor('/spaces');
   const disc = useDisc();
-  const { pathname } = useLocation();
   const { role } = useShell();
   const { mock } = useSignedIn();
-  const registry = useBuiltinApps();
-  const notes = !registry.error && registry.data?.find(app => app.id === 'notes' && app.state === 'records' && app.route === NOTES_PATH);
+  const { builtins } = useWindowNames();
   const terminal = !mock && role === 'owner' ? routeFor('/terminal')?.screen : undefined;
-  const active = isNotesPath(pathname) ? 'notes' : current;
   // No number on the OneMind tile: the ring says what kind of moment it is (Approvals keeps the count).
   const overview = spacesLink('overview', 'OneMind', 'home');
   if (spacesAvailable) overview.href = '/spaces?show=overview';
@@ -103,7 +99,9 @@ export function SpacesDock({ dock, running, current, canUseTrash, more = [], app
       let next = item;
       if (item.id === 'home' && spacesAvailable) next = { ...item, href: '/spaces?show=home' };
       else if (item.id === 'map') next = { ...item, label: 'OneMap' };
-      if (!out.has(dockId(next))) out.set(dockId(next), next);
+      // Two windows on one app (its page and its manage page): the second keeps its window's id, so both have a tile.
+      const key = out.has(dockId(next)) ? next.id : dockId(next);
+      if (!out.has(key)) out.set(key, next);
     };
     for (const id of SPACES_DOCK_ORDER) {
       if (id === 'fabric') add(dock.find(item => item.id === id) ?? spacesLink('fabric', 'Fabric', 'hub'));
@@ -111,19 +109,20 @@ export function SpacesDock({ dock, running, current, canUseTrash, more = [], app
     }
     dock.forEach(add);
     more.forEach(add);
-    if (notes) {
-      const window = running.find(item => isNotesPath(item.href));
-      add({ id: notes.id, label: notes.name, icon: 'apps', href: window?.href ?? notes.route, open: !!window });
-    }
     if (terminal) {
       add({ id: terminal.id, label: terminal.title, icon: terminal.icon, href: terminal.path,
         open: running.some(item => item.id === terminal.id) });
     }
-    running.filter(item => !['legacy', 'overview', 'fabric', 'apps', 'terminal'].includes(item.id) && !isNotesPath(item.href))
+    running.filter(item => !['legacy', 'overview', 'fabric', 'apps', 'terminal'].includes(item.id))
       .forEach(item => add({ ...item, open: true }));
-    for (const app of apps) add({ id: `app:${app.id}`, label: app.name, icon: 'apps', href: app.href, app });
+    // The apps OneMind draws itself, so a pin or a recent place outlives the window. Those with a screen of their own are above.
+    for (const app of builtins) {
+      if (app.state === 'unavailable' || app.route !== `/apps/${app.id}` || appScreen(app.id, '')?.always) continue;
+      add({ id: appDockId(app.id), label: app.name, icon: 'apps', href: app.route, app });
+    }
+    for (const app of apps) add({ id: appDockId(app.id), label: app.name, icon: 'apps', href: app.href, app });
     return out;
-  }, [dock, more, running, apps, spacesAvailable, notes, terminal]);
+  }, [dock, more, running, apps, spacesAvailable, builtins, terminal]);
 
   const [prefs, setPrefs] = useState<DockPrefs>(() => loadDockPrefs(personId));
   const [loadedFor, setLoadedFor] = useState(personId);
@@ -133,9 +132,9 @@ export function SpacesDock({ dock, running, current, canUseTrash, more = [], app
   const available = [...candidates.keys()];
   const openNow = [...candidates].filter(([, item]) => item.open).map(([id]) => id);
   // What the person opened shows up as recent (screens by route, apps and windows by running state).
-  const seen = `${active}|${openNow.join(',')}`;
+  const seen = `${current}|${openNow.join(',')}`;
   useEffect(() => {
-    change(p => [active, ...openNow].reduce((acc, id) => (candidates.has(id) ? touch(acc, id) : acc), p));
+    change(p => [current, ...openNow].reduce((acc, id) => (id !== APP_WINDOW && candidates.has(id) ? touch(acc, id) : acc), p));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the route or the set of open windows changes
   }, [seen]);
 
@@ -158,7 +157,7 @@ export function SpacesDock({ dock, running, current, canUseTrash, more = [], app
         setDragging(undefined);
         change(p => moveBefore(pin(p, from), from, id));
       }}>
-      <DockItem item={item} current={active} onUnavailable={setUnavailable} />
+      <DockItem item={item} current={current} onUnavailable={setUnavailable} />
     </li>;
   };
 

@@ -36,7 +36,7 @@ spec:
         # default admin/admin. No Secret is committed (contract §11.2); README "First run" shows
         # how the owner reads it. Grafana uses it only when it creates its database.
         - name: admin-password
-          image: docker.io/grafana/grafana:13.3.1@sha256:0615ec4fbd4072004b7d86b46ded63013a74b7d6eb1119273dd89e8fa25c13cf
+          image: docker.io/grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2
           command:
             - sh
             - -c
@@ -63,7 +63,7 @@ spec:
               mountPath: /var/lib/grafana
       containers:
         - name: grafana
-          image: docker.io/grafana/grafana:13.3.1@sha256:0615ec4fbd4072004b7d86b46ded63013a74b7d6eb1119273dd89e8fa25c13cf
+          image: docker.io/grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2
           env:
             - name: GF_SECURITY_ADMIN_PASSWORD__FILE
               value: /var/lib/grafana/.onemind-admin-password

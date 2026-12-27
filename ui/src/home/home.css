@@ -80,9 +80,9 @@
     radial-gradient(55% 50% at 95% 20%, var(--w-b), transparent 72%),
     radial-gradient(80% 60% at 55% 105%, var(--w-c), transparent 70%),
     var(--w-base); }
-.omh-wall-dusk .omh-wall { --w-base: var(--omh-wall-dusk-base); --w-a: var(--omh-wall-dusk-a); --w-b: var(--omh-wall-dusk-b); --w-c: var(--omh-wall-dusk-c); }
-.omh-wall-ember .omh-wall { --w-base: var(--omh-wall-ember-base); --w-a: var(--omh-wall-ember-a); --w-b: var(--omh-wall-ember-b); --w-c: var(--omh-wall-ember-c); }
-.omh-wall-fog .omh-wall { --w-base: var(--omh-wall-fog-base); --w-a: var(--omh-wall-fog-a); --w-b: var(--omh-wall-fog-b); --w-c: var(--omh-wall-fog-c); }
+.omh-wall.omh-wall-dusk { --w-base: var(--omh-wall-dusk-base); --w-a: var(--omh-wall-dusk-a); --w-b: var(--omh-wall-dusk-b); --w-c: var(--omh-wall-dusk-c); }
+.omh-wall.omh-wall-ember { --w-base: var(--omh-wall-ember-base); --w-a: var(--omh-wall-ember-a); --w-b: var(--omh-wall-ember-b); --w-c: var(--omh-wall-ember-c); }
+.omh-wall.omh-wall-fog { --w-base: var(--omh-wall-fog-base); --w-a: var(--omh-wall-fog-a); --w-b: var(--omh-wall-fog-b); --w-c: var(--omh-wall-fog-c); }
 
 /* ---------- hero ---------- */
 .omh-hero { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--om-space-4); padding-top: var(--om-space-4); }
@@ -91,7 +91,8 @@
 .omh-greeting { font-size: var(--om-font-size-4xl); font-weight: var(--om-font-weight-bold); letter-spacing: -0.02em; line-height: var(--om-line-height-tight); max-width: 100%; overflow-wrap: anywhere; }
 /* A long single-word name (up to 60 characters) wraps inside the hero at every width; on tablets it also gets a smaller, fluid size. */
 .omh-greeting-name { overflow-wrap: anywhere; }
-@media (min-width: 721px) and (max-width: 1100px) { .omh-greeting-name { display: block; font-size: clamp(1.75rem, 1rem + 2.6vw, var(--om-font-size-4xl)); } }
+/* 820 px: this page stands only in the Console view, a 1100 px screen without the side menu (232) and the padding (48). */
+@container om-page (min-width: 721px) and (max-width: 820px) { .omh-greeting-name { display: block; font-size: clamp(1.75rem, 1rem + 2.6cqw, var(--om-font-size-4xl)); } }
 .omh-summary { color: var(--om-color-text-muted); font-size: var(--om-font-size-md); max-width: 70ch; }
 .omh-weather { display: flex; align-items: center; gap: var(--om-space-3); padding: var(--om-space-2) var(--om-space-4); border-radius: var(--om-radius-pill); background: var(--omh-glass); border: 1px solid var(--omh-glass-border); backdrop-filter: blur(var(--omh-blur)); }
 .omh-weather-temp { font-size: var(--om-font-size-2xl); font-weight: var(--om-font-weight-semibold); }
@@ -316,19 +317,19 @@
 .omh-onhome { display: inline-flex; align-items: center; gap: var(--om-space-1); font-size: var(--om-font-size-xs); color: var(--om-color-ok-fg); white-space: nowrap; }
 
 /* ---------- responsive ---------- */
-@media (max-width: 1100px) {
+@container om-page (max-width: 820px) { /* a 1100 px screen, see .omh-greeting-name */
   .omh-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .omh-cell-L { grid-row: auto; }
 }
-@media (max-width: 720px) {
+@container om-page (max-width: 720px) {
   .omh-home { gap: var(--om-space-5); }
   .omh-hero { padding-top: 0; }
   /* The whole name always shows: "Good afternoon," on one line, the name on the next, sized with
      clamp() so about 20 characters still fit at 320px. A longer name wraps (breaking inside a word only
      when one word is wider than the screen) and is never cut with an ellipsis. */
-  .omh-greeting { font-size: clamp(26px, 8.5vw, 34px); max-width: 100%; overflow-wrap: anywhere; hyphens: auto; }
+  .omh-greeting { font-size: clamp(26px, 8.5cqw, 34px); max-width: 100%; overflow-wrap: anywhere; hyphens: auto; }
   .omh-greeting-hello, .omh-greeting-name { display: block; }
-  .omh-greeting-name { font-size: clamp(22px, 7vw, 34px); }
+  .omh-greeting-name { font-size: clamp(22px, 7cqw, 34px); }
   .omh-hero-text { min-width: 0; max-width: 100%; }
   .omh-section-actions .om-btn, .omh-widget-error .om-btn { min-height: 44px; }
   .omh-summary { font-size: var(--om-font-size-sm); }
@@ -344,14 +345,14 @@
   .omh-dock { display: none; }
   .omh-node-nums { gap: var(--om-space-2); }
 }
-@media (max-width: 560px) {
+@container om-page (max-width: 560px) {
   /* One widget per row: 2-up small widgets left ~150 px and truncated every title and number. */
   .omh-grid { grid-template-columns: minmax(0, 1fr); }
   .omh-cell-S, .omh-cell-M, .omh-cell-L { grid-column: auto; }
   /* Node rows: name and state on one line, the numbers on the next, instead of "office-/laptop" wrapping. */
   .omh-node-list .omh-node-name { flex-basis: 100%; }
 }
-@media (max-width: 400px) {
+@container om-page (max-width: 368px) {
   .omh-appgrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 

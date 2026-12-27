@@ -20,12 +20,14 @@ No dependencies beyond the Python standard library.
 """
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import sys
 import time
 import urllib.parse
 import urllib.request
+from pathlib import Path
 
 INFORMATIONAL = frozenset({
     "api-fuzz", "go-fuzz", "perf-smoke", "security-nightly", "net-2vm", "apps-gate-all", "restore-drill",
@@ -48,6 +50,15 @@ PASSING = frozenset({"success", "skipped", "neutral"})
 FRESH_WINDOW_S = 300
 GATE_NAME = "merge-gate"
 
+_spec = importlib.util.spec_from_file_location("image_scope", Path(__file__).with_name("ci-image-scope.py"))
+image_scope = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(image_scope)
+
+
+def check_image(runs, repo, sha, token, pr, head_repo, head_branch):
+    return image_scope.proof(lambda path: image_scope.read_api(repo, token, path),
+                             runs, int(pr), sha, repo, head_repo, head_branch)
+
 
 def _ts(value: str | None) -> float | None:
     if not value:
@@ -66,16 +77,19 @@ def latest_per_workflow(runs: list[dict]) -> list[dict]:
     return sorted(best.values(), key=lambda r: r["name"])
 
 
-def verdict(runs: list[dict], self_run_id: int) -> dict[str, list[str]]:
+def verdict(runs: list[dict], self_run_id: int, *, ready_anchor: dict | None = None) -> dict[str, list[str]]:
     """Sort the runs of one commit into failed / pending / passed / informational (by name)."""
     out: dict[str, list[str]] = {"failed": [], "pending": [], "passed": [], "informational": []}
     me = next((r for r in runs if r["id"] == self_run_id), None)
-    anchor = _ts(me.get("created_at")) if me else None
+    epoch = ready_anchor or me
+    anchor = _ts(epoch.get("created_at")) if epoch else None
     # The gate never waits on a gate: not this run, and not an earlier gate run of the same commit (a
     # draft push's gate, cancelled by concurrency when the PR was marked ready, would count as failed).
     me_wid = me["workflow_id"] if me else None
     others = [r for r in runs if r["id"] != self_run_id and r["name"] != GATE_NAME
-              and (me_wid is None or r["workflow_id"] != me_wid)]
+              and (me_wid is None or r["workflow_id"] != me_wid)
+              and not (r.get("path") == image_scope.IMAGE
+                       and r.get("display_title") == image_scope.IRRELEVANT_LABEL)]
     if anchor is not None:
         others = [r for r in others if (_ts(r.get("created_at")) or anchor) >= anchor - FRESH_WINDOW_S]
     for r in latest_per_workflow(others):
@@ -143,9 +157,19 @@ def main() -> int:
     last = None
     while True:
         try:
-            v = verdict(fetch_runs(repo, sha, event, token), self_id)
-        except OSError as exc:  # a GitHub API hiccup is not a verdict; try again next poll
+            runs = fetch_runs(repo, sha, event, token)
+            pr = env.get("PR")
+            ready = event == "pull_request" and pr
+            signal = image_scope.newest(runs, image_scope.SIGNAL) if ready else None
+            v = verdict(runs, self_id, ready_anchor=signal)
+            if ready and not v["failed"] and not v["pending"]:
+                state, reason = check_image(runs, repo, sha, token, pr, env["HEAD_REPO"], env["HEAD_BRANCH"])
+                if state != "passing":
+                    v[state].append(reason)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:  # a GitHub API hiccup is not a verdict; try again next poll
             print(f"gate: API error ({exc}); retrying")
+            if time.time() > deadline:
+                return 1
             time.sleep(poll)
             continue
         line = (f"passed={v['passed']} pending={v['pending']} failed={v['failed']} "

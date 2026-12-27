@@ -2,7 +2,7 @@
 // Files > Send to...: hand one file to an app that accepts files. GET /v1/share/targets?type=file lists the switched-on
 // apps that accept it and hold the grant; POST /v1/share hands over a reference (the file's place), never its content.
 // Only an owner or an adult sends, so the button is not offered to anyone else. The CLI twin is `onemind share`.
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { uuid4 } from '@onemind/sdk';
 import { Button, Dialog } from '@onemind/ui';
 import type { Entry, FilesApi, FileRoot, ShareResult, ShareTarget, ShareType } from '../files/api';
@@ -17,7 +17,9 @@ function handedOff(app: string, file: string, verb: string): string {
   return `OneMind recorded the hand-off of ${file} to ${app}. ${app} does not pick up shared files by itself yet, ${effect}. Open ${app} and find ${file} there.`;
 }
 
-export function SendToButton({ api, space, entry }: { api: FilesApi; space: FileRoot; entry: Entry }) {
+export function SendToFile({ api, space, entry, children }: {
+  api: FilesApi; space: FileRoot; entry: Entry; children: (send?: () => void) => ReactNode;
+}) {
   // The signed-in role as the Files page reads it (#1321): known once the hub answers who this is.
   const { role } = useShell();
   const run = useRun();
@@ -30,7 +32,7 @@ export function SendToButton({ api, space, entry }: { api: FilesApi; space: File
   // gateway replays that first share instead of sending a second one.
   const [retrying, setRetrying] = useState<string>();
   const key = useRef<{ sig: string; id: string } | undefined>(undefined);
-  if (role !== 'owner' && role !== 'adult') return null;
+  if (role !== 'owner' && role !== 'adult') return children();
   const start = async () => {
     setDone(undefined);
     setRetrying(undefined);
@@ -52,7 +54,7 @@ export function SendToButton({ api, space, entry }: { api: FilesApi; space: File
   const label = (t: ShareTarget, v: 'open' | 'add') => `${v === 'open' ? 'Open in' : 'Add to'} ${t.name}`;
   return (
     <>
-      <Button size="sm" variant="secondary" aria-label={`Send ${entry.name} to an app`} onClick={() => void start()}>Send to…</Button>
+      {children(() => void start())}
       <Dialog open={open} onClose={() => setOpen(false)} title={`Send ${entry.name} to an app`} description="The app receives a pointer to this file, not a copy. It can only open it if it already has access to your files."
         actions={<Button variant="ghost" onClick={() => setOpen(false)}>Close</Button>}>
         {done && <p role="status">{handedOff(done.name, entry.name, done.result.verb)} Pressing a button again sends it again.</p>}

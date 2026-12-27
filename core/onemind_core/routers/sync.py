@@ -44,7 +44,7 @@ register_route_scope("POST", r"/v1/sync/locks(/[^/]+/refresh)?", FILES_USE)
 register_route_scope("DELETE", r"/v1/sync/locks/[^/]+", FILES_USE)
 # Chunk staging and lease renewal stay owner-scoped until staging has per-space limits
 # and expired chunks are reclaimed independently of successful commits.
-register_route_scope("POST", r"/v1/sync/(chunks/missing|commit)", OWNER_SCOPE)
+register_route_scope("POST", r"/v1/sync/(chunks/missing|commit|delete)", OWNER_SCOPE)
 register_route_scope("PUT", r"/v1/sync/chunks/[^/]+", OWNER_SCOPE)
 
 TAG = ["sync"]
@@ -138,6 +138,32 @@ class CommitBody(_Body):
         if len(self.model_fields_set & {"chunks", "manifest_chunks"}) != 1:
             raise SemanticValueError("send exactly one of chunks or manifest_chunks", reason="chunks_or_manifest")
         return self
+
+
+class _DeleteBody(_Body):
+    root: Root
+    path: str = Field(min_length=1, max_length=4096)
+    base_revision: int = Field(ge=0)
+
+
+class SyncDeleteFile(_DeleteBody):
+    type: Literal["file"]
+    base_hash: str = Field(pattern=r"^sha256:[0-9a-f]{64}$", max_length=71)
+
+
+class SyncDeleteDir(_DeleteBody):
+    type: Literal["dir"]
+
+
+DeleteBody = Annotated[SyncDeleteFile | SyncDeleteDir, Field(discriminator="type")]
+
+
+class SyncDeleted(BaseModel):
+    root: str
+    path: str
+    id: str
+    revision: int
+    trash_id: str | None
 
 
 class LockHolder(BaseModel):
@@ -275,6 +301,16 @@ def register(app: FastAPI, gw: Gateway) -> None:
         base = _if_match(if_match) if if_match is not None else body.base_revision
         chunks = [c.model_dump() for c in body.chunks] if body.chunks is not None else None
         return transfer.commit(p, body.root, body.path, body.size, body.sha256, chunks, base, body.manifest_chunks)
+
+    @app.post("/v1/sync/delete", operation_id="sync.delete", tags=TAG, response_model=SyncDeleted,
+              summary="Trash the file the client saw or remove an empty folder",
+              description=("Requires write access to the whole root. A file must match both base_revision "
+                           "and base_hash. A folder must match base_revision and be empty (409 not_empty). "
+                           "Returns the root revision and the Trash id, null for a folder."),
+              dependencies=OWNER_SECURITY, responses={**body_errs(401, 403, 404, 409, 422, 503), **_412})
+    def delete(body: DeleteBody, p: Principal = Depends(principal)):
+        return transfer.delete(p, body.root, body.path, body.type, body.base_revision,
+                               body.base_hash if isinstance(body, SyncDeleteFile) else None)
 
     @app.get("/v1/sync/versions", operation_id="sync.versions.list", tags=TAG, response_model=SyncVersions,
              summary="The kept versions of a file", dependencies=FILES_SECURITY,

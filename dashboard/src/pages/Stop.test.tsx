@@ -5,7 +5,11 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { renderApp } from '../test/helpers';
 import { spacesResponse } from '../test/spacesHub';
 
-function hub({ accept = true } = {}) {
+type Refusal = 'write' | 'read-after-write';
+/** `refuse`: what the hub turns down next for pace. */
+function hub({ accept = true, refuse = [] }: { accept?: boolean; refuse?: Refusal[] } = {}) {
+  const tooMany = () => Response.json({ error: 'rate_limited', reason: 'rate', message: 'too many requests' }, { status: 429 });
+  let readsRefused = false;
   let stopped = false;
   let ruleEnabled = true;
   let agentCancelled = false;
@@ -20,9 +24,13 @@ function hub({ accept = true } = {}) {
     if (path === '/v1/agents/kill-switch') {
       if (method === 'PUT') {
         const requested = JSON.parse(String(options?.body)).on;
+        const how = refuse.shift();
+        if (how === 'write') return tooMany();
+        readsRefused = how === 'read-after-write';
         if (accept) stopped = requested;
         return Response.json({ on: requested });
       }
+      if (readsRefused) return tooMany();
       return Response.json({ on: stopped });
     }
     if (path === '/v1/agents') return Response.json([agent()]);
@@ -137,4 +145,56 @@ it('shows readback but offers no stop or resume commands to a non-owner', async 
   expect(panel.queryByText('agent:fixture')).not.toBeInTheDocument();
   expect(panel.queryByRole('button', { name: /^Cancel agent/ })).not.toBeInTheDocument();
   expect(sent).not.toContain('GET /v1/automation/rules');
+});
+
+const NOT_TAKEN = 'The agents are still running. The box did not take the stop. Try again.';
+const puts = (sent: string[]) => sent.filter(call => call === 'PUT /v1/agents/kill-switch').length;
+
+async function pressStopEverything(user: ReturnType<typeof userEvent.setup>, panel: Awaited<ReturnType<typeof openStop>>) {
+  const all = await panel.findByRole('button', { name: 'STOP EVERYTHING' });
+  await waitFor(() => expect(all).toBeEnabled());
+  await user.click(all);
+  await confirm(user, 'Stop AI agent requests');
+  return all;
+}
+
+it('says the agents still run when the hub refuses the stop, and pressing again works', async () => {
+  const user = userEvent.setup();
+  const sent = hub({ refuse: ['write'] });
+  const panel = await openStop(user);
+  const all = await pressStopEverything(user, panel);
+  expect(await panel.findByRole('alert')).toHaveTextContent(`Stop change unconfirmed. ${NOT_TAKEN}`);
+  expect(all).toBeEnabled();
+  expect(panel.queryByText('AI agent requests blocked · confirmed')).not.toBeInTheDocument();
+  expect(puts(sent)).toBe(1); // never sent again by itself
+  await user.click(all);
+  await confirm(user, 'Stop AI agent requests');
+  expect(await panel.findByText('AI agent requests blocked · confirmed')).toBeVisible();
+  expect(panel.queryByRole('alert')).not.toBeInTheDocument();
+  expect(puts(sent)).toBe(2);
+});
+
+it('never says the agents still run when the hub took the stop and only the check could not be read', async () => {
+  const user = userEvent.setup();
+  hub({ refuse: ['read-after-write'] });
+  const panel = await openStop(user);
+  await pressStopEverything(user, panel);
+  expect(await panel.findByRole('alert')).toHaveTextContent('Stop change unconfirmed. HTTP 429 rate_limited: too many requests');
+  expect(panel.queryByText(new RegExp(NOT_TAKEN))).not.toBeInTheDocument();
+  expect(await panel.findByText('State unconfirmed')).toBeVisible();
+});
+
+it('keeps the message of a failed resume, never the sentence for a stop', async () => {
+  const user = userEvent.setup();
+  const refuse: Refusal[] = [];
+  hub({ refuse });
+  const panel = await openStop(user);
+  await pressStopEverything(user, panel);
+  await panel.findByText('AI agent requests blocked · confirmed');
+  refuse.push('write');
+  await user.click(panel.getByRole('button', { name: 'Resume AI agents' }));
+  await confirm(user, 'Resume AI agents');
+  expect(await panel.findByRole('alert')).toHaveTextContent('Stop change unconfirmed. HTTP 429 rate_limited: too many requests');
+  expect(panel.queryByText(new RegExp(NOT_TAKEN))).not.toBeInTheDocument();
+  expect(await panel.findByText('AI agent requests blocked · confirmed')).toBeVisible();
 });

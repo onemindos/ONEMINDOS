@@ -35,6 +35,13 @@ class InstanceName(BaseModel):
     name: str
 
 
+class InstanceAddress(BaseModel):
+    """GET /v1/instance/address: the box's own name on the home network. Installed apps open below it, at <app>.<name>."""
+
+    name: str
+    url: str
+
+
 class DevLayer(BaseModel):
     """GET /v1/instance/dev-layer: whether lab dev code (scripts/lab-dev.sh) runs on this box, readable before sign-in."""
 

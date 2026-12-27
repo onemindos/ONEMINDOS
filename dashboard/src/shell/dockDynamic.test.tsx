@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The dynamic dock (pin, unpin, reorder, running and recent, remembered per person) and the decluttered menu bar.
-import { cleanup, fireEvent, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { renderApp } from '../test/helpers';
@@ -59,18 +59,34 @@ it('opens real Notes, restores the same note from the pin, and opens the owner T
   expect(notes).toHaveAttribute('href', '/apps/notes');
   await user.click(notes);
   await user.click(await screen.findByRole('link', { name: note.title }));
-  expect(await screen.findByRole('heading', { name: note.title })).toBeVisible();
+  expect(await screen.findByRole('textbox', { name: 'Title' })).toHaveValue(note.title);
   expect(notes).toHaveAttribute('aria-current', 'page');
-  await user.click(screen.getByRole('button', { name: 'Minimise App' }));
+  await user.click(screen.getByRole('button', { name: 'Minimise Notes' }));
   expect(notes).toHaveAttribute('href', `/apps/notes/records/${note.id}`);
   await user.click(notes);
-  expect(await screen.findByRole('heading', { name: note.title })).toBeVisible();
+  expect(await screen.findByRole('textbox', { name: 'Title' })).toHaveValue(note.title);
   expect(nav.queryByRole('link', { name: 'App' })).not.toBeInTheDocument();
 
   const terminal = nav.getByRole('link', { name: 'Terminal' });
   expect(terminal).toHaveAttribute('href', '/terminal');
   await user.click(terminal);
   expect(await screen.findByRole('link', { name: 'Open the terminal' })).toBeVisible();
+});
+
+it('a window with text that is not saved asks before it closes', async () => {
+  const user = userEvent.setup();
+  const note = notesGateway();
+  const nav = within(await spacesDesktop(user, { token: 'owner-demo', mock: false }));
+  await user.click(await nav.findByRole('link', { name: 'Notes' }));
+  await user.click(await screen.findByRole('link', { name: note.title }));
+  await user.type(await screen.findByRole('textbox', { name: 'Title' }), ' two');
+  const shut = () => user.click(screen.getByRole('button', { name: 'Close Notes' }));
+  await shut();
+  await user.click(within(await screen.findByRole('dialog', { name: 'Save your changes?' })).getByRole('button', { name: 'Keep writing' }));
+  expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Garden plan two');
+  await shut();
+  await user.click(within(await screen.findByRole('dialog', { name: 'Save your changes?' })).getByRole('button', { name: 'Do not save' }));
+  await waitFor(() => expect(screen.queryByRole('region', { name: 'Notes' })).toBeNull());
 });
 
 it('keeps an adult’s custom order and filters the Terminal pin', async () => {

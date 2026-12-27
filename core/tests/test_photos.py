@@ -15,7 +15,6 @@ import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import timedelta
 from pathlib import Path
 from urllib.parse import quote
 
@@ -24,6 +23,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from onemind_core.app import create_app
+from onemind_core.backups.jobs import AgentError
 from onemind_core.ledger import Base
 from onemind_core.photos import PhotosSettings
 from onemind_core.photos.files import person_folder, safe_file_name, source_folder
@@ -32,6 +32,7 @@ from onemind_core.sections import load_section
 from onemind_core.store import registered_schemas
 
 from conftest import ADULT, AGENT, GUEST, OWNER
+from test_backups import FakeAgent, approve
 
 INTEROP = {"Upload-Draft-Interop-Version": "7"}
 
@@ -170,15 +171,90 @@ def asgi_patch(c: TestClient, url: str, headers: dict, parts: list[bytes], end: 
     return start["status"], {k.decode().lower(): v.decode() for k, v in start["headers"]}
 
 
-def verified_snapshot(events, snapshot_id: str, started, target: str = "usb") -> None:
-    """A backup run of the photos unit that started at `started`, then its passed restore check."""
-    events.publish_event("backup", "run.finished", {
-        "result": "succeeded", "snapshot_id": snapshot_id, "target_id": target,
-        "started_at": started.isoformat(), "units": ["photos"],
-    })
-    events.publish_event("backup", "verify.finished", {
-        "result": "passed", "snapshot_id": snapshot_id, "target_id": target, "unit": "photos",
-    })
+# Backups in these tests are done, recorded and announced by the gateway's own backup service, so what Photos
+# is given is what a box gives it. Only the agent (onemindd backup) is a stand-in.
+
+class PhotoAgent(FakeAgent):
+    """The stand-in agent, with the ways a copy or a check can end on the real one (internal/backup)."""
+
+    def __init__(self, clock, units: list[str]):
+        super().__init__(clock)
+        self.box_units = units
+        self.incomplete: set[str] = set()    # units whose copy missed files: failed, yet with a snapshot id (agent.go)
+        self.unrestorable: set[str] = set()  # units whose newest snapshot does not read back whole (verify.go)
+        self.while_copying = None            # called while a run copies
+
+    def job(self, kind, params, **kw):
+        if kind == "backup.verify" and params["mode"] == "check" and kind not in self.fail:
+            return [{"id": "chk_1", "unit": "repository", "kind": "check", "verdict": "passed"}]  # restores no snapshot
+        if kind == "backup.run":
+            place = self.target(params.get("target_id"))  # picked before the copy starts, and named in the result
+            if place is None:
+                raise AgentError(kind, f'no target "{params.get("target_id", "")}"', reason="failed")
+            if self.while_copying:
+                self.while_copying()
+        out = super().job(kind, params, **kw)
+        if kind == "backup.run":
+            out["target_id"] = place
+        if kind == "backup.run" and self.incomplete:
+            for u in out["units"]:
+                if u["unit"] in self.incomplete:
+                    u.update(state="failed", error="snapshot made, but some files could not be read")
+            out["state"] = "partial" if any(u["state"] == "succeeded" for u in out["units"]) else "failed"
+        if kind == "backup.verify":
+            for v in out:
+                if v["unit"] in self.unrestorable:
+                    v["verdict"] = "failed"
+        return out
+
+
+def backups_on(c: TestClient, clock, *units: str) -> PhotoAgent:
+    """Switch the box's backups on, with one place to back up to. `units` are what its agent copies; by default
+    the photo folder has its own."""
+    svc = c.app.state.backups
+    svc.agent, svc.worker.inline = PhotoAgent(clock, list(units or ("system", "photos"))), True
+    add_place(c, "USB disk")
+    return svc.agent
+
+
+def add_place(c: TestClient, label: str) -> str:
+    """The owner adds a backup place (a destination) and approves it. Returns its id."""
+    r = c.post("/v1/backups/destinations", headers=OWNER,
+               json={"kind": "usb", "label": label, "config": {"usb_uuid": "1234-ABCD"}})
+    assert r.status_code == 202, r.text
+    assert approve(c, r.json()["id"])["state"] == "succeeded"
+    return next(d["id"] for d in places(c) if d["label"] == label)
+
+
+def remove_place(c: TestClient, place: str) -> None:
+    r = c.delete(f"/v1/backups/destinations/{place}", headers=OWNER)
+    assert r.status_code == 202, r.text
+    assert approve(c, r.json()["id"])["state"] == "succeeded"
+    assert place not in [d["id"] for d in places(c)]
+
+
+def places(c: TestClient) -> list[dict]:
+    return c.get("/v1/backups/destinations", headers=OWNER).json()
+
+
+def back_up(c: TestClient, place: str | None = None) -> dict:
+    """One backup of the whole box, as the hourly schedule starts it (to the primary place, unless one is
+    named). Returns the run as recorded."""
+    return c.app.state.backups.run_backup("scheduled", "box", place, None)
+
+
+def restore_check(c: TestClient, **body) -> str:
+    """The owner asks for a restore check and approves it. Returns how it ended."""
+    r = c.post("/v1/backups/verify", headers=OWNER, json={"approve": True, **body})
+    assert r.status_code == 202, r.text
+    return r.json()["state"]
+
+
+def checked_backup(c: TestClient) -> str:
+    """A backup, then its passed restore check. Returns the id of the snapshot that holds the photos."""
+    run = back_up(c)
+    assert run["state"] == "succeeded" and restore_check(c) == "succeeded"
+    return next(u["snapshot_id"] for u in run["units"] if u["unit"] == "photos")
 
 
 # ---- switched off, who may use it ---------------------------------------------------------------
@@ -571,11 +647,11 @@ def test_a_receipt_alone_is_no_proof(pc, root):
 def test_a_damaged_copy_is_healed_in_the_persons_own_file(pc, root, clock):
     """Healing the shared copy is not enough: the person's file is a hard link to the old inode."""
     phone = Phone(pc, OWNER)
-    events = pc.app.state.gateway.events
+    backups_on(pc, clock)
     data, key = blob(25, 3000), phone.key("a")
     phone.upload(key, data)
     clock.advance(60)
-    verified_snapshot(events, "s-before", clock.now)
+    checked_backup(pc)
     assert phone.levels()["items"][0]["level"] == "in_verified_backup"
     os.truncate(store_files(root)[0], 100)  # one inode: the person's file is damaged with it
     (mine,) = library_files(root, "owner")
@@ -589,7 +665,7 @@ def test_a_damaged_copy_is_healed_in_the_persons_own_file(pc, root, clock):
     # The snapshot held the damaged bytes: the healed photo is only on the box until the next one.
     assert phone.levels()["items"][0]["level"] == "on_box"
     clock.advance(60)
-    verified_snapshot(events, "s-after", clock.now)
+    checked_backup(pc)
     assert phone.levels()["items"][0]["level"] == "in_verified_backup"
 
 
@@ -633,34 +709,45 @@ def test_check_validates_its_items(pc):
 
 def test_receipt_levels_follow_backup_snapshots_and_restore_checks(pc, clock):
     phone = Phone(pc, OWNER)
-    events = pc.app.state.gateway.events
+    agent = backups_on(pc, clock, "system")
     old, new = blob(23, 800), blob(24, 900)
     k_old, k_new = phone.key("old"), phone.key("new")
     phone.upload(k_old, old)
-    run = {"result": "succeeded", "snapshot_id": "4f2a9c", "target_id": "usb",
-           "started_at": (clock.now + timedelta(minutes=1)).isoformat(), "units": ["system", "photos"]}
-    clock.advance(600)
-    phone.upload(k_new, new)  # arrives after the snapshot started: not in it
+    clock.advance(60)
 
-    events.publish_event("backup", "run.finished", {**run, "units": ["system"]})  # no photos unit
+    assert back_up(pc)["state"] == "succeeded"  # no unit copies the photo folder
     assert phone.coverage()["backed_up"] == 0
-    events.publish_event("backup", "run.finished", {**run, "result": "failed"})
+    agent.box_units = ["system", "photos"]
+    agent.fail["backup.run"] = "the backup disk is gone"
+    assert back_up(pc)["state"] == "failed"
     assert phone.coverage()["backed_up"] == 0
-    events.publish_event("backup", "run.finished", run)
+    del agent.fail["backup.run"]
+
+    def late():
+        clock.advance(540)
+        phone.upload(k_new, new)  # arrives after the snapshot started: not in it
+
+    agent.while_copying = late
+    run = back_up(pc)
     assert {k: phone.coverage()[k] for k in ("total", "on_box", "backed_up", "verified")} == \
         {"total": 2, "on_box": 2, "backed_up": 1, "verified": 0}
 
-    verify = {"snapshot_id": "4f2a9c", "target_id": "usb", "unit": "photos"}
-    events.publish_event("backup", "verify.finished", {**verify, "result": "failed"})
+    agent.unrestorable = {"photos"}
+    assert restore_check(pc) == "failed"
     assert phone.coverage()["verified"] == 0
-    events.publish_event("backup", "verify.finished", {**verify, "snapshot_id": "unknown", "result": "passed"})
+    agent.unrestorable, known = set(), agent.snaps
+    agent.snaps = [*known, {**known[-1], "id": "unknown"}]
+    assert restore_check(pc) == "succeeded"
     assert phone.coverage()["verified"] == 0
-    events.publish_event("backup", "verify.finished", {**verify, "result": "passed"})
+    agent.snaps = known
+    assert restore_check(pc) == "succeeded"
     assert phone.coverage()["verified"] == 1
     levels = {i["client_key"]: i["level"] for i in phone.levels()["items"]}
     assert levels == {k_old: "in_verified_backup", k_new: "on_box"}
 
-    events.publish_event("backup", "snapshot.removed", {"snapshot_id": "4f2a9c", "target_id": "usb"})
+    snapshot = next(u["snapshot_id"] for u in run["units"] if u["unit"] == "photos")
+    pc.app.state.gateway.events.publish_event("backup", "snapshot.removed",
+                                              {"snapshot_id": snapshot, "target_id": run["destination_id"]})
     assert {k: phone.coverage()[k] for k in ("backed_up", "verified")} == {"backed_up": 0, "verified": 0}
     assert {i["level"] for i in phone.levels()["items"]} == {"on_box"}
 
@@ -668,16 +755,20 @@ def test_receipt_levels_follow_backup_snapshots_and_restore_checks(pc, clock):
 def test_a_snapshot_that_starts_while_the_file_is_stored_does_not_count(pc, clock, monkeypatch):
     """The asset's time is read after its file is linked and fsynced, never before."""
     phone = Phone(pc, OWNER)
-    svc, events = pc.app.state.photos, pc.app.state.gateway.events
+    svc, agent = pc.app.state.photos, backups_on(pc, clock)
     link = svc.files.link_into_library
 
     def slow_link(*args, **kw):  # e.g. a copy on a filesystem without hard links
+        linked = []
+
+        def copying():
+            clock.advance(5)
+            linked.append(link(*args, **kw))
+
+        agent.while_copying = copying
         clock.advance(5)
-        started = clock.now  # a backup run starts before the file exists
-        clock.advance(5)
-        out = link(*args, **kw)
-        verified_snapshot(events, "s-during", started)
-        return out
+        checked_backup(pc)  # a backup run starts before the file exists
+        return linked[0]
 
     monkeypatch.setattr(svc.files, "link_into_library", slow_link)
     phone.upload(phone.key("a"), blob(27, 500))
@@ -687,12 +778,12 @@ def test_a_snapshot_that_starts_while_the_file_is_stored_does_not_count(pc, cloc
 
 def test_a_removed_snapshot_without_a_target_stops_counting(pc, clock):
     phone = Phone(pc, OWNER)
-    events = pc.app.state.gateway.events
+    backups_on(pc, clock)
     phone.upload(phone.key("a"), blob(28, 400))
     clock.advance(60)
-    verified_snapshot(events, "s1", clock.now, target="usb")
+    snapshot = checked_backup(pc)
     assert phone.coverage()["verified"] == 1
-    events.publish_event("backup", "snapshot.removed", {"snapshot_ids": ["s1"]})
+    pc.app.state.gateway.events.publish_event("backup", "snapshot.removed", {"snapshot_ids": [snapshot]})
     assert phone.coverage()["verified"] == phone.coverage()["backed_up"] == 0
 
 
@@ -900,7 +991,8 @@ def test_library_level_follows_verified_backups(pc, clock):
     ana.upload(ana.key("a"), blob(52, 70), name="a.jpg")
     assert pc.get("/v1/photos/library", headers=OWNER).json()["items"][0]["level"] == "on_box"
     clock.advance(300)
-    verified_snapshot(pc.app.state.gateway.events, "s1", clock.now)
+    backups_on(pc, clock)
+    checked_backup(pc)
     assert pc.get("/v1/photos/library", headers=OWNER).json()["items"][0]["level"] == "in_verified_backup"
 
 

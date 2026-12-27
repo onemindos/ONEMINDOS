@@ -63,7 +63,8 @@ The gateway was read for every check a proxied browser request meets. None was w
 |---|---|
 | Host header (WebAuthn relying party, app routing) | The proxy sends the box's own host (`changeOrigin`), so the box sees the same Host as its real dashboard. |
 | Sign-in cookies (`__Host-onemind_session`, `Secure`, `SameSite=Strict`, no `Domain`) | The browser keeps them for `localhost`. Chrome and Firefox accept `Secure` cookies on `http://localhost`. Safari: UNVERIFIED, use Chrome or Firefox. |
-| CSRF header (`OneMind-CSRF` must match the session's CSRF cookie) | The page reads the CSRF cookie on `localhost` and sends it, the same as on the box. |
+| CSRF header (`OneMind-CSRF` must match the session's CSRF cookie) | The page reads the CSRF cookie on `localhost` and sends it on every change, the same as on the box (`dashboard/src/lib/browserSession.ts`). |
+| A sign-in that lasts (72 hours without use, 30 days at most) | The dev page keeps no token. The cookies are the only sign-in, so they stay after a reload and in a new tab. They belong to the name `localhost`, not to a port: two dev servers for two boxes would replace each other's sign-in. Use a second browser profile for the second box. |
 | Origin must equal Host on websockets (machine console) and on `/mcp` | The dev server rewrites Origin to the box **only** when the request comes from its own page (Origin host = dev server host). Any other site's Origin passes through unchanged, so the gateway still refuses it. |
 | Rate limits per address | All requests come from your Mac's address, as with the real dashboard. |
 

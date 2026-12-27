@@ -99,13 +99,15 @@ def register(app: FastAPI, gw: Gateway) -> None:
     engine.taint = gw.actions.taint
     engine.motion_lockout = lambda: gw.actions.motion_lockout()  # read at call time: physical.py sets it
 
+    # A missing service counts as stopped or paused. No bool() around the answers: an empty one must reach
+    # the engine as it is, which then takes the strict answer (PermissionEngine._safe).
     def agents_stopped() -> bool:
         stop = getattr(app.state, "agent_stop", None)
-        return bool(stop and stop.on)
+        return True if stop is None else stop.on
 
     def automation_paused() -> bool:
         svc = getattr(app.state, "automation", None)
-        return bool(svc and svc.paused())
+        return True if svc is None else svc.paused()
 
     def floor_settings_on() -> bool:
         ident = getattr(app.state, "identity", None)

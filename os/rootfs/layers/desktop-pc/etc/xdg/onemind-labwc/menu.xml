@@ -1,0 +1,26 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- WO-87: the menus of the box's own screen. labwc, Debian's window manager, draws them; this file only names what is
+     in them. client-menu comes up on a program's title bar (right-click, its icon at the left end, or Alt+Space),
+     root-menu on the bare desktop behind the windows. labwc reads this file when the session starts.
+     Chromium draws its own title bar with its own menu on a right-click; there Alt+Space opens client-menu.
+     Three things to know before changing it:
+     1. A menu that is missing, empty or not valid XML brings back labwc's own, with Exit and Reconfigure in it.
+     2. labwc joins these lines without a space, so a tag stays on one line; an action's name comes before the rest.
+     3. A command goes through onemind-desktop, as the keys in rc.xml do, never straight to a program.
+     The screen lock covers an open menu and takes the keyboard from it; it does not close it, so a menu that was left
+     open is there again after the owner has signed in. -->
+<openbox_menu>
+  <menu id="client-menu">
+    <item label="Maximise or restore"><action name="ToggleMaximize" /></item>
+    <item label="Minimise"><action name="Iconify" /></item>
+    <item label="Left half"><action name="SnapToEdge" direction="left" /></item>
+    <item label="Right half"><action name="SnapToEdge" direction="right" /></item>
+    <item label="Close window"><action name="Close" /></item>
+  </menu>
+  <menu id="root-menu">
+    <item label="Open OneMind"><action name="Execute" command="/usr/lib/onemind/onemind-desktop dashboard" /></item>
+    <item label="Programs"><action name="Execute" command="/usr/lib/onemind/onemind-desktop launcher" /></item>
+    <!-- labwc's own list of the open windows, filled each time a menu opens. -->
+    <menu id="client-list-combined-menu" label="Open windows" />
+  </menu>
+</openbox_menu>

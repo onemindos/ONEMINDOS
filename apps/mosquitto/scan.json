@@ -1,9 +1,9 @@
 {
-  "scanned_at": "2026-12-13T20:38:00Z",
+  "scanned_at": "2026-12-20T10:38:41Z",
   "result": "pass",
   "images": [
     {
-      "ref": "docker.io/library/eclipse-mosquitto:2.1.2-alpine@sha256:75d6662dee52c947dc9dd9c29f1d8d7ffef78ddaf38001caa09755681e8bbc98",
+      "ref": "docker.io/library/eclipse-mosquitto:2.1.4-alpine@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4",
       "archs": [
         "amd64",
         "arm64"
@@ -12,25 +12,40 @@
         "version": "0.76.2",
         "critical_fixable": 0,
         "critical": 0,
-        "high": 7
+        "high": 17
       },
       "clamav": {
-        "signatures": "daily-28210",
+        "signatures": "daily-28217",
         "infected": 0
       },
       "secrets": 0,
       "cves": [
+        "CVE-2025-60876",
         "CVE-2026-107493",
         "CVE-2026-107494",
         "CVE-2026-107496",
+        "CVE-2026-119371",
+        "CVE-2026-119372",
+        "CVE-2026-119373",
+        "CVE-2026-119374",
+        "CVE-2026-119375",
+        "CVE-2026-119376",
+        "CVE-2026-119377",
+        "CVE-2026-119378",
+        "CVE-2026-119379",
+        "CVE-2026-119586",
+        "CVE-2026-119591",
         "CVE-2026-120666",
         "CVE-2026-121482",
         "CVE-2026-124709",
+        "CVE-2026-124747",
         "CVE-2026-127039",
         "CVE-2026-127040",
         "CVE-2026-127231",
         "CVE-2026-140044",
-        "CVE-2026-4738",
+        "CVE-2026-38753",
+        "CVE-2026-38754",
+        "CVE-2026-38755",
         "CVE-2026-84785",
         "CVE-2026-84786",
         "CVE-2026-88822",

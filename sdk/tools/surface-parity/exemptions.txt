@@ -110,6 +110,7 @@ dashboard sync.changes.list client-protocol
 dashboard sync.chunks.missing client-protocol
 dashboard sync.chunks.put client-protocol
 dashboard sync.commit client-protocol
+dashboard sync.delete client-protocol
 dashboard sync.locks.create client-protocol
 dashboard sync.locks.delete client-protocol
 dashboard sync.locks.list client-protocol
@@ -127,6 +128,7 @@ cli push.registrations.delete client-protocol
 cli sync.chunks.missing client-protocol
 cli sync.chunks.put client-protocol
 cli sync.commit client-protocol
+cli sync.delete client-protocol
 cli sync.locks.create client-protocol
 cli sync.locks.delete client-protocol
 cli sync.locks.refresh client-protocol
@@ -141,6 +143,7 @@ cli auth.approver_keys.register cli-browser-ceremony
 cli auth.login_options cli-browser-ceremony
 cli auth.logout cli-browser-ceremony
 cli auth.passkeys.register cli-browser-ceremony
+cli auth.session.lock cli-browser-ceremony
 cli auth.passkeys.register_options cli-browser-ceremony
 group cli-visual-layout issue=#1232 A layout a person arranges on screen (Home, the dashboard card); a terminal has nothing to arrange. Founder to confirm.
 cli me.dashboard_card.save cli-visual-layout
@@ -325,8 +328,12 @@ cli vault.request_import client-apps-own-routes
 
 # ---- Market 2.0 train: signed catalogue and one app registry (M2-6, M2-8) ---------------------------
 
-group screen-unlock-at-box issue=#1232 Worklist 60: the box screen is unlocked at the box only (loopback, no proxy), by swaylock's PAM helper (os/rootfs/layers/onemind/usr/lib/onemind/onemind-screen-unlock) and `onemind system display unlock`. A dashboard tab is either on the locked screen itself, behind swaylock, or somewhere else, where the route refuses it; the dashboard signs a locked session out and offers sign-in instead. Founder to confirm.
+group screen-unlock-at-box issue=#1232 Worklist 60: the box screen is unlocked at the box only (loopback, no proxy), by swaylock's PAM helper (os/rootfs/layers/onemind/usr/lib/onemind/onemind-screen-unlock) and `onemind system display unlock`. A dashboard tab is either on the locked screen itself, behind swaylock, or somewhere else, where the route refuses it; the dashboard says the page is locked, comes back by itself after the unlock and offers a new sign-in (WO-79). Founder to confirm.
 dashboard auth.screen.unlock screen-unlock-at-box
+
+group screen-keys-at-box issue=#1232 WO-71: a press of a brightness key on the box's own keyboard, asked for by the screen session's program only (loopback, the screen's account, no web page). The route answers 404 to a dashboard tab and to a terminal on purpose, so neither can call it; both set the brightness with system.display.set.
+dashboard system.screen_keys.press screen-keys-at-box
+cli system.screen_keys.press screen-keys-at-box
 
 # ---- train alpha-6: wave B + C routes whose screen is another surface's or still to build -------------------
 group sync-reminders-devices issue=#1299 D-033 OneMind Sync: the reminders change feed and push are a person's own devices syncing (the phone app and `onemind reminders`); the dashboard reads and edits reminders live through the gateway and keeps no offline copy, so it never pulls the feed or pushes queued changes.
@@ -338,6 +345,11 @@ dashboard geo.set_position asset-position-cli
 group tak-link-dashboard issue=#1260 D-032 TAK link: the dashboard card sets the link with the box CA's certificate or a .p12; asking a TAK Server to sign a certificate (enroll) is the `onemind tak` command until the card gets its username form, and TAK markers reach the Map as `tak` assets through the data commons, so the marker list is the CLI's and agents' read.
 dashboard tak.bridge.enroll tak-link-dashboard
 dashboard tak.markers.list tak-link-dashboard
+group app-frame-screens issue=#1874 WO-103 is split as its order asks: part 1 is the gateway's half (order, numbers, recently deleted, bring back, several at once). The callers are part 2, the one frame every built-in app is drawn in. Delete these lines there.
+dashboard builtinapps.purge_record app-frame-screens
+group records-person-in-the-app issue=#1874 Deleting for good is a person's own act in the app, behind one question. An agent can drive the command line with its owner's token, and an agent must have no way to delete for good (WO-103), so there is no command. Several at once is the bar over a list a person ticks in the app; on the command line each record's delete, restore and tag change is its own request that an owner approves. Founder to confirm.
+cli builtinapps.purge_record records-person-in-the-app
+cli builtinapps.change_records records-person-in-the-app
 group download-place-screens issue=#693 WO-98 is split as its order asks: this is the hub's half, with `onemind files downloads show`. The callers are its second half: the box screen's download message ("Open", "Show", "What now?"), the card on Held downloads and the Inbox line that leads to the file on every device. Delete these lines there.
 dashboard files.downloads.show download-place-screens
 mobile files.downloads.show download-place-screens

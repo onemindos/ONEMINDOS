@@ -8,6 +8,7 @@ import { useSignedIn } from '../../session';
 import { useShell } from '../Shell';
 import { showsNav } from '../roles';
 import { SpacesStoreContext, useSpacesDesktop } from '../spacesDesktop';
+import { namedByList, useWindowNames } from '../windowIdentity';
 import { routeFor } from './ScreenRoutes';
 import { isSpaceWindowPath, type Space, type SpaceWindow } from '../spaces/model';
 import { close, LIMIT, minimise, onWorkspace, open, restore, save, sendTo, top, validWorkspace, type Rect, type Windows } from './store';
@@ -59,6 +60,7 @@ export function useWindows(activeSpace?: WindowSpace) {
   const activeId = doc?.active_space_id;
   const space = activeSpace ?? (spacesOn ? doc?.spaces.find(item => item.id === activeId) : undefined);
   const toast = useToast();
+  const { identify, setAppOpen } = useWindowNames();
   const storage = useMemo(() => person ? personStorage(person) : null, [person]);
   const narrow = useSyncExternalStore(watchWidth, isNarrow, () => false);
   const { pathname, search, hash } = useLocation();
@@ -67,6 +69,8 @@ export function useWindows(activeSpace?: WindowSpace) {
   const navigate = useNavigate();
   const [windows, setWindows] = useState<Windows>([]);
   const latest = useRef(windows);
+  const appOpen = windows.some(item => namedByList(item.path));
+  useEffect(() => setAppOpen(appOpen), [appOpen, setAppOpen]);
   const [workspace, setWorkspaceState] = useState(0);
   const wsRef = useRef(0);
   // Opt-in and remembered per person; null is off. Never applied on a phone.
@@ -163,7 +167,7 @@ export function useWindows(activeSpace?: WindowSpace) {
     const match = atDesktop || switchingSpace || pendingRestore.current ? undefined : routeFor(path);
     if (match && (spacesOn || !match.screen.spacesOnly)) {
       if (next.length === LIMIT && !next.some(w => w.id === match.screen.id)) {
-        toast.show({ title: `Closed ${routeFor(next[0]!.path)?.screen.title} to make room` });
+        toast.show({ title: `Closed ${identify(next[0]!.path).title || 'a window'} to make room` });
       }
       next = open(next, match.screen.id, path, wsRef.current);
     }

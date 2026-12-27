@@ -6,6 +6,9 @@ Refs #
 
 ## What
 
+## Debian
+<!-- What does Debian do here, what do we write, and if we write our own code, why does nothing in Debian fit? "No part in this" is a valid answer. -->
+
 ## Tests
 <!-- The exact commands you ran and their result. -->
 
