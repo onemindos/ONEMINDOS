@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { OneMind } from '@onemind/sdk';
 import { FIRST_RUN_KITS, FirstRun, firstSite, landingAfterSetup, placeOf, requestBoxZone, useWizardPending, withFirstSpace } from './FirstRun';
+import { SPACE_KITS } from '../shell/spaces/kits';
 import { panelScreen } from '../shell/spaces/model';
 
 const h = vi.hoisted(() => ({
@@ -320,8 +321,14 @@ it('only offers starter Spaces whose tabs can open on the desktop', () => {
   expect(() => withFirstSpace(spacesDoc, 'desk-work', null)).toThrow(/not offered/);
 });
 
+it('does not offer pages about how the box runs as a first Space', () => {
+  const offered = FIRST_RUN_KITS.map((kit) => kit.id);
+  expect(offered).not.toContain('nats-fabric');
+  expect(offered).not.toContain('health');
+  expect(SPACE_KITS.map((kit) => kit.name)).toEqual(expect.arrayContaining(['NATS Fabric', 'Health']));
+});
+
 it('adds the picked kit as a new active Space whose place is the saved site, within the 10-Space limit', () => {
-  expect(FIRST_RUN_KITS.find((k) => k.id === 'health')).toMatchObject({ name: 'Health' });
   const { doc, name } = withFirstSpace(spacesDoc, 'health', 'rivera-home');
   expect(name).toBe('Health');
   expect(doc.spaces).toHaveLength(2);

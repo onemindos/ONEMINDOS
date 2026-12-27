@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  Activity, Battery, Bell, Check, ChevronRight, Clock, DatabaseBackup, ExternalLink, Gauge,
+  Activity, Battery, Bluetooth, HeartPulse, LogOut, Power, RotateCcw, NotebookPen, Store, SunDim, Volume2, BatteryCharging, BatteryFull, BatteryLow, BatteryMedium, BatteryWarning, Bell, Check, ChevronRight,
+  Clock, Copy, Minus, Square, DatabaseBackup, EthernetPort, ExternalLink, Gauge,
   Globe, Grid2x2, HardDrive, House, Info, Link2, Lock, Map, Menu, Mic, Monitor, Moon,
   Network, Plus, QrCode, RefreshCw, Search, Server, ShieldCheck, SlidersHorizontal,
-  Sparkles, Sun, Trash2, TriangleAlert, UserRound, X, type LucideIcon,
+  Sparkles, Sun, Trash2, TriangleAlert, UserRound, UsersRound, Wifi, WifiOff, X, type LucideIcon,
 } from 'lucide-react';
 
 const ICONS = {
@@ -18,6 +19,7 @@ const ICONS = {
   bell: Bell,
   settings: SlidersHorizontal,
   user: UserRound,
+  people: UsersRound,
   agent: Sparkles,
   check: Check,
   x: X,
@@ -41,7 +43,27 @@ const ICONS = {
   trash: Trash2,
   hub: Network,
   battery: Battery,
+  'battery-full': BatteryFull,
+  'battery-medium': BatteryMedium,
+  'battery-low': BatteryLow,
+  'battery-warning': BatteryWarning,
+  'battery-charging': BatteryCharging,
+  wifi: Wifi,
+  'wifi-off': WifiOff,
+  ethernet: EthernetPort,
   microphone: Mic,
+  bluetooth: Bluetooth,
+  health: HeartPulse,
+  'sign-out': LogOut,
+  power: Power,
+  notes: NotebookPen,
+  market: Store,
+  restart: RotateCcw,
+  brightness: SunDim,
+  sound: Volume2,
+  'window-minimise': Minus,
+  'window-full': Square,
+  'window-back': Copy,
 } as const;
 
 export type IconName = keyof typeof ICONS;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { APPEARANCE_WALLPAPERS, APPEARANCE_WALLPAPER_IDS, Dialog, Icon, useOptionalCustomize, WallpaperSurface, wallpaperLayers } from '@onemind/ui';
+import { APPEARANCE_WALLPAPERS, APPEARANCE_WALLPAPER_IDS, Icon, useOptionalCustomize, WallpaperSurface, wallpaperLayers } from '@onemind/ui';
 import { useId, useState } from 'react';
 import { LAYOUTS, type Layout } from './model';
 
@@ -15,22 +15,18 @@ export function LayoutPreview({ layout }: { layout: Layout }) {
   </span>;
 }
 
-export function SpaceLayoutPicker({ active, select, close }: { active: Layout; select: (layout: Layout) => boolean; close: () => void }) {
+export function LayoutChoice({ active, select }: { active: Layout; select: (layout: Layout) => boolean }) {
   const [warning, setWarning] = useState('');
-  function choose(layout: Layout) {
-    if (layout === active || select(layout)) close();
-    else setWarning('Close a few tabs before reducing the number of panels.');
-  }
-  return <Dialog open title="Space layout" onClose={close}>
+  return <>
     <div className="spaces-thumbnails">
-      {(Object.keys(LAYOUTS) as Layout[]).map(layout => <button type="button" key={layout}
-        aria-pressed={active === layout} onClick={() => choose(layout)}>
+      {(Object.keys(LAYOUTS) as Layout[]).map(layout => <button type="button" key={layout} aria-pressed={active === layout}
+        onClick={() => setWarning(layout === active || select(layout) ? '' : 'Close a few tabs before reducing the number of panels.')}>
         <LayoutPreview layout={layout} />
         <strong>{LAYOUTS[layout].label}</strong>
       </button>)}
     </div>
     {warning && <p role="alert">{warning}</p>}
-  </Dialog>;
+  </>;
 }
 
 export function SpaceWallpaperPicker({ wallpaper, select }: { wallpaper: string; select: (id: string) => void }) {

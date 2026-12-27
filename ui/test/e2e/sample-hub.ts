@@ -41,6 +41,16 @@ const SPACES = {
     { id: 'wall', name: 'Kitchen wall', place_id: null, kind: 'panels', layout: 'two', split: 0.5, wallpaper: 'default', display_id: 'HDMI-A-1', slots: [{ active_tab: 0, tabs: ['activity'] }, { active_tab: 0, tabs: ['nodes'] }] },
   ],
 };
+/** What a hub hands out that starts everybody on the Desktop: the Desktop first, and one Space of each other sort. */
+const plain = { place_id: null, split: 0.5, wallpaper: 'dawn', slots: [] };
+const DESKTOP_FIRST = {
+  ...SPACES, classic_desktop: false, active_space_id: 'desktop', display_pins: {},
+  spaces: [
+    { ...plain, id: 'desktop', name: 'Desktop', kind: 'desktop', layout: 'one' }, { ...plain, id: 'home', name: 'Home', kind: 'desktop', layout: 'one' },
+    { ...plain, id: 'work', name: LONG_WORD, kind: 'panels', layout: 'two', slots: [{ active_tab: 0, tabs: ['activity'] }, { active_tab: 0, tabs: ['nodes'] }] },
+    { ...plain, id: 'overview', name: 'Overview', kind: 'panels', layout: 'one' },
+  ],
+};
 const SAMPLES: Record<string, unknown> = {
   '/v1/me': {
     principal: { id: 'owner', kind: 'person', role: 'owner', display_name: LONG_PERSON, username: 'owner' }, token: null, session: { id: 's1', expires_at: ago(-86400), auth_method: 'password', passkey_at: null },
@@ -130,7 +140,7 @@ function emptyLists(): Record<string, unknown> {
 const DEMO_SWITCH = /mock:[\w$]+,makeApi:[\w$]+=>new [\w$]+\([\w$]+,\{stepMs:\w+\}\)/g;
 
 /** Opens the dashboard as it runs on a box, with the sample answers and `more` of them. Every other list is empty with `lists`, else not found. Call it before page.goto(). */
-export async function liveHub(page: Page, { spaces = false, wallpaper = 'dawn', more = {} as Record<string, unknown>, lists = false } = {}): Promise<{ switched: () => number }> {
+export async function liveHub(page: Page, { spaces = false, wallpaper = 'dawn', desktop = false, more = {} as Record<string, unknown>, lists = false } = {}): Promise<{ switched: () => number }> {
   let switched = 0;
   const empty = lists ? emptyLists() : {};
   await page.route(/\/assets\/index-[^/]+\.js$/, async (route) => {
@@ -143,7 +153,7 @@ export async function liveHub(page: Page, { spaces = false, wallpaper = 'dawn', 
   await page.route('**/v1/**', async (route) => {
     const { pathname } = new URL(route.request().url());
     const answer = more[pathname] ?? SAMPLES[pathname] ?? empty[pathname];
-    const sample = pathname === '/v1/me/spaces' ? { ...SPACES, classic_desktop: !spaces, spaces: SPACES.spaces.map((s) => (s.id === 'overview' ? { ...s, wallpaper } : s)) } : answer;
+    const sample = pathname === '/v1/me/spaces' ? desktop ? DESKTOP_FIRST : { ...SPACES, classic_desktop: !spaces, spaces: SPACES.spaces.map((s) => (s.id === 'overview' ? { ...s, wallpaper } : s)) } : answer;
     await route.fulfill(sample === undefined || route.request().method() !== 'GET'
       ? { status: 404, json: { error: 'not_found', message: 'The sample hub has no answer for this.' } }
       : { status: 200, json: sample, headers: { etag: '"1"' } });

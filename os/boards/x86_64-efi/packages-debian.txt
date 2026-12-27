@@ -32,6 +32,9 @@ librsvg2-common
 # wl-clipboard (the clipboard) and grim (screenshots, for the first-boot check). Settings: GET and PUT
 # /v1/system/display; the session runs them (onemind-display.service).
 brightnessctl grim kanshi swayidle wl-clipboard wlopm wlr-randr
+# WO-75: wlrctl (MIT, 0.1 MB, no service) brings a window of the browser, terminal or file manager to the front when
+# OneMind's dock on the box's own screen asks for a program that is already open (onemind-desktop program-request).
+wlrctl
 # Worklist 60: the screen lock. swaylock (Debian, MIT) draws the lock over labwc (ext-session-lock-v1) when swayidle's
 # timer fires or an owner locks the screen; its PAM file (etc/pam.d/swaylock) checks the typed password with the
 # gateway (pam_exec, libpam-modules, already on the image), so the owner's own OneMind password unlocks it.

@@ -11,8 +11,6 @@ import {
   Button,
   CommandPalette,
   FreshnessPill,
-  Icon,
-
   NotificationBell,
   PaletteTrigger,
   buildPaletteCommands,
@@ -20,11 +18,11 @@ import {
   pushRecentCommand,
   useOptionalCustomize,
   useToast,
-
   type NavItem,
   type PaletteCommand,
+  type ShellNotification,
 } from '@onemind/ui';
-import { countOpenAlerts, isServerId, mergeNotifications, SERVER_PREFIX } from '../data/notificationFeed';
+import { ALERT_PREFIX, answered, isServerId, mergeNotifications, SERVER_PREFIX } from '../data/notificationFeed';
 import { useNotificationFeed } from '../data/useNotificationFeed';
 import { useDownloadToasts } from '../data/useDownloadToasts';
 import { useTipSearch } from '../data/useTipSearch';
@@ -36,6 +34,7 @@ import { useRecordVisit } from '../data/homeRecent';
 import { homeLayoutStore, personList } from '../data/prefs';
 import { useKeymap } from './keys/useKeymap';
 import { DesktopShell, type DockApp } from './DesktopShell';
+import type { BarFacts } from './PreviewMenuBar';
 import { fleetCounts } from './StatusStrip';
 import { useLayoutMode, type LayoutMode } from './layoutMode';
 import { SpacesDesktopProvider, useSpacesDesktop } from './spacesDesktop';
@@ -165,7 +164,7 @@ function ShellContent({ children }: { children: ReactNode }) {
   // #693: a browser download that passed quarantine and reached Files shows once as a toast.
   useDownloadToasts(feed.notifications, (t) => toast.show({ tone: 'ok', ...t }), () => navigate('/files'));
   const notifications = useMemo(
-    () => mergeNotifications(feed.notifications, feed.alerts, notificationsFrom(hub.actionList, nodes.map((n) => ({ ...n, status: hub.nodeStatus(n) })), hub.appName, read), read),
+    () => answered(mergeNotifications(feed.notifications, feed.alerts, notificationsFrom(hub.actionList, nodes.map((n) => ({ ...n, status: hub.nodeStatus(n) })), hub.appName, read), read), hub.actions.data, hub.actions.fetchedAt),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [feed.notifications, feed.alerts, hub.actionList, hub.nodes.data, hub.appName, read, hub.now - (hub.now % 10_000)],
   );
@@ -241,36 +240,34 @@ function ShellContent({ children }: { children: ReactNode }) {
   const knownPerson = signedInAccount ?? me.data?.principal ?? principal;
   const canLock = knownPerson?.kind !== 'agent';
   const lockNow = () => lock({ boxName, waiting, ...(displayName ? { person: displayName } : {}) });
+  const switchPerson = () => lock({ boxName, waiting, ...(displayName ? { person: displayName } : {}), switching: true });
   const idle = useIdleLockPreference(knownPerson?.kind === 'person' ? knownPerson.id : undefined, role === 'owner');
   // Behind the box's locked screen this page is closed already, and the unlock there counts as a use (session.tsx).
   useIdleLock(canLock && knownPerson && !waitingFor ? idle : 0, lockNow, !mock && !token && !waitingFor);
   const previewMenu = layout === 'desktop' && spacesOn;
-  const openAlerts = feed.alertsKnown && feed.alerts ? countOpenAlerts(feed.alerts) : undefined;
-  const attention = !mock && ((!hub.actions.error && waiting > 0) || (openAlerts ?? 0) > 0);
-  const attentionCount = !mock && hub.actions.data !== undefined && !hub.actions.error && openAlerts !== undefined
-    ? waiting + openAlerts : undefined;
-  const needsYouText = attentionCount === undefined ? 'Needs you' : attentionCount === 0 ? 'All fine' : `${attentionCount} need${attentionCount === 1 ? 's' : ''} you`;
-  const controlCentre = <QuickSettings role={role} view={view} viewChoice={viewChoice} onViewChoice={setViewChoice} triggerLabel={previewMenu ? 'Control centre' : undefined} />;
+  // A message about an alert or a request that stands under "Needs you" is not said twice.
+  const openIds = new Set((feed.alerts ?? []).filter(alert => alert.state === 'open').map(alert => alert.id));
+  const saidTwice = new Set(feed.notifications?.filter(item => item.alert_id && openIds.has(item.alert_id)).map(item => SERVER_PREFIX + item.id));
+  const pendingIds = new Set(pending.map(action => action.id));
+  const covered = new Set(notifications.filter(item => item.id.startsWith(ALERT_PREFIX) || saidTwice.has(item.id) || (item.actionId && pendingIds.has(item.actionId))).map(item => item.id));
+  const reportState = hub.freshness === 'stale' || hub.freshness === 'offline' ? hub.freshness : 'ready';
+  const openNotice = (n: ShellNotification) => {
+    markRead([n.id], true);
+    go(n.href);
+  };
+  const menuBar: BarFacts | undefined = previewMenu ? {
+    viewChoice, onViewChoice: setViewChoice,
+    notices: { items: notifications, covered: mock ? new Set() : covered, state: reportState, ageSeconds: hub.ageS, onRetry: hub.reloadAll, onOpen: openNotice, onSetRead: markRead },
+  } : undefined;
+  const controlCentre = <QuickSettings role={role} view={view} viewChoice={viewChoice} onViewChoice={setViewChoice} />;
   const bell = (
     <NotificationBell
-      trigger={previewMenu ? {
-        label: attentionCount === 0 ? 'Needs you: all fine' : needsYouText,
-        content: <>
-          <span className="dsk-preview-needs-text">{needsYouText}</span>
-          <span className="dsk-preview-needs-compact" aria-hidden="true">
-            <Icon name="bell" size={16} />{attentionCount ? Math.min(attentionCount, 99) + (attentionCount > 99 ? '+' : '') : ''}
-          </span>
-        </>,
-      } : undefined}
       items={notifications}
       now={hub.now}
-      state={hub.freshness === 'stale' || hub.freshness === 'offline' ? hub.freshness : 'ready'}
+      state={reportState}
       ageSeconds={hub.ageS}
       onRetry={hub.reloadAll}
-      onOpen={(n) => {
-        markRead([n.id], true);
-        go(n.href);
-      }}
+      onOpen={openNotice}
       onSetRead={markRead}
       onReadAll={readAll}
       allHref={href.activity}
@@ -329,9 +326,8 @@ function ShellContent({ children }: { children: ReactNode }) {
             current={navId(location.pathname)}
             status={status}
             bell={bell}
-            previewMenuBar={previewMenu}
+            menuBar={menuBar}
             controlCentre={controlCentre}
-            knownAttention={attention}
             canStop={role === 'owner' && !mock}
             pinned={pinned}
             apps={installedApps}
@@ -356,6 +352,7 @@ function ShellContent({ children }: { children: ReactNode }) {
             onConsoleView={() => setLayout('console')}
             onSignOut={leave}
             onLock={canLock ? lockNow : undefined}
+            onSwitchPerson={canLock ? switchPerson : undefined}
           >
             {children}
           </DesktopShell>

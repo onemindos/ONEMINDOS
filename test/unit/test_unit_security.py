@@ -91,6 +91,9 @@ CEILINGS = {
     #    be refused) and CapabilityBoundingSet= fails at start, while the offline score still counts every capability.
     #    The reasons are in the unit file. Do not raise it.
     "onemind-desktop-launch.service": 5.6,
+    # 7. WO-75: the second pair of the same kind, with the same lines and the same limit for the same reasons (here the
+    #    request belongs to the gateway's account instead of root).
+    "onemind-desktop-program.service": 5.6,
 }
 
 

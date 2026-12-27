@@ -93,6 +93,8 @@ export interface LockSummary {
   waiting?: number;
   /** The display name of the person who locked, for "Welcome back" (never a token or an id). */
   person?: string;
+  /** Open the switch-person form in the tab that requested it. */
+  switching?: boolean;
 }
 
 export function parseSummary(value: unknown): LockSummary | null {

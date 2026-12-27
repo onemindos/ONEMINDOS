@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Notes in three columns: where to look, the notes, and the open note, which is written in place.
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
 import { Button, Dialog, EmptyState, Icon } from '@onemind/ui';
 import { ListChecks } from 'lucide-react';
 import { usePoll, type Polled } from '../../lib/hooks';
@@ -127,6 +127,11 @@ function Columns({ app, recordId, presentation, canCreate }: BuiltinLayoutProps)
   const leave = (go: () => void) => { if (handle.current?.unsaved) setLeaving({ go }); else go(); };
   const close = () => { setDraft(0); setGone(undefined); navigate(app.route); };
   const newNote = () => leave(() => { setGone(undefined); setDraft((n) => n + 1); navigate(app.route); });
+  // "New note" from the menu bar: /apps/notes?new=1. The new note takes the question out of the address.
+  const { search: asked } = useLocation();
+  const wantsNew = canCreate && !recordId && new URLSearchParams(asked).has('new');
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- once for each time it is asked
+  useEffect(() => { if (wantsNew) newNote(); }, [wantsNew]);
   const lookAt = (next: Look) => {
     setLook(next);
     setText(next.q);

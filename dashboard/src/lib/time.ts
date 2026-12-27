@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { NodeStatus } from '../api/types';
+import { formatDate } from '../i18n';
 
 /** Contract §3: stale after 30 s, offline after 120 s without a heartbeat. */
 export const STALE_AFTER_S = 30;
@@ -70,4 +71,10 @@ export function effectiveStatus(server: NodeStatus, lastSeen: string, now: numbe
   if (f.fetchedAt !== undefined) status = worse(status, fromAge(Math.max(0, (now - f.fetchedAt) / 1000)));
   if (f.hubOffsetMs !== undefined) status = worse(status, fromAge(secondsSince(lastSeen, hubNow(now, f)) ?? Infinity));
   return status;
+}
+
+const MACHINE_TIME = /\b\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)/g;
+/** The same sentence with every machine time in it ("2026-12-27T16:23:09.528700Z") written for a person. */
+export function readableTimes(text: string, timeZone?: string): string {
+  return text.replace(MACHINE_TIME, (iso) => formatDate(iso, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone }) || iso);
 }

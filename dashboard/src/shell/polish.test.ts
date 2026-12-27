@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 const { readFileSync } = (await import(/* @vite-ignore */ ['node', 'fs'].join(':'))) as { readFileSync: (u: URL, enc: 'utf8') => string };
 const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const desktop = read('./desktop.css');
+const menuBar = read('./preview-menu-bar.css');
 const base = read('../../../ui/src/styles/base.css');
 const components = read('../../../ui/src/styles/components.css');
 const phone = desktop.slice(desktop.lastIndexOf('@media (max-width: 720px)'));
@@ -62,4 +63,10 @@ describe('one main-button colour, and an opaque launchpad', () => {
     expect(desktop).toMatch(/\.dsk:has\(\.dsk-launchpad\) \.dsk-dock \{ visibility: hidden/);
     expect(desktop).toMatch(/\.dsk-launchpad-inner \{ padding-bottom: calc\(120px \+ env\(safe-area-inset-bottom/);
   });
+});
+
+it('keeps an item of the bar that warns readable while its panel is open', () => {
+  for (const tone of ['bad', 'warn']) {
+    expect(menuBar).toMatch(new RegExp(`\\[data-tone="${tone}"\\]:is\\(:hover, \\[aria-expanded="true"\\]\\) \\{ background: var\\(--om-color-${tone}-bg\\)`));
+  }
 });

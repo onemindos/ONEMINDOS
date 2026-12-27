@@ -13,7 +13,7 @@ export type IdleMinutes = (typeof idleOptions)[number];
 /** The lock of a token sign-in, which is this tab's own. A browser sign-in's lock is every tab's (lib/browserSession.ts). */
 export function saveLock(summary: LockSummary | null) {
   try {
-    if (summary) window.sessionStorage.setItem(storedLock, JSON.stringify(summary));
+    if (summary) window.sessionStorage.setItem(storedLock, JSON.stringify({ ...summary, switching: undefined }));
     else window.sessionStorage.removeItem(storedLock);
   } catch { /* Storage is optional, even when credentials have been cleared in memory. */ }
 }

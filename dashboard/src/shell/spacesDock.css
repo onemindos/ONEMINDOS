@@ -21,6 +21,14 @@
 .dsk-dock-spaces [data-screen='machines'] { --spaces-tile: #3a4446; }
 .dsk-dock-spaces [data-screen='fabric'] { --spaces-tile: #0d1424; }
 .dsk-dock-spaces [data-screen='trash'] { --spaces-tile: #626e6a; }
+/* The box's own programs, on its own screen (WO-75). */
+.dsk-dock-spaces [data-program='browser'] [data-screen] { --spaces-tile: #2b5c9e; }
+.dsk-dock-spaces[data-box-screen] [data-screen='terminal'] { --spaces-tile: #2c3438; }
+.dsk-dock-spaces [aria-busy='true'] { opacity: 0.6; } /* on its way: a browser takes a few seconds to draw its window */
+/* "The browser did not open." stands above the dock there (106px with its gap, and some air), not on the tile to press again. */
+@media (min-width: 1025px) {
+  .dash-desktop:has(.dsk-dock-spaces[data-box-screen]) ~ .om-toasts { bottom: 114px; }
+}
 .dsk-dock-spaces [data-open]:not([aria-current]) .dsk-dock-label::after {
   content: '';
   position: absolute;

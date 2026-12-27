@@ -4,8 +4,10 @@
 
 import os
 from pathlib import Path
+import pwd
 import re
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -80,7 +82,7 @@ def app_command(app: str, extra: list[str], home: Path) -> list[str]:
     raise SystemExit("Usage: onemind-desktop browser [URL...] | terminal | files [FOLDER...]")
 
 
-def user_unit(command: list[str], env: dict[str, str]) -> list[str]:
+def user_unit(command: list[str], env: dict[str, str], unit: str = "") -> list[str]:
     """Start the app from the session's systemd user manager: outside greetd's mount namespace, where Chromium's
     kiosk lockdown is bound (greetd.service) and no-new-privileges is set, so the browser is not locked to the
     dashboard and sudo works in the terminal for the owner account. greetd's ProtectSystem=strict also keeps /data
@@ -89,7 +91,8 @@ def user_unit(command: list[str], env: dict[str, str]) -> list[str]:
     # UMask 0027: a file the browser saves into /data/onemind/screen-downloads (setgid group onemind, Chromium policy
     # onemind-downloads.json) is readable by the gateway, which takes it into quarantine (worklist 60); others see nothing.
     pass_env.append(f"--setenv=FLATPAK_USER_DIR={FLATPAK_USER_DIR}")
-    return ["/usr/bin/systemd-run", "--user", "--collect", "--quiet", "--no-block", "--property=UMask=0027",
+    named = [f"--unit={unit}"] if unit else []
+    return ["/usr/bin/systemd-run", "--user", "--collect", "--quiet", "--no-block", *named, "--property=UMask=0027",
             f"--description=OneMind Desktop: {Path(command[0]).name}", *pass_env, "--", *command]
 
 
@@ -128,13 +131,158 @@ def read_launch_request(path: Path, state: Path, now: float) -> str | None:
     return parts[0]
 
 
-def run_unit(command: list[str], env: dict[str, str]) -> int:
+def run_unit(command: list[str], env: dict[str, str], unit: str = "") -> int:
     try:
-        if subprocess.run(user_unit(command, env), env=env, check=False).returncode == 0:
+        if subprocess.run(user_unit(command, env, unit), env=env, check=False).returncode == 0:
             return 0
     except OSError:
         pass
     return 1
+
+
+# WO-75: the box's own programs, asked for from OneMind's page on this screen. The gateway checked the person and left
+# "<name>\t<unix seconds>\t<number>" here (core/onemind_core/screenprograms.py); the session's
+# onemind-desktop-program.path runs `onemind-desktop program-request` when it changes. This side trusts none of it: the
+# file must be the gateway's own, seconds old, with a number not seen before, and the name must be one of the keys
+# below. The name is only looked up; nothing from the file ever becomes part of a command.
+PROGRAM_REQUEST = "/data/onemind/display/program-request"
+PROGRAM_MAX_AGE_S = 10
+PROGRAM_LINE = re.compile(r"([a-z]{1,16})\t([0-9]{1,12})\t([0-9]{1,20})\n")
+HUB_ACCOUNT = "onemind"
+PROGRAMS_OFFERED = "/run/onemind-session/programs"
+PROGRAM_ANSWER = "/run/onemind-session/program-answer"
+NUMBERS_KEPT = 64
+PROGRAM_WINDOW_S = 2.0
+PROGRAM_START_S = 30   # how long a start that has shown no window yet is waited for instead of started again
+# The name each program gives its windows (Wayland app id), matched whole by wlrctl. Chromium names OneMind's own window
+# after its address (chrome-<host>__-Default; --class changes nothing on Wayland), so it is never taken for the browser.
+# GTK 3 programs use their program name; the capital and the reversed name are what other builds of Thunar use.
+WINDOWS = {"browser": ("chromium", "Chromium"), "terminal": ("foot",),
+           "files": ("thunar", "Thunar", "org.xfce.Thunar")}
+
+
+def write_note(path: str, text: str) -> None:
+    """A small file the gateway's account can read (the session's umask is 0077)."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o644)
+    try:
+        os.fchmod(fd, 0o644)
+        os.write(fd, text.encode("ascii"))
+    finally:
+        os.close(fd)
+
+
+def offer_programs(path: str = PROGRAMS_OFFERED) -> int:
+    """Tell the gateway which of the three this screen can open: run by autostart once the lock is up, and gone again
+    when the desktop ends (keep_screen), so the kiosk, which has no window manager, never offers one."""
+    home = Path("/nonexistent")
+    write_note(path, "".join(name + "\n" for name in WINDOWS if os.access(app_command(name, [], home)[0], os.X_OK)))
+    return 0
+
+
+def read_program_request(path: Path, state: Path, now: float) -> tuple[str, str] | None:
+    """(name, number) of a new, fresh, well-formed request from the gateway, or None. The number is kept before
+    anything opens, so one request opens once; when it cannot be kept, nothing opens."""
+    try:
+        hub = pwd.getpwnam(HUB_ACCOUNT).pw_uid
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except (KeyError, OSError):
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != hub or st.st_size > 64:
+            return None
+        found = PROGRAM_LINE.fullmatch(os.read(fd, 64).decode("ascii"))
+    except (OSError, UnicodeDecodeError):
+        return None
+    finally:
+        os.close(fd)
+    if found is None:
+        return None
+    name, made, number = found.groups()
+    if name not in WINDOWS or not -1 <= now - int(made) <= PROGRAM_MAX_AGE_S:
+        return None
+    try:
+        seen = state.read_text(encoding="ascii").split()
+    except FileNotFoundError:
+        seen = []
+    except (OSError, UnicodeDecodeError):
+        return None
+    if number in seen:
+        return None
+    try:
+        state.write_text("".join(n + "\n" for n in [*seen, number][-NUMBERS_KEPT:]), encoding="ascii")
+    except OSError:
+        return None
+    return name, number
+
+
+def has_window(name: str, env: dict[str, str], do: str) -> bool:
+    """`find` or `focus` a window of this program (wlrctl, Debian): focus also takes it out of the dock and raises it."""
+    try:
+        return subprocess.run(["/usr/bin/wlrctl", "toplevel", do, *(f"app_id:{w}" for w in WINDOWS[name])],
+                              env=env, check=False, timeout=1, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def unit_runs(unit: str, env: dict[str, str]) -> bool:
+    try:
+        return subprocess.run(["/usr/bin/systemctl", "--user", "--quiet", "is-active", unit], env=env, check=False,
+                              timeout=1).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def starting_unit(name: str, note: Path, env: dict[str, str]) -> str | None:
+    """The unit of a start of this program that has shown no window yet: a short while ago, and it still runs."""
+    try:
+        found = re.fullmatch(rf"(onemind-program-{name}-[0-9a-f]{{16}}\.service)\t([0-9]+)\n", note.read_text(encoding="ascii"))
+    except (OSError, UnicodeDecodeError):
+        return None
+    if found is None or not 0 <= time.monotonic() - int(found[2]) < PROGRAM_START_S:
+        return None
+    return found[1] if unit_runs(found[1], env) else None
+
+
+def open_program(name: str, env: dict[str, str]) -> str:
+    """front: it was open and is in front now. opened: it was started and shows a window, or still runs after two
+    seconds (a slow first start). failed: neither. A press during a slow start waits for that start: the note about it
+    stays until a window has been seen or the start has ended, so a press never makes a second one."""
+    note = Path(env.get("XDG_RUNTIME_DIR") or "/nonexistent") / f"onemind-program-{name}.start"
+    if has_window(name, env, "focus"):
+        note.unlink(missing_ok=True)
+        return "front"
+    unit = starting_unit(name, note, env)
+    if unit is None:
+        unit = f"onemind-program-{name}-{os.urandom(8).hex()}.service"
+        if run_unit(app_command(name, [], Path(env.get("HOME") or "/nonexistent")), env, unit) != 0:
+            return "failed"
+        try:
+            note.write_text(f"{unit}\t{int(time.monotonic())}\n", encoding="ascii")
+        except OSError as exc:
+            print(f"onemind-desktop: could not note that {name} is starting: {exc}", file=sys.stderr)
+    end = time.monotonic() + PROGRAM_WINDOW_S
+    while time.monotonic() < end:
+        if has_window(name, env, "find"):
+            note.unlink(missing_ok=True)
+            return "opened"
+        time.sleep(0.1)
+    if unit_runs(unit, env):
+        return "opened"
+    note.unlink(missing_ok=True)
+    return "failed"
+
+
+def program_request(env: dict[str, str], request: Path = Path(PROGRAM_REQUEST), answer: str = PROGRAM_ANSWER) -> int:
+    """Open what the gateway asked for and say how it went. It reads again until nothing new is there, because systemd
+    does not watch the file while this runs."""
+    state = Path(env.get("XDG_RUNTIME_DIR") or "/nonexistent") / "onemind-program.seen"
+    while (asked := read_program_request(request, state, time.time())) is not None:
+        name, number = asked
+        said = open_program(name, env)   # one of three fixed words
+        write_note(answer, f"{number} {said}\n")
+    return 0
 
 
 def launch(app: str, extra: list[str], env: dict[str, str]) -> int:
@@ -220,6 +368,11 @@ def clear_signed_out(path: str = SESSION_ENDED) -> None:
         pass
 
 
+def clear_offer() -> None:
+    """No desktop, no programs to open: the page on another kind of screen, or on the next one, offers none (WO-75)."""
+    clear_signed_out(PROGRAMS_OFFERED)
+
+
 def keep_screen(command: list[str], env: dict[str, str], run=None, sleep=None, clock=None,
                 rounds: int | None = None, ended: str = SESSION_ENDED) -> int:
     """Run the compositor until it ends cleanly (exit status 0). `rounds` bounds the loop for the tests.
@@ -232,12 +385,14 @@ def keep_screen(command: list[str], env: dict[str, str], run=None, sleep=None, c
         if env.get("ONEMIND_SCREEN_READY"):
             Path(env["ONEMIND_SCREEN_READY"]).unlink(missing_ok=True)
         clear_signed_out(ended)
+        clear_offer()
         started = clock()
         try:
             code = run(command, env=env, check=False).returncode
         except OSError as exc:
             code = 127
             print(f"onemind-desktop: could not start {command[0]}: {exc}", file=sys.stderr)
+        clear_offer()
         healthy = clock() - started >= HEALTHY_RUN_S
         if code == 0:
             mark_signed_out(ended)
@@ -277,7 +432,8 @@ def main() -> int:
         # instead of an error page.
         args = browser_args(profile, kiosk=False, url=start_url(wait_for_gateway()))
         os.execv(args[0], args)
-    if mode[0] in ("browser", "terminal", "files", "launcher", "run", "app", "launch-request"):
+    if mode[0] in ("browser", "terminal", "files", "launcher", "run", "app", "launch-request", "program-request",
+                   "offer-programs"):
         require_ready(dict(os.environ))
     if mode == ["launcher"]:
         # The app launcher (fuzzel) from a key binding; the bar itself starts only once the screen is ready.
@@ -296,9 +452,14 @@ def main() -> int:
         state = Path(os.environ.get("XDG_RUNTIME_DIR") or "/nonexistent") / "onemind-screen-launch.last"
         app_id = read_launch_request(Path(SCREEN_LAUNCH), state, time.time())
         return 0 if app_id is None else run_unit(flatpak_command(app_id), dict(os.environ))
+    if mode == ["offer-programs"]:
+        return offer_programs()
+    if mode == ["program-request"]:
+        return program_request(dict(os.environ))
     if mode not in (["desktop"], ["kiosk"]):
         raise SystemExit("Usage: onemind-desktop [kiosk] | open <id> | browser [URL...] | terminal | files [FOLDER...]"
-                         " | launcher | app APP_ID | run COMMAND... | launch-request")
+                         " | launcher | app APP_ID | run COMMAND... | launch-request"
+                         " | program-request | offer-programs")
     # Keep the logind-provided runtime directory for its Wayland and user-bus sockets. Without one there is no logind
     # session (pam_systemd did not run, live bug #1849): say so instead of a traceback nobody sees.
     if not os.environ.get("XDG_RUNTIME_DIR"):

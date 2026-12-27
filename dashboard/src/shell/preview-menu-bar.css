@@ -23,7 +23,7 @@
 }
 
 .dsk-preview-you { flex: 1 1 auto; }
-.dsk-preview-place, .dsk-preview-tools {
+.dsk-preview-place {
   flex: none;
   background: var(--preview-bar-tint);
   border-radius: var(--om-radius-sm);
@@ -31,7 +31,7 @@
 }
 .dsk-preview-alerts { flex: none; padding-inline-start: var(--om-space-1); border-inline-start: 1px solid var(--preview-bar-tint); }
 
-.dsk-preview-control, .dsk-preview-fact {
+.dsk-preview-control {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -49,19 +49,13 @@
 }
 .dsk-preview-control { cursor: pointer; }
 .dsk-preview-control:hover, .dsk-preview-control[aria-expanded="true"] { background: var(--preview-bar-tint); }
+/* An item that warns keeps its own light ground while it is open or under the pointer: dark red on the dark bar cannot be read. */
+.dsk-preview-control[data-tone="bad"]:is(:hover, [aria-expanded="true"]) { background: var(--om-color-bad-bg); box-shadow: 0 0 0 2px var(--om-color-bad-border); }
+.dsk-preview-control[data-tone="warn"]:is(:hover, [aria-expanded="true"]) { background: var(--om-color-warn-bg); box-shadow: 0 0 0 2px var(--om-color-warn-border); }
 .dsk-preview-control:focus-visible { outline: 2px solid var(--preview-bar-ink); outline-offset: -2px; }
 .dsk-preview-brand { font-weight: var(--om-font-weight-bold); --om-color-logo-brain: var(--preview-bar-ink); }
-.dsk-preview-attention, .dsk-preview-hub-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.dsk-preview-attention { color: var(--om-color-logo-circuit); }
-.dsk-preview-fact[data-live] .dsk-preview-hub-dot { color: var(--om-color-ok-border); }
-.dsk-preview-chip { background: var(--preview-bar-tint); }
-.dsk-preview-mode[data-mode='omni'] { background: var(--om-color-bad-bg); color: var(--om-color-bad-fg); }
-.dsk-preview-chip .om-icon { display: none; }
-.dsk-preview-chevron { transform: rotate(90deg); flex: none; }
 
-.dsk-preview-app { min-width: 0; max-width: 15rem; position: relative; }
-.dsk-preview-app-button { max-width: 100%; }
-.dsk-preview-app-button span, .dsk-space-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.dsk-space-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* The Space's name and its menu (spaces/SpaceMenu.tsx). When the bar is full, this name gets shorter before anything else. */
 .dsk-space-slot { display: flex; flex: 0 1000 auto; min-width: 0; }
 .dsk-space { display: flex; align-items: center; gap: var(--om-space-1); min-width: 0; position: relative; }
@@ -69,91 +63,24 @@
 .dsk-space-name .om-icon { flex: none; }
 .dsk-space-name[data-unsaved] { background: var(--om-color-bad-bg); color: var(--om-color-bad-fg); }
 .dsk-space-saving { flex: none; font-size: var(--om-font-size-xs); opacity: 0.85; }
-.dsk-preview-bar .dsk-space-menu {
-  right: auto; left: 0; width: 20rem; max-width: calc(100vw - 2 * var(--om-space-2)); gap: 0;
-  max-height: calc(100dvh - var(--dsk-bar-real, 44px) - var(--om-space-6)); overflow-y: auto; overscroll-behavior: contain;
-  background: var(--om-color-surface-raised); outline: none;
-}
-.dsk-preview-bar .dsk-space-menu[hidden] { display: none; }
-.dsk-space-section + .dsk-space-section { margin-top: var(--om-space-1); padding-top: var(--om-space-1); border-top: 1px solid var(--om-color-border); }
-.dsk-space-section .dsk-space-section { border: 0; margin: 0; padding: 0; }
-.dsk-space-title, .dsk-space-facts p, .dsk-space-failed p { margin: 0; padding: var(--om-space-1) var(--om-space-2); font-size: var(--om-font-size-xs); color: var(--om-color-text-muted); overflow-wrap: anywhere; }
-.dsk-space-failed p { color: var(--om-color-bad-fg); font-size: var(--om-font-size-sm); }
-.dsk-space-check { flex: none; display: inline-flex; width: 14px; }
-.dsk-space-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dsk-space-hint { flex: none; font: inherit; font-size: var(--om-font-size-xs); color: var(--om-color-text-muted); }
-.dsk-menu-item:is(:hover, :focus-visible) .dsk-space-hint { color: inherit; }
-.dsk-space-menu .dsk-menu-item:disabled { opacity: 0.55; cursor: default; }
-.dsk-preview-app .dsk-menu { right: auto; left: 0; background: var(--om-color-surface-raised); }
-.dsk-preview-app .dsk-menu[hidden] { display: none; }
-.dsk-preview-space-list { display: flex; flex-wrap: wrap; gap: var(--om-space-2); }
+.dsk-space-failed { color: var(--om-color-bad-fg); }
 
-.dsk-preview-bar .oms-bell { width: 27px; height: 27px; color: inherit; border: 0; border-radius: var(--om-radius-xs); }
-.dsk-preview-bar .oms-bell:hover, .dsk-preview-bar .oms-bell-open { background: var(--preview-bar-tint); }
-.dsk-preview-bar .oms-bell-text { width: auto; padding: 0 var(--om-space-1); font: inherit; background: var(--preview-bar-tint); }
-.dsk-preview-needs-compact { display: none; }
-.dsk-preview-bar .oms-pop, .dsk-preview-bar .dsk-menu { color: var(--om-color-text); white-space: normal; }
-.dsk-preview-bar .oms-bell-wrap { color: inherit; }
 .dsk-preview-bar .dsk-avatar { width: 24px; height: 24px; margin: 0; }
-.dsk-preview-bar .dsk-clock { margin: 0; color: inherit; font-size: var(--om-font-size-xs); }
-.dsk-preview-bar .dsk-clock-day { display: none; }
 .dsk-preview-stop { background: var(--om-color-action); color: var(--om-color-action-text); font-size: var(--om-font-size-xs); font-weight: var(--om-font-weight-bold); }
 .dsk-preview-stop:hover { background: var(--om-color-action-hover); }
 
 @media (max-width: 840px) {
   .dsk-bar.dsk-preview-bar { min-height: var(--om-layout-touch-target); gap: var(--om-space-0-5); padding-inline: var(--om-space-1); font-size: var(--om-font-size-xs); }
   .dsk-preview-group { gap: var(--om-space-0-5); }
-  .dsk-preview-wide-text { display: none; }
-  .dsk-preview-chip .om-icon { display: block; }
-  .dsk-preview-control, .dsk-preview-fact { min-width: 20px; min-height: 24px; padding-inline: 2px; }
-  .dsk-preview-place, .dsk-preview-tools { padding-inline: 2px; }
-  .dsk-preview-bar .oms-bell { width: 23px; height: 24px; }
-  .dsk-preview-bar .oms-bell-text { width: auto; }
+  .dsk-preview-control { min-width: 20px; min-height: 24px; padding-inline: 2px; }
+  .dsk-preview-place { padding-inline: 2px; }
   .dsk-preview-bar .dsk-avatar { width: 20px; height: 20px; }
 }
 
-/* The notification and control-centre sheets anchor to the viewport on narrow screens. */
+/* The bar's panels anchor to the viewport on narrow screens. */
 @media (max-width: 720px) {
   .dsk-bar.dsk-preview-bar {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
-  .dsk-preview-bar .dsk-space-menu { position: fixed; top: calc(var(--dsk-bar-real, 44px) + var(--om-space-1)); left: var(--om-space-2); right: var(--om-space-2); width: auto; }
-  .dsk-space-menu .dsk-menu-item { min-height: var(--om-layout-touch-target); }
 }
-
-@media (max-width: 540px) {
-  .dsk-preview-app, .dsk-preview-bar .dsk-clock { display: none; }
-}
-
-@media (max-width: 430px) {
-  .dsk-preview-needs-text { display: none; }
-  .dsk-preview-needs-compact { display: inline-flex; align-items: center; gap: 2px; }
-  .dsk-preview-hub-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-  .dsk-preview-fact { min-width: 12px; }
-}
-
-@media (max-width: 370px) {
-  .dsk-preview-tools .dsk-preview-control { min-width: 18px; padding-inline: 1px; }
-}
-
-@media (max-width: 340px) {
-  .dsk-preview-voice { display: none; }
-}
-
-/* The quick-settings panel's "Go to" links and box facts (moved out of the bar to declutter it). */
-.dsk-quick-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-.dsk-quick-link {
-  all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: center; gap: var(--om-space-2);
-  width: 100%; min-height: 44px; padding: 0 var(--om-space-2); border-radius: var(--om-radius-sm); color: var(--om-color-text);
-}
-.dsk-quick-link:hover { background: var(--om-color-accent-soft); }
-.dsk-quick-link:focus-visible { outline: 2px solid var(--om-color-focus); outline-offset: -2px; }
-.dsk-quick-facts { margin-top: var(--om-space-2); color: var(--om-color-text-muted); font-size: var(--om-font-size-sm, 0.875rem); }
-.dsk-quick-fact { display: flex; align-items: center; gap: var(--om-space-2); min-height: 32px; padding: 0 var(--om-space-2); }
