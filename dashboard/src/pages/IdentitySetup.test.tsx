@@ -76,7 +76,7 @@ it('uses the screen during first run and waits for a file download and explicit 
   await user.click(screen.getByRole('button', { name: 'Create the owner' }));
   expect(await screen.findByRole('heading', { name: 'Finish setting up your account' })).toBeVisible();
   expect(call.mock.calls.find(([, path]) => path === '/v1/auth/setup')?.[2]).toEqual({
-    challenge_id: 'screen-challenge', box_code: '012345', username: 'bea-example', display_name: 'Bea Example', password: 'a long passphrase', client: 'app',
+    challenge_id: 'screen-challenge', box_code: '012345', username: 'bea-example', display_name: 'Bea Example', password: 'a long passphrase', client: 'browser',
   });
   // D-045: with no passkey or authenticator yet, setup says approvals will ask for the password.
   expect(screen.getByText(/approving an install or a change on your home network asks for your password each time/i)).toBeVisible();

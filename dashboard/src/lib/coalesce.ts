@@ -12,13 +12,16 @@
 // already on their way, when it is sent and again when it settles: a read asked for after a change is a new
 // request, never the answer to one that left before the change (the same rule as the client's shared reads, #1500).
 
+import { csrfToken } from './browserSession';
+
 type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
 
 const READ_METHODS = new Set(['GET', 'HEAD']);
 
 function keyOf(input: string, init: RequestInit | undefined, method: string): string {
   const headers = [...new Headers(init?.headers).entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  return JSON.stringify([method, input, headers, init?.credentials ?? '', init?.cache ?? '']);
+  // A browser sign-in is a cookie, not a header: its readable half keeps two people's reads apart.
+  return JSON.stringify([method, input, headers, csrfToken(), init?.credentials ?? '', init?.cache ?? '']);
 }
 
 export function withReadCoalescing<F extends FetchFn>(fetchFn: F): F {

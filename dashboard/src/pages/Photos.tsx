@@ -7,6 +7,7 @@ import { useSignedIn } from '../session';
 import { FilesPhotos } from '../apps/photos/FilesPhotos';
 import { PhotoPreview, usePhotoPreview } from '../apps/photos/PhotoPreview';
 import { MediaFacts, thumbnailBlob, useMediaDetails } from '../apps/photos/media';
+import { bearer } from '../lib/browserSession';
 import { useGateway } from '../lib/gateway';
 
 type Level = 'on_box' | 'in_backup' | 'in_verified_backup';
@@ -35,14 +36,14 @@ export function dayOf(iso: string): string {
 }
 function size(bytes: number) { return bytes >= 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} kB`; }
 
-/** The photo's bytes, fetched with the bearer token (an <img src> cannot send one), as an object URL. A grid tile asks
+/** The photo's bytes, fetched with the page's sign-in (an <img src> cannot send a token), as an object URL. A grid tile asks
  *  for the box's small JPEG first (GET /v1/photos/assets/{id}/thumbnail) and falls back to the original when the box
  *  made none (a file type libvips cannot read, or no media sandbox), so a tile never stays empty by our choice. */
 function usePhotoUrl(token: string, id: string, enabled = true, details = false, thumb = false) {
   const read = useCallback(async () => {
     const get = async (path: string) => {
       const response = await fetch(path, {
-        headers: { Authorization: `Bearer ${token}`, [PROTOCOL_HEADER]: String(PROTOCOL_VERSION) },
+        headers: { ...bearer(token), [PROTOCOL_HEADER]: String(PROTOCOL_VERSION) },
       });
       if (!response.ok) throw new Error(String(response.status));
       return response.blob();
