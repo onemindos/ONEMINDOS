@@ -252,7 +252,8 @@ function DesktopShellContent(props: DesktopShellProps) {
   if (atHome && !desktopSeen) setDesktopSeen(true);
   function closeWindow(id: string) {
     if (asksBeforeClose(id, () => closeWindow(id))) return;
-    const frame = rootRef.current?.querySelector<HTMLElement>(`[data-window-id="${id}"]`);
+    // Compared, not put into a selector: the id holds what the address says, a quote too.
+    const frame = [...rootRef.current?.querySelectorAll<HTMLElement>('[data-window-id]') ?? []].find(node => node.dataset.windowId === id);
     if (document.startViewTransition && frame && window.matchMedia?.('(prefers-reduced-motion: no-preference)').matches) {
       frame.style.viewTransitionName = 'wm-dismiss';
       document.startViewTransition(() => flushSync(() => wm.dismiss(id)));

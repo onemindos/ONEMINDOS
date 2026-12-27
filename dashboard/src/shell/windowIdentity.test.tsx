@@ -201,6 +201,47 @@ it('keeps an app in the dock under its own name: recent after it closes, and pin
   expect(saved.recent).not.toContain('app');
 });
 
+it('does not keep an app whose name is not known as recent', async () => {
+  hub();
+  const user = userEvent.setup();
+  renderApp({ token: 'owner-demo', route: '/apps/ghost', mock: false });
+  await user.click(await screen.findByRole('button', { name: 'Close App not found' }));
+  await waitFor(() => expect(document.querySelector('[data-window-id^="app:"]')).toBeNull());
+  expect(personStorage('owner')!.getItem('dock.v1') ?? '').not.toContain('app:ghost');
+  expect(dock().queryByRole('link', { name: 'App not found' })).toBeNull();
+});
+
+it.each(['Close', 'Escape'])('closes with %s a window whose address holds a quote', async (way) => {
+  hub();
+  const user = userEvent.setup();
+  renderApp({ token: 'owner-demo', route: '/apps/%22x', mock: false });
+  const close = await screen.findByRole('button', { name: 'Close App not found' });
+  if (way === 'Close') await user.click(close); else await user.keyboard('{Escape}');
+  await waitFor(() => expect(document.querySelector('[data-window-id^="app:"]')).toBeNull());
+});
+
+it('tells the page of a window wholly behind another that nobody sees it', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  hub(undefined, false);
+  const asked = () => vi.mocked(fetch).mock.calls.filter(([url]) => new URL(String(url)).pathname === '/v1/storage/devices').length;
+  const open = (path: string, x: number) => ({ path, rect: { x, y: 5, width: 50, height: 60 } });
+  // Storage asks every 30 seconds.
+  const inAMinute = async (market: number) => {
+    personStorage('owner')!.setItem('shell.windows', JSON.stringify([open('/storage', 5), open('/market', market)]));
+    const { unmount } = renderApp({ token: 'owner-demo', mock: false });
+    await screen.findByRole('region', { name: 'Market' });
+    await waitFor(() => expect(asked()).toBeGreaterThan(0));
+    const before = asked();
+    for (let i = 0; i < 6; i++) await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    const more = asked() - before;
+    unmount();
+    vi.mocked(fetch).mockClear();
+    return more;
+  };
+  expect(await inAMinute(40), 'beside it').toBe(2);
+  expect(await inAMinute(5), 'behind it').toBe(1);
+});
+
 it('gives the classic dock the same name and icon', async () => {
   hub(undefined, false);
   renderApp({ token: 'owner-demo', route: '/apps/calendar', mock: false });

@@ -105,9 +105,9 @@ export function useWindows(activeSpace?: WindowSpace) {
   const stacks = useRef(new Map<string, Windows>());
   /** What this tab last read or wrote for a Space. Anything else on the saved list was opened in another tab and stays there. */
   const written = useRef(new Map<string, ReadonlySet<string>>());
-  /** The windows a narrow screen does not draw. They come back when it is wide again. */
-  const undrawn = useRef(new Map<string, Windows>());
-  const wasNarrow = useRef(narrow);
+  /** For each Space seen on a narrow screen: the windows it had before (`ids`), and those of them not drawn now. They come back when it is wide. */
+  const waiting = useRef(new Map<string, { ids: ReadonlySet<string>; windows: Windows }>());
+  const beenWide = useRef(false);
   // A hub reload may briefly hide the active ID. Keep its stack until the document returns.
   const retainedKey = spacesOn && loaded.current?.person === person ? loaded.current?.key : undefined;
   const key = space ? `${WINDOWS_KEY}.${space.id}` : retainedKey ?? WINDOWS_KEY;
@@ -209,9 +209,11 @@ export function useWindows(activeSpace?: WindowSpace) {
       const pending = pendingRestore.current;
       if (pending && (path !== pending.from || (pending.to !== '/' && !allowed(pending.to)))) pendingRestore.current = undefined;
     }
-    if (!narrow && undrawn.current.has(scope)) {
-      next = [...undrawn.current.get(scope)!.filter(w => allowed(w.path) && !next.some(item => item.id === w.id)), ...next];
-      undrawn.current.delete(scope);
+    if (!narrow) {
+      beenWide.current = true;
+      const back = waiting.current.get(scope)?.windows ?? [];
+      next = [...back.filter(w => allowed(w.path) && !next.some(item => item.id === w.id)), ...next];
+      waiting.current.delete(scope);
     }
     // The router may still hold the old Space's focused URL. Load the new stack before routing it.
     const match = atDesktop || switchingSpace || pendingRestore.current ? undefined : routeFor(path);
@@ -225,14 +227,18 @@ export function useWindows(activeSpace?: WindowSpace) {
     if (narrow) {
       const visible = top(next, wsRef.current);
       const drawn = visible ? [{ ...visible, ws: wsRef.current }] : next.slice(-1);
-      // Only what was open before the screen was narrow. From here on a narrow screen has one window, as ever.
-      if (first || !wasNarrow.current) {
-        undrawn.current.set(scope, next.filter(w => w.id !== drawn[0]?.id));
-        written.current.set(scope, new Set(drawn.map(w => w.id)));
-      }
+      const isDrawn = (w: { id: string }) => w.id === drawn[0]?.id;
+      // What was open before the screen was narrow waits, also the window in front once another takes its place.
+      // A window opened on a narrow screen makes room for the next, and a screen that was never wide (a phone) has one.
+      const before = waiting.current.get(scope)
+        ?? { ids: new Set((beenWide.current ? next : next.filter(w => !isDrawn(w))).map(w => w.id)), windows: [] };
+      const left = next.filter(w => !isDrawn(w) && before.ids.has(w.id));
+      const windows = [...before.windows.filter(w => !isDrawn(w) && !left.some(item => item.id === w.id)), ...left];
+      waiting.current.set(scope, { ids: before.ids, windows });
+      // This tab does not draw them, so it must not take them off the saved list either.
+      written.current.set(scope, new Set([...written.current.get(scope) ?? []].filter(id => !windows.some(w => w.id === id))));
       next = drawn;
     }
-    wasNarrow.current = narrow;
     update(next);
   // URL, Space ID, view and display size drive the stack. Edits within the same Space leave it alone.
   // eslint-disable-next-line react-hooks/exhaustive-deps

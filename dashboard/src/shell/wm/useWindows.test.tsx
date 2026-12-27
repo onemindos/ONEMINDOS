@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { personStorage } from '../../data/prefs';
 import type { SavedSpaceLayout } from '../spaces/model';
 import { LIMIT, position } from './store';
+import { routeFor } from './ScreenRoutes';
 import { useWindows } from './useWindows';
 
 const desktop = vi.hoisted(() => ({ spacesEnabled: false }));
@@ -193,11 +194,15 @@ it('leaves the windows another tab opened on the saved list, and still forgets t
   expect(paths(old)).toEqual(apps(2, 2));
 });
 
-it('a tab that is narrow for a while loses no window', () => {
-  let narrow = false;
+/** A screen that can be made narrow and wide again. */
+function display(narrow = false) {
   const listeners = new Set<() => void>();
   vi.stubGlobal('matchMedia', () => ({ get matches() { return narrow; }, addEventListener: (_: string, on: () => void) => listeners.add(on), removeEventListener: (_: string, on: () => void) => listeners.delete(on) }));
-  const resize = (to: boolean) => act(() => { narrow = to; listeners.forEach(tell => tell()); });
+  return (to: boolean) => act(() => { narrow = to; listeners.forEach(tell => tell()); });
+}
+
+it('a tab that is narrow for a while loses no window', () => {
+  const resize = display();
   seed('shell.windows.work', apps(12));
   const view = desk({ id: 'work' });
   resize(true);
@@ -207,7 +212,62 @@ it('a tab that is narrow for a while loses no window', () => {
   act(() => { void view.result.current.navigate('/market'); });
   expect(paths(view)).toEqual(['/market']);
   resize(false);
-  expect(paths(view)).toEqual([...apps(11), '/market']);
+  expect(paths(view)).toEqual([...apps(12), '/market']);
+  expect(stored('shell.windows.work')).toEqual([...apps(12), '/market']);
+});
+
+it('keeps them waiting while another Space is looked at on the narrow screen', () => {
+  const resize = display();
+  seed('shell.windows.work', apps(12));
+  seed('shell.windows.home', apps(3, 20));
+  const view = desk({ id: 'work' });
+  resize(true);
+  view.rerender({ active: { id: 'home' } });
+  expect(paths(view)).toEqual([app(22)]);
+  // The window in front there waits too, although that Space was never seen wide.
+  act(() => { void view.result.current.navigate('/market'); });
+  view.rerender({ active: { id: 'work' } });
+  expect(paths(view)).toEqual([app(12)]);
+  resize(false);
+  expect(paths(view)).toEqual(apps(12));
+  expect(stored('shell.windows.work')).toEqual(apps(12));
+  view.rerender({ active: { id: 'home' } });
+  expect(paths(view)).toEqual([...apps(3, 20), '/market']);
+  // Narrow a second time, with a window that was opened in between.
+  resize(true);
+  act(() => { void view.result.current.navigate('/files'); });
+  resize(false);
+  expect(paths(view)).toEqual([...apps(3, 20), '/market', '/files']);
+});
+
+it('a window closed on the narrow screen stays closed', () => {
+  const resize = display();
+  seed('shell.windows.work', apps(5));
+  const view = desk({ id: 'work' });
+  resize(true);
+  act(() => view.result.current.desktop.dismiss('app:a5'));
+  resize(false);
+  expect([...paths(view)].sort()).toEqual(apps(4));
+  expect([...stored('shell.windows.work')].sort()).toEqual(apps(4));
+});
+
+it('a phone, always narrow, has one window: the next takes the place of the last', () => {
+  const resize = display(true);
+  seed('shell.windows.work', apps(4));
+  const view = desk({ id: 'work' });
+  expect(paths(view)).toEqual([app(4)]);
+  act(() => { void view.result.current.navigate('/market'); });
+  act(() => { void view.result.current.navigate('/files'); });
+  expect(paths(view)).toEqual(['/files']);
+  expect(stored('shell.windows.work')).toEqual([...apps(3), '/files']);
+  resize(false);
+  expect(paths(view)).toEqual([...apps(3), '/files']);
+});
+
+it('looks an address up once', () => {
+  expect(routeFor('/apps/looked-up-once')).toBe(routeFor('/apps/looked-up-once'));
+  expect(routeFor('/apps/looked-up-once')?.window).toBe('app:looked-up-once');
+  expect(routeFor('/apps/another')?.window).toBe('app:another');
 });
 
 it('gives the hub the eight windows used last and opens all twelve again in this browser', () => {
@@ -226,7 +286,21 @@ it('gives the hub the eight windows used last and opens all twelve again in this
   // Saved again on another device: the hub's newer windows win.
   act(() => { view.result.current.desktop.restoreSpaceWindows(layout('big', answer.slice(0, 2))); });
   expect(paths(view)).toEqual(apps(2, 5));
+  // Also when it is the same number of windows, with one of them moved.
+  act(() => { view.result.current.desktop.restoreSpaceWindows(layout('big', answer.map((item, i) => i ? item : { ...item, rect: { ...item.rect, x: 9 } }))); });
+  expect(paths(view)).toEqual(apps(8, 5));
   // A layout this browser never saved has what the hub has.
   act(() => { view.result.current.desktop.restoreSpaceWindows(layout('other', answer)); });
   expect(paths(view)).toEqual(apps(8, 5));
+});
+
+it('a layout opened beside other workspaces stays within the limit and says so', () => {
+  const elsewhere = apps(LIMIT - 3).map(path => ({ path, rect, ws: 1 }));
+  personStorage('owner')!.setItem('shell.windows.work', JSON.stringify(elsewhere));
+  const view = desk({ id: 'work' });
+  const windows = apps(5, 100).map(path => ({ path, rect, minimised: false, maximised: false }));
+  act(() => { view.result.current.desktop.restoreSpaceWindows({ id: 'five', windows }); });
+  // The other workspaces keep theirs, and of the layout the ones used last open.
+  expect(paths(view)).toEqual([...apps(LIMIT - 3), ...apps(3, 102)]);
+  expect(screen.getAllByText('40 windows are open. Close one first.')).toHaveLength(1);
 });

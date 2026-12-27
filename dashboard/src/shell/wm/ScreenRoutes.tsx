@@ -34,13 +34,23 @@ function screenRoutes() {
 
 const screens = screenRoutes();
 const routes = createRoutesFromElements(screens);
-export function routeFor(path: string) {
+function find(path: string) {
   const match = matchRoutes(routes, path)?.at(-1);
   const handle = match?.route.handle as { screen: (typeof SCREENS)[number]; owner?: string } | undefined;
   // `screen` is the page and carries its permission; `window` is the app the page belongs to: one app, one window.
   if (!handle || !match) return undefined;
   const { params } = match;
   return { ...handle, window: windowIdForScreen(handle.screen, match.pathname), params, section: params.section };
+}
+
+/** An address always leads to the same page, and each step of a drag asks for every open window: the answer is kept. */
+const found = new Map<string, ReturnType<typeof find>>();
+export function routeFor(path: string) {
+  if (!found.has(path)) {
+    if (found.size >= 500) found.clear();
+    found.set(path, find(path));
+  }
+  return found.get(path);
 }
 
 const loading = <StateView state="loading" what="This screen" skeleton="list" />;

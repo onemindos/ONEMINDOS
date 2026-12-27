@@ -117,7 +117,7 @@ still a screen of its own with `partOf: 'fabric'`. So a permission is never move
 ## What a window is called
 Every app opens at `/apps/<id>`, and to the router that is one screen, titled "App". So a window never uses the
 screen's title directly: `src/shell/windowIdentity.tsx` has one function, `identifyWindow`, that turns an address into
-a name and an icon. The title bar, the window menu, the dock, the "Closed ... to make room" message and a panel that is
+a name and an icon. The title bar, the window menu, the dock and a panel that is
 taken out into a window all ask it. For an app it looks in the two lists the hub already filters for this person
 (built-in apps, then Market apps), in the same order as the app page. The classic desktop asks for the
 built-in list only while an app window is open. Until the names are loaded the name is empty; an app
