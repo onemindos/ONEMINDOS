@@ -4,7 +4,7 @@
 The gateway side (settings, generated swayidle and kanshi files) is core/tests/test_display.py. Here: the exact argument
 lists the session runs, how it follows a settings change, and static checks of the unit, the udev rule and the package
 list. The booted proof (blank and wake, brightness, kanshi on the real panel) is on the Dell; no hardware path ran yet."""
-import importlib.util, json, os, re, socket, subprocess, sys, tempfile, threading, time, unittest, unittest.mock
+import importlib.util, json, os, re, select, signal, socket, subprocess, sys, tempfile, threading, time, unittest, unittest.mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 LIB = os.path.join(ROOT, "os", "rootfs", "layers", "onemind", "usr", "lib")
@@ -164,6 +164,289 @@ class LidClosed(unittest.TestCase):
         self.assertIsNone(disp.lid_closed(missing))
         self.assertEqual(disp.LID_CLOSED[:2], ["/usr/bin/busctl", "get-property"])
         self.assertEqual(disp.LID_CLOSED[-2:], ["org.freedesktop.login1.Manager", "LidClosed"])
+
+
+class DesktopLidPower(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.ready = os.path.join(folder.name, "screen-ready")
+        self.env = {"ONEMIND_SCREEN_READY": self.ready}
+        self.panel = {"name": "eDP-1", "enabled": True, "position": {"x": 0, "y": 0}}
+        self.external = {"name": "HDMI-A-1", "enabled": True}
+        self.actions = []
+
+    def run_display(self, argv, **_kwargs):
+        self.actions.append(argv)
+        return subprocess.CompletedProcess(argv, 0, stdout="b false\n" if argv == disp.LID_CLOSED else "", stderr="")
+
+    def cover(self, _env):
+        self.actions.append("covered")
+        return True
+
+    def test_lone_panel_locks_before_dark_and_stays_dark_until_open(self):
+        lid = disp.DesktopLid(self.ready)
+        for closed in (True, True, False, False, True, False):
+            self.assertTrue(lid.prepare(self.env, [self.panel], closed, self.cover))
+            lid.power(self.env, [self.panel], closed, self.run_display)
+        off = ["/usr/bin/wlopm", "--off", "eDP-1"]
+        on = ["/usr/bin/wlopm", "--on", "eDP-1"]
+        self.assertEqual(self.actions, ["covered", off, off, disp.LID_CLOSED, on,
+                                        "covered", off, disp.LID_CLOSED, on])
+
+    def test_rapid_reopen_still_covers_before_the_poll_can_see_the_closed_lid(self):
+        events = disp.LidEvents.__new__(disp.LidEvents)
+        events.loop, events.closed_edge, events.stop_requested = unittest.mock.Mock(), False, False
+        events.loop.get_context.return_value.iteration.return_value = False
+        for closed in (True, False):
+            signal = unittest.mock.Mock()
+            signal.unpack.return_value = ("org.freedesktop.login1.Manager", {"LidClosed": closed}, [])
+            events.changed(None, None, None, None, None, signal)
+        lid = disp.DesktopLid(self.ready, events)
+        self.assertTrue(lid.prepare(self.env, [self.panel], False, self.cover))
+        lid.power(self.env, [self.panel], False, self.run_display)
+        self.assertEqual(self.actions, ["covered"])
+
+    def test_external_screen_keeps_its_normal_layout_without_a_new_lock(self):
+        lid = disp.DesktopLid(self.ready)
+        outputs = [self.panel, self.external]
+        self.assertTrue(lid.prepare(self.env, outputs, True, self.cover))
+        lid.power(self.env, outputs, True, self.run_display)
+        self.assertEqual(self.actions, [])
+        layout, _ = disp.screen_plan(outputs, "HDMI-A-1", True, set(), False)
+        self.assertIn(["--output", "eDP-1", "--off"], [layout[i:i + 3] for i in range(len(layout))])
+        disabled = [self.panel, {**self.external, "enabled": False}]
+        self.assertTrue(lid.prepare(self.env, disabled, True, self.cover))
+        lid.power(self.env, disabled, True, self.run_display)
+        self.assertEqual(self.actions, ["covered", ["/usr/bin/wlopm", "--off", "eDP-1"]])
+
+    def test_unplugging_the_only_external_screen_while_closed_requires_a_cover(self):
+        lid = disp.DesktopLid(self.ready)
+        for outputs in ([self.panel], [self.panel, self.external], [self.panel]):
+            self.assertTrue(lid.prepare(self.env, outputs, True, self.cover))
+        self.assertEqual(self.actions, ["covered", "covered"])
+
+    def test_an_unknown_lid_read_changes_neither_the_lock_nor_the_outputs(self):
+        lid = disp.DesktopLid(self.ready)
+        self.assertTrue(lid.prepare(self.env, [self.panel], True, self.cover))
+        lid.power(self.env, [self.panel], True, self.run_display)
+        self.actions.clear()
+
+        def screen(argv, **kwargs):
+            self.actions.append(argv)
+            output = json.dumps([self.panel]) if argv[0] == "/usr/bin/wlr-randr" else ""
+            return subprocess.CompletedProcess(argv, 0, stdout=output, stderr="")
+
+        with unittest.mock.patch.object(lid, "prepare") as cover:
+            disp.follow_screens(self.env, run=screen, state=os.path.dirname(self.ready), desktop_lid=lid)
+        cover.assert_not_called()
+        self.assertEqual(self.actions, [["/usr/bin/wlr-randr", "--json"], disp.LID_CLOSED])
+        self.assertTrue(os.path.isfile(disp.dark_panel_file(self.ready)))
+
+    def test_rejected_cover_leaves_panel_power_alone(self):
+        lid = disp.DesktopLid(self.ready)
+
+        def screen(argv, **_kwargs):
+            self.actions.append(argv)
+            out = "b true\n" if argv == disp.LID_CLOSED else json.dumps([self.panel])
+            return subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
+
+        with unittest.mock.patch.object(disp, "cover_lid", return_value=False) as cover:
+            disp.follow_screens(self.env, run=screen, state=os.path.dirname(self.ready), desktop_lid=lid)
+        cover.assert_called_once_with(self.env)
+        self.assertEqual(self.actions, [["/usr/bin/wlr-randr", "--json"], disp.LID_CLOSED])
+        self.assertFalse(os.path.exists(disp.dark_panel_file(self.ready)))
+
+    def test_first_setup_is_still_accessible_and_lock_failure_ends_the_desktop(self):
+        def setup(env, **options):
+            return disp.lock(env, is_configured=lambda: False, ask=lambda: (200, {"lock_screen": False}),
+                             run=lambda *_args, **_kw: self.fail("first setup started a lock"), **options)
+
+        end = unittest.mock.Mock()
+        self.assertTrue(disp.cover_lid(self.env, request=setup, end=end))
+        end.assert_not_called()
+        self.assertTrue(disp.cover_lid(self.env, request=lambda *_a, **_kw: disp.LOCK_HELD, end=end))
+        end.assert_not_called()
+        self.assertFalse(disp.cover_lid(self.env, request=lambda *_a, **_kw: 1, end=end))
+        end.assert_called_once_with(self.env)
+
+    def test_a_native_lock_already_covering_the_panel_is_not_started_again(self):
+        def locked(env, **options):
+            return disp.lock(env, is_configured=lambda: True, later=lambda *_: None,
+                             run=lambda *_args, **_kw: self.fail("lid started a second lock"), **options)
+
+        end = unittest.mock.Mock()
+        self.assertTrue(disp.cover_lid(self.env, request=locked, covered=lambda _: True, end=end))
+        end.assert_not_called()
+
+    def test_idle_wake_while_closed_targets_the_external_screen_only(self):
+        def screen(argv, **_kwargs):
+            self.actions.append(argv)
+            if argv == disp.LID_CLOSED:
+                out = "b true\n"
+            elif argv[0] == "/usr/bin/wlr-randr":
+                out = json.dumps([self.panel, self.external])
+            else:
+                out = ""
+            return subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
+
+        self.assertEqual(disp.wake_outputs(self.env, screen), 0)
+        self.assertEqual(self.actions[-1], ["/usr/bin/wlopm", "--on", "HDMI-A-1"])
+        self.assertNotIn(["/usr/bin/wlopm", "--on", "*"], self.actions)
+
+    def test_idle_wake_lights_every_output_immediately_when_lid_is_open_or_unknown(self):
+        for reading in ("b false\n", ""):
+            with self.subTest(reading=reading):
+                self.actions.clear()
+
+                def screen(argv, **_kwargs):
+                    self.actions.append(argv)
+                    out = reading if argv == disp.LID_CLOSED else ""
+                    return subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
+
+                self.assertEqual(disp.wake_outputs(self.env, screen), 0)
+                self.assertEqual(self.actions, [disp.LID_CLOSED, ["/usr/bin/wlopm", "--on", "*"]])
+
+    def test_closed_lid_leaves_a_disabled_external_off_and_darkens_the_locked_panel(self):
+        lid = disp.DesktopLid(self.ready)
+        disabled = {**self.external, "enabled": False}
+
+        def screen(argv, **_kwargs):
+            self.actions.append(argv)
+            out = ("b true\n" if argv == disp.LID_CLOSED
+                   else json.dumps([self.panel, disabled]))
+            return subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
+
+        with unittest.mock.patch.object(disp, "cover_lid", side_effect=self.cover):
+            main = disp.follow_screens(self.env, conf=os.path.dirname(self.ready),
+                                       state=os.path.dirname(self.ready), run=screen, desktop_lid=lid)
+        self.assertEqual(main, "eDP-1")
+        self.assertEqual(self.actions, [["/usr/bin/wlr-randr", "--json"], disp.LID_CLOSED,
+                                        "covered", ["/usr/bin/wlopm", "--off", "eDP-1"]])
+
+    def test_desktop_idle_resume_is_guarded_even_when_idle_lock_is_disabled(self):
+        original = """timeout 120 'wlopm --off "*"' resume 'wlopm --on "*"'\n"""
+        argv, verified = disp.desktop_idle_config(["swayidle", "-C", "original"], self.ready, 0,
+                                                 read=lambda _: original, lid_guard=True)
+        self.assertFalse(verified)
+        with open(argv[-1]) as copy:
+            self.assertEqual(copy.read(), """timeout 120 'wlopm --off "*"' resume '/usr/lib/onemind/onemind-display wake-outputs'\n""")
+
+
+class LidEventDeployment(unittest.TestCase):
+    def test_image_checks_gi_under_the_same_isolated_python_that_runs_the_session(self):
+        command = "/usr/bin/python3 -I"
+        wrapper = rd("os", "rootfs", "layers", "onemind", "usr", "lib", "onemind", "onemind-display")
+        install = rd("os", "boards", "x86_64-efi", "post-install.sh")
+        self.assertIn(f'session) exec {command} /usr/lib/onemind/onemind_display.py "$@" ;;', wrapper)
+        self.assertIn(f"""{command} -c 'from gi.repository import Gio, GLib""", install)
+        self.assertIn("GLib.unix_signal_add", install)
+
+    def test_missing_gi_logs_the_poll_fallback(self):
+        with unittest.mock.patch.dict(sys.modules, {"gi": None}), unittest.mock.patch.object(disp, "log") as log:
+            self.assertIsNone(disp.native_lid_events())
+        log.assert_called_once()
+        self.assertIn("polling", log.call_args.args[0])
+
+    def test_stop_is_observed_only_after_the_native_wait_returns(self):
+        # Model delivery from inside GLib, without having the bindings installed on the test host.
+        gio, glib = unittest.mock.Mock(), unittest.mock.Mock()
+        with unittest.mock.patch.dict(sys.modules, {"gi": unittest.mock.Mock(),
+                                                    "gi.repository": unittest.mock.Mock(Gio=gio, GLib=glib)}):
+            events = disp.LidEvents()
+        term, hup = glib.unix_signal_add.call_args_list
+        self.assertEqual(term.args, (glib.PRIORITY_HIGH, signal.SIGTERM, events.request_stop, None))
+        self.assertEqual(hup.args, (glib.PRIORITY_HIGH, signal.SIGHUP, events.request_stop, None))
+        order = []
+
+        def callback():
+            handler, data = term.args[2:]
+            self.assertTrue(handler(data))
+            order.append("returned from callback")
+
+        events.loop.run.side_effect = callback
+        with self.assertRaises(SystemExit) as stopped:
+            events.wait(3)
+        self.assertEqual(stopped.exception.code, 0)
+        self.assertEqual(order, ["returned from callback"])
+        events.loop.quit.assert_called_once()
+        events.glib.timeout_source_new.return_value.destroy.assert_called_once()
+
+    def test_real_sigterm_unwinds_native_wait_and_stops_display_helpers(self):
+        if importlib.util.find_spec("gi") is None:
+            self.skipTest("PyGObject is not installed for the test interpreter")
+        from gi.repository import GLib
+        self.assertTrue(callable(GLib.unix_signal_add))
+        # No real bus or compositor. Only the disposable child's GLib loop, POSIX signal and serve() are real.
+        code = """
+import importlib.util, os, sys
+from unittest.mock import Mock, patch
+from gi.repository import Gio, GLib
+spec = importlib.util.spec_from_file_location("display", sys.argv[1])
+disp = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(disp)
+def ready():
+    print(os.getpid(), flush=True)
+    return False
+
+def spawn(argv, **_):
+    child = Mock()
+    child.poll.return_value = None
+    child.terminate.side_effect = lambda: print(argv[0], flush=True)
+    return child
+
+def session(_):
+    with patch.object(Gio, "bus_get_sync", return_value=Mock()):
+        events = disp.LidEvents()
+    GLib.idle_add(ready)
+    disp.serve(find=lambda: ("unused", "wayland-0"), desktop_lid=Mock(events=events),
+               screens=lambda _env: None, spawn=spawn, rounds=1)
+    return 3  # No signal was honoured.
+
+with patch.object(disp, "commands", return_value=([["swayidle"], ["kanshi"]], [])), \
+     patch.object(disp, "signature"), patch.object(disp, "publish"), patch.object(disp, "lock_requested"), \
+     patch.object(disp, "session", side_effect=session):
+    sys.exit(disp.main(["session"]))
+"""
+        with subprocess.Popen([sys.executable, "-I", "-c", code, spec.origin],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as probe:
+            self.assertTrue(select.select([probe.stdout], [], [], 10)[0], "child never entered GLib")
+            self.assertEqual(probe.stdout.readline().strip(), str(probe.pid))
+            self.assertIsNone(probe.poll())
+            os.kill(probe.pid, signal.SIGTERM)
+            cleaned, errors = probe.communicate(timeout=10)
+        self.assertEqual(probe.returncode, 0, errors)
+        self.assertCountEqual(cleaned.splitlines(), ["swayidle", "kanshi"])
+
+
+class SlowAgeLock(unittest.TestCase):
+    def test_a_slow_keeper_is_left_running_until_its_next_observation(self):
+        kept = unittest.mock.Mock()
+        kept.poll.return_value = None
+        start = unittest.mock.Mock(return_value=kept)
+        elapsed = [0]
+        cover = disp.AgedSeatCover(start, lambda _env: elapsed[0] >= 8.5)
+        self.assertFalse(cover({}))
+        elapsed[0] = 4
+        self.assertFalse(cover({}))
+        elapsed[0] = 8.5
+        self.assertTrue(cover({}))
+        start.assert_called_once_with(disp.SWAYLOCK, env={})
+
+    def test_lock_held_is_covered_and_only_failure_of_an_ended_lock_ends_the_desktop(self):
+        kept = unittest.mock.Mock()
+        kept.poll.return_value = disp.LOCK_HELD
+        aged = disp.AgedSeatCover(unittest.mock.Mock(return_value=kept), lambda _env: False)
+        self.assertFalse(aged({}))
+        self.assertTrue(aged({}))
+        end = unittest.mock.Mock()
+        kept.returncode = disp.LOCK_HELD
+        with unittest.mock.patch.object(disp, "read_note", side_effect=FileNotFoundError):
+            self.assertTrue(disp.cover_ended_seat({}, start=lambda *a, **kw: kept, end=end))
+            end.assert_not_called()
+            kept.returncode = 1
+            self.assertFalse(disp.cover_ended_seat({}, start=lambda *a, **kw: kept, end=end))
+        end.assert_called_once_with({})
 
 
 
@@ -1618,6 +1901,7 @@ class BrightnessKeys(unittest.TestCase):
         run = "/usr/lib/onemind/gateway/venv/bin/python3 -I /usr/lib/onemind/onemind_display.py \"$@\""
         self.assertEqual(lines, ['case "${1:-}" in brightness-up|brightness-down)',
                                  'exec /usr/bin/flock --nonblock "${XDG_RUNTIME_DIR:?}/onemind-brightness.lock" ' + run + " ;;",
+                                 'session) exec /usr/bin/python3 -I /usr/lib/onemind/onemind_display.py "$@" ;;',
                                  "esac", "exec " + run])
 
 

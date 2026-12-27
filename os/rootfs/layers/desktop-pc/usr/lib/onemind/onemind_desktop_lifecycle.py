@@ -182,12 +182,12 @@ class SeatEnd:
         self.restart = restart
         self.restart_requested = None
 
-    def observe(self, seat, cover, cleanup=cleanup_managed_work):
+    def observe(self, seat, cover, cleanup=cleanup_managed_work, *, cover_age=None):
         if not seat:
             return
         state = seat.get("state")
         if state == "locked" and seat.get("age_locked") is True:
-            cover(self.env)
+            (cover_age or cover)(self.env)
         if state not in ("ended", "switching"):
             return
         nonce = seat.get("end" if state == "ended" else "switch")

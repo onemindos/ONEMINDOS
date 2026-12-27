@@ -746,8 +746,9 @@ def register(app: FastAPI, gw: Gateway) -> None:
     def screen_unlock(body: ScreenUnlockBody, request: Request) -> dict:
         """At the box only (loopback, no proxy): the box's sign-in screen sends the chosen person or the typed name with
         the password, and only that person's password is checked; the fallback lock's PAM helper sends the password
-        alone. An owner's password unlocks every screen session; anyone else's their own. 403 owner_only: the password
-        is right, but this person may not open the screen now. One limit for the whole screen; audited."""
+        alone. The tracked desktop opens only for its signed-in person. To change people, use the native sign-in screen.
+        403 owner_only: the password is right, but this person may not open the screen now. One limit for the whole screen;
+        audited."""
         return svc.screen.unlock(request, body.password, body.person_id, body.username, completed_end=body.completed_end)
 
     # Private native desktop/Chromium protocol. The shared SDK has no caller for these endpoints.

@@ -107,7 +107,7 @@ RUNTIMES = ("/run/onemind-kiosk", "/run/user/965")  # cage's runtime directory; 
 POLL = 3.0
 BIN = {"swayidle": "/usr/bin/swayidle", "kanshi": "/usr/bin/kanshi", "wlr-randr": "/usr/bin/wlr-randr",
        "brightnessctl": "/usr/bin/brightnessctl", "grim": "/usr/bin/grim", "swaylock": "/usr/bin/swaylock",
-       "busctl": "/usr/bin/busctl"}
+       "busctl": "/usr/bin/busctl", "wlopm": "/usr/bin/wlopm"}
 GATEWAY = "http://127.0.0.1:8080"
 LOCK_REQUEST = "lock-request"   # written by the gateway when an owner locks the screen from anywhere
 # Return once locked (-f; the lock-keeper sees to that, see WINDOW), show failed attempts, OneMind dark. Live bug
@@ -443,25 +443,27 @@ def desktop_seat(opener=ask_loopback):
     return seat if isinstance(seat, dict) else None
 
 
-def desktop_idle_config(argv, ready, seconds, read=_read):
-    """Keep every Debian swayidle rule except the single recognized native lock timeout."""
-    if not ready or not seconds:
+def desktop_idle_config(argv, ready, seconds, read=_read, lid_guard=False):
+    """Apply the verified lock timeout and keep desktop idle wake from waking a closed panel."""
+    if not ready or not (seconds or lid_guard):
         return argv, False
     dest = os.path.join(os.path.dirname(ready), "desktop-swayidle.conf")
     rule = re.compile(r"""(?m)^timeout (\d+) ('/usr/lib/onemind/onemind-display lock')$""")
     try:
         content = read(argv[-1])
         matches = list(rule.finditer(content))
-        if len(matches) != 1 or seconds > int(matches[0][1]):
-            return argv, False
-        if seconds == int(matches[0][1]):
-            return argv, True
-        adjusted = rule.sub(lambda match: f"timeout {seconds} {match[2]}", content)
+        verified = bool(seconds and len(matches) == 1 and seconds <= int(matches[0][1]))
+        adjusted = rule.sub(lambda match: f"timeout {seconds} {match[2]}", content) if verified else content
+        if lid_guard:
+            adjusted = adjusted.replace("""resume 'wlopm --on "*"'""",
+                                        """resume '/usr/lib/onemind/onemind-display wake-outputs'""")
+        if adjusted == content:
+            return argv, verified
         fd = os.open(dest + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "w") as stream:
             stream.write(adjusted)
         os.replace(dest + ".tmp", dest)
-        return [*argv[:-1], dest], True
+        return [*argv[:-1], dest], verified
     except OSError:
         return argv, False
 
@@ -1258,7 +1260,146 @@ def _write(path, text):
         pass   # no state folder (the display service is not running): the next poll starts from what it sees
 
 
-def follow_screens(env, conf=CONF, run=subprocess.run, kiosk=False, state=STATE, stat=os.stat):
+def panel_power(env, action, panel, run=subprocess.run):
+    try:
+        return run([BIN["wlopm"], action, panel], env=env, capture_output=True, timeout=3, check=False).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def dark_panel_file(ready):
+    return os.path.join(os.path.dirname(ready), "lid-dark-panel")
+
+
+def wake_outputs(env, run=subprocess.run):
+    """Wake immediately unless logind confirms that the laptop panel should stay dark."""
+    if lid_closed(run) is not True:
+        return 0 if panel_power(env, "--on", "*", run) else 1
+    try:
+        result = run([BIN["wlr-randr"], "--json"], env=env, capture_output=True, text=True, timeout=3, check=False)
+        outputs = json.loads(result.stdout) if result.returncode == 0 else []
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return 1
+    if not isinstance(outputs, list):
+        return 1
+    for output in heads(outputs):
+        if not builtin(output) and output.get("enabled"):
+            panel_power(env, "--on", output["name"], run)
+    return 0
+
+
+class LidEvents:
+    """Wake the existing loop on logind lid changes, including a close and reopen between polls."""
+
+    def __init__(self):
+        from gi.repository import Gio, GLib
+
+        self.glib = GLib
+        self.loop = GLib.MainLoop()
+        self.closed_edge = self.stop_requested = False
+        self.bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        self.bus.set_exit_on_close(False)
+        self.subscription = self.bus.signal_subscribe(
+            "org.freedesktop.login1", "org.freedesktop.DBus.Properties", "PropertiesChanged",
+            "/org/freedesktop/login1", "org.freedesktop.login1.Manager", Gio.DBusSignalFlags.NONE, self.changed, None)
+        for signum in (signal.SIGTERM, signal.SIGHUP):
+            GLib.unix_signal_add(GLib.PRIORITY_HIGH, signum, self.request_stop, None)
+
+    def request_stop(self, _data=None):
+        self.stop_requested = True
+        self.loop.quit()
+        return True  # Keep handling these signals while serve() stops its children.
+
+    def changed(self, _bus, _sender, _path, _interface, _signal, parameters, *_):
+        closed = parameters.unpack()[1].get("LidClosed")
+        if isinstance(closed, bool):
+            self.closed_edge |= closed
+            self.loop.quit()
+
+    def take_close(self):
+        context = self.loop.get_context()
+        for _ in range(8):
+            if not context.iteration(False):
+                break
+        if self.stop_requested:
+            raise SystemExit(0)  # Outside GLib's callback, so serve() unwinds and stops its children.
+        edge, self.closed_edge = self.closed_edge, False
+        return edge
+
+    def wait(self, seconds):
+        if self.stop_requested:
+            raise SystemExit(0)
+
+        def expired(*_):
+            self.loop.quit()
+            return False
+
+        timer = self.glib.timeout_source_new(int(seconds * 1000))
+        timer.set_callback(expired)
+        timer.attach(None)
+        try:
+            self.loop.run()
+        finally:
+            timer.destroy()
+        if self.stop_requested:
+            raise SystemExit(0)
+
+
+def native_lid_events():
+    try:
+        from gi.repository import GLib
+        try:
+            return LidEvents()
+        except GLib.Error:
+            pass
+    except (ImportError, OSError):
+        pass
+    log(f"logind lid events unavailable, polling every {POLL:g} seconds")
+    return None
+
+
+def external_screen_on(outputs):
+    return any(not builtin(o) and o.get("enabled") for o in heads(outputs))
+
+
+class DesktopLid:
+    def __init__(self, ready, events=None):
+        self.dark = dark_panel_file(ready)
+        self.events = events
+        self.covered = False
+
+    def prepare(self, env, outputs, closed, cover=None):
+        """Cover the sole internal output before its power or layout changes."""
+        edge = self.events.take_close() if self.events is not None else False
+        panel = any(builtin(o) for o in heads(outputs))
+        external = external_screen_on(outputs)
+        if (closed or edge) and panel and not external and not self.covered:
+            if not (cover or cover_lid)(env):
+                return False
+            self.covered = True
+        if not closed or external:
+            self.covered = False
+        return True
+
+    def power(self, env, outputs, closed, run=subprocess.run):
+        if closed and self.covered:
+            panel = next((o["name"] for o in heads(outputs) if builtin(o)), None)
+            if panel:
+                _write(self.dark, panel + "\n")
+                panel_power(env, "--off", panel, run)
+        elif not closed:
+            try:
+                panel = _read(self.dark).strip()
+            except OSError:
+                return
+            if _NAME.fullmatch(panel) and lid_closed(run) is False and panel_power(env, "--on", panel, run):
+                try:
+                    os.unlink(self.dark)
+                except FileNotFoundError:
+                    pass
+
+
+def follow_screens(env, conf=CONF, run=subprocess.run, kiosk=False, state=STATE, stat=os.stat, desktop_lid=None):
     """One step of the main-screen rule (issue #2347): ask logind for the lid, read the outputs, put the main screen
     at 0,0 (kiosk: alone) and publish it. Returns the main screen's connector, or None."""
     try:
@@ -1268,11 +1409,17 @@ def follow_screens(env, conf=CONF, run=subprocess.run, kiosk=False, state=STATE,
         return None
     if not isinstance(outputs, list):
         return None
-    closed = lid_closed(run) is True
+    sensed = lid_closed(run)
+    closed = sensed is True
     off_file, key = f"{state}/screens-off.json", compositor_key(env, stat)
+    if desktop_lid is not None:
+        if sensed is None or not desktop_lid.prepare(env, outputs, closed):
+            return previous_main(key, f"{state}/main.json")
     ours = load_off(key, off_file)
-    main = main_screen(outputs, closed, choice(conf), ours)
-    args, keep_off = screen_plan(outputs, main, closed, ours, kiosk, previous_main(key, f"{state}/main.json"))
+    # Only an enabled external screen can replace the built-in panel in the closed-lid layout.
+    layout_closed = closed and (desktop_lid is None or external_screen_on(outputs))
+    main = main_screen(outputs, layout_closed, choice(conf), ours)
+    args, keep_off = screen_plan(outputs, main, layout_closed, ours, kiosk, previous_main(key, f"{state}/main.json"))
     if args:
         try:
             r = run([BIN["wlr-randr"], *args], env=env, capture_output=True, text=True, timeout=10, check=False)
@@ -1285,6 +1432,8 @@ def follow_screens(env, conf=CONF, run=subprocess.run, kiosk=False, state=STATE,
               f"wlr-randr {' '.join(args)}", file=sys.stderr, flush=True)
     if keep_off != ours:
         _write(off_file, json.dumps({"compositor": key, "off": sorted(keep_off)}) + "\n")
+    if desktop_lid is not None:
+        desktop_lid.power(env, outputs, closed, run)
     hs = {o["name"]: o for o in heads(outputs)}
     _write(f"{state}/main.json", json.dumps({"connector": main, "id": monitor_id(hs[main]) if main in hs else None,
                                               "lid_closed": closed, "kiosk": kiosk, "compositor": key}) + "\n")
@@ -1318,7 +1467,7 @@ def arrange(find=wayland, run=subprocess.run, sleep=time.sleep, tries=20, pause=
 
 def serve(conf=CONF, sleep=time.sleep, spawn=start_program, run=captured, find=wayland, rounds=None,
           screens=None, idle_default=None, until_gone=False, running=lambda: own_swaylocks(), set_with=None,
-          watch_seat=None, desktop_ready=None, read_seat=desktop_seat, acknowledge=post):
+          watch_seat=None, desktop_ready=None, read_seat=desktop_seat, acknowledge=post, desktop_lid=None):
     """Follow the settings and the screens until stopped. rounds limits the loop for tests; screens replaces
     follow_screens in them. until_gone (the desktop session's own loop, issue #2384): return once the compositor
     it served is gone instead of waiting for the next one. set_with (WO-70): how the brightness is set, when not
@@ -1326,7 +1475,8 @@ def serve(conf=CONF, sleep=time.sleep, spawn=start_program, run=captured, find=w
     options = {k: v for k, v in (("idle_default", idle_default), ("set_with", set_with)) if v is not None}
     children, last, seen, n, main = [], object(), None, 0, object()
     idle_child, idle_key, verified_idle = None, None, False
-    screens = screens or (lambda env: follow_screens(env, conf, kiosk=is_kiosk(env)))
+    screens = screens or (lambda env: follow_screens(env, conf, kiosk=is_kiosk(env), desktop_lid=desktop_lid))
+    wait = desktop_lid.events.wait if desktop_lid is not None and desktop_lid.events is not None else sleep
     asked = lock_requested(conf)  # a request from before this service started is not a new one
     try:
         while rounds is None or n < rounds:
@@ -1377,7 +1527,8 @@ def serve(conf=CONF, sleep=time.sleep, spawn=start_program, run=captured, find=w
                     idle_child, idle_key, verified_idle = None, seconds, False
                     idle_argv = next((arg for arg in longrun if arg[0] == BIN["swayidle"]), None)
                     if idle_argv is not None:
-                        argv, verified_idle = desktop_idle_config(idle_argv, desktop_ready, seconds)
+                        argv, verified_idle = desktop_idle_config(idle_argv, desktop_ready, seconds,
+                                                                lid_guard=desktop_lid is not None)
                         try:
                             idle_child = spawn(argv, env=env)
                         except OSError:
@@ -1395,7 +1546,7 @@ def serve(conf=CONF, sleep=time.sleep, spawn=start_program, run=captured, find=w
                     asked = now
                     if now is not None and not running():
                         spawn(SWAYLOCK, env=env)  # the gateway already locked the sessions; swaylock exits once unlocked
-            sleep(POLL)
+            wait(POLL)
     finally:
         stop(children)
         if idle_child is not None:
@@ -1433,10 +1584,42 @@ def cover_ended_seat(env, start=start_lock, end=end_session):
     except NO_NOTE:
         pass
     try:
-        if start(SWAYLOCK, env=env, check=False, timeout=3).returncode == 0:
+        if start(SWAYLOCK, env=env, check=False, timeout=3).returncode in (0, LOCK_HELD):
             return True
     except (OSError, subprocess.SubprocessError):
         pass
+    end(env)
+    return False
+
+
+class AgedSeatCover:
+    """An age lock lets the supervised keeper finish starting without tearing down work."""
+
+    def __init__(self, start=start_program, covered=desktop_idle_covered):
+        self.start = start
+        self.covered = covered
+        self.keeper = None
+
+    def __call__(self, env):
+        if self.covered(env):
+            return True
+        if self.keeper is not None:
+            status = self.keeper.poll()
+            if status is None:
+                return False
+            self.keeper = None
+            if status == LOCK_HELD:
+                return True
+        try:
+            self.keeper = self.start(SWAYLOCK, env=env)
+        except OSError:
+            pass  # The next observation can retry. Only the keeper ends a desktop it cannot lock.
+        return False
+
+
+def cover_lid(env, request=lock, covered=desktop_idle_covered, end=end_session):
+    if request(env, running=lambda: covered(env)) in (0, LOCK_HELD):
+        return True
     end(env)
     return False
 
@@ -1475,9 +1658,12 @@ def session(env, serve=serve):
         print("display: no WAYLAND_DISPLAY in XDG_RUNTIME_DIR: not inside a screen session", file=sys.stderr)
         return 1
     desktop_ready = env.get("ONEMIND_SCREEN_READY") if env.get("ONEMIND_DESKTOP_MODE") == "desktop" else None
+    desktop_lid = DesktopLid(desktop_ready, native_lid_events()) if desktop_ready else None
 
     def follow(watch_seat=None):
         options = {"desktop_ready": desktop_ready} if desktop_ready else {}
+        if desktop_lid is not None:
+            options["desktop_lid"] = desktop_lid
         if watch_seat is not None:
             options["watch_seat"] = watch_seat
         serve(find=lambda: own_session(env), idle_default=DEFAULT_IDLE, until_gone=True, set_with=logind_level, **options)
@@ -1491,9 +1677,10 @@ def session(env, serve=serve):
     from onemind_desktop_lifecycle import SeatEnd, seat_operation
 
     lifecycle = SeatEnd(env, restart=lambda _state, nonce: request_desktop_restart(env, nonce))
+    cover_age = AgedSeatCover()
 
     def observe(seat):
-        lifecycle.observe(seat, cover_ended_seat)
+        lifecycle.observe(seat, cover_ended_seat, cover_age=cover_age)
 
     try:
         with seat_operation(env, "seat-server-lock"):
@@ -1535,6 +1722,8 @@ def main(argv):
         return 0
     if argv == ["unlock"]:
         return unlock()
+    if argv == ["wake-outputs"]:
+        return wake_outputs(dict(os.environ))
     if argv == ["arrange"]:
         return arrange()
     if argv == ["boot-lock"]:

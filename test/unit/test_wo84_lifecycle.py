@@ -33,6 +33,17 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual(cover.call_count, 2)
         teardown.assert_not_called()
 
+    def test_age_starts_the_keeper_without_the_authoritative_end_cover(self):
+        seat = self.code["SeatEnd"](self.env)
+        end_cover = Mock()
+        age_cover = Mock(side_effect=[False, True])
+        cleanup = Mock()
+        for _ in range(2):
+            seat.observe({"state": "locked", "age_locked": True}, end_cover, cleanup, cover_age=age_cover)
+        self.assertEqual(age_cover.call_count, 2)
+        end_cover.assert_not_called()
+        cleanup.assert_not_called()
+
     def test_a_fresh_desktop_has_no_previous_slice_but_still_disconnects_files(self):
         run = Mock(return_value=Mock(returncode=0))
         cleanup = self.code["cleanup_managed_work"]

@@ -78,6 +78,9 @@ ctypes.CDLL("libgtk-session-lock.so.0")
 gi.require_version("Gtk", "3.0"); gi.require_version("GtkSessionLock", "0.1")
 from gi.repository import Gtk, GtkSessionLock
 assert callable(GtkSessionLock.prepare_lock) and GtkSessionLock.Lock.new_surface'
+# WO-127: the display session uses this same isolated system Python for logind events and orderly shutdown.
+/usr/bin/python3 -I -c 'from gi.repository import Gio, GLib
+assert callable(Gio.DBusConnection.signal_subscribe) and callable(GLib.unix_signal_add)'
 test -r /usr/share/onemind/sign-in/mark.svg
 # The program itself, as onemind-display starts it: without a display it gets as far as GTK and ends with 4 (NO_DISPLAY).
 code=0; env -i PATH=/usr/bin:/bin LANG=C.UTF-8 GDK_BACKEND=wayland /usr/bin/python3 -I /usr/lib/onemind/onemind_sign_in.py 2>/dev/null || code=$?
