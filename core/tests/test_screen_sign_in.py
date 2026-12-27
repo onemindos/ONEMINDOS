@@ -10,12 +10,14 @@ from dataclasses import replace
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.requests import Request
 
 from conftest import OWNER
 from files_support import audit_events
 from onemind_core import screenpeer
 from onemind_core.app import create_app
 from onemind_core.display import DisplaySettings
+from onemind_core.errors import ApiError
 from onemind_core.guard import GuardMiddleware, LimitSettings
 from onemind_core.identity import crypto
 from onemind_core.identity.crypto import hash_password, totp_code
@@ -238,7 +240,15 @@ def test_handoff_factor_success_once_and_no_other_browser(box):
     code = factor_code(box)
     challenge = browser.cookies[FACTOR_COOKIE]
     assert submit_factor(other_browser, code).status_code == 401
-    assert submit_factor(browser, code, "https://example.invalid").status_code == 401
+    # Another page is stopped before the route (proxy.py); the route itself refuses it as well.
+    assert submit_factor(browser, code, "https://example.invalid").status_code == 404
+    with pytest.raises(ApiError) as foreign:
+        box.svc.screen.complete_factor(Request({
+            "type": "http", "method": "POST", "scheme": "https", "path": f"{HANDOFF}/factor", "query_string": b"",
+            "client": BOX, "server": ("127.0.0.1", 8080), "headers": [
+                (b"host", b"127.0.0.1:8080"), (b"origin", b"https://example.invalid"),
+                (b"cookie", f"{FACTOR_COOKIE}={browser.cookies[FACTOR_COOKIE]}".encode())]}), code)
+    assert (foreign.value.status, foreign.value.reason) == (401, "screen_factor_refused")
     with ThreadPoolExecutor(max_workers=2) as pool:
         answers = list(pool.map(lambda client: submit_factor(client, code), [browser, same_browser]))
     assert sorted(answer.status_code for answer in answers) == [303, 401]

@@ -248,6 +248,45 @@ it('closes Launchpad when App settings opens the management route', async () => 
   expect(screen.getByTestId('path')).toHaveTextContent('/installed/cyberchef');
 });
 
+describe("the box's own screen", () => {
+  const AT = 'http://localhost:8080/?kiosk=1';   // the desktop and the wall screen open the same address
+  let programs: string[] | undefined;            // what the hub says this screen can open; undefined: it is not that screen
+  let popup: { opener: unknown; document: { title: string }; location: { replace: ReturnType<typeof vi.fn> } };
+  beforeEach(() => {
+    signedIn.token = '';
+    popup = { opener: 1, document: { title: '' }, location: { replace: vi.fn() } };
+    vi.mocked(window.open).mockReturnValue(popup as unknown as Window);
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => new URL(input, AT).pathname !== '/v1/instance/screen' ? Response.json([])
+      : programs ? Response.json({ programs, battery: null, network: null }) : Response.json({ error: 'not_found' }, { status: 404 })));
+  });
+  afterEach(() => { signedIn.token = 't'; });
+  const asked = () => waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith('/v1/instance/screen'))).toBe(true));
+
+  it('opens the app in a window of its own on the desktop', async () => {
+    programs = ['browser', 'files'];
+    show(AT, <AppsSpace />);
+    const tile = screen.getByRole('button', { name: /CyberChef/ });
+    await waitFor(() => expect(tile).not.toHaveAccessibleDescription(SCREEN.reason));
+    await userEvent.click(tile);
+    expect(window.open).toHaveBeenCalledWith('about:blank', '_blank', 'popup');
+    expect(popup.location.replace).toHaveBeenCalledWith('http://localhost:8080/.onemind/open-app/cyberchef');
+    expect(popup.opener).toBeNull();
+    expect(api.openAppSession).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it.each([
+    ['a wall screen, which offers no programs', () => { programs = []; }],
+    ['a page that is not on that screen', () => { programs = undefined; }],
+  ])('keeps the message on %s', async (_where, set) => {
+    set();
+    show(AT, <AppsSpace />);
+    await asked();
+    await userEvent.click(screen.getByRole('button', { name: /CyberChef/ }));
+    await expectAnswer(SCREEN);
+  });
+});
+
 describe('the message', () => {
   it('names no box while the hub has not said its name, and still leads to the help', async () => {
     api.instanceAddress.mockRejectedValue(new Error('offline'));

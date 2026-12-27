@@ -52,7 +52,7 @@ from threading import RLock
 from typing import TYPE_CHECKING
 
 from fastapi import Request
-from sqlalchemy import case, select
+from sqlalchemy import case, select, update
 
 from ..auth import Principal
 from ..errors import ApiError, ValidSignInRefused
@@ -544,6 +544,20 @@ class ScreenLock:
         return {"locked_at": now, "screen_app_epoch": case(
             (SessionRow.screen_app_epoch.is_not(None), secrets.token_hex(16)), else_=None)}
 
+    # The app windows on the box's screen (screenapps.py) belong to one session: the one that has the screen. Only it has
+    # a screen_app_epoch, which every window's cookie names. A lock gives it a new one, and so does every change of who
+    # has the screen, which also takes it from the others; the windows opened before then get nothing more.
+    def takes_app_windows(self, ended: str | None) -> bool:
+        """Under transition: whether a new sign-in on this screen gets them. While a desktop has the screen only its
+        own successor does (`ended` is the session the new one replaces), not a sign-in in another window there."""
+        seat, _ = self._seat_identity()
+        return seat is None or seat.id == ended
+
+    def _give_app_windows(self, session_id: str) -> None:
+        with self.svc.repo.db.session.begin() as db:
+            db.execute(update(SessionRow).where(SessionRow.screen.is_(True), SessionRow.revoked_at.is_(None))
+                       .values(screen_app_epoch=case((SessionRow.id == session_id, secrets.token_hex(16)), else_=None)))
+
     def _live_screen_sessions(self, now: datetime) -> list[SessionRow]:
         rows = self.svc.repo.all(select(SessionRow).where(SessionRow.screen.is_(True), SessionRow.revoked_at.is_(None)))
         return [s for s in rows if self.svc._session_live(s, now)]
@@ -717,10 +731,16 @@ class ScreenLock:
                          and current.page_locked_at is None and current.credential_revision == who.credential_revision
                          and (not aged or (utc(current.expires_at) > now and not who.totp_secret)))
             ids = [current.id] if resumable and (aged or current.locked_at is not None) else []
+            resumed = [current] if resumable else []
         else:
             ids = [s.id for s in sessions if s.locked_at is not None
                    and (who.role == "owner" or s.user_id == who.id)
                    and (s.id != self.seat_session or s.user_id == who.id)]
+            resumed = [s for s in sessions if s.id in ids and s.user_id == who.id and s.page_locked_at is None
+                       and (current is None or s.id == current.id)]
+        if resumed:
+            # Before the lock opens, so no window from before it is let in for a moment.
+            self._give_app_windows(max(resumed, key=lambda s: (s.screen_app_epoch is not None, utc(s.last_seen_at))).id)
         if ids:
             # last_seen_at moves too, so the idle fallback does not lock the session again on its next request.
             svc.repo.update(SessionRow, [SessionRow.id.in_(ids)], {"locked_at": None, "last_seen_at": now})
@@ -744,7 +764,7 @@ class ScreenLock:
             held = current.id if current is not None and current.user_id == who.id else None
             if held:
                 # A password without the old window's exact profile cannot reopen that browser or authorize starts.
-                svc.repo.update(SessionRow, [SessionRow.id == held, SessionRow.locked_at.is_(None)], {"locked_at": now})
+                svc.repo.update(SessionRow, [SessionRow.id == held, SessionRow.locked_at.is_(None)], self._locked_values(now))
                 self.idle_ack = None
             code = secrets.token_urlsafe(32)
             self.grant = ScreenGrant(sha256_hex(code), who.id, who.credential_revision,
