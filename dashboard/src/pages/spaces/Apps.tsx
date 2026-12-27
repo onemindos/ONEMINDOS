@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Link } from 'react-router';
-import { AppIcon, BrandMark, PageHeader, StatusPill } from '@onemind/ui';
+import { Link, useNavigate } from 'react-router';
+import { AppIcon, BrandMark, ContextMenu, PageHeader, StatusPill } from '@onemind/ui';
 import { useBuiltinApps } from '../../apps/registry';
 import { onBox, type OpenableApp } from '../../data/adapters';
 import { useHub } from '../../data/hub';
@@ -9,12 +9,14 @@ import { appWebPath, builtInScreenPath } from '../../lib/appLinks';
 import { useGateway } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
 import { OpenNote, useOpenApp } from '../../lib/appOpener';
+import { appMenuActions } from '../../lib/appActions';
 import { SCREENS, SETTINGS_PAGES } from '../../screens/registry';
 import type { ScreenDef } from '../../screens/types';
 import { useSignedIn } from '../../session';
 import { showsNav } from '../../shell/roles';
 import { href, toRoute } from '../../shell/routes';
 import { useShell } from '../../shell/Shell';
+import { inKiosk } from '../../shell/lock/state';
 import { useSpacesDesktop } from '../../shell/spacesDesktop';
 import { ScreenTile } from '../../shell/tiles';
 import { routeFor } from '../../shell/wm/ScreenRoutes';
@@ -48,9 +50,11 @@ export function AppsSpace() {
 function LauncherGrid() {
   const { token } = useSignedIn();
   const { opening, open } = useOpenApp();
-  const { view, role } = useShell();
+  const { view, role, go, requestApp } = useShell();
+  const navigate = useNavigate();
   const gateway = useGateway(token);
-  const { apps } = useHub();
+  const hub = useHub();
+  const { apps } = hub;
   const builtins = useBuiltinApps();
   const signed = usePoll(() => readSystemApps(gateway), 30_000);
   const systemApps = new Map((signed.error ? [] : signed.data ?? []).map(app => [app.id, app]));
@@ -111,11 +115,15 @@ function LauncherGrid() {
         {status && <StatusPill tone={['failed', 'unhealthy'].includes(status) ? 'bad' : 'info'} label={status.replaceAll('_', ' ')} />}
       </>;
       const asks = how && how.kind !== 'no-page' && how.kind !== 'not-running';
-      return <li key={id}>{asks
-        ? <button type="button" className="dsk-apps-tile" aria-describedby={note} onClick={() => open(app!)}>{contents}</button>
-        : <Link className="dsk-apps-tile" to={to} aria-describedby={note}>{contents}</Link>}
-        {how && note && <OpenNote id={note} opening={how} />}
-      </li>;
+      const installed = apps.error ? undefined : apps.data?.find(item => item.id === id && onBox(item));
+      const openTile = () => { if (asks) open(app!); else if (!go?.(to)) navigate(to); };
+      const actions = appMenuActions(hub, installed, how, openTile, () => navigate(href.manage(id)), requestApp);
+      return <ContextMenu key={id} label={name} actions={actions} kiosk={inKiosk()}>{(trigger, hint) =>
+        <li {...trigger}>{asks
+          ? <button {...hint} type="button" className="dsk-apps-tile" aria-describedby={note} onClick={openTile}>{contents}</button>
+          : <Link {...hint} className="dsk-apps-tile" to={to} aria-describedby={note}>{contents}</Link>}
+          {how && note && <OpenNote id={note} opening={how} />}
+        </li>}</ContextMenu>;
     })}</ul>
   </>;
 }
