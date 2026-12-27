@@ -196,7 +196,7 @@ func resetOutcome(err error, log *slog.Logger, reboot func() error) int {
 }
 
 // networkView is GET /v1/network: the box's interfaces, gateways, DNS and listening ports, read from
-// /sys and /proc (internal/netview). Files are capped so an odd host cannot make one answer huge.
+// /sys and /proc (internal/netview), plus the home marks and the open cards. Files are capped so an odd host cannot make one answer huge.
 func networkView() (any, error) {
 	read := func(p string) ([]byte, error) {
 		f, err := os.Open(p)
@@ -207,7 +207,22 @@ func networkView() (any, error) {
 		return io.ReadAll(io.LimitReader(f, 1<<20))
 	}
 	exists := func(p string) bool { _, err := os.Stat(p); return err == nil }
-	return netview.System(read, exists).Collect()
+	v, err := netview.System(read, exists).Collect()
+	if err != nil {
+		return nil, err
+	}
+	// Home or away, and are the doors open (WO-122). Each part that cannot be read is left out, never guessed.
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var open []string
+	closes := false
+	if raw, err := firewall.SocketReader(firewallReadSocket)(ctx); err == nil {
+		if fw, err := firewall.Parse(raw); err == nil {
+			open, closes = fw.HomeCards()
+		}
+	}
+	v.SetHome(netview.Marks(ctx, netset.ExecRunner{}.Run), open, closes)
+	return v, nil
 }
 
 // firewallReadSocket is where onemind-firewall-read.socket prints `nft -j list ruleset`. The host service

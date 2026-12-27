@@ -101,6 +101,10 @@ services:
      description: "After a rename, keeps answering to onemind.local and the old name, so saved links, passkeys and apps keep working."}
   - {unit: onemind-firewall.service, name: Firewall, docs: docs/architecture/NETWORKING.md, restartable: false, risk: high, depends_on: [],
      description: "Loads the default-deny firewall at boot, so only the ports OneMind uses are open."}
+  - {unit: onemind-away.service, name: Closed away from home, docs: docs/architecture/NETWORKING.md, restartable: false, risk: high, depends_on: [onemind-firewall.service],
+     description: "Closes the box's doors on every network that is marked away, and opens them at home. Only on machines whose network is run by NetworkManager."}
+  - {unit: onemind-away.path, name: Home mark watcher, docs: docs/architecture/NETWORKING.md, restartable: false, risk: high, depends_on: [onemind-away.service],
+     description: "Watches the saved networks, so a changed home mark closes or opens the doors at once."}
   - {unit: onemind-firewall-owner.service, name: Firewall allow rules, docs: docs/architecture/NETWORKING.md, restartable: false, risk: high, depends_on: [onemind-firewall.service],
      description: "Opens the extra ports the owner approved to the home network or the mesh, and takes them away again unless the owner confirms."}
   - {unit: onemind-health-gate.service, name: Update health check, docs: docs/learning/07-image-ab-updates-health-gate.md, restartable: false, risk: high,

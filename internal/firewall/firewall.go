@@ -93,12 +93,34 @@ type Rule struct {
 	Verdict    string   `json:"verdict"` // accept, drop, reject, jump, goto, return, none
 	Target     string   `json:"target,omitempty"`
 	Iif        string   `json:"iif,omitempty"`
+	Oif        string   `json:"oif,omitempty"`
 	Proto      string   `json:"proto,omitempty"` // tcp, udp, icmp, ipv6-icmp
 	Sport      []string `json:"sport,omitempty"`
 	Dport      []string `json:"dport,omitempty"`
-	Saddr      string   `json:"saddr,omitempty"` // "@set", a prefix, or an address
-	Ct         []string `json:"ct,omitempty"`    // connection states
+	Saddr      string   `json:"saddr,omitempty"`  // "@set", a prefix, or an address
+	Ct         []string `json:"ct,omitempty"`     // connection states
+	CtDir      string   `json:"ct_dir,omitempty"` // "reply": only answers to what the box itself asked for
 	Understood bool     `json:"understood"`
+}
+
+// HomeCards is the list of open network cards (host-away.nft, WO-122). ok is false when this firewall closes no card:
+// the table or the list is missing, or its "away" chain drops nothing (a networkd image, recovery mode).
+func (v *View) HomeCards() (cards []string, ok bool) {
+	if v.Host == nil {
+		return nil, false
+	}
+	drops, listed := false, false
+	for _, c := range v.Host.Chains {
+		for _, r := range c.Rules {
+			drops = drops || c.Name == "away" && c.Hook == "prerouting" && r.Verdict == "drop"
+		}
+	}
+	for _, s := range v.Host.Sets {
+		if s.Name == "home_cards" {
+			cards, listed = s.Elements, true
+		}
+	}
+	return cards, drops && listed
 }
 
 // Collector reads the ruleset. Run returns the output of `nft -j list ruleset`.
@@ -362,6 +384,12 @@ func parseMatch(r *Rule, m map[string]any) bool {
 			}
 			r.Iif = right[0]
 			return true
+		case "oifname":
+			if len(right) != 1 || r.Oif != "" {
+				return false
+			}
+			r.Oif = right[0]
+			return true
 		case "l4proto":
 			if len(right) != 1 || r.Proto != "" {
 				return false
@@ -373,6 +401,13 @@ func parseMatch(r *Rule, m map[string]any) bool {
 	}
 	if ct := asMap(left["ct"]); ct != nil && str(ct["key"]) == "state" {
 		r.Ct = append(r.Ct, right...)
+		return true
+	}
+	if ct := asMap(left["ct"]); ct != nil && str(ct["key"]) == "direction" {
+		if len(right) != 1 || r.CtDir != "" || (right[0] != "reply" && right[0] != "original") {
+			return false
+		}
+		r.CtDir = right[0]
 		return true
 	}
 	if pl := asMap(left["payload"]); pl != nil {

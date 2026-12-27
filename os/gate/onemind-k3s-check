@@ -55,5 +55,10 @@ echo "$BOOT_ID $(date +%s%N)" > "$P.new" 2>/dev/null && sync "$P.new" && mv "$P.
 
 # G6. Local OneMind API answers with this boot's ID (stand-in until onemindd, B4.2).
 curl -fsS -m 3 http://127.0.0.1:7070/health 2>/dev/null | grep -q "boot_id=$BOOT_ID" || fail 6 "local OneMind API not answering for this boot"
+#     And reachable at home (WO-122): on a NetworkManager image every card starts closed, so an update that no
+#     longer opens a connected home card would shut the owner out. The box then goes back to the version before.
+if [ "$(cat /usr/lib/onemind/network-stack 2>/dev/null)" = networkmanager ]; then
+  DOORS=$(/usr/lib/onemind/onemind-away --check 2>/dev/null) || fail 6 "${DOORS:-the home doors check does not run}"
+fi
 
 echo "ok (fresh: kubelet, heartbeat $HB, core pods, data rw, api)"

@@ -120,3 +120,7 @@ table inet onemind_host {
 
   # Forwarded (pod) traffic is the CNI's and kube-proxy's business; this table does not touch it.
 }
+
+# NetworkManager boards: network cards that are not at home are closed (host-away.nft, WO-122). A networkd image has no
+# such file, and an include with a pattern that matches nothing is no error (nft(8)): there nothing is closed.
+include "/usr/lib/onemind/host-away*.nft"

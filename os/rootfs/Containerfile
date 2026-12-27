@@ -472,6 +472,8 @@ RUN set -eu; \
     if [ -x /tmp/onemind/board/post-install.sh ]; then /tmp/onemind/board/post-install.sh; fi; \
     if [ "$(cat /usr/lib/onemind/network-stack)" = networkmanager ]; then \
       systemctl enable NetworkManager.service NetworkManager-wait-online.service systemd-resolved.service >/dev/null; \
+      # WO-122: without the dispatcher every card stays closed. \
+      systemctl enable NetworkManager-dispatcher.service onemind-away.service onemind-away.path >/dev/null; \
       if systemctl is-enabled systemd-networkd.service systemd-networkd-wait-online.service 2>/dev/null | grep -qx enabled; then \
         echo "ERROR: systemd-networkd is enabled on a NetworkManager board" >&2; exit 1; fi; \
     else systemctl enable systemd-networkd.service systemd-resolved.service onemind-relay-link.service >/dev/null; fi; \
