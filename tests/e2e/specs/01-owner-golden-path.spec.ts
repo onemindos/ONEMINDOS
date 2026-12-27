@@ -52,8 +52,10 @@ test('the owner signs in and sees the hub node online', async ({ page, request }
   const node = (await hub.nodes()).find((n) => n.role === 'hub' && n.status === 'online')!;
 
   await signIn(page, E.ownerToken);
-  await navTo(page, 'Nodes');
-  const card = page.getByRole('article', { name: node.hostname, exact: true });
+  await navTo(page, 'Fabric');
+  const fabric = page.getByRole('region', { name: 'Fabric', exact: true });
+  await fabric.getByRole('navigation', { name: 'Fabric' }).getByRole('link', { name: 'Computers', exact: true }).click();
+  const card = fabric.getByRole('article', { name: node.hostname, exact: true });
   await expect(card).toBeVisible();
   await expect(card).toContainText('Hub');
   await expect(card).toContainText('Online');

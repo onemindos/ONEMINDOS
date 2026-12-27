@@ -22,14 +22,13 @@ describe('where an address leads in Fabric', () => {
   });
 });
 
-// Each part shows to exactly the people its own page showed to before.
+// Nobody is offered a part the hub refuses them: a guest, a child and a teen have no monitoring:read.
 describe('who is offered a part', () => {
-  const everyone = ['live'], monitoring = ['devices', 'messages'];
+  const everyone = ['live'];
   it.each(PARTS.map(part => [part.id, part] as const))('%s', (id, part) => {
     expect(mayOpen(part, 'pro', 'owner')).toBe(true);
     expect(mayOpen(part, 'pro', 'adult')).toBe(true);
-    expect(mayOpen(part, 'simple', 'guest')).toBe(everyone.includes(id) || monitoring.includes(id));
-    for (const role of ['child', 'teen']) expect(mayOpen(part, 'simple', role)).toBe(everyone.includes(id));
+    for (const role of ['guest', 'child', 'teen']) expect(mayOpen(part, 'simple', role)).toBe(everyone.includes(id));
     expect(mayOpen(part, 'unknown')).toBe(everyone.includes(id));
   });
 });
@@ -50,12 +49,18 @@ it('is one window with a list of its parts, and old addresses open theirs in it'
   expect(await seriousViolations(container)).toEqual([]);
 });
 
-it('offers a child only the part they may read, and says no on any other address', async () => {
-  const first = renderApp({ token: 'child-demo', route: '/fabric' });
+it.each(['guest-demo', 'child-demo'])('offers %s only the part they may read, and says no on any other address', async (token) => {
+  const first = renderApp({ token, route: '/fabric' });
   expect((await side()).getAllByRole('link').map(link => link.textContent)).toEqual(['Live events']);
   expect(await screen.findByRole('heading', { level: 1, name: 'Live events' })).toBeVisible();
   first.unmount();
-  renderApp({ token: 'child-demo', route: '/fabric/secrets' });
+  renderApp({ token, route: '/fabric/secrets' });
   expect(await screen.findByText(/for the people who run this box/)).toBeVisible();
   expect(screen.queryByRole('combobox', { name: 'App' })).toBeNull();
+});
+
+it.each([['owner-demo', true], ['guest-demo', false], ['child-demo', false]])('About this box offers %s the way to Messages: %s', async (token, offered) => {
+  renderApp({ token, route: '/settings/about' });
+  expect(await screen.findByText('Plugin signing trust')).toBeVisible();
+  expect(!!screen.queryByRole('link', { name: 'Open Messages in Fabric' })).toBe(offered);
 });

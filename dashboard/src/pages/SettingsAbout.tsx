@@ -7,8 +7,10 @@ import { useHub } from '../data/hub';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { SpatialStatus } from '../screens/spatial/SpatialStatus';
+import { useShell } from '../shell/Shell';
 import { AboutBox } from './AboutBox';
 import { DeviceCard } from './DeviceCard';
+import { mayOpen, PARTS, partPath } from './fabric/app/parts';
 import { PrivacyCard } from './PrivacyCard';
 import { RenameBoxCard } from './RenameBoxCard';
 import { SettingsBusEvents } from './SettingsBusEvents';
@@ -16,8 +18,11 @@ import { SettingsSubjects } from './SettingsSubjects';
 import { PositionCard } from './PositionCard';
 import { UpsCard } from './UpsCard';
 
+const MESSAGES = PARTS.find(p => p.id === 'messages')!;
+
 export function SettingsAbout() {
   const hub = useHub();
+  const { view, role } = useShell();
   const { api, leave } = useSignedIn();
   const i = hub.instance.data;
   // Demo mode has no device facts, a child has no nodes:read: the card then shows the name and version only.
@@ -54,10 +59,10 @@ export function SettingsAbout() {
         </p>
         <AboutBox boxName={i?.name} />
       </details>
-      <Card title="Messages between your computers (NATS)">
+      {mayOpen(MESSAGES, view, role) && <Card title="Messages between your computers (NATS)">
         <p>Whether the message engine runs, how full its storage is, and the link of each computer.</p>
-        <Link to="/fabric/messages">Open Messages in Fabric</Link>
-      </Card>
+        <Link to={partPath('messages')}>Open Messages in Fabric</Link>
+      </Card>}
       <SettingsBusEvents />
       <SettingsSubjects />
       <SpatialStatus />

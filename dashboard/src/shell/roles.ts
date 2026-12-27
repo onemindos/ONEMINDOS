@@ -52,7 +52,7 @@ export function decideState(role: string | null | undefined, hub: 'yes' | 'no' |
   return cannotDecide(role) ? 'no' : hub;
 }
 
-/** May this screen be a panel of this person's Space? As in the dock, except that Fabric has parts for everybody. */
+/** May this screen be a panel of this person's Space, or a window that stays open? As in the dock, except that Fabric has parts for everybody. */
 export function showsPanel(id: string, view: View, role?: string | null): boolean {
   return id === 'fabric' || showsNav(id, view, role);
 }

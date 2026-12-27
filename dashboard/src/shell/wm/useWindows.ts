@@ -6,7 +6,7 @@ import { PRO_SETTINGS } from '../proSettings';
 import { personStorage } from '../../data/prefs';
 import { useSignedIn } from '../../session';
 import { useShell } from '../Shell';
-import { showsNav } from '../roles';
+import { showsPanel } from '../roles';
 import { SpacesStoreContext, useSpacesDesktop } from '../spacesDesktop';
 import { namedByList, useWindowNames } from '../windowIdentity';
 import { routeFor } from './ScreenRoutes';
@@ -90,7 +90,7 @@ export function useWindows(activeSpace?: WindowSpace) {
   const allowed = useCallback((path: string) => {
     const route = routeFor(path);
     if (route?.screen.id === 'spaces') return;
-    if (!route || (!spacesOn && route.screen.spacesOnly) || (route.owner && role !== 'owner') || !showsNav(route.screen.id, view, role)) return;
+    if (!route || (!spacesOn && route.screen.spacesOnly) || (route.owner && role !== 'owner') || !showsPanel(route.screen.id, view, role)) return;
     if (route.screen.id === 'settings' && route.section) {
       const section = SETTINGS_SECTIONS.find(s => s.id === route.section);
       if (!section || (view !== 'pro' && PRO_SETTINGS.has(section.id))) return;

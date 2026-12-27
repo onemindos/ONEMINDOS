@@ -61,6 +61,19 @@ it('drops unknown and restricted screens from a simple person’s saved session'
   expect(personStorage('sam')!.getItem('shell.windows')).not.toMatch(/gone|sources|settings|nodes/);
 });
 
+it.each([['guest-demo', 'sam'], ['child-demo', 'kai']])('keeps the Fabric window of %s when another one opens, and after a reload', async (token, person) => {
+  const user = userEvent.setup();
+  const first = renderApp({ token, route: '/fabric' });
+  await screen.findByRole('region', { name: 'Fabric' });
+  await openScreen(user, /Market/);
+  await screen.findByRole('region', { name: 'Market' });
+  expect(screen.getByRole('region', { name: 'Fabric' })).toBeInTheDocument();
+  expect(personStorage(person)!.getItem('shell.windows')).toMatch(/\/fabric/);
+  first.unmount();
+  renderApp({ token });
+  expect(await screen.findByRole('region', { name: 'Fabric' })).toBeInTheDocument();
+});
+
 it('restores just the top screen on a narrow display', async () => {
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(max-width: 720px)', addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
   const rect = { x: 4, y: 4, width: 80, height: 80 };

@@ -14,7 +14,7 @@ export interface Part {
   icon: NavItem['icon'];
   /** Offered to owners and adults only, as the page it comes from always was. Without it everybody signed in may open the part. */
   pro?: boolean;
-  /** Needs the hub's monitoring:read, which a child or a teen does not have (core/onemind_core/routers/engine.py). */
+  /** Needs the hub's monitoring:read, which a guest, a child and a teen do not have (ROLE_SCOPES in core/onemind_core/identity/scopes.py). */
   monitoring?: boolean;
   /** Not in the side list: the Add button opens it. */
   button?: boolean;
@@ -40,7 +40,7 @@ export const thingPath = (id: string) => `/fabric/joined/${encodeURIComponent(id
 
 /** Whether this person may read a part. The hub decides the same again for every answer. */
 export function mayOpen(part: Part, view: View, role?: string | null): boolean {
-  if (part.monitoring && (view === 'unknown' || role === 'child' || role === 'teen')) return false;
+  if (part.monitoring && (view === 'unknown' || role === 'guest' || role === 'child' || role === 'teen')) return false;
   return !part.pro || view === 'pro';
 }
 

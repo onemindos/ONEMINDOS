@@ -52,9 +52,10 @@ test('the Overview counts what joined, not the web app of the hub, and each thin
   await expect(page.getByRole('heading', { level: 1, name: 'garage-workbench-raspberry-pi' })).toBeVisible();
 });
 
-test('the addresses from before Fabric was one app open their part', async ({ page }) => {
-  for (const [path, part] of [['nodes', 'Computers'], ['machines', 'Virtual machines'], ['devices', 'Devices'], ['onefleet', 'Overview'], ['control-hub?tab=logs', 'Logs'], ['add-machine', 'Add'], ['migrate', 'Add']] as const) {
+// One test for each address: a second load in the same page takes the main file from WebKit's cache, past the sample hub.
+for (const [path, part] of [['nodes', 'Computers'], ['machines', 'Virtual machines'], ['devices', 'Devices'], ['onefleet', 'Overview'], ['control-hub?tab=logs', 'Logs'], ['add-machine', 'Add'], ['migrate', 'Add']] as const) {
+  test(`the address /${path} from before Fabric was one app opens ${part}`, async ({ page }) => {
     await open(page, { width: 1280, height: 800 }, 'light', path);
     await expect(page.getByRole('navigation', { name: 'Fabric' }).getByRole('link', { name: part, exact: true })).toHaveAttribute('aria-current', 'page');
-  }
-});
+  });
+}
