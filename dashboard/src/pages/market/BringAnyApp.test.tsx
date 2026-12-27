@@ -9,6 +9,7 @@ import { App } from '../../App';
 import { HttpApi } from '../../api/client';
 import { MockApi } from '../../api/mock';
 import { SessionProvider } from '../../session';
+import { withClassicDesktop } from '../../test/spacesHub';
 
 const DIGEST = `ghcr.io/example/web:1.4@sha256:${'a'.repeat(64)}`;
 const READY = {
@@ -31,7 +32,7 @@ function setup(opts: { plan?: unknown; role?: 'owner' | 'adult' } = {}) {
     if (path === '/v1/deploy/compose/plan' || path === '/v1/deploy/helm/plan' || path === '/v1/deploy/image/plan') return Response.json(opts.plan ?? READY);
     return Response.json({});
   });
-  vi.stubGlobal('fetch', vi.fn(async (url: string) => (new URL(String(url), window.location.origin).pathname === '/v1/apps/notes/risk' ? Response.json(RISK) : Response.json({}))));
+  vi.stubGlobal('fetch', withClassicDesktop(vi.fn(async (url: string) => (new URL(String(url), window.location.origin).pathname === '/v1/apps/notes/risk' ? Response.json(RISK) : Response.json({})))));
   const http = new HttpApi({ token: 'test-only', fetchFn });
   const preview = async (type: 'app.install' | 'app.update', params: { app_id: string }) => ({ plan: { summary: `${type}: ${params.app_id}`, objects: [], volumes: [], warnings: [] }, plan_sha256: 'sha256:test', app_id: params.app_id, type, risk: 'write', policy_verdict: 'needs_approval', reason: null });
   const api = Object.assign(new MockApi('owner-demo'), {

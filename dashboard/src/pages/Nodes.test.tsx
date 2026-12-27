@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { HttpApi } from '../api/client';
 import { SessionProvider } from '../session';
+import { withClassicDesktop } from '../test/spacesHub';
 
 const params = { node_id: 'gpu', target_sha256: 'a'.repeat(64) };
 function mount(available = true, ambiguous = false, failedCapability = false, invalidFingerprint = false, rejection?: string, online = false) {
@@ -38,7 +39,7 @@ function mount(available = true, ambiguous = false, failedCapability = false, in
     if (path === '/v1/apps') return Response.json([]);
     return Response.json({ error: 'not_found', message: 'not configured in fixture' }, { status: 404 });
   });
-  vi.stubGlobal('fetch', fetch);
+  vi.stubGlobal('fetch', withClassicDesktop(fetch));
   const token = `test-wake-${available}-${ambiguous}-${failedCapability}-${rejection ?? ''}`;
   window.sessionStorage.setItem('onemind.token', token);
   render(<MemoryRouter initialEntries={['/nodes']}><SessionProvider deps={{ mock: false, makeApi: () => new HttpApi({ token }), knownPrincipal: () => ({ id: token, kind: 'person', role: 'owner' }) }}><App mock={false} /></SessionProvider></MemoryRouter>);

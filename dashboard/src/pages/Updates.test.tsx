@@ -7,6 +7,7 @@ import { App } from '../App';
 import { DEMO_TOKENS } from '../api/fixtures';
 import { MockApi } from '../api/mock';
 import { SessionProvider } from '../session';
+import { withClassicDesktop } from '../test/spacesHub';
 
 const node = {
   node_id: 'box0123456789', hostname: 'beelink', status: 'online', reported: true, channel: 'security',
@@ -23,7 +24,7 @@ function mount(route: (method: string, path: string, body: unknown) => Response)
     const path = new URL(String(url)).pathname;
     return route(init?.method ?? 'GET', path, init?.body ? JSON.parse(String(init.body)) : undefined);
   });
-  vi.stubGlobal('fetch', fetch);
+  vi.stubGlobal('fetch', withClassicDesktop(fetch));
   window.sessionStorage.setItem('onemind.token', 'owner-demo');
   render(<MemoryRouter initialEntries={['/settings/updates']}><SessionProvider deps={{ mock: false, makeApi: () => new MockApi('owner-demo'), knownPrincipal: () => DEMO_TOKENS['owner-demo'] }}><App mock={false} /></SessionProvider></MemoryRouter>);
   return fetch;

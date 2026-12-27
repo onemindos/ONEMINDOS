@@ -9,6 +9,7 @@ import { MockApi } from '../api/mock';
 import { backupsFromStatus, meshFromHub, osUpdatesFromHub, updatesFromHub } from '../data/homeExtras';
 import { homeLayoutStore } from '../data/prefs';
 import { SessionProvider } from '../session';
+import { withClassicDesktop } from '../test/spacesHub';
 
 const NOW = '2026-11-21T10:00:00Z';
 const backupStatus = { health: 'ok', reason: null, last_success_at: '2026-11-21T04:00:00Z', last_verified_restore_at: null, destinations: [{ id: 'd1' }] };
@@ -23,14 +24,14 @@ function showUpdatesWidget() {
 
 it('feeds Home from /v1/backups/status and /v1/os/updates', async () => {
   const paths: string[] = [];
-  vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request) => {
+  vi.stubGlobal('fetch', withClassicDesktop(vi.fn(async (url: string | URL | Request) => {
     const path = new URL(String(url)).pathname;
     paths.push(path);
     if (path === '/v1/backups/status') return response(backupStatus);
     if (path === '/v1/os/updates') return response(osStatus);
     if (path === '/v1/mesh') return response({ nodes: [], control: { state: 'off' } });
     return response({ error: 'not_found', message: path }, 404);
-  }));
+  })));
   window.sessionStorage.setItem('onemind.token', 'owner-demo');
   showUpdatesWidget();
   render(<MemoryRouter initialEntries={['/']}><SessionProvider deps={{ mock: false, makeApi: () => new MockApi('owner-demo'), knownPrincipal: () => DEMO_TOKENS['owner-demo'] }}><App mock={false} /></SessionProvider></MemoryRouter>);
@@ -57,13 +58,13 @@ it('maps backups, updates and mesh without inventing values', () => {
 });
 
 it('keeps Home mounted and shows a widget error when /v1/os/updates has no nodes array', async () => {
-  vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request) => {
+  vi.stubGlobal('fetch', withClassicDesktop(vi.fn(async (url: string | URL | Request) => {
     const path = new URL(String(url)).pathname;
     if (path === '/v1/backups/status') return response(backupStatus);
     if (path === '/v1/os/updates') return response({});
     if (path === '/v1/mesh') return response({ nodes: [], control: { state: 'off' } });
     return response({ error: 'not_found', message: path }, 404);
-  }));
+  })));
   window.sessionStorage.setItem('onemind.token', 'owner-demo');
   showUpdatesWidget();
   render(<MemoryRouter initialEntries={['/']}><SessionProvider deps={{ mock: false, makeApi: () => new MockApi('owner-demo'), knownPrincipal: () => DEMO_TOKENS['owner-demo'] }}><App mock={false} /></SessionProvider></MemoryRouter>);

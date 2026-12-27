@@ -5,6 +5,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { openScreen, renderApp, seriousViolations } from './test/helpers';
+import { withClassicDesktop } from './test/spacesHub';
 
 const T = { timeout: 4000 };
 
@@ -48,7 +49,7 @@ describe('Home', () => {
       }
       return Response.json({ error: 'not_found', message: 'Unavailable' }, { status: 404 });
     });
-    vi.stubGlobal('fetch', fetch);
+    vi.stubGlobal('fetch', withClassicDesktop(fetch));
     try {
       const firstClient = renderApp({ token: 'owner-demo', route: '/installed', mock: false });
       const dock = within(await screen.findByRole('navigation', { name: 'Main' }, T));

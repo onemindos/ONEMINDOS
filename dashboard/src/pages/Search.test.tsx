@@ -7,6 +7,7 @@ import { App } from '../App';
 import { DEMO_TOKENS } from '../api/fixtures';
 import { MockApi } from '../api/mock';
 import { SessionProvider } from '../session';
+import { withClassicDesktop } from '../test/spacesHub';
 
 const token = 'owner-demo';
 function mount() {
@@ -19,7 +20,7 @@ function gateway(answer: (url: URL) => Response) {
     const u = new URL(String(url));
     return u.pathname === '/v1/search' ? answer(u) : json({ error: 'not_found', message: u.pathname }, 404);
   });
-  vi.stubGlobal('fetch', fetch);
+  vi.stubGlobal('fetch', withClassicDesktop(fetch));
   return fetch;
 }
 afterEach(() => vi.unstubAllGlobals());
@@ -65,7 +66,7 @@ it('explains a search index that is not ready (503) without a stack trace', asyn
 
 it('opens the exact returned file in Files after checking the signed-in account can read it', async () => {
   const calls: URL[] = [];
-  vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+  vi.stubGlobal('fetch', withClassicDesktop(vi.fn(async (input: string) => {
     const url = new URL(input);
     calls.push(url);
     switch (url.pathname) {
@@ -80,7 +81,7 @@ it('opens the exact returned file in Files after checking the signed-in account 
         text: { excerpt: 'Actual linked preview', truncated: false } });
       default: return json({ error: 'not_found', message: 'No fixture for this route' }, 404);
     }
-  }));
+  })));
   mount();
   const user = userEvent.setup();
   await user.type(await screen.findByRole('searchbox'), 'plan{Enter}');
