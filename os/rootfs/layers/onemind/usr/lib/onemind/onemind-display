@@ -1,4 +1,9 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
 # onemind-display.service (and `onemind-display shot PATH`): onemind_display.py with the gateway venv's pinned Python.
+# WO-71: a held brightness key repeats about 25 times a second, also at the lock screen. One step runs at a time; a press
+# that arrives while one runs is dropped here, before Python starts.
+case "${1:-}" in brightness-up|brightness-down)
+  exec /usr/bin/flock --nonblock "${XDG_RUNTIME_DIR:?}/onemind-brightness.lock" /usr/lib/onemind/gateway/venv/bin/python3 -I /usr/lib/onemind/onemind_display.py "$@" ;;
+esac
 exec /usr/lib/onemind/gateway/venv/bin/python3 -I /usr/lib/onemind/onemind_display.py "$@"

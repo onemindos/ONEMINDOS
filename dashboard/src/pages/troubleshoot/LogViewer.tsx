@@ -3,10 +3,11 @@
 // Read only, so nothing waits for an approval, but the hub audits each read. The hub redacts every line
 // (tokens, passwords, keys, e-mail, IP and MAC addresses) and limits size and rate; this page shows what it
 // sends as plain text and strips terminal control characters. The SDK client speaks JSON, so this one
-// text endpoint is read with fetch and the same bearer token and protocol header.
+// text endpoint is read with fetch, the same sign-in and the protocol header.
 import { useEffect, useId, useRef, useState } from 'react';
 import { PROTOCOL_HEADER, PROTOCOL_VERSION } from '@onemind/sdk';
 import { Button, Card } from '@onemind/ui';
+import { bearer } from '../../lib/browserSession';
 
 const PRIORITIES = [
   ['', 'Everything'], ['err', 'Errors and worse'], ['warning', 'Warnings and worse'], ['notice', 'Notices and worse'], ['info', 'Info and worse'],
@@ -51,7 +52,7 @@ export function LogViewer({ token }: { token: string }) {
   };
   const open = async (follow: boolean, signal: AbortSignal) => {
     const res = await fetch(window.location.origin + query(follow), {
-      headers: { Authorization: `Bearer ${token}`, [PROTOCOL_HEADER]: String(PROTOCOL_VERSION) }, signal, cache: 'no-store',
+      headers: { ...bearer(token), [PROTOCOL_HEADER]: String(PROTOCOL_VERSION) }, signal, cache: 'no-store',
     });
     if (!res.ok) throw new Error(await failure(res));
     return res;

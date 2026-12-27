@@ -61,9 +61,29 @@
 
 .dsk-preview-app { min-width: 0; max-width: 15rem; position: relative; }
 .dsk-preview-app-button { max-width: 100%; }
-.dsk-preview-current { flex: 0 1 auto; max-width: min(13rem, 18vw); }
-.dsk-preview-current .om-icon { flex: none; }
-.dsk-preview-current span, .dsk-preview-app-button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.dsk-preview-app-button span, .dsk-space-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* The Space's name and its menu (spaces/SpaceMenu.tsx). When the bar is full, this name gets shorter before anything else. */
+.dsk-space-slot { display: flex; flex: 0 1000 auto; min-width: 0; }
+.dsk-space { display: flex; align-items: center; gap: var(--om-space-1); min-width: 0; position: relative; }
+.dsk-space-name { flex: 0 1 auto; max-width: 16rem; font-weight: var(--om-font-weight-semibold); }
+.dsk-space-name .om-icon { flex: none; }
+.dsk-space-name[data-unsaved] { background: var(--om-color-bad-bg); color: var(--om-color-bad-fg); }
+.dsk-space-saving { flex: none; font-size: var(--om-font-size-xs); opacity: 0.85; }
+.dsk-preview-bar .dsk-space-menu {
+  right: auto; left: 0; width: 20rem; max-width: calc(100vw - 2 * var(--om-space-2)); gap: 0;
+  max-height: calc(100dvh - var(--dsk-bar-real, 44px) - var(--om-space-6)); overflow-y: auto; overscroll-behavior: contain;
+  background: var(--om-color-surface-raised); outline: none;
+}
+.dsk-preview-bar .dsk-space-menu[hidden] { display: none; }
+.dsk-space-section + .dsk-space-section { margin-top: var(--om-space-1); padding-top: var(--om-space-1); border-top: 1px solid var(--om-color-border); }
+.dsk-space-section .dsk-space-section { border: 0; margin: 0; padding: 0; }
+.dsk-space-title, .dsk-space-facts p, .dsk-space-failed p { margin: 0; padding: var(--om-space-1) var(--om-space-2); font-size: var(--om-font-size-xs); color: var(--om-color-text-muted); overflow-wrap: anywhere; }
+.dsk-space-failed p { color: var(--om-color-bad-fg); font-size: var(--om-font-size-sm); }
+.dsk-space-check { flex: none; display: inline-flex; width: 14px; }
+.dsk-space-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dsk-space-hint { flex: none; font: inherit; font-size: var(--om-font-size-xs); color: var(--om-color-text-muted); }
+.dsk-menu-item:is(:hover, :focus-visible) .dsk-space-hint { color: inherit; }
+.dsk-space-menu .dsk-menu-item:disabled { opacity: 0.55; cursor: default; }
 .dsk-preview-app .dsk-menu { right: auto; left: 0; background: var(--om-color-surface-raised); }
 .dsk-preview-app .dsk-menu[hidden] { display: none; }
 .dsk-preview-space-list { display: flex; flex-wrap: wrap; gap: var(--om-space-2); }
@@ -90,7 +110,6 @@
   .dsk-preview-bar .oms-bell { width: 23px; height: 24px; }
   .dsk-preview-bar .oms-bell-text { width: auto; }
   .dsk-preview-bar .dsk-avatar { width: 20px; height: 20px; }
-  .dsk-preview-current { max-width: 5rem; overflow: hidden; }
 }
 
 /* The notification and control-centre sheets anchor to the viewport on narrow screens. */
@@ -99,6 +118,8 @@
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
+  .dsk-preview-bar .dsk-space-menu { position: fixed; top: calc(var(--dsk-bar-real, 44px) + var(--om-space-1)); left: var(--om-space-2); right: var(--om-space-2); width: auto; }
+  .dsk-space-menu .dsk-menu-item { min-height: var(--om-layout-touch-target); }
 }
 
 @media (max-width: 540px) {
@@ -106,8 +127,6 @@
 }
 
 @media (max-width: 430px) {
-  .dsk-preview-current { max-width: 42px; }
-  .dsk-preview-current .om-icon { display: none; }
   .dsk-preview-needs-text { display: none; }
   .dsk-preview-needs-compact { display: inline-flex; align-items: center; gap: 2px; }
   .dsk-preview-hub-label {
@@ -121,8 +140,6 @@
 }
 
 @media (max-width: 370px) {
-  .dsk-preview-current span { display: none; }
-  .dsk-preview-current .om-icon { display: block; }
   .dsk-preview-tools .dsk-preview-control { min-width: 18px; padding-inline: 1px; }
 }
 

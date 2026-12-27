@@ -34,6 +34,20 @@ describe('withReadCoalescing', () => {
     expect(f).toHaveBeenCalledTimes(2);
   });
 
+  it('never shares a read of one browser sign-in with the next: the cookie names the person, no header does', async () => {
+    const { f, release } = slow();
+    const get = withReadCoalescing(f);
+    document.cookie = 'onemind_csrf=first; path=/';
+    const asks = [get('/v1/me'), get('/v1/me')];
+    document.cookie = 'onemind_csrf=second; path=/'; // somebody else signed in, the first read is still on its way
+    asks.push(get('/v1/me'));
+    document.cookie = 'onemind_csrf=; path=/; max-age=0';
+    asks.push(get('/v1/me'));
+    release();
+    await Promise.all(asks);
+    expect(f).toHaveBeenCalledTimes(3);
+  });
+
   it('keeps different addresses, tokens and header sets apart', async () => {
     const { f, release } = slow();
     const get = withReadCoalescing(f);

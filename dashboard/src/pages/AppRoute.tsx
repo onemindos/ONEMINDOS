@@ -12,11 +12,8 @@ import CalculatorScreen from '../apps/calculator/CalculatorScreen';
 import ClockScreen from '../apps/clock/ClockScreen';
 import { NativeLibrary } from '../apps/media/NativeLibrary';
 import { useBuiltinApps } from '../apps/registry';
-import { builtInScreenPath } from '../lib/appLinks';
-import { SCREENS } from '../screens/registry';
+import { appScreen } from '../lib/appScreens';
 import { AppPage } from './AppPage';
-
-const SCREEN_PATHS: ReadonlyMap<string, string> = new Map(SCREENS.filter((s) => !s.path.includes(':')).map((s) => [s.id, s.path]));
 
 const PRESENTATIONS = import.meta.glob<BuiltinRecordPresentation>('../apps/*/presentation.tsx', {
   eager: true,
@@ -25,12 +22,9 @@ const PRESENTATIONS = import.meta.glob<BuiltinRecordPresentation>('../apps/*/pre
 
 export function AppRoute() {
   const { appId = '', '*': route = '' } = useParams();
-  const screen = builtInScreenPath(appId, route, SCREEN_PATHS);
-  // The native book catalogue shares an ID with the older Offline library screen.
-  // Legacy's own screen is chat, agents and teams; its saved conversations are records under /apps/legacy/records.
-  const savedLegacy = appId === 'legacy' && route.startsWith('records/');
-  if (screen && appId !== 'library' && !savedLegacy) return <Navigate to={screen} replace />;
-  return <RegisteredApp appId={appId} route={route} fallback={screen} />;
+  const screen = appScreen(appId, route);
+  if (screen?.always) return <Navigate to={screen.path} replace />;
+  return <RegisteredApp appId={appId} route={route} fallback={screen?.path} />;
 }
 
 function RegisteredApp({ appId, route, fallback }: { appId: string; route: string; fallback: string | undefined }) {

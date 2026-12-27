@@ -7,7 +7,7 @@ kind: App
 metadata:
   id: grafana
   name: "Grafana"
-  version: "13.3.1"
+  version: "13.4.0"
   description: "The open and composable observability and data visualization platform. Visualize metrics, logs, and traces from multiple sources like Prometheus, Loki, Elasticsearch, InfluxDB, Postgres and many more."
   # Market category slug from docs/design/TAXONOMY.md §1 (sub-tags are listed in README.md until
   # the schema has metadata.tags).
@@ -24,7 +24,7 @@ metadata:
     github: "https://github.com/grafana/grafana"
     website: "https://grafana.com"
     support: "https://github.com/grafana/grafana/issues"
-  upstream: {release: "v13.3.1", released_at: "2026-11-10T21:31:44Z", archived: false}
+  upstream: {release: "v13.4.0", released_at: "2026-12-08T15:30:18Z", archived: false}
   tier: verified   # set by CI (sdk/tools/app-gate --tier write), not by hand
 spec:
   archs: [amd64, arm64]

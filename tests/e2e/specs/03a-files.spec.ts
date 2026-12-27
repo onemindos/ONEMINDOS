@@ -26,6 +26,16 @@ test('Files uploads bytes and shares them only after owner approval', async ({ p
   await page.goto('/files');
   await expect(page.getByRole('button', { name: 'Upload files' })).toBeEnabled();
   await page.locator('input[type=file]').setInputFiles({ name, mimeType: 'text/plain', buffer: content });
+  const preview = page.getByRole('button', { name: `Preview ${name}` });
+  await preview.click({ button: 'right' });
+  const fileMenu = page.getByRole('menu', { name, exact: true });
+  await expect(fileMenu.getByRole('menuitem', { name: 'Open', exact: true })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(fileMenu).toBeHidden();
+  await expect(preview).toBeFocused();
+  await preview.press('Shift+F10');
+  await fileMenu.getByRole('menuitem', { name: 'Open', exact: true }).click();
+  await expect(page.getByText(content.toString().trim(), { exact: true })).toBeVisible();
   await page.getByRole('button', { name: `Share link for ${name}` }).click();
   const share = page.getByRole('dialog', { name: `Share link for ${name}` });
   await share.getByLabel('Expires after').selectOption({ label: '1 hour' });

@@ -14,7 +14,7 @@ import { TextField, useBusy } from './parts';
 type FinishBody = components['schemas']['SetupFinishBody'];
 
 export function IdentitySetup({ owner, onDone }: { owner: boolean; onDone: () => void }) {
-  const { api, signOut } = useSignedIn();
+  const { api, leave } = useSignedIn();
   const me = usePoll(() => api.me(), 0);
   const [busy, run] = useBusy();
   const [kit, setKit] = useState<components['schemas']['SetupKit']>();
@@ -89,7 +89,7 @@ export function IdentitySetup({ owner, onDone }: { owner: boolean; onDone: () =>
         <Button variant="primary" disabled={busy} onClick={loadKit}>{t('kit.continue')}</Button>
       </> : <Button variant="primary" onClick={onDone}>{t('enrol.identity.done')}</Button>}
     </>}
-    <Button variant="ghost" disabled={busy} onClick={signOut}>{t('account.signout')}</Button>
+    <Button variant="ghost" disabled={busy} onClick={leave}>{t('account.signout')}</Button>
     {error && <p role="alert" className="om-note om-tone-bad">{error}</p>}
   </SignInCard>;
 }

@@ -26,6 +26,13 @@ against everyone who may open the screen, as before. Who may open it is one rule
 every wrong try counts on one limit for the whole screen, so trying several names gives nobody more tries. The names go
 only to a program of the box's own screen account, never to a web page (screenpeer.from_box_screen_program).
 Nothing here ever creates a session; it only locks and unlocks ones that exist.
+
+**The page's own lock.** Any browser session, wherever it is, can also lock itself: the signed-in page calls
+POST /v1/auth/session/lock (its cookie and its OneMind-CSRF header). It is refused on the same routes, with its own
+reason (401 session_locked), so a page can tell it from the box screen's lock. There is no unlock for it: the person
+signs in again, by the ordinary route with its rate limit and audit, and the hub ends the locked session
+(IdentityService.start_session). Installed apps opened before go on until their own hour is over; on the box's own
+screen they close with the page (IdentityService.app_session).
 """
 
 from __future__ import annotations
@@ -40,15 +47,16 @@ from fastapi import Request
 from sqlalchemy import select
 
 from ..auth import Principal
-from ..errors import ApiError
+from ..errors import ApiError, ValidSignInRefused
 from .crypto import verify_password
 from .models import SessionRow, UserRow, iso, utc
 
 if TYPE_CHECKING:
     from .service import IdentityService
 
-# Routes a locked screen session may still call: signing out, and the lock itself.
-OPEN_WHEN_LOCKED = {("POST", "/v1/auth/logout"), ("POST", "/v1/auth/screen/lock"), ("POST", "/v1/auth/screen/unlock")}
+# Routes a locked session may still call: signing out, and the locks themselves.
+OPEN_WHEN_LOCKED = {("POST", "/v1/auth/logout"), ("POST", "/v1/auth/screen/lock"), ("POST", "/v1/auth/screen/unlock"),
+                    ("POST", "/v1/auth/session/lock")}
 LOCK_REQUEST = "lock-request"  # in the display folder; onemind-display shows swaylock when it changes
 LAST_PERSON = "last-person.json"  # in the display folder, for the gateway only: who opened the screen last, and when
 LIMIT_KEY = "screen-unlock"
@@ -83,8 +91,15 @@ class ScreenLock:
             self.svc.repo.update(SessionRow, [SessionRow.id == s.id, SessionRow.locked_at.is_(None)], {"locked_at": now})
             self.svc.emit("auth", "screen.locked", {"session_ids": [s.id], "by": "idle", "user_id": user.id},
                           self.svc.principal_for(user))
-        raise ApiError(401, "unauthenticated", "the box's screen is locked: unlock it at the box with your password, "
-                       "or sign in again", reason="screen_locked")
+        # The page behind the lock goes on asking. Counted as failed sign-ins, its questions would shut out this address,
+        # and the lock with it (WO-130). A wrong password at the lock (unlock, below) does count.
+        raise ValidSignInRefused(401, "unauthenticated", "the box's screen is locked: unlock it at the box with your "
+                                 "password, or sign in again", reason="screen_locked")
+
+    @staticmethod
+    def refuse_if_page_locked(request: Request, s: SessionRow) -> None:
+        if s.page_locked_at is not None and (request.method, request.url.path) not in OPEN_WHEN_LOCKED:
+            raise ApiError(401, "unauthenticated", "this page is locked: sign in again to go on", reason="session_locked")
 
     # ---- lock and unlock ------------------------------------------------------------------------------
     def can_unlock(self) -> bool:

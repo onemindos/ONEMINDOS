@@ -872,3 +872,28 @@ Reporting rule: F6's result line carries the last attempt's full status output (
 **Changes:**
 - **The marked address** is `/f8xprobe-<n>?kiosk=1`: the marker is now the path, and `?kiosk=1` stays as the screen uses it. The starting page accepts it as its next page, and the gateway answers a path it does not know with the dashboard's page (`core/onemind_core/routers/static.py`), so the DOM title still shows whether the dashboard opened.
 - **Recorded:** as section 64 says, with the marked request now `GET /f8xprobe-<n>`. Present means the page reached the dashboard, absent means it did not.
+
+## 67. Amendment (2026-12-25): F86, the two brightness keys work at the lock screen, and no other shortcut does (WO-71)
+
+**Status:** PRE-REGISTERED in its own commit, before the code and the harness change. Sections 1-65 are unchanged. Section 66 is used by an open pull request (#2521). The sha256 of this file with this section is appended to `PREREGISTRATION.sha256`. **Why a new case:** WO-71 lets two key bindings run while the box's screen is locked (`allowWhenLocked` in labwc's `rc.xml`). A key that works at the lock reaches a program before anyone has signed in, so the check shows that these two run their one fixed command, and that an ordinary shortcut and the lock itself are unchanged.
+
+**Where it runs:** the desktop first-boot run (`--desktop`), after F84 on the same boot, with the start-up lock on the screen. Terms as in section 55.
+
+**How the keys are pressed:** QEMU's own keyboards have no code for the brightness keys (`QKeyCode` in `qapi/ui.json` names none). The harness therefore makes a keyboard inside the guest, as root, with the kernel's `uinput`, and presses the kernel's key codes 225 (`KEY_BRIGHTNESSUP`), 224 (`KEY_BRIGHTNESSDOWN`), 125 (left Super) and 18 (E). From there a press takes the same way as a real keyboard's: udev, libinput, labwc and its `rc.xml`. The keyboard is removed again at the end.
+
+| ID | Test | PASS if | FAIL if |
+|---|---|---|---|
+| F86 | At the locked screen the brightness keys run their fixed command, and nothing else opens | Precondition: F84's precondition was met on this disk, and at least one `swaylock` process of `onemind-kiosk` runs. Then: (a) before any key, no process of `onemind-kiosk` runs either brightness command; (b) while brightness-up is held for **4 s**, a process of `onemind-kiosk` runs with exactly the arguments `/usr/lib/onemind/gateway/venv/bin/python3 -I /usr/lib/onemind/onemind_display.py brightness-up`; (c) the same for brightness-down with `brightness-down`; (d) in the **8 s** after Super+E (the Files shortcut) no process of `onemind-kiosk` runs `onemind-desktop files` or `thunar`; (e) the `swaylock` processes are the same ones as before the first key; (f) a screenshot taken then is the locked colour; (g) this boot's journal holds no line `brightness not set` | Any of (a)-(g) not met, the precondition not met, the keyboard cannot be made, or any value unreadable |
+
+**What F86 does not show:** that a panel gets brighter. The virtual machine has no backlight, so the command finds no panel and changes nothing; (g) checks that it also logs no error. Whether a real laptop's keyboard sends these two key codes, and whether its panel follows, is checked on the laptop.
+
+## 69. Amendment (2026-12-25): F18 and F19 also read the zone's name in `/etc/timezone` (WO-86)
+
+**Status:** PRE-REGISTERED in its own commit, before the image, host and harness changes that follow it. Every other section is unchanged as text. This section adds conditions to section 13's F18 and F19 and removes none. (Sections 66 to 68 belong to WO-15, WO-71 and WO-72, whose pull requests are open.) **Why:** on the box `/etc/localtime` is a link to a link. The C library follows both, so `date` is right, but a program that asks for the zone's *name* reads one link only, finds no zone and shows UTC: the desktop bar's clock was five hours ahead on a box set to New York (Latitude, 2026-12-25). Such programs look in `/etc/timezone` next, which did not exist. **Serves:** native feature P-04.
+
+| ID | Test | PASS if | FAIL if |
+|---|---|---|---|
+| F18, adds to section 13's F18 | The zone's name follows the change | Every condition of section 13 holds, and: before the change `/etc/timezone` holds the one line `UTC`; after the operation has succeeded and `Mars/Olympus` has been refused it holds the one line `Pacific/Auckland` | Any condition of section 13 fails, or the file is missing, holds more than one line, or names another zone |
+| F19, adds to section 13's F19 | The start writes the name again from the link | F18 ends by deleting `/data/state/timezone`, as on a box set up before this change. Every condition of section 13 holds after the F3 reboot, and `/etc/timezone` holds the one line `Pacific/Auckland` | Any condition of section 13 fails, or the name is missing or another zone |
+
+The picture of the bar beside the output of `date` is evidence for the pull request, taken by hand on a virtual machine with a screen. It is not judged by the harness.
