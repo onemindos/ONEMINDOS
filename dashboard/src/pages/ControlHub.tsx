@@ -17,6 +17,7 @@ import { boardPanels, useBoard } from './ControlHubLive';
 import { AlertsList, BackupFacts, KubernetesList, Panel, SlotList, StorageFacts } from './ControlHubPanels';
 import { LogsPanel } from './ControlHubLogs';
 import { SecretsPanel } from './ControlHubSecrets';
+import { OpenProtectSpace } from './spaces/OpenProtectSpace';
 
 const NODE_TONE: Record<NodeStatus, Tone> = { online: 'ok', stale: 'warn', offline: 'bad' };
 // core/onemind_core/models.py CatalogApp.status: 'installed' is the running state.
@@ -51,6 +52,7 @@ export function ControlHub() {
   return (
     <div className="dash-stack">
       <PageHeader title="Control Hub" lede="Every machine and workload on this box. Each change files a request; nothing changes until an owner approves it." />
+      <OpenProtectSpace />
       <div role="tablist" aria-label="Control Hub" className="dash-actions">
         {TABS.map((t) => (
           <Button key={t.id} role="tab" id={`ch-tab-${t.id}`} aria-selected={tab === t.id} aria-controls="ch-panel" size="sm" variant={tab === t.id ? 'primary' : 'ghost'} onClick={() => setParams(t.id === 'overview' ? {} : { tab: t.id }, { replace: true })}>{t.label}</Button>

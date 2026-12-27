@@ -96,10 +96,13 @@ export function SlotList({ nodes }: { nodes: NodeRecord[] }) {
     <ul className="dash-list" aria-label="A/B slots by machine">
       {nodes.map((n) => {
         const slots = slotsOf(n);
+        const booted = n.rauc?.booted_slot;
+        const slotSummary = n.rauc?.present === false ? 'no A/B system slots'
+          : booted ? `running slot ${booted}` : 'booted slot not reported';
         return (
           <li key={n.node_id}>
             <strong>{n.hostname}</strong>:{' '}
-            {n.rauc?.present ? `running slot ${n.rauc.booted_slot ?? 'unknown'}` : 'no A/B system slots'}
+            {slotSummary}
             {slots.length > 0 && (
               <ul>
                 {slots.map((s) => (
