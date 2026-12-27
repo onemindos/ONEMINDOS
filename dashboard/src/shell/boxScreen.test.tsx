@@ -108,8 +108,25 @@ it('uses the same single confirmation from the native bar and handles the singul
   await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull());
 });
 
-it.each([0, undefined])('signs out without a dialog on zero or unavailable readback (%s)', async (count) => {
-  hub.count = count;
+it('asks before it signs out when the number of open programs is not known, and Cancel leaves the desk open', async () => {
+  await dock({ route: '/?kiosk=1&open=sign-out' });
+  const question = await screen.findByRole('dialog', { name: 'Sign out of this screen?' });
+  expect(question).toHaveTextContent('This closes every program that is open on this screen.');
+  expect(question).toHaveTextContent('Unsaved changes may be lost.');
+  expect(question).not.toHaveTextContent(/unknown|undefined|\d/);
+  await userEvent.click(within(question).getByRole('button', { name: 'Cancel' }));
+  expect(screen.queryByRole('dialog', { name: 'Sign out of this screen?' })).toBeNull();
+  expect(screen.getByRole('navigation', { name: 'Main' })).toBeVisible();
+  // Asked again, and this time meant.
+  await userEvent.click(screen.getByRole('button', { name: 'OneMind menu' }));
+  await userEvent.click(within(screen.getByRole('group', { name: 'Leave' })).getByRole('button', { name: /^Sign out/ }));
+  await userEvent.click(within(await screen.findByRole('dialog', { name: 'Sign out of this screen?' })).getByRole('button', { name: 'Sign out' }));
+  await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull());
+  expect(hub.countReads).toBe(2);
+});
+
+it('signs out without a dialog when no program is open', async () => {
+  hub.count = 0;
   renderApp({ token: 'owner-demo', mock: false, route: '/?kiosk=1&open=sign-out' });
   await waitFor(() => expect(hub.countReads).toBe(1));
   await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull());

@@ -646,6 +646,7 @@ class IdentityService:
                 self.screen.forget_seat_eligibility(s.user_id)
                 self.screen.invalidate_handoff(s.user_id)
             self.repo.update(SessionRow, [SessionRow.id == s.id, SessionRow.revoked_at.is_(None)], {"revoked_at": self.now()})
+            self.screen.session_revoked(s.id)
         self.emit("auth", "session.revoked", {"session_id": s.id, "user_id": s.user_id}, p)
 
     def lock_session(self, ctx: AuthContext | None) -> None:
@@ -664,6 +665,7 @@ class IdentityService:
             self.screen.invalidate_handoff(ctx.session.user_id)
             self.screen.forget_seat_eligibility(ctx.session.user_id)
             self.repo.update(SessionRow, [SessionRow.id == ctx.session.id], {"revoked_at": self.now()})
+            self.screen.session_revoked(ctx.session.id)
         self.emit("auth", "logout", {"session_id": ctx.session.id}, ctx.principal)
 
     def refresh(self, request: Request, refresh_token: str) -> dict:

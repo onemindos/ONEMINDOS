@@ -233,7 +233,7 @@ function DesktopShellContent(props: DesktopShellProps) {
   const box = useBoxScreen();
   const atBox = Boolean(box);
   const readProgramCount = useScreenProgramCount();
-  const [signOutCount, setSignOutCount] = useState<number | null>(null);
+  const [signOutCount, setSignOutCount] = useState<number | 'unknown' | null>(null);
   const askingToSignOut = useRef(false);
   const active = useRef(false);
   useEffect(() => {
@@ -249,8 +249,9 @@ function DesktopShellContent(props: DesktopShellProps) {
     }
     const count = await readProgramCount();
     if (!active.current) return;
-    if (count !== undefined && count > 0) setSignOutCount(count);
-    else onSignOut();
+    // Only a clear 0 leaves without a question: no answer may be a program with unsaved work.
+    if (count === 0) onSignOut();
+    else setSignOutCount(count ?? 'unknown');
   };
   const cancelSignOut = () => {
     askingToSignOut.current = false;
@@ -373,7 +374,8 @@ function DesktopShellContent(props: DesktopShellProps) {
         onClose={cancelSignOut}
         actions={<><Button variant="secondary" onClick={cancelSignOut}>Cancel</Button>
           <Button variant="danger" onClick={() => { setSignOutCount(null); onSignOut(); }}>Sign out</Button></>}>
-        <p>This closes {signOutCount} open {signOutCount === 1 ? 'program' : 'programs'} on this screen.</p>
+        <p>{signOutCount === 'unknown' ? 'This closes every program that is open on this screen.'
+          : `This closes ${signOutCount} open ${signOutCount === 1 ? 'program' : 'programs'} on this screen.`}</p>
         <p>Unsaved changes may be lost.</p>
       </Dialog>
       <a href="#om-main" className="om-skip">
