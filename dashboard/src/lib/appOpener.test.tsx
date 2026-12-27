@@ -35,7 +35,7 @@ const requestApp = vi.fn();
 vi.mock('../session', () => ({ useSignedIn: () => signedIn, useSession: () => ({ signOut: vi.fn() }) }));
 vi.mock('../data/hub', async (real) => ({ ...(await real<object>()), useHub: () => ({
   instance: { data: {} }, nodes: { data: [] }, actions: { data: [] }, apps: { data: APPS, loading: false },
-  ...permissions, now: Date.now(), asOf: new Date().toISOString(), reloadAll: vi.fn(), appName: (id: string) => id,
+  ...permissions, now: Date.now(), asOf: new Date().toISOString(), state: 'answering', timeOf: () => new Date().toISOString(), reloadAll: vi.fn(), appName: (id: string) => id,
 }) }));
 vi.mock('../shell/Shell', () => ({ useShell: () => ({ role: 'owner', view: 'pro', nav: [], requestApp, openPalette: vi.fn() }), useActivity: () => ({ events: [] }) }));
 vi.mock('../shell/spacesDesktop', async (real) => ({ ...(await real<object>()), useSpacesDesktop: () => ({ enabled: true }) }));

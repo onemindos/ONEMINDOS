@@ -178,7 +178,7 @@ describe('Home after a pause', () => {
     const visible = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
     fate = all('never');
     await pass(9000); // a held page: its last request went out and never came back
-    sleep(1800_000);
+    sleep(600_000); // not longer than the owner's page stays open without a touch: it locks after 15 minutes
     visible.mockReturnValue('visible');
     fate = all(500);
     act(() => { document.dispatchEvent(new Event('visibilitychange')); });
