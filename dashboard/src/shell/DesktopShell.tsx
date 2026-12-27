@@ -34,7 +34,7 @@ import { useSpacesDesktop } from './spacesDesktop';
 import { DiscProvider } from './disc/DiscProvider';
 import { Ambient } from './ambient/Ambient';
 import { ambientEnabled } from './ambient/ambientRules';
-import { inKiosk } from './lock/state';
+import { askSeatBeforeSignOut, inKiosk } from './lock/state';
 import { RunBar, type WaitingRequest } from './RunBar';
 import { FleetCountsView, NeedsYouChip, type FleetCounts } from './StatusStrip';
 import { overlayOpen } from './overlay';
@@ -262,11 +262,21 @@ function DesktopShellContent(props: DesktopShellProps) {
       onSignOut();
       return;
     }
+    // Asked together, so the sign-out that needs no question is not later for it.
+    const seat = askSeatBeforeSignOut();
     const count = await readProgramCount();
-    if (!active.current) return;
     // Only a clear 0 leaves without a question: no answer may be a program with unsaved work.
-    if (count === 0) onSignOut();
-    else setSignOutCount(count ?? 'unknown');
+    if (count === 0) {
+      await seat;
+      onSignOut(); // also when this page has gone meanwhile: the person asked for it
+    } else if (active.current) setSignOutCount(count ?? 'unknown');
+  };
+  /** The dialog's own button. It asks the hub now: the answer from when the dialog opened may be too old. The dialog is
+   *  gone and `askingToSignOut` stays set, so a second press while this waits does nothing. */
+  const confirmSignOut = async () => {
+    setSignOutCount(null);
+    await askSeatBeforeSignOut();
+    onSignOut();
   };
   const cancelSignOut = () => {
     askingToSignOut.current = false;
@@ -399,7 +409,7 @@ function DesktopShellContent(props: DesktopShellProps) {
       <Dialog open={signOutCount !== null} title="Sign out of this screen?"
         onClose={cancelSignOut}
         actions={<><Button variant="secondary" onClick={cancelSignOut}>Cancel</Button>
-          <Button variant="danger" onClick={() => { setSignOutCount(null); onSignOut(); }}>Sign out</Button></>}>
+          <Button variant="danger" onClick={() => void confirmSignOut()}>Sign out</Button></>}>
         <p>{signOutCount === 'unknown' ? 'This closes every program that is open on this screen.'
           : `This closes ${signOutCount} open ${signOutCount === 1 ? 'program' : 'programs'} on this screen.`}</p>
         <p>Unsaved changes may be lost.</p>

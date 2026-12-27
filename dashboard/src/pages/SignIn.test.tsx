@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import * as webauthn from '../lib/webauthn';
 import { takeInvite } from '../lib/invite';
-import { writeLastUse, writeRecord } from '../lib/browserSession';
+import { readRecord, writeLastUse, writeRecord } from '../lib/browserSession';
 import { SessionProvider } from '../session';
 
 interface Sent { method: string; path: string; body: Record<string, unknown> }
@@ -219,6 +219,58 @@ describe('after a sign-out', () => {
     await leaveHere();
     expect(await screen.findByLabelText('Password')).toBeVisible();
     expect(seen.titles).not.toContain('Signing out…');
+    stop();
+  });
+
+  /** A window without the desktop mark, open beside the one that signs out: it asks nothing and only hears the record. */
+  async function otherWindow(lockComing: object) {
+    window.history.replaceState(null, '', '/?kiosk=1');
+    hub.signedIn = true;
+    document.cookie = 'onemind_csrf=csrf-1; path=/';
+    writeLastUse(Date.now());
+    open();
+    await desktop();
+    let fields = 0;
+    const watch = new MutationObserver(() => { fields += document.querySelectorAll('.dash-signin input, .dash-signin form').length; });
+    watch.observe(document.body, { childList: true, subtree: true });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    // An hour later on the page's clock, so nothing that a test before this one heard about the lock still counts.
+    const now = performance.now.bind(performance);
+    vi.spyOn(performance, 'now').mockImplementation(() => now() + 3_600_000);
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: 'onemind.sign-in',
+        newValue: JSON.stringify({ state: 'out', at: Date.now(), told: true, left: true, ...lockComing }) }));
+    });
+    expect(of(idle)).toHaveLength(0);
+    return { fields: () => fields, stop: () => watch.disconnect() };
+  }
+
+  it('shows no form in another window that only hears that the box\'s lock is coming', async () => {
+    const { fields, stop } = await otherWindow({ lockComing: true });
+    expect(screen.getByRole('heading', { level: 1, name: 'Signing out…' })).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(9_900));
+    expect(screen.getByRole('heading', { level: 1, name: 'Signing out…' })).toBeVisible();
+    expect(fields()).toBe(0);
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(screen.getByLabelText('Password')).toBeVisible();
+    stop();
+  });
+
+  it.each([[{}], [{ lockComing: 'true' }], [{ lockComing: 1 }], [{ lockComing: false }]])('shows the form at once in another window when the record says %j', async (field) => {
+    const { stop } = await otherWindow(field);
+    expect(screen.getByLabelText('Password')).toBeVisible();
+    expect(screen.queryByRole('heading', { level: 1, name: 'Signing out…' })).toBeNull();
+    stop();
+  });
+
+  it.each([
+    ['a box whose lock takes over', watched, true],
+    ['a box without that lock', () => no(404, 'not_found'), undefined],
+  ] as const)('tells the other windows about the lock on %s only', async (_, answer, said) => {
+    const { stop } = await signOut(box, answer);
+    await act(() => vi.advanceTimersByTimeAsync(100)); // the hub has heard the sign-out too, and the word is still there
+    expect(readRecord()).toMatchObject({ state: 'out', told: true, left: true });
+    expect((readRecord() as { lockComing?: true }).lockComing).toBe(said);
     stop();
   });
 
