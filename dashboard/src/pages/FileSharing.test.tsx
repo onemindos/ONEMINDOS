@@ -7,6 +7,7 @@ import { App } from '../App';
 import { DEMO_TOKENS } from '../api/fixtures';
 import { MockApi } from '../api/mock';
 import { SessionProvider } from '../session';
+import { spacesResponse } from '../test/spacesHub';
 
 const people = [{ person_id: 'owner', role: 'owner', home: true }, { person_id: 'guest', role: 'guest', home: false }];
 const off = { service: { available: false, reason: 'smb_unavailable', message: 'This box has no file-sharing service yet.', reach: ['lan', 'mesh'] }, people, shares: [] };
@@ -17,7 +18,13 @@ function response(value: unknown, code = 200) { return new Response(JSON.stringi
 function mount(route: (method: string, path: string, body: unknown) => Response, token = 'owner-demo') {
   const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(url)).pathname;
-    return route(init?.method ?? 'GET', path, init?.body ? JSON.parse(String(init.body)) : undefined);
+    const method = init?.method ?? 'GET';
+    if (method === 'GET' && path === '/v1/me/spaces') return spacesResponse();
+    if (method === 'GET' && path === '/v1/builtin-apps') return response([]);
+    if (path === '/v1/shares/smb' || path.startsWith('/v1/shares/smb/') || (method === 'POST' && path === '/v1/actions')) {
+      return route(method, path, init?.body ? JSON.parse(String(init.body)) : undefined);
+    }
+    return response({ error: 'not_found', message: 'No fixture for this route' }, 404);
   });
   vi.stubGlobal('fetch', fetch);
   window.sessionStorage.setItem('onemind.token', token);
@@ -60,12 +67,16 @@ it('lists shares and stops one only after a second click', async () => {
     return response(removed ? on : shared);
   });
   const user = userEvent.setup();
+  const stopRequests = () => fetch.mock.calls.flatMap(([url, init]) => {
+    const path = new URL(String(url)).pathname;
+    return init?.method === 'POST' && path.endsWith('/stop') ? [path] : [];
+  });
   expect(await screen.findByText(/owner · owner's files · active/)).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Stop sharing owner' }));
-  expect(fetch.mock.calls.some(([u]) => new URL(String(u)).pathname.endsWith('/stop'))).toBe(false);
+  expect(stopRequests()).toEqual([]);
   await user.click(screen.getByRole('button', { name: 'Confirm stop sharing owner' }));
   expect(await screen.findByText('Nothing is shared.')).toBeInTheDocument();
-  expect(fetch.mock.calls.map(([u]) => new URL(String(u)).pathname).filter((p) => p.endsWith('/stop'))).toEqual(['/v1/shares/smb/shr_1/stop']);
+  expect(stopRequests()).toEqual(['/v1/shares/smb/shr_1/stop']);
 });
 
 it('shows how to connect and sets an SMB password that is shown once', async () => {
