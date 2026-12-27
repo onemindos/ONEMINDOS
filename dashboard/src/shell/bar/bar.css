@@ -89,6 +89,36 @@
 .bar-health .om-pill { flex: none; }
 .bar-look { flex: none; min-width: 34px; padding: 4px 0; color: var(--om-color-link, var(--om-color-text)); text-decoration: underline; text-align: end; }
 
+.bar-button.dsk-preview-stop, .bar-button.dsk-preview-stop:is(:hover, [aria-expanded='true']) { background: var(--om-color-action); color: var(--om-color-action-text); font-size: var(--om-font-size-xs); }
+.bar-stop-on { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 9px; background: var(--om-color-surface); color: var(--om-color-text); }
+.bar-stop-now { list-style: none; margin: 0; padding: 0; }
+.bar-stop-now li { display: flex; align-items: center; gap: var(--om-space-2); min-height: 28px; padding: 2px var(--om-space-2); }
+.bar-stop-all { padding: var(--om-space-1) var(--om-space-2); }
+.bar-stop-now .om-icon, .bar-stop-said .om-icon { flex: none; color: var(--om-color-text-muted); }
+.bar-stop-now strong { font-weight: var(--om-font-weight-semibold); }
+:is(.bar-stop-now li, .bar-stop-said)[data-state='stopped'] > .om-icon { color: var(--om-color-bad-fg); }
+:is([data-state='part'], [data-state='failed']):is(.bar-stop-now li, .bar-stop-line) :is(.bar-hint, .bar-stop-said > .om-icon), .bar-stop-now li:is([data-state='part'], [data-state='failed']) > .om-icon { color: var(--om-color-warn-fg); }
+.bar-stop-line { display: flex; align-items: center; gap: var(--om-space-1); }
+.bar-stop-line > .bar-row { flex: 1; min-width: 0; width: auto; }
+.bar-stop-line > .om-btn { flex: none; }
+/* Two buttons stand under the words, so the words keep their room. */
+.bar-stop-line[data-state='part'] { flex-wrap: wrap; }
+.bar-stop-line[data-state='part'] > .bar-row { flex-basis: calc(100% - 3rem); }
+.bar-stop-line[data-state='part'] > .bar-row ~ .om-btn:nth-of-type(1) { margin-inline-start: 34px; }
+.bar-stop-said { cursor: default; }
+.bar-panel .bar-stop-said:hover { background: none; }
+.bar-clear[aria-expanded='true'] .bar-turn { transform: rotate(90deg); }
+.bar-stop-names { padding-inline-start: var(--om-space-6); max-height: 12rem; overflow-y: auto; }
+.bar-box { flex: none; display: grid; place-items: center; box-sizing: border-box; width: 18px; height: 18px; border: 1.5px solid var(--om-color-control-border); border-radius: 5px; background: var(--om-color-surface); }
+.bar-check[aria-checked='true'] .bar-box { background: var(--om-color-accent); border-color: var(--om-color-accent); color: var(--om-color-accent-text); }
+.bar-check[aria-checked='mixed'] .bar-box::after { content: ''; width: 9px; height: 2px; background: var(--om-color-text); }
+.bar-panel .bar-stop-time .bar-seg button { flex: auto; white-space: nowrap; }
+.bar-stop-go { position: sticky; bottom: calc(-1 * var(--om-space-3)); z-index: 1; display: grid; gap: var(--om-space-1); padding: var(--om-space-2); background: var(--om-color-surface-raised); }
+.bar-stop-go p[role='status']:empty { display: none; }
+.bar-stop-go p { margin: 0; }
+.bar-stop-go .om-btn { width: 100%; white-space: normal; }
+.bar-stop-go .om-btn[aria-disabled] { opacity: 0.55; cursor: default; }
+
 .bar-link { all: unset; cursor: pointer; padding: 2px var(--om-space-2); border-radius: 6px; color: var(--om-color-link, var(--om-color-text)); font-size: var(--om-font-size-xs); text-decoration: underline; }
 .bar-panel .dsk-needs { padding: 0 var(--om-space-2); }
 .bar-app-messages header { display: flex; align-items: center; justify-content: space-between; padding-inline-start: var(--om-space-2); }
@@ -124,6 +154,6 @@
 @media (prefers-reduced-motion: reduce) { .bar-panel { animation: none; } .bar-turn, .bar-knob::after { transition: none; } }
 @media (forced-colors: active) {
   .bar-panel { background: Canvas; color: CanvasText; border-color: CanvasText; }
-  .bar-knob { border: 1px solid CanvasText; }
+  .bar-knob, .bar-box { border: 1px solid CanvasText; }
   .bar-switch[aria-checked='true'] .bar-knob, .bar-tile[data-on] .bar-tile-icon, .bar-seg button[aria-pressed='true'] { background: Highlight; color: HighlightText; forced-color-adjust: none; }
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The menu bar of the Spaces desktop. Left: OneMind, the Space, the app in front. Right: how the box is, the control
-// centre, STOP, the clock with the messages. The person is in the OneMind menu. Everything but STOP is a button with its own panel (bar/barItem.tsx).
+// centre, STOP, the clock with the messages. The person is in the OneMind menu. Everything is a button with its own panel (bar/barItem.tsx).
 import { useContext, useState, type Ref } from 'react';
 import { Dialog } from '@onemind/ui';
 import { AppItems, useBarApps } from './bar/appItems';
@@ -10,6 +10,7 @@ import { ControlCentre, type ControlCentreProps } from './bar/ControlCentre';
 import { NotificationItem, type Notices } from './bar/NotificationItem';
 import { OneMindMenu, type RecentApp } from './bar/OneMindMenu';
 import { Row } from './bar/parts';
+import { StopItem } from './bar/StopItem';
 import { BatteryItem, HealthItem, NetworkItem, SoundItem, useNetwork } from './bar/StatusItems';
 import { href } from './routes';
 import { SpaceDisplayContext } from './spaceDisplay';
@@ -49,7 +50,7 @@ export function PreviewMenuBar({
   const barApps = useBarApps();
   // Demo data has no saved Spaces, so the bar keeps its own list of workspaces there.
   const spaces = !demo && !!routeFor('/spaces');
-  const stop = routeFor('/stop') ? '/stop' : undefined;
+  const stop = !!routeFor('/stop');
 
   return <>
     <div className="dsk-preview-group dsk-preview-you" role="group" aria-label="OneMind, Space and app">
@@ -68,7 +69,7 @@ export function PreviewMenuBar({
       <ControlCentre boxName={boxName} network={network} {...controls} />
     </div>
     {stop
-      ? <a className="dsk-preview-control dsk-preview-stop" href={stop}>STOP</a>
+      ? <StopItem />
       : <button type="button" className="dsk-preview-control dsk-preview-stop" onClick={() => setStopping(true)} aria-haspopup="dialog">STOP</button>}
     <div className="dsk-preview-group dsk-preview-alerts" role="group" aria-label="Time and messages">
       <NotificationItem now={now} timeZone={timeZone} notices={notices} />
