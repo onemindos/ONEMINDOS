@@ -21,5 +21,6 @@ spec:
     units:
       - {kind: table, name: onboarding_settings}
       - {kind: table, name: home_documents}
+      - {kind: table, name: home_pages_documents}
   data: {owns: [owner], reads: [owner]}
   phone: {entry: native, screen: settings}

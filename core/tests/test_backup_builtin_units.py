@@ -248,9 +248,19 @@ def test_a_declared_table_the_database_lacks_is_a_problem_and_fails_its_unit_in_
 def test_back_up_wipe_restore_reads_the_same_rows_and_photo(box_a, settings, clock, tmp_path):
     c, phone, data, action = box_a
     gw, reg = handles(c)
+    home_url = "/v1/me/home/pages"
+    empty = c.get(home_url, headers=OWNER)
+    pages = empty.json()
+    pages["pages"].append({"id": "family", "name": "Family", "cards": [{
+        "id": "heading", "size": "regular", "x": 4, "y": 5, "width": 4, "height": 3,
+        "content": {"kind": "heading", "title": "Fixture page"},
+    }]})
+    home = c.put(home_url, json=pages, headers={**OWNER, "If-Match": empty.headers["etag"]})
+    assert home.status_code == 200, home.text
     tables = {t for u in bu.unit_set(gw, reg) for t in u.get("tables", [])}
     before = rows(gw, tables)
     assert before["photos_assets"] and any(r["id"] == action["id"] for r in before["actions"])
+    assert len(before["home_pages_documents"]) == 1
     out = bu.export(gw, reg, tmp_path / "export")
     by_unit = {u["unit"]: u for u in out["units"]}
     assert {t["name"]: t["rows"] for t in by_unit["builtin:photos"]["tables"]}["photos_assets"] == 1
@@ -267,6 +277,8 @@ def test_back_up_wipe_restore_reads_the_same_rows_and_photo(box_a, settings, clo
     with TestClient(app_b) as cb:
         got = cb.get(f"/v1/actions/{action['id']}", headers=OWNER)
         assert got.status_code == 200 and got.json()["state"] == action["state"]
+        restored_home = cb.get(home_url, headers=OWNER)
+        assert restored_home.status_code == 200 and restored_home.json() == home.json()
         again = Phone(cb, OWNER)
         assert again.source == phone.source  # the same phone, known again
         assert again.check([(phone.key("asset-1"), data)]) == ["have"]

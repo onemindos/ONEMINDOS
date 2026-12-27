@@ -6794,6 +6794,44 @@
         "title": "CaptureBody",
         "type": "object"
       },
+      "CardContent": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "heading",
+              "text",
+              "website"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "kind",
+          "title"
+        ],
+        "title": "CardContent",
+        "type": "object"
+      },
       "CareCheck": {
         "properties": {
           "detail": {
@@ -13762,6 +13800,25 @@
         "title": "File",
         "type": "object"
       },
+      "FileCardRef": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "file",
+            "title": "Kind",
+            "type": "string"
+          },
+          "location": {
+            "$ref": "#/components/schemas/FileLocation"
+          }
+        },
+        "required": [
+          "kind",
+          "location"
+        ],
+        "title": "FileCardRef",
+        "type": "object"
+      },
       "FileIn": {
         "additionalProperties": false,
         "properties": {
@@ -13908,6 +13965,27 @@
           "hidden"
         ],
         "title": "FileListEntry",
+        "type": "object"
+      },
+      "FileLocation": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "maxLength": 4096,
+            "title": "Path",
+            "type": "string"
+          },
+          "root": {
+            "maxLength": 205,
+            "title": "Root",
+            "type": "string"
+          }
+        },
+        "required": [
+          "root",
+          "path"
+        ],
+        "title": "FileLocation",
         "type": "object"
       },
       "FileVersion": {
@@ -16425,6 +16503,170 @@
           }
         },
         "title": "HomeBody",
+        "type": "object"
+      },
+      "HomePage": {
+        "additionalProperties": false,
+        "properties": {
+          "cards": {
+            "items": {
+              "$ref": "#/components/schemas/HomePageCard"
+            },
+            "maxItems": 24,
+            "title": "Cards",
+            "type": "array"
+          },
+          "id": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,49}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 50,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "cards"
+        ],
+        "title": "HomePage",
+        "type": "object"
+      },
+      "HomePageCard": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CardContent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "height": {
+            "maximum": 12.0,
+            "minimum": 2.0,
+            "title": "Height",
+            "type": "integer"
+          },
+          "id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "app": "#/components/schemas/SurfaceCardRef",
+                    "builtin": "#/components/schemas/SurfaceCardRef",
+                    "file": "#/components/schemas/FileCardRef",
+                    "machine": "#/components/schemas/MachineCardRef",
+                    "note": "#/components/schemas/NoteCardRef",
+                    "screen": "#/components/schemas/SurfaceCardRef",
+                    "settings": "#/components/schemas/SurfaceCardRef"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/FileCardRef"
+                  },
+                  {
+                    "$ref": "#/components/schemas/NoteCardRef"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MachineCardRef"
+                  },
+                  {
+                    "$ref": "#/components/schemas/SurfaceCardRef"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          },
+          "size": {
+            "enum": [
+              "regular",
+              "large"
+            ],
+            "title": "Size",
+            "type": "string"
+          },
+          "unavailable": {
+            "default": false,
+            "title": "Unavailable",
+            "type": "boolean"
+          },
+          "width": {
+            "maximum": 12.0,
+            "minimum": 3.0,
+            "title": "Width",
+            "type": "integer"
+          },
+          "x": {
+            "exclusiveMaximum": 12.0,
+            "minimum": 0.0,
+            "title": "X",
+            "type": "integer"
+          },
+          "y": {
+            "maximum": 512.0,
+            "minimum": 0.0,
+            "title": "Y",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "size",
+          "x",
+          "y",
+          "width",
+          "height"
+        ],
+        "title": "HomePageCard",
+        "type": "object"
+      },
+      "HomePagesView": {
+        "additionalProperties": false,
+        "properties": {
+          "initialised": {
+            "default": false,
+            "title": "Initialised",
+            "type": "boolean"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/HomePage"
+            },
+            "maxItems": 21,
+            "minItems": 1,
+            "title": "Pages",
+            "type": "array"
+          },
+          "version": {
+            "const": 1,
+            "default": 1,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pages"
+        ],
+        "title": "HomePagesView",
         "type": "object"
       },
       "HomeView": {
@@ -19931,6 +20173,27 @@
           "image_catalogue"
         ],
         "title": "MachineCapabilities",
+        "type": "object"
+      },
+      "MachineCardRef": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "pattern": "^(node|hub|vm):[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "machine",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "title": "MachineCardRef",
         "type": "object"
       },
       "MachineDevice": {
@@ -24263,6 +24526,27 @@
           "content_b64"
         ],
         "title": "NoteAttachmentData",
+        "type": "object"
+      },
+      "NoteCardRef": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "maxLength": 80,
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "note",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "title": "NoteCardRef",
         "type": "object"
       },
       "NoteUpload": {
@@ -36280,6 +36564,32 @@
           "source"
         ],
         "title": "SurfaceCard",
+        "type": "object"
+      },
+      "SurfaceCardRef": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "screen",
+              "app",
+              "builtin",
+              "settings"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "title": "SurfaceCardRef",
         "type": "object"
       },
       "SurfaceRefusal": {
@@ -74820,6 +75130,172 @@
             "description": "A precondition header is required (conflict)"
           }
         },
+        "summary": "Save",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/v1/me/home/pages": {
+      "get": {
+        "operationId": "me.home.pages.get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomePagesView"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "Personal page version",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Read",
+        "tags": [
+          "me"
+        ]
+      },
+      "put": {
+        "operationId": "me.home.pages.save",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HomePagesView"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomePagesView"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "Personal page version",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "A precondition failed: If-Match does not match (stale_precondition)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "A precondition header is required (conflict)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
         "summary": "Save",
         "tags": [
           "me"

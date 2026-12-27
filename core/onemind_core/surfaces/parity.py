@@ -453,6 +453,8 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/me/home": PERSON,
     "GET /v1/appearance": PERSON,
     "PUT /v1/me/home": PERSON,
+    "GET /v1/me/home/pages": PERSON,
+    "PUT /v1/me/home/pages": PERSON,
     "GET /v1/me/spaces": PERSON,
     "PUT /v1/me/spaces": PERSON,
     "GET /v1/me/map-scenes": PERSON,
