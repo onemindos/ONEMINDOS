@@ -195,7 +195,7 @@ it.each([
 ])('uses App Management’s request for %s', async (label, action) => {
   const app = label === 'Start' ? APPS[2]! : APPS[0]!;
   show(BOX.url, <><AppsSpace /><AppManagement appId={app.id} /></>);
-  const tile = within(screen.getByRole('list', { name: 'OneMind apps' })).getByText(app.name);
+  const tile = within(screen.getByRole('list', { name: 'Self-hosted' })).getByText(app.name);
   fireEvent.contextMenu(tile);
   if (label === 'Start') {
     expect(screen.getByRole('menuitem', { name: 'Restart' })).toHaveAttribute('aria-disabled', 'true');
@@ -217,7 +217,7 @@ it('hides management for an account without requests and explains a pending requ
   permissions.canRequest = 'yes';
   permissions.actionList = [{ params: { app_id: 'cyberchef' }, state: 'awaiting_approval' }];
   show(BOX.url, <><AppsSpace /><AppManagement appId="cyberchef" /></>);
-  fireEvent.contextMenu(within(screen.getByRole('list', { name: 'OneMind apps' })).getByText('CyberChef'));
+  fireEvent.contextMenu(within(screen.getByRole('list', { name: 'Self-hosted' })).getByText('CyberChef'));
   const restart = screen.getByRole('menuitem', { name: 'Restart' });
   expect(restart).toHaveAccessibleDescription('A request for this app is waiting.');
   expect(screen.getByRole('button', { name: 'Restart' })).toBeDisabled();
@@ -228,7 +228,7 @@ it('hides management for an account without requests and explains a pending requ
 it('disables app requests on stale answers in the tile menu and management page', () => {
   permissions.freshness = 'stale';
   show(BOX.url, <><AppsSpace /><AppManagement appId="cyberchef" /></>);
-  fireEvent.contextMenu(within(screen.getByRole('list', { name: 'OneMind apps' })).getByText('CyberChef'));
+  fireEvent.contextMenu(within(screen.getByRole('list', { name: 'Self-hosted' })).getByText('CyberChef'));
   for (const label of ['Restart', 'Stop', 'Remove…']) {
     expect(screen.getByRole('menuitem', { name: label })).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByRole('button', { name: label })).toBeDisabled();
