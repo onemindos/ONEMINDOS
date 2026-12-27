@@ -31,7 +31,7 @@ const PAGES: Record<string, Line> = {
   approvals: { live: LONG_WORD, styled: true }, apps: {}, ask: {}, automation: {}, backups: { live: LONG_WORD, styled: true }, browser: { path: '/browser/uptime-kuma' },
   cameras: {}, connectors: {}, 'control-hub': {}, 'daily-ops': {}, dashboards: {}, 'desktop-apps': {}, devices: {}, display: { path: '/display/HDMI-A-1', on: 'display', live: 'Activity', styled: true },
   fabric: {}, feed: {}, 'file-sharing': {}, files: { live: LONG_WORD, styled: true }, graph: {}, health: {}, help: {}, home: { on: 'desktop', styled: true }, installed: { styled: true },
-  legacy: { styled: true }, library: {}, machines: {}, map: { styled: true }, market: { live: LONG_WORD, styled: true }, migrate: {}, modes: {}, network: { live: '2001:db8:85a3', styled: true },
+  legacy: { styled: true }, library: {}, 'library-books': { path: '/apps/library', live: 'The sample book', styled: true }, machines: {}, map: { styled: true }, market: { live: LONG_WORD, styled: true }, migrate: {}, modes: {}, network: { live: '2001:db8:85a3', styled: true },
   nodes: {}, onefleet: {}, onemcp: {}, oneradio: {}, overview: { path: '/', on: 'desktop', live: 'This is your OneMind', styled: true }, photos: {}, plugins: { live: LONG_WORD, styled: true },
   search: {}, settings: { live: 'Appearance', styled: true }, spaces: { path: '/spaces' }, spatial: {}, stop: {}, storage: {}, studio: {}, tak: {}, terminal: {}, tips: {}, troubleshoot: {},
   updates: {}, usage: {}, vault: {}, work: {}, world: {},
@@ -150,7 +150,7 @@ async function openPage(page: Page, name: string, screen = SCREEN): Promise<Loca
   const solid = page.context().browser()!.browserType().name() === 'webkit';
   await signIn(page, solid ? { transparency: 'off' } : {});
   if (spaces) await page.addInitScript(() => window.localStorage.setItem('onemind.person.owner:desktop.spaces-preview', 'on'));
-  const hub = line.live ? await liveHub(page, { spaces }) : undefined;
+  const hub = line.live ? await liveHub(page, { spaces, books: name === 'library-books' }) : undefined;
   const errors = watchErrors(page);
   await page.goto(new URL(pathOf(name), DASH_URL).href);
   const place = line.on === 'desktop' ? page.locator('.dsk-desktop') : line.on === 'display' ? page.locator('.dash-display-panel').first() : page.locator('.dsk-window:not([hidden]) > .dsk-window-body:not([inert])');

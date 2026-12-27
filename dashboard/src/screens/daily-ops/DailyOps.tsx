@@ -91,10 +91,10 @@ function Checklist({ day, personId, zone }: { day: Date; personId?: string; zone
   }
 
   return <Card title="Checklist" as="section">
-    <Link to="/work">Open Work</Link>
+    <Link to="/work">Open Projects</Link>
     {notice && <p role="status">{notice}</p>}
-    {tasks.error && tasks.data && <p role="status">Work could not refresh. Showing the last checklist.</p>}
-    <Load res={tasks} what="Work checklist">{(rows) => {
+    {tasks.error && tasks.data && <p role="status">Projects could not refresh. Showing the last checklist.</p>}
+    <Load res={tasks} what="Checklist">{(rows) => {
       const today = rows.filter((task) => task.status !== 'done' && (!task.due_at || new Date(task.due_at) < cutoff));
       return today.length ? <ul className="dash-stack">{today.map((task) => <li key={taskKey(task)}>
         <div className="dash-row">

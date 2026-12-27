@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import screen from '../../screens/map/screen';
 // Map v0 (#653; dock slot 2 of the Atlas design, "The map"): the box, its nodes, the machines on them and every
 // asset with a live value, on one plan of the owner's own place. Sites and floors on the left with layer switches
 // and state filters; the plan (a metre grid, north up) or a list in the middle; the asset card on the right.
@@ -215,7 +216,7 @@ export function OneMap({ sites, placement, initialSite, compact = false, placeHr
         {feedStatus}
         <Link to={site ? `/map?site=${encodeURIComponent(site.id)}` : '/map'}>Open full map</Link>
         {noPacks && <Link to="/map">Add map data</Link>}
-      </div> : <PageHeader title="Map" lede={<>
+      </div> : <PageHeader title={screen.title} lede={<>
         {site?.name ?? (missingPlace ? 'Selected place' : 'No place drawn yet')} · {all.length} {all.length === 1 ? 'item' : 'items'}
         {' · '}{feedStatus}
       </>} actions={<>

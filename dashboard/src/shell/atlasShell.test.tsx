@@ -136,8 +136,8 @@ describe('the desktop shell, wired to the hub', () => {
     expect(first).toHaveAccessibleName(/^OneMind launcher/);
     await within(dock).findByRole('link', { name: /Fabric/ }, T); // Pro places appear once the role is known
     const places = [...dock.querySelectorAll('a.dsk-dock-item .dsk-dock-label')].map((l) => l.textContent);
-    expect(places.slice(0, 7)).toEqual(['Home', 'Map', 'Approvals', 'Files', 'Market', 'Backups', 'Fabric']);
-    expect(within(dock).getByRole('link', { name: 'Map' })).toHaveAttribute('href', MAP_PATH);
+    expect(places.slice(0, 7)).toEqual(['Home', 'OneMap', 'Approvals', 'Files', 'Market', 'Backups', 'Fabric']);
+    expect(within(dock).getByRole('link', { name: 'OneMap' })).toHaveAttribute('href', MAP_PATH);
     // The old bright per-screen colours are gone: tiles carry no inline hue.
     expect(dock.querySelector('.dsk-tile[style*="--dsk-tile-a"]')).toBeNull();
   });

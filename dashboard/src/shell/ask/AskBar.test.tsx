@@ -138,7 +138,7 @@ it('switches Spaces by name, moves a panel to its display, and opens a panel sea
 
   const panel = await ask();
   await user.type(panel.field, 'OneMap');
-  await user.click(within(panel.dialog).getByRole('button', { name: 'Map Wall display · Panel 1' }));
+  await user.click(within(panel.dialog).getByRole('button', { name: 'OneMap Wall display · Panel 1' }));
   await waitFor(() => expect(doc.active_space_id).toBe('wall'));
   expect(doc.spaces[2]?.slots[0]?.active_tab).toBe(0);
 });

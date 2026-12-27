@@ -142,11 +142,16 @@ function emptyLists(): Record<string, unknown> {
     .filter(([path, way]) => !path.includes('{') && way.get?.responses?.['200']?.content?.['application/json']?.schema?.type === 'array').map(([path]) => [path, []]));
 }
 
+const BOOKS: Record<string, unknown> = {
+  '/v1/builtin-apps': [{ id: 'library', name: 'Library', route: '/apps/library', state: 'existing' }],
+  '/v1/native-library/library': { engine: 'Calibre-Web', state: 'ready', items: [{ id: 'sample-book', title: 'The sample book' }] },
+};
+
 /** The one place in the built main file that turns the demo on (dashboard/src/main.tsx). */
 const DEMO_SWITCH = /mock:[\w$]+,makeApi:[\w$]+=>new [\w$]+\([\w$]+,\{stepMs:\w+\}\)/g;
 
 /** Opens the dashboard with the sample answers and optional overrides. Call it before page.goto(). */
-export async function liveHub(page: Page, { spaces = false, wallpaper = 'dawn', desktop = false, more = {} as Record<string, unknown>, lists = false } = {}): Promise<{ switched: () => number }> {
+export async function liveHub(page: Page, { spaces = false, wallpaper = 'dawn', desktop = false, books = false, more = {} as Record<string, unknown>, lists = false } = {}): Promise<{ switched: () => number }> {
   let switched = 0;
   const empty = lists ? emptyLists() : {};
   await page.route(/\/assets\/index-[^/]+\.js$/, async (route) => {
@@ -158,7 +163,7 @@ export async function liveHub(page: Page, { spaces = false, wallpaper = 'dawn', 
   });
   await page.route('**/v1/**', async (route) => {
     const { pathname } = new URL(route.request().url());
-    const answer = more[pathname] ?? SAMPLES[pathname] ?? empty[pathname];
+    const answer = more[pathname] ?? (books ? BOOKS[pathname] : undefined) ?? SAMPLES[pathname] ?? empty[pathname];
     const sample = pathname === '/v1/me/spaces'
       ? desktop ? DESKTOP_FIRST : { ...SPACES, classic_desktop: !spaces, spaces: SPACES.spaces.map((s) => (s.id === 'overview' ? { ...s, wallpaper } : s)) }
       : answer;

@@ -105,6 +105,26 @@ describe('screen registry', () => {
     expect(navIdFor('/tips/find-an-app')).toBe('tips');
     expect(navIdFor('/nowhere')).toBe('nowhere');
   });
+
+  it.each([
+    ['legacy', 'Legacy', ['/legacy', '/apps/legacy']],
+    ['map', 'OneMap', ['/map', '/onemap', '/apps/map', '/apps/onemap']],
+    ['work', 'Projects', ['/work', '/projects', '/apps/work', '/apps/projects']],
+    ['library', 'Library', ['/library', '/apps/library', '/apps/library/saved']],
+  ])('keeps the old addresses in the %s window', (id, title, paths) => {
+    expect(SCREENS.find(screen => screen.id === id)?.title).toBe(title);
+    for (const path of paths) {
+      expect(navIdFor(path)).toBe(id);
+      expect(routeFor(path)?.window).toBe(id);
+    }
+  });
+
+  it('keeps hub-backed Legacy records in the Legacy window', () => {
+    const path = '/apps/legacy/records/example';
+    expect(routeFor(path)).toMatchObject({ window: 'legacy', screen: { id: 'app' } });
+    expect(navIdFor(path)).toBe('legacy');
+    expect(pageIdFor(path)).toBe('app');
+  });
 });
 
 describe('settings registry', () => {
