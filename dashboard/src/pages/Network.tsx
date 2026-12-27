@@ -2,7 +2,8 @@
 // Network (NET-UI-01, #239): this box's interfaces, addresses, gateway, DNS, Wi-Fi signal and what it
 // listens on, from GET /v1/network (the gateway asks the host service). The cable address can be changed from
 // here (NetworkChange: a request an owner approves, with an automatic revert); Wi-Fi and firewall come later.
-// The Mesh section (MeshDevicesCard) lists people's phones and laptops and files mesh.device.add.
+// The Mesh section (MeshDevicesCard) lists people's phones and laptops and files mesh.device.add. Remote access
+// (RemoteAccessCard, Settings > Remote access: /settings/remote lands here) is the owner's switch for reach away from home.
 import { useState } from 'react';
 import { OneMindError, type NetworkView } from '@onemind/sdk';
 import { Button, Card, PageHeader, StatusPill, Table, type Tone } from '@onemind/ui';
@@ -15,6 +16,7 @@ import { ConnectionCheck } from './NetworkCheck';
 import { FirewallCard } from './NetworkFirewall';
 import { MeshDevicesCard } from './MeshDevicesCard';
 import { MeshSettingsCard } from './MeshSettingsCard';
+import { RemoteAccessCard } from './RemoteAccessCard';
 import { Load } from './parts';
 import { useGateway } from '../lib/gateway';
 
@@ -141,6 +143,7 @@ function LiveNetwork({ token }: { token: string }) {
               <ConnectionCheck client={client} />
               <FirewallCard client={client} />
               <MeshSettingsCard />
+              <RemoteAccessCard />
               <MeshDevicesCard client={client} />
               {v.dropped > 0 && (
                 <p className="om-note om-tone-warn" role="note">

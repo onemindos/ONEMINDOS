@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: Apache-2.0
+# Looks at the relay link every minute (the service skips itself while no link is saved, so a link set later is
+# watched without a reboot); the check itself backs off (1 to 30 minutes) while the relay is down.
+[Unit]
+Description=OneMind relay link check, every minute
+Documentation=https://github.com/onemindos/onemindos/blob/main/docs/architecture/NETWORKING.md
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target
