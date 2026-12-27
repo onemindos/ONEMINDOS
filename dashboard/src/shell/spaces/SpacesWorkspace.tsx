@@ -161,7 +161,8 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows, windowsIn
     '--space-light-dim': wallpaperMinDim(APPEARANCE_WALLPAPERS[choice].colors.light, 'light'),
     '--space-dark-dim': wallpaperMinDim(APPEARANCE_WALLPAPERS[choice].colors.dark, 'dark'),
   } as CSSProperties : undefined;
-  return <section className="spaces-workspace" style={background} aria-label="Spaces desktop" data-wallpaper={choice}>
+  return <section className="spaces-workspace" aria-label="Spaces desktop" data-wallpaper={choice}>
+    {background && createPortal(<div className="spaces-wallpaper" style={background} aria-hidden="true" />, document.body)}
     {(!overview || !routeFor('/overview')) && <h1 className="om-visually-hidden">{overview ? 'This is your OneMind' : space.name}</h1>}
     {menuSlot && createPortal(<SpaceMenu name={space.name} state={store} retry={store.retry} reload={reload} trigger={nameButton} takeFocus={takeFocus}>{(open, run) => open && <>
       <Group label="Spaces">

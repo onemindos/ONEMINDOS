@@ -117,7 +117,10 @@ test('a new person meets a desktop: the wallpaper, the dock, and a window they c
   const quiet = page.getByText('Open an app from the dock.');
   await expect(quiet).toBeVisible();
   await expect(page.locator('.dsk-window')).toHaveCount(0);
-  await page.locator('.dsk-dock').getByRole('link', { name: /^Settings/ }).click();
+  // One wallpaper from edge to edge: none ends above the dock with another one under it.
+  await expect(page.locator('.om-cz-wallpaper')).toBeHidden();
+  expect(await page.locator('.spaces-wallpaper').evaluate(element => { const box = element.getBoundingClientRect(); return [box.left, box.top, box.width, box.height]; })).toEqual([0, 0, size.width, size.height]);
+  await page.locator('.dsk-dock').getByRole('link', { name: /^Files/ }).click();
   const frame = page.locator('.dsk-window:not([hidden])');
   await expect(frame).toBeVisible();
   await expect(quiet).toBeHidden();
