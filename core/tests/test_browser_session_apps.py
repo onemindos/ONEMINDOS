@@ -12,6 +12,7 @@ import threading
 import time
 
 import pytest
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from starlette.requests import Request
 from starlette.websockets import WebSocketDisconnect
@@ -503,21 +504,23 @@ def test_a_locked_session_is_refused_everywhere_but_sign_out_and_the_locks(hub, 
     assert r.status_code == 401 and r.json()["reason"] == "session_locked"
     r = hub.post("/v1/auth/app-session", headers={**csrf(hub), "Host": box_domain(hub)})
     assert r.status_code == 401 and r.json()["reason"] == "session_locked" and "set-cookie" not in r.headers
-    # Every route the app serves, asked of the one dependency that signs people in.
+    # Every route the app serves, also those /openapi.json does not list, asked of the one dependency that signs people in.
+    routes = {(method, route.path_format) for route in hub.app.routes if isinstance(route, APIRoute) for method in route.methods}
+    listed = {(method.upper(), path) for path, methods in hub.get("/openapi.json").json()["paths"].items() for method in methods}
+    assert listed < routes
     raw, token = hub.cookies.get("onemind_session"), hub.cookies.get("onemind_csrf")
     principal, still_open, refused = hub.app.state.gateway.principal, set(), 0
-    for path, methods in hub.get("/openapi.json").json()["paths"].items():
-        for method in (m.upper() for m in methods):
-            request = Request({"type": "http", "method": method, "path": path, "raw_path": path.encode(), "scheme": "http",
-                               "query_string": b"", "client": LOCAL_PEER, "server": ("testserver", 80),
-                               "headers": [(b"host", b"testserver"), (b"cookie", f"onemind_session={raw}".encode()),
-                                           (b"onemind-csrf", token.encode())]})
-            try:
-                principal(request)
-                still_open.add((method, path))
-            except ApiError as exc:
-                assert (exc.status, exc.reason) == (401, "session_locked"), (method, path)
-                refused += 1
+    for method, path in sorted(routes):
+        request = Request({"type": "http", "method": method, "path": path, "raw_path": path.encode(), "scheme": "http",
+                           "query_string": b"", "client": LOCAL_PEER, "server": ("testserver", 80),
+                           "headers": [(b"host", b"testserver"), (b"cookie", f"onemind_session={raw}".encode()),
+                                       (b"onemind-csrf", token.encode())]})
+        try:
+            principal(request)
+            still_open.add((method, path))
+        except ApiError as exc:
+            assert (exc.status, exc.reason) == (401, "session_locked"), (method, path)
+            refused += 1
     assert still_open == OPEN_WHEN_LOCKED and refused > 100
     lock(hub)  # again is the same as once
     assert hub.post("/v1/auth/logout", headers=csrf(hub)).status_code == 204

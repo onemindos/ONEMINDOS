@@ -81,6 +81,44 @@ func TestAgentsKillSwitchOwnerStopsAndResumes(t *testing.T) {
 	}
 }
 
+func TestAgentsKillSwitchResumeDirectsOwnerToDashboard(t *testing.T) {
+	isolate(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/agents/kill-switch" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+		if r.Method == http.MethodGet {
+			jsonOut(w, 200, map[string]bool{"on": true})
+			return
+		}
+		var b map[string]any
+		if r.Method != http.MethodPut || json.NewDecoder(r.Body).Decode(&b) != nil || b["on"] != false {
+			t.Errorf("expected a Resume PUT, got %s %+v", r.Method, b)
+		}
+		if b["reason"] == "ordinary denial" {
+			jsonOut(w, 403, map[string]string{"error": "permission_denied", "message": "ordinary denial"})
+			return
+		}
+		jsonOut(w, 401, map[string]string{"error": "unauthenticated", "reason": "step_up_required", "message": "confirm identity"})
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("ONEMIND_HUB", srv.URL)
+	t.Setenv("ONEMIND_TOKEN", ownerTok)
+	status := run(t, "", false, "agents", "status")
+	if status.code != 0 || !strings.Contains(status.out, "dashboard") || strings.Contains(status.out, "onemind agents resume") {
+		t.Fatalf("status %+v", status)
+	}
+	refused := run(t, "", false, "agents", "resume")
+	if refused.code != ExitUsage || !strings.Contains(refused.errOut, "Resume AI agents in the dashboard to confirm your identity.") {
+		t.Fatalf("challenge %+v", refused)
+	}
+	other := run(t, "", false, "agents", "resume", "--reason", "ordinary denial")
+	if other.code != ExitPermissionDenied || !strings.Contains(other.errOut, "ordinary denial") ||
+		strings.Contains(other.errOut, "dashboard") {
+		t.Fatalf("ordinary denial %+v", other)
+	}
+}
+
 // A stand-in for PUT and GET /v1/agents/{id}/inputs: owner only, replaces the list.
 func inputsGW(t *testing.T) (*httptest.Server, *[]map[string]any) {
 	var mu sync.Mutex

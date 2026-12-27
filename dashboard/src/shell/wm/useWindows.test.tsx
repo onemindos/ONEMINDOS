@@ -6,7 +6,7 @@ import { MemoryRouter, useLocation, useNavigate } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
 import { personStorage } from '../../data/prefs';
 import type { SavedSpaceLayout } from '../spaces/model';
-import { LIMIT, position } from './store';
+import { LIMIT, position, toggleMax } from './store';
 import { routeFor } from './ScreenRoutes';
 import { useWindows } from './useWindows';
 
@@ -303,4 +303,63 @@ it('a layout opened beside other workspaces stays within the limit and says so',
   // The other workspaces keep theirs, and of the layout the ones used last open.
   expect(paths(view)).toEqual([...apps(LIMIT - 3), ...apps(3, 102)]);
   expect(screen.getAllByText('40 windows are open. Close one first.')).toHaveLength(1);
+});
+
+function openWhileWaiting() {
+  desktop.spacesEnabled = true;
+  personStorage('owner')!.setItem('shell.windows.work', JSON.stringify([{ path: '/market', rect }, { path: '/nodes', rect }]));
+  const hook = renderHook(({ active }) => ({ navigate: useNavigate(), desktop: useWindows(active) }),
+    { wrapper, initialProps: { active: undefined as Parameters<typeof useWindows>[0] } });
+  act(() => { void hook.result.current.navigate('/nodes'); });
+  expect(hook.result.current.desktop.windows).toMatchObject([{ path: '/nodes', maximised: false }]);
+  return hook;
+}
+
+it('keeps what the person did to a window while the Space was still on its way', () => {
+  const { result, rerender } = openWhileWaiting();
+  const id = result.current.desktop.windows[0]!.id;
+  act(() => result.current.desktop.update(toggleMax(result.current.desktop.windows, id)));
+  rerender({ active: { id: 'work' } });
+  expect(result.current.desktop.windows).toMatchObject([{ path: '/market', rect, maximised: false }, { path: '/nodes', maximised: true }]);
+  // Kept once: the next Space opens its own window as it remembers it.
+  personStorage('owner')!.setItem('shell.windows.home', JSON.stringify([{ path: '/nodes', rect }]));
+  rerender({ active: { id: 'home' } });
+  expect(result.current.desktop.windows).toMatchObject([{ path: '/nodes', rect, maximised: false }]);
+});
+
+it('keeps the place a window was moved to while the Space was still on its way', () => {
+  const { result, rerender } = openWhileWaiting();
+  const id = result.current.desktop.windows[0]!.id, moved = { ...rect, x: 20 };
+  act(() => result.current.desktop.update(position(result.current.desktop.windows, id, moved)));
+  rerender({ active: { id: 'work' } });
+  expect(result.current.desktop.windows).toMatchObject([{ path: '/market', rect }, { path: '/nodes', rect: moved }]);
+});
+
+it('opens a window nobody touched as the Space remembers it', () => {
+  const { result, rerender } = openWhileWaiting();
+  rerender({ active: { id: 'work' } });
+  expect(result.current.desktop.windows).toMatchObject([{ path: '/market', rect }, { path: '/nodes', rect, maximised: false }]);
+});
+
+it('keeps the size of a window enlarged early in a Space with more than eight saved windows', () => {
+  desktop.spacesEnabled = true;
+  seed('shell.windows.work', [...apps(6), '/nodes', ...apps(6, 7)]);
+  const view = desk(undefined);
+  act(() => { void view.result.current.navigate('/nodes'); });
+  const id = view.result.current.desktop.windows[0]!.id;
+  act(() => view.result.current.desktop.update(toggleMax(view.result.current.desktop.windows, id)));
+  view.rerender({ active: { id: 'work' } });
+  expect(paths(view)).toEqual([...apps(12), '/nodes']);
+  expect(view.result.current.desktop.windows.filter(item => item.maximised).map(item => item.path)).toEqual(['/nodes']);
+  expect(stored('shell.windows.work')).toEqual([...apps(12), '/nodes']);
+});
+
+it('does not take the first size a new window gives itself for the choice of a person', () => {
+  desktop.spacesEnabled = true;
+  seed('shell.windows.work', ['/market', '/files']);
+  const view = desk(undefined);
+  act(() => { void view.result.current.navigate('/files'); });
+  act(() => view.result.current.desktop.update(position(view.result.current.desktop.windows, 'files', { ...rect, x: 20 }), true));
+  view.rerender({ active: { id: 'work' } });
+  expect(view.result.current.desktop.windows).toMatchObject([{ path: '/market', rect }, { path: '/files', rect }]);
 });

@@ -278,13 +278,14 @@ class ScreenLock:
         return failure(401, "unauthenticated", "sign in to OneMind", reason="screen_factor_refused")
 
     def complete_factor(self, request: Request, code: str) -> dict:
+        from .service import named_cookie   # service.py imports this module
         origin = f"{request.url.scheme}://{request.url.netloc}"
         if request.url.hostname not in LOOPBACK_NAMES or not from_box_screen(request):
             raise self._factor_refused("not_screen_origin", counted=True)
         if request.headers.get("origin") != origin:
             raise self._factor_refused("not_screen_origin")
         with self.transition:
-            saved = request.cookies.get(FACTOR_COOKIE, "")
+            saved = named_cookie(request, FACTOR_COOKIE)
             pending = self.factor
             if pending is None or not secrets.compare_digest(pending.digest, sha256_hex(saved)):
                 raise self._factor_refused("void")

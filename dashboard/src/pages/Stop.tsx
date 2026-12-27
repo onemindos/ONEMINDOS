@@ -3,11 +3,12 @@ import { useState } from 'react';
 import { Button, Card, PageHeader, StatusPill } from '@onemind/ui';
 import type { MachineRecord } from '../api/types';
 import type { SessionInfo, TokenInfo } from '../api/wiring';
-import { STOP_NOT_TAKEN } from '../data/agentStop';
+import { resumeCancelledMessage, STOP_NOT_TAKEN } from '../data/agentStop';
 import { useHub } from '../data/hub';
 import { useGateway } from '../lib/gateway';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
+import { useNamedStopTargets } from '../shell/stop/namedStops';
 import { useStopControls, type Change } from '../shell/stop/StopControls';
 import { StopHolds } from './StopHolds';
 import { StopMotion } from './StopMotion';
@@ -26,6 +27,7 @@ function StopPanel({ state }: { state: NonNullable<ReturnType<typeof useStopCont
   const { token } = useSignedIn();
   const sdk = useGateway(token);
   const hub = useHub();
+  const named = useNamedStopTargets(owner);
   const inventory = usePoll(async () => !owner ? undefined : Promise.allSettled([
     sdk.call<MachineRecord[]>({ method: 'GET', path: '/v1/machines' }),
     sdk.call<SessionInfo[]>({ method: 'GET', path: '/v1/auth/sessions' }),
@@ -48,8 +50,9 @@ function StopPanel({ state }: { state: NonNullable<ReturnType<typeof useStopCont
         status: known ? item.cancelled ? 'Cancelled' : blocked ? 'Requests blocked' : 'Not cancelled' : undefined,
       };
     }),
-    Apps: (hub.apps.data ?? []).filter(item => item.installed).map(item => ({ key: item.id, title: item.name || item.id })),
-    Machines: from(machines, item => ({ key: item.name, title: item.name })),
+    Apps: (hub.apps.data ?? []).filter(item => item.installed && !named.app.ids.includes(`app:${item.id}`))
+      .map(item => ({ key: item.id, title: item.name || item.id })),
+    Machines: from(machines, item => ({ key: item.name, title: item.name })).filter(item => !named.machine.ids.includes(`machine:${item.key}`)),
     Automations: (rules.data ?? []).map(item => {
       const known = typeof item.enabled === 'boolean' && !rules.error;
       return {
@@ -100,9 +103,11 @@ function StopPanel({ state }: { state: NonNullable<ReturnType<typeof useStopCont
         {global && <Button variant="secondary" disabled={!!pending} onClick={() => setConfirm({ kind: 'all', stop: false })}>Resume AI agents</Button>}
         <Button variant="ghost" disabled={!!pending} onClick={() => { void kill.reload(); void agents.reload(); void rules.reload(); void inventory.reload(); }}>Check hub state</Button>
       </div>}
-      {failed && <p role="alert">Stop change unconfirmed. {stopAgain ? STOP_NOT_TAKEN : failed.message}</p>}
+      {failed?.resumeCancelled
+        ? !pending && <p role="status">{resumeCancelledMessage(global)}</p>
+        : failed && <p role="alert">Stop change unconfirmed. {stopAgain ? STOP_NOT_TAKEN : failed.message}</p>}
     </Card>
-    {owner && <StopHolds />}
+    {owner && <StopHolds named={named} />}
     {owner && <StopMotion />}
     {available.length > 1 && <div className="stop-filters">
       <label>Group <select value={selected} onChange={event => setGroup(event.currentTarget.value as Group | '')}>

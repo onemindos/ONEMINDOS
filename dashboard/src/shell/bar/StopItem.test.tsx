@@ -16,7 +16,7 @@ interface Sent { call: string; body?: Record<string, unknown>; key: string | nul
 interface Row { id: string; scope: { kind: string; id: string | null }; level: string; duration: string; active: boolean; created_at: string; expires_at: string | null; resumed_at: null; targets: { kind: string; id: string; status: string; detail: string }[] }
 const target = (kind: string, id: string, ok = true) => ({ kind, id, status: ok ? 'confirmed' : 'unconfirmed', detail: 'said by the hub' });
 
-function hub(start: Partial<{ stops: Row[]; down: boolean }> = {}) {
+function hub(start: Partial<{ stops: Row[]; down: boolean; scopes: string[] }> = {}) {
   const sent: Sent[] = [];
   const box = {
     on: false, line: true, locked: false, stops: start.stops ?? [] as Row[], down: start.down ?? false,
@@ -35,11 +35,15 @@ function hub(start: Partial<{ stops: Row[]; down: boolean }> = {}) {
     if (path === '/v1/agents/kill-switch') { if (method === 'PUT') box.on = body.on; return Response.json({ on: box.on, ...(method === 'PUT' ? { broker_cutoff_confirmed: box.line } : {}) }); }
     if (path === '/v1/physical/lockout') { if (method === 'PUT') box.locked = body.locked; return Response.json({ locked: box.locked }); }
     if (path === '/v1/agents') return Response.json([{ id: 'agent:cook', cancelled: false }, { id: 'agent:gardener', cancelled: false }, { id: 'agent:old', cancelled: true }]);
+    if (path === '/openapi.json') return Response.json({ components: { schemas: { StopScope: { properties: { kind: { enum: start.scopes ?? ['category', 'started_by'] } } } } } });
+    if (path === '/v1/apps') return Response.json([{ id: 'whoami', installed: true }, { id: 'notes', installed: true }, { id: 'absent', installed: false }]);
+    if (path === '/v1/machines') return Response.json([{ name: 'guest' }, { name: 'vm-1' }]);
     if (path === '/v1/stop' && method === 'POST') {
       const row: Row = {
         id: `stop_${box.stops.length + 1}`, ...body, active: true, created_at: `2026-12-26T10:00:0${box.stops.length}Z`, resumed_at: null,
         expires_at: body.duration === 'until_resumed' ? null : new Date(Date.now() + 3_600_000).toISOString(),
-        targets: body.scope.kind === 'started_by' ? [target('agent', body.scope.id)] : box.targets[body.scope.id]!,
+        targets: body.scope.kind === 'started_by' ? [target('agent', body.scope.id)]
+          : ['app', 'machine'].includes(body.scope.kind) ? [target(body.scope.kind, body.scope.id)] : box.targets[body.scope.id]!,
       };
       box.stops = [row, ...box.stops];
       return Response.json(row);
@@ -61,6 +65,36 @@ type User = Awaited<ReturnType<typeof open>>;
 const tick = ({ user, panel }: User, name: string) => user.click(panel.getByRole('checkbox', { name }));
 const press = ({ user, panel }: User, name: string) => user.click(panel.getByRole('button', { name }));
 const confirm = async (user: User['user'], name: string) => user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name }));
+
+it('stops the selected app and virtual machine by exact scope and resumes just one hold', async () => {
+  const { sent, box } = hub({ scopes: ['category', 'app', 'machine'] });
+  const view = await open();
+  await view.user.click(await view.panel.findByRole('button', { name: 'Names of the Apps' }));
+  await view.user.click(await view.panel.findByRole('button', { name: 'Names of the Virtual machines' }));
+  expect(view.panel.queryByRole('checkbox', { name: 'App absent' })).toBeNull();
+  await tick(view, 'AI agents');
+  await tick(view, 'App whoami');
+  await tick(view, 'Virtual machine guest');
+  await press(view, 'Stop App whoami and Virtual machine guest');
+  await view.panel.findByRole('button', { name: 'Resume App whoami' });
+  await view.panel.findByRole('button', { name: 'Resume Virtual machine guest' });
+  expect(sent.map(write => write.body?.scope)).toEqual([{ kind: 'app', id: 'whoami' }, { kind: 'machine', id: 'guest' }]);
+  const appHold = box.stops.find(row => row.scope.kind === 'app')!;
+  await press(view, 'Resume App whoami');
+  expect(sent).toHaveLength(2);
+  await confirm(view.user, 'Resume App whoami');
+  await waitFor(() => expect(view.panel.queryByRole('button', { name: 'Resume App whoami' })).toBeNull());
+  expect(sent.at(-1)?.call).toBe(`DELETE /v1/stop/${appHold.id}`);
+  expect(view.panel.getByRole('button', { name: 'Resume Virtual machine guest' })).toBeVisible();
+});
+
+it('offers only the named scope advertised by the hub', async () => {
+  hub({ scopes: ['category', 'machine'] });
+  const { panel } = await open();
+  expect(await panel.findByRole('button', { name: 'Names of the Virtual machines' })).toBeVisible();
+  expect(panel.queryByRole('button', { name: 'Names of the Apps' })).toBeNull();
+  expect(panel.getByRole('checkbox', { name: 'Apps' })).toBeVisible();
+});
 
 it('stops the AI agents at once, without a question, and shows in the bar what is stopped', async () => {
   const { sent } = hub();

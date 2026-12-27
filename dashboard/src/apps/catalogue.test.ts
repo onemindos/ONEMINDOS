@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { getAppIdentity } from '@onemind/ui';
 import type { BuiltinApp } from './registry';
 import { appIdFor, appScreenOf, SCREENS } from '../screens/registry';
+import { showsNav, viewFor } from '../shell/roles';
 import { routeFor } from '../shell/wm/ScreenRoutes';
 import { catalogueFamilies, catalogueMatches, installedStatus, oneMindApps } from './catalogue';
 
@@ -96,4 +100,37 @@ it('keeps standalone and part routes reachable outside the panel picker', () => 
   const simplePanels = oneMindApps({ inventory, systemApps: [], view: 'simple', role: 'guest', forPanels: true });
   expect(simplePanels.find(app => app.id === 'fabric')?.panelId).toBe('fabric');
   expect(simplePanels.some(app => ['network', 'onefleet'].includes(app.id))).toBe(false);
+});
+
+it('accounts for every shipped manifest in each signed owner, adult, and child inventory', () => {
+  const root = join(__dirname, '../../../core/onemind_core/builtin_apps');
+  const manifests = readdirSync(root, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => {
+    const source = readFileSync(join(root, entry.name, 'manifest.yaml'), 'utf8');
+    const field = (key: string) => {
+      const value = source.split('\n').find(line => line.startsWith(`${key}: `))?.slice(key.length + 2).trim();
+      if (!value) throw new Error(`Missing ${key} in ${entry.name}`);
+      return value;
+    };
+    return { app: { id: field('id'), name: field('name'), route: field('route'), state: field('state') } as BuiltinApp,
+      roles: field('roles').slice(1, -1).split(',').map(role => role.trim()) };
+  });
+  expect(manifests).toHaveLength(43);
+  for (const role of ['owner', 'adult', 'child']) {
+    const signed = manifests.filter(item => item.roles.includes(role)).map(item => item.app);
+    const view = viewFor(role);
+    const visible = oneMindApps({ inventory: signed, systemApps: [], view, role });
+    for (const app of signed) {
+      const identity = getAppIdentity(app.id)?.id ?? app.id;
+      const canonical = appIdFor(identity);
+      const label = `${role} · ${app.id}`;
+      if (canonical !== identity) {
+        expect(visible.some(tile => tile.id === identity), `${label} is part of ${canonical}`).toBe(false);
+        expect(visible.some(tile => tile.id === canonical), `${label} belongs to the shown ${canonical}`).toBe(true);
+      } else {
+        const page = SCREENS.find(screen => screen.id === canonical) ?? routeFor(app.route)?.screen;
+        const allowed = !!page && showsNav(page.id, view, role) && (app.id !== 'family' || role === 'owner');
+        expect(visible.some(tile => tile.id === canonical), `${label} is ${allowed ? 'shown' : 'restricted'}`).toBe(allowed);
+      }
+    }
+  }
 });

@@ -508,7 +508,7 @@ function DesktopShellContent(props: DesktopShellProps) {
           onMakePanel={props.menuBar ? undefined : makePanel(item.id)}
           onSend={props.menuBar ? undefined : n => wm.sendWindow(item.id, n)}
           onSnap={(rect, from) => wm.update(snap(wm.windows, item.id, rect, from))}
-          onPosition={rect => wm.update(position(wm.windows, item.id, rect))}
+          onPosition={(rect, byItself) => wm.update(position(wm.windows, item.id, rect), byItself)}
           onMax={() => wm.update(toggleMax(wm.windows, item.id))}
           onMinimise={() => wm.dismiss(item.id, true)} onClose={() => closeWindow(item.id)} />)}
       </div>

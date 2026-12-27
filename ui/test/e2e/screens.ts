@@ -96,7 +96,7 @@ export interface DashPage {
 }
 
 /** What stands for the parameter of a path. A path with a parameter that is not here has no page to open: add one. */
-const PARAMETERS: Record<string, string> = { appId: 'uptime-kuma', kitId: 'home', tipId: 'first-steps', name: 'test-machine', displayId: 'HDMI-A-1' };
+const PARAMETERS: Record<string, string> = { appId: 'uptime-kuma', kitId: 'home', tipId: 'first-steps', name: 'test-machine', displayId: 'HDMI-A-1', part: 'devices', thing: 'node%3Agarage' };
 
 export function dashPages(): DashPage[] {
   const src = fileURLToPath(new URL('../../../dashboard/src/', import.meta.url));

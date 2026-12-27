@@ -12,7 +12,7 @@ test('the Apps window and dock use the shared Notes and Home tiles in both theme
   ] }));
   await page.route('**/v1/system-apps', route => route.fulfill({ json: [] }));
   await page.goto(`${DASH_URL}spaces-apps`);
-  const catalogue = page.getByRole('list', { name: 'OneMind apps' });
+  const catalogue = page.getByRole('region', { name: 'OneMind apps', exact: true });
   const dock = page.getByRole('navigation', { name: 'Main', exact: true });
   for (const theme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: theme });

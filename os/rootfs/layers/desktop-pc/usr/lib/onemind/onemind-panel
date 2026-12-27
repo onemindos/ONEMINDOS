@@ -3,28 +3,46 @@
 """Keep Waybar available beside native windows and whenever touch is possible."""
 
 import os
+from pathlib import Path
 import re
 from selectors import DefaultSelector, EVENT_READ
 import signal
 import subprocess
+import sys
+import time
 
 
 WAYBAR = ["/usr/bin/waybar", "-c", "/etc/xdg/waybar/onemind.conf", "-s", "/etc/xdg/waybar/onemind.css"]
 UDEV = "/usr/bin/udevadm"
 WLRCTL = ["/usr/bin/wlrctl", "toplevel"]
-DASHBOARD = "app_id:chrome-localhost__-Default"
+# The dashboard has the bar inside it. The pages before it, in the same window, have none: there the box's bar must stay.
+DASHBOARD_TITLE = "title:OneMind"
+BEFORE_TITLES = ["title:OneMind is starting", "title:Opening OneMind"]
+EV_ABS = 0x8   # bit 3 of a device's EV: it sends positions, as every touch screen does (linux/input-event-codes.h)
 KNOWN_INPUT = {f"E: ID_INPUT_{kind}=1" for kind in
                ("KEY", "KEYBOARD", "MOUSE", "TOUCHPAD", "TABLET", "TABLET_PAD", "JOYSTICK", "SWITCH", "ACCELEROMETER", "POINTINGSTICK")}
 
 
+def value(props, key):
+    return next((line.removeprefix(key) for line in props if line.startswith(key)), "")
+
+
 def no_touchscreen(database):
-    """True only after udev identified at least one event device and none is touch."""
-    inputs = [
-        record.splitlines() for record in database.split("\n\n")
-        if re.search(r"^N: input/event[0-9]+$", record, re.MULTILINE)
-    ]
-    return bool(inputs) and all(KNOWN_INPUT.intersection(props) and "E: ID_INPUT_TOUCHSCREEN=1" not in props
-                                for props in inputs)
+    """True only after udev listed at least one event device and none is or may be touch. A device udev gave no kind
+    (a sound card's beeper) may be, unless its parent input record says that it sends no positions."""
+    records = [record.splitlines() for record in database.split("\n\n")]
+    inputs = [props for props in records if re.fullmatch(r"input/event[0-9]+", value(props, "N: "))]
+    events = {value(props, "P: "): value(props, "E: EV=") for props in records}
+
+    def may_be_touch(props):
+        if "E: ID_INPUT_TOUCHSCREEN=1" in props:
+            return True
+        if KNOWN_INPUT.intersection(props):
+            return False
+        sends = events.get(value(props, "P: ").rpartition("/")[0], "")
+        return not re.fullmatch(r"[0-9a-f]+", sends) or bool(int(sends, 16) & EV_ABS)
+
+    return bool(inputs) and not any(may_be_touch(props) for props in inputs)
 
 
 def can_hide_bar():
@@ -38,13 +56,29 @@ def can_hide_bar():
         return False
 
 
-def watch_change(monitor, bar, hidden):
+def dashboard_window():
+    """wlrctl compares whole names and titles; of several app_id: any one may match, and the title must match too."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))   # the same, read-only OS directory
+    from onemind_desktop_lifecycle import DASHBOARD_WINDOWS
+    return [f"app_id:{name}" for name in DASHBOARD_WINDOWS]
+
+
+def watch_commands(names, hidden):
+    """What ends when the answer to "is the dashboard in front?" may have changed. `waitfor` looks at a window again on
+    each of its events, so a page that moves on inside the same window, which changes only the title, is noticed.
+
+    Never ask whether the window fills the screen: the protocol's number for that state is 0, and wlrctl 0.2.2 takes a 0
+    for "not there" (contains_value() in its toplevel.c). It would never see the state, and always see its opposite.
+    labwc's rule makes the window fill the screen, and a smaller dashboard still has its own bar inside."""
+    if not hidden:
+        return [[*WLRCTL, "waitfor", *names, DASHBOARD_TITLE, "state:active"]]
+    return [[*WLRCTL, "waitfor", *names, DASHBOARD_TITLE, "state:inactive"],
+            [*WLRCTL, "waitfor", *names, *BEFORE_TITLES, "state:active"],
+            [*WLRCTL, "wait", *names, DASHBOARD_TITLE]]
+
+
+def watch_change(monitor, bar, commands):
     """Block on Debian's device and window events. Return false on loss of either source."""
-    if hidden:
-        commands = [[*WLRCTL, "waitfor", DASHBOARD, state] for state in ("state:inactive", "state:unmaximized")]
-        commands.append([*WLRCTL, "wait", DASHBOARD])
-    else:
-        commands = [[*WLRCTL, "waitfor", DASHBOARD, "state:active", "state:maximized"]]
     children = []
     descriptors = []
     try:
@@ -75,15 +109,20 @@ def watch_change(monitor, bar, hidden):
 
 
 def follow_desktop(bar, monitor):
-    hidden = False
+    hidden, looked = False, False
+    names = dashboard_window()
     try:
         while can_hide_bar():
-            active = subprocess.run([*WLRCTL, "find", DASHBOARD, "state:active", "state:maximized"],
+            active = subprocess.run([*WLRCTL, "find", *names, DASHBOARD_TITLE, "state:active"],
                                     check=False, timeout=1, stdout=subprocess.DEVNULL).returncode == 0
             if hidden != active:
                 bar.send_signal(signal.SIGUSR1)
                 hidden = active
-            if not watch_change(monitor, bar, hidden):
+            elif looked:
+                # With two OneMind windows, the one behind ends the watch at once, every time: look once a second then.
+                time.sleep(1)
+            looked = True
+            if not watch_change(monitor, bar, watch_commands(names, hidden)):
                 break
     finally:
         if hidden and bar.poll() is None:

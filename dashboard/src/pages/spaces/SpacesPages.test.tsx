@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { SCREENS } from '../../screens/registry';
 import { personList } from '../../data/prefs';
 import { rememberCatalogueOpen } from '../../shell/bar/recentApps';
+import { ChoosePanel } from '../../shell/spaces/ChoosePanel';
 import { BrowserWindow } from '../../shell/BrowserWindow';
 import { toRoute } from '../../shell/routes';
 import { AppsSpace } from './Apps';
@@ -38,6 +39,7 @@ beforeEach(() => {
     switch (url.pathname) {
       case '/v1/system-apps': return Response.json([
         { id: 'photos', name: 'Photos', kind: 'native', disable: 'allowed', enabled: false, can_disable: true },
+        { id: 'sample-disabled', name: 'Disabled example', kind: 'native', disable: 'allowed', enabled: false, can_disable: true },
         { id: 'notebook', name: 'Notebook', kind: 'container', disable: 'allowed', enabled: true, can_disable: true, status: 'installed' },
       ]);
       case '/v1/builtin-apps': return state.failBuiltins ? Response.json({}, { status: 503 }) : Response.json([
@@ -47,6 +49,10 @@ beforeEach(() => {
         { id: 'terminal', name: 'Terminal', route: '/terminal', state: 'existing' },
         { id: 'vault', name: 'Vault', route: '/vault', state: 'unavailable' },
         { id: 'wellness', name: 'Wellness', route: '/apps/:appId', state: 'records' },
+        { id: 'sample-records', name: 'Example records', route: '/apps/sample-records', state: 'records' },
+        { id: 'sample-denied', name: 'Denied example', route: '/network', state: 'existing' },
+        { id: 'sample-disabled', name: 'Disabled example', route: '/apps/sample-disabled', state: 'records' },
+        { id: 'sample-unavailable', name: 'Unavailable example', route: '/apps/sample-unavailable', state: 'unavailable' },
       ]);
       case '/v1/usage': return Response.json({ nodes: [
         { node_id: 'hub', hostname: 'Home hub', cpu_pct: 23, mem_used_mb: 2048, mem_total_mb: 4096,
@@ -177,4 +183,30 @@ it('keeps the self-hosted source available when the OneMind inventory cannot be 
   fireEvent.change(screen.getByRole('searchbox', { name: 'Search apps' }), { target: { value: 'firefox' } });
   expect(apps.getByRole('link', { name: /Firefox/ })).toHaveAttribute('href', '/browser/firefox');
   expect(apps.queryByRole('link', { name: /Nextcloud/ })).toBeNull();
+});
+
+it('shows available signed apps without a colour entry in Apps and the panel picker', async () => {
+  state.role = 'guest';
+  render(<MemoryRouter><ToastProvider><AppsSpace /></ToastProvider></MemoryRouter>);
+  const apps = within(screen.getByRole('region', { name: 'OneMind apps' }));
+  const everyday = within(apps.getByRole('region', { name: 'Everyday' }));
+  const records = await everyday.findByRole('link', { name: 'Example records' });
+  expect(records).toHaveAttribute('href', '/apps/sample-records');
+  expect(records.querySelector('[data-hue="other"] svg')).toBeInTheDocument();
+  for (const name of ['Denied example', 'Disabled example', 'Unavailable example']) {
+    expect(apps.queryByRole('link', { name })).toBeNull();
+  }
+
+  const pick = vi.fn();
+  render(<MemoryRouter><ChoosePanel space={{ id: 'sample', name: 'Sample', place_id: null, kind: 'panels',
+    layout: 'one', split: 0.5, wallpaper: 'default', slots: [] }} pick={pick} close={() => {}} /></MemoryRouter>);
+  const picker = within(await screen.findByRole('dialog', { name: 'Choose a panel' }));
+  fireEvent.change(picker.getByRole('searchbox'), { target: { value: 'example' } });
+  const option = await picker.findByRole('button', { name: 'Example records' });
+  expect(option.querySelector('[data-hue="other"] svg')).toBeInTheDocument();
+  for (const name of ['Denied example', 'Disabled example', 'Unavailable example']) {
+    expect(picker.queryByRole('button', { name })).toBeNull();
+  }
+  fireEvent.click(option);
+  expect(pick).toHaveBeenCalledWith('sample-records');
 });

@@ -10,6 +10,7 @@ import { usePoll } from '../../lib/hooks';
 import { keyErrorText } from '../../lib/keyErrors';
 import { useSignedIn } from '../../session';
 import type { useStopControls } from './StopControls';
+import { namedLabel, namedScope, type NamedId } from './namedStops';
 
 type StopView = components['schemas']['StopView'];
 type Scope = components['schemas']['StopRequest']['scope'];
@@ -26,17 +27,20 @@ export const PARTS = [
   { id: 'apps', name: 'Apps', what: 'All installed apps are switched off.' },
 ] as const;
 type PartId = (typeof PARTS)[number]['id'];
-export type TargetId = PartId | `agent:${string}`;
+export type TargetId = PartId | `agent:${string}` | NamedId;
 /** As the panel lists them. */
 export const SHOWN = (['agents', 'apps', 'machines', 'physical', 'actions'] as const).map(id => PARTS.find(part => part.id === id)!);
 export const agentOf = (id: TargetId) => id.startsWith('agent:') ? id.slice('agent:'.length) : undefined;
-export const nameOf = (id: TargetId) => agentOf(id)?.replace(/^agent:/, '') ?? PARTS.find(part => part.id === id)!.name;
+export function nameOf(id: TargetId) {
+  const named = namedScope(id);
+  return named ? namedLabel(named.kind, named.id) : agentOf(id)?.replace(/^agent:/, '') ?? PARTS.find(part => part.id === id)!.name;
+}
 /** The time of a stop ends these holds; what was switched off stays off until somebody resumes it. */
 export const STAYS_OFF: readonly TargetId[] = ['apps', 'machines'];
 
 const scopeOf = (id: TargetId): Scope => {
   const agent = agentOf(id);
-  return agent !== undefined ? { kind: 'started_by', id: agent } : { kind: 'category', id };
+  return namedScope(id) ?? (agent !== undefined ? { kind: 'started_by', id: agent } : { kind: 'category', id });
 };
 const isScope = (stop: StopView, scope: Scope) => stop.scope.kind === scope.kind && (stop.scope.id ?? null) === (scope.id ?? null);
 
@@ -91,7 +95,7 @@ export function useStops({ kill, owner }: Pick<NonNullable<ReturnType<typeof use
   const holds = (id: TargetId) => (scoped.data ?? []).filter(stop => isScope(stop, scopeOf(id)));
   const everything = (scoped.data ?? []).filter(stop => stop.scope.kind === 'everything');
   /** A stop of everything holds agents, requests and what moves; apps and machines only when it is more than a pause. */
-  const inEverything = (id: TargetId) => everything.some(stop => !STAYS_OFF.includes(id) || stop.level !== 'pause');
+  const inEverything = (id: TargetId) => everything.some(stop => !(STAYS_OFF.includes(id) || namedScope(id)) || stop.level !== 'pause');
 
   function held(id: TargetId): Status | undefined {
     const switched = id === 'agents' ? !kill.error && kill.data?.on : id === 'physical' && !lock.error && lock.data?.locked;
@@ -103,6 +107,10 @@ export function useStops({ kill, owner }: Pick<NonNullable<ReturnType<typeof use
     if (newest) { const said = judge(newest); return { ...said, resume: true, again: said.state === 'part' }; }
     if (inEverything(id)) return { state: 'stopped', text: 'Held by the stop of everything.' };
     if (agentOf(id) !== undefined && held('agents')) return { state: 'stopped', text: 'Stopped with all AI agents.' };
+    const named = namedScope(id);
+    if (named && held(named.kind === 'app' ? 'apps' : 'machines')) {
+      return { state: 'stopped', text: 'Covered by the category Stop.' };
+    }
     return undefined;
   }
   function status(id: TargetId): Status {
@@ -147,12 +155,14 @@ export function useStops({ kill, owner }: Pick<NonNullable<ReturnType<typeof use
         method: 'POST', path: '/v1/stop', timeoutMs: 60_000, headers: { 'Idempotency-Key': key }, body: { scope: scopeOf(id), level: 'pause', duration },
       }));
       if (!answer?.active) throw new Error('the hub did not take the stop.');
+      if (namedScope(id) && (!answer.scope || !isScope(answer, scopeOf(id)))) throw new Error('the hub did not confirm the requested target.');
     }
   }
   /** Each part by itself and all at once: a slow or failing one never holds up the others. A part that waits is not sent again. */
   function stop(ids: readonly TargetId[], duration: Duration) {
     if (!owner) return;
-    for (const id of start(PARTS.map(part => part.id as TargetId).filter(part => ids.includes(part)).concat(ids.filter(one => agentOf(one) !== undefined)))) {
+    for (const id of start(PARTS.map(part => part.id as TargetId).filter(part => ids.includes(part))
+      .concat(ids.filter(one => agentOf(one) !== undefined || namedScope(one))))) {
       const before = failures[id];
       const key = (before?.duration === duration && before.key) || uuid4();
       void (async () => {
@@ -173,7 +183,12 @@ export function useStops({ kill, owner }: Pick<NonNullable<ReturnType<typeof use
   /** Lifts every stop of these. The hub checks who asks, and shows its own step for that, so they go one after another. */
   async function resume(ids: readonly TargetId[], others: readonly StopView[] = []) {
     if (!owner) return;
-    const release = (one: StopView) => viaSdk(() => sdk.call<StopView>({ method: 'DELETE', path: `/v1/stop/${encodeURIComponent(one.id)}`, timeoutMs: 60_000, headers: { 'Idempotency-Key': uuid4() } }));
+    const release = async (one: StopView) => {
+      const answer = await viaSdk(() => sdk.call<StopView>({ method: 'DELETE', path: `/v1/stop/${encodeURIComponent(one.id)}`, timeoutMs: 60_000, headers: { 'Idempotency-Key': uuid4() } }));
+      if ((one.scope.kind === 'app' || one.scope.kind === 'machine') && (answer?.id !== one.id || answer.active !== false)) {
+        throw new Error('the hub did not confirm the requested resume.');
+      }
+    };
     for (const one of others) {
       try { await release(one); setOther(undefined); }
       catch (error) { if (sessionLapsed(error)) signOut(); setOther(`Not resumed: ${plain(keyErrorText(error))}`); }
@@ -197,13 +212,21 @@ export function useStops({ kill, owner }: Pick<NonNullable<ReturnType<typeof use
     }
   }
 
-  /** Single agents that are stopped, wait for the hub, or were not stopped. */
-  const agentIds = [...new Set([
-    ...(scoped.data ?? []).flatMap(one => one.scope.kind === 'started_by' && one.scope.id ? [`agent:${one.scope.id}` as TargetId] : []),
+  /** Named rows that are stopped, wait for the hub, or were not stopped. */
+  const exactIds = [...new Set([
+    ...(scoped.data ?? []).flatMap((one): TargetId[] => {
+      const { kind, id } = one.scope;
+      if (!id) return [];
+      if (kind === 'started_by') return [`agent:${id}`];
+      return kind === 'app' || kind === 'machine' ? [`${kind}:${id}`] : [];
+    }),
     ...waiting, ...(Object.keys(failures) as TargetId[]).filter(id => failures[id]),
-  ])].filter(id => agentOf(id) !== undefined);
+  ])].filter(id => agentOf(id) !== undefined || namedScope(id));
+  const agentIds = exactIds.filter(id => agentOf(id) !== undefined);
+  const namedIds = exactIds.filter(id => namedScope(id));
   /** Stops from the Stop page that are no row of the panel. */
-  const elsewhere = (scoped.data ?? []).filter(one => !(one.scope.kind === 'started_by' || PARTS.some(part => isScope(one, scopeOf(part.id)))));
-  return { owner, status, stop, again, resume, waiting, agentIds, elsewhere, elsewhereProblem: other, scopedKnown: !!scoped.data && !scoped.error };
+  const elsewhere = (scoped.data ?? []).filter(one => !(['started_by', 'app', 'machine'].includes(one.scope.kind)
+    || PARTS.some(part => isScope(one, scopeOf(part.id)))));
+  return { owner, status, stop, again, resume, waiting, agentIds, namedIds, elsewhere, elsewhereProblem: other, scopedKnown: !!scoped.data && !scoped.error };
 }
 export type Stops = ReturnType<typeof useStops>;
