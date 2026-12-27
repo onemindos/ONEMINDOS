@@ -102,12 +102,12 @@ function WaitingScreen({ waiting, workOpen, onSignIn }: { waiting: Waiting; work
 
 /** An invite link, opened in a browser where somebody is signed in: say so, instead of passing the invite by. */
 function InviteWhileSignedIn({ onStay }: { onStay: () => void }) {
-  const { account, principal, signOut } = useSignedIn();
+  const { account, principal, leave } = useSignedIn();
   const name = account?.display_name ?? account?.username ?? principal?.id;
   return <SignInCard>
     <h1>{t('enrol.other.title')}</h1>
     {name && <p>{t('enrol.other.who', { name })}</p>}
-    <Button variant="primary" onClick={signOut}>{t('enrol.other.use')}</Button>
+    <Button variant="primary" onClick={leave}>{t('enrol.other.use')}</Button>
     <Button onClick={onStay}>{t('enrol.other.stay')}</Button>
   </SignInCard>;
 }
