@@ -265,6 +265,8 @@ class FilesRepository(SqlRepository):
             return s.get(RequestRow, request_id)
 
     def request_by_key(self, principal_id: str, key: str | None) -> RequestRow | None:
+        """The request filed with this key under this id. An agent and a person may share an id, so the caller also
+        compares the kind (FilesService._owns_request) before it hands the row to anyone."""
         if key is None:
             return None
         with self.db.session() as s:

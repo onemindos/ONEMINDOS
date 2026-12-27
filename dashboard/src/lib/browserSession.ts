@@ -35,6 +35,13 @@ export function onLockedAnswer(listener: (reason: LockReason) => void): () => vo
   return () => { listeners.delete(listener); };
 }
 
+/** For the one read that does not leave through withBrowserSession, the map's feed: the hub answered `screen_locked`. The
+ *  session then hides the page and asks the hub until the unlock, as after any other read. */
+export function heardScreenLocked() {
+  lockedNow = true;
+  listeners.forEach((l) => l('screen_locked'));
+}
+
 /** A refusal that means "locked", not "signed out": the session answers for the whole page (session.tsx). Also true
  *  when a screen passed the refusal on without its reason. */
 export function isLocked(e: { reason?: string } | null | undefined): boolean {
@@ -103,7 +110,8 @@ export function parseSummary(value: unknown): LockSummary | null {
 export type BrowserRecord =
   | { state: 'in'; at: number }
   | { state: 'locked'; at: number; told: boolean; summary: LockSummary }
-  | { state: 'out'; at: number; told: boolean };
+  /** `left`: the person pressed Sign out, so text that was not saved leaves every tab. Absent when a sign-in ran out. */
+  | { state: 'out'; at: number; told: boolean; left?: true };
 
 const RECORD = 'onemind.sign-in';
 const LAST_USE = 'onemind.last-use';
@@ -124,7 +132,7 @@ export function readRecord(raw: string | null = read(RECORD)): BrowserRecord | n
     const v = JSON.parse(raw ?? 'null') as Record<string, unknown> | null;
     if (!v || typeof v.at !== 'number') return null;
     if (v.state === 'in') return { state: 'in', at: v.at };
-    if (v.state === 'out') return { state: 'out', at: v.at, told: v.told === true };
+    if (v.state === 'out') return { state: 'out', at: v.at, told: v.told === true, ...(v.left === true ? { left: true } : {}) };
     if (v.state === 'locked') return { state: 'locked', at: v.at, told: v.told === true, summary: parseSummary(v.summary) ?? { boxName: 'OneMind' } };
   } catch { /* Not ours. */ }
   return null;

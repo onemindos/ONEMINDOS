@@ -9,7 +9,7 @@
 import { useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { OneMindError, uuid4, type OneMind } from '@onemind/sdk';
-import { Button, Card, Dialog } from '@onemind/ui';
+import { Button, Card, Dialog, TableScroll } from '@onemind/ui';
 import { usePoll } from '../../lib/hooks';
 import { href } from '../../shell/routes';
 import { Load, TextField } from '../parts';
@@ -190,10 +190,10 @@ function Import({ sdk }: { sdk: OneMind }) {
     {error && <p role="alert" className="om-note om-tone-bad">{error}</p>}
     {seen && source && <div aria-label="What the bundle holds">
       <p>From the box “{text(source.box_name, 'unnamed')}”, made {when(source.created_at)}.</p>
-      {plan.length === 0 ? <p>Nothing in this bundle can be compared with this box.</p> : <table aria-label="What an import would do">
+      {plan.length === 0 ? <p>Nothing in this bundle can be compared with this box.</p> : <TableScroll label="What an import would do"><table aria-label="What an import would do">
         <thead><tr><th>Setting</th><th>The bundle has</th><th>What happens</th></tr></thead>
         <tbody>{plan.map((l, i) => <tr key={i}><td>{SECTION_WORD[l.section] ?? l.section}{l.section === 'box' || l.section === 'updates' ? '' : ` · ${l.field}`}{l.section === 'box' ? ` · ${l.field.replace('_', ' ')}` : ''}</td><td>{shown(l.incoming)}</td><td>{ACTION_WORD[l.action] ?? l.action}</td></tr>)}</tbody>
-      </table>}
+      </table></TableScroll>}
       {rows(seen.layers).some((l) => l.importable === false) && <p className="om-hint">Parts of the bundle this box cannot import yet are shown to you but never applied: {rows(seen.layers).filter((l) => l.importable === false).map((l) => layerWord(l.id)).join('; ')}.</p>}
       {sections.length === 0 ? <p role="status">Nothing to import: this box already matches the parts of the bundle it can take.</p> : <>
         <fieldset><legend>Import these parts</legend>

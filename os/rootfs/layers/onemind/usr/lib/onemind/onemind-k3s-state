@@ -1,14 +1,15 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
-# onemind-k3s-state (onemind_k3s_state.py): settle | recover | reset, run with the gateway venv's Python (Debian's python3).
-# recover is k3s.service's ExecCondition, where any exit code from 1 to 254 skips k3s. Only the program's own
-# "wait for the owner" code (3) may do that; anything else (Python missing, a crash) lets k3s start.
+# onemind-k3s-state (onemind_k3s_state.py): settle | recover | reset | server | agent, run with the gateway venv's Python
+# (Debian's python3). recover and server are ExecConditions of k3s.service, where any exit code from 1 to 254 skips k3s.
+# Only the program's own "hold" code (3) may do that; anything else (Python missing, a crash) lets k3s start, so a
+# fault here never stops a hub's apps. agent is k3s-agent.service's ExecCondition: there every fault keeps it off.
 PY=/usr/lib/onemind/gateway/venv/bin/python3
-if [ "${1:-}" = recover ]; then
+if [ "${1:-}" = recover ] || [ "${1:-}" = server ]; then
   "$PY" -I /usr/lib/onemind/onemind_k3s_state.py "$@"
   rc=$?
   [ "$rc" -eq 3 ] && exit 3
-  [ "$rc" -eq 0 ] || echo "onemind-k3s-state: recover ended with code $rc; k3s starts anyway" >&2
+  [ "$rc" -eq 0 ] || echo "onemind-k3s-state: $1 ended with code $rc; k3s starts anyway" >&2
   exit 0
 fi
 exec "$PY" -I /usr/lib/onemind/onemind_k3s_state.py "$@"

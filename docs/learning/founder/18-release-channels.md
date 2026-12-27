@@ -153,7 +153,7 @@ The layers, from fastest to slowest:
 - a withdraw command;
 - a minimum soak age;
 - a downloads-page manifest written by the promote step (the old one came from the removed rebuild path);
-- the nightly rebuilding when `main` changed, not only when Debian has a fix;
+- the nightly rebuilding when `main` changed, not only when Debian has a fix (built since: section 11, off until the founder turns it on);
 - QEMU Secure Boot (SB1 to SB7) and first-boot checks in the nightly's tests, so promotion can require them as #1607 does for image runs.
 
 **Open decisions for the founder:**
@@ -164,3 +164,22 @@ The layers, from fastest to slowest:
 4. **`RELEASE_SIGNING_KEY`** now signs only the phone app's checksum. Either keep it (add K-RELEASE to `KEYS.md` and the ceremony) or sign the APK checksum another way. Reviewer 8 F2 asked for this choice.
 5. **The stable root at the first ceremony.** Proposed: yes, a second `create` in the same sitting, so every image can follow stable from day one.
 6. **The nightly rebuilding on every change to `main`.** Proposed: yes, so feature work reaches a channel without a forced run.
+
+## 11. A merge to `main` becomes a release (WO-21, 2026-12-25)
+
+**Why.** The nightly builds only when Debian has a new security fix or a person ticks "force". A fix of our own could merge and never reach a box.
+
+**How it works.** `.github/workflows/release-on-merge.yml` looks at `main` after every merge, after every finished nightly run, and every 4 hours in case GitHub drops one of those events. `scripts/release/release_due.py` answers one question, "is a release due?", with these rules in this order:
+
+1. Find the newest x86_64-efi version on the security channel. The parent of its tag is the commit it was built from. If any of this cannot be read, the look fails with an error. It never guesses.
+2. `main` is that commit: not due.
+3. No changed file reaches the image (only docs or tests outside the image's folders, for example): not due.
+4. A `security-nightly` or `release` run is waiting or running: not now. It looks again later. So it never stands in the line next to a waiting signature renewal.
+5. A run was already started for this exact commit: not due, whatever its result. A red build is a person's job. Without this rule, a failing build would start itself again forever. The next commit on `main` gets a new try.
+6. Otherwise: due.
+
+When a release is due it starts one normal nightly run with `force_rebuild=true` and `dry_run=false`. That run builds, tests and signs like any other, and uses the repository's own rollout percent. Merges that land during a build go out together in the next one.
+
+**The switch.** It starts runs only while the repository variable `ONEMIND_RELEASE_ON_MERGE` is `true`. That is the founder's to set. Without it, each look only writes its answer and the reason in the run summary. A look started by hand always only reports.
+
+**It holds no key.** The job can read the code and start workflows, nothing more. The keys stay in the nightly's own protected environments. The look trusts `targets.json` without checking its signature: a false list could at most hold a release back or start a build of `main`, and a box still verifies everything itself.

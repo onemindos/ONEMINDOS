@@ -85,6 +85,8 @@ export interface OneMindApi extends WiringApi {
   instance(): Promise<Instance>;
   /** GET /v1/instance/name: open, so the sign-in page can say which box this is. Absent on test doubles. */
   instanceName?(): Promise<{ name: string }>;
+  /** GET /v1/instance/address: the box's own <name>.local and its web address; apps open below that name (WO-115). Absent on test doubles. */
+  instanceAddress?(): Promise<components['schemas']['InstanceAddress']>;
   /** GET /v1/instance/dev-layer: open; whether lab dev code (scripts/lab-dev.sh) runs, for the DEV banner. Absent on test doubles. */
   devLayer?(): Promise<components['schemas']['DevLayer']>;
   /** PUT /v1/instance/name (P-05): asks to rename the box. Files an action an owner approves; absent on test doubles. */
@@ -396,6 +398,9 @@ export class HttpApi implements OneMindApi {
   }
   instanceName() {
     return this.req<{ name: string }>('GET', '/v1/instance/name');
+  }
+  instanceAddress() {
+    return this.req<components['schemas']['InstanceAddress']>('GET', '/v1/instance/address');
   }
   devLayer() {
     return this.req<components['schemas']['DevLayer']>('GET', '/v1/instance/dev-layer');

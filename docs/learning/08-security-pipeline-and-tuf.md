@@ -42,6 +42,8 @@ flowchart TD
 ```
 **The scan gate fails a board when** ClamAV finds anything (or did not run), or Trivy reports a **CRITICAL** CVE whose Debian fix the image does not carry. Other fixable findings are reported but do not block, because blocking on them would block the fix for the critical one.
 
+**ARM64 runs beside it, never in front of it** (since 2026-12-26). Every release run also builds, scans and boots the ARM64 image. Picture two trains that leave the same station on separate tracks: they get the same Debian snapshot and the same version, but the x86 train never waits for the ARM64 one. In GitHub's words: a job waits only for the jobs in its `needs` list, and no x86 job has an ARM64 job there, not even through a third job. A test follows those lists from the publishing jobs all the way back. The ARM64 bundle is signed with a throwaway key and is not published. If an ARM64 job fails, the x86 release still goes out on the security channel, and the run shows red so that someone looks. Such a red run cannot be promoted to the `stable` channel, because that step asks for a run that is green as a whole.
+
 **Reproducible from a commit.** The only input that changes between nights is the snapshot timestamp. The job writes it into [`os/rootfs/debian.args`](../../os/rootfs/debian.args) and `os/versions.lock.yaml`, commits that change and tags it `os-security-<version>`. So "what was built" is always a commit you can check out and rebuild.
 
 The jobs, scripts and their roles are listed in [`os/update/README.md`](../../os/update/README.md) "Pipeline". The scripts are small and readable: [`check-security.py`](../../os/update/check-security.py), [`pick-snapshot.py`](../../os/update/pick-snapshot.py), [`debian-vex.py`](../../os/update/debian-vex.py), [`scan-gate.py`](../../os/update/scan-gate.py), [`tuf-repo.py`](../../os/update/tuf-repo.py).
@@ -123,6 +125,7 @@ Before installing, the updater takes a **restic snapshot of `/data`** if restic 
 ## 8. Why it is built this way
 - **Debian's own policy, at build time.** Debian installs security updates automatically and leaves feature updates to you. A read-only root cannot run `unattended-upgrades`, so the pipeline applies the same rule when it builds, and ships the result as an A/B update.
 - **Every fix goes through the same battery** as a feature release. A security fix that breaks boot is still a broken box.
+- **The battery runs in three legs side by side, on one root filesystem.** A bad update takes about 20 minutes to judge, because the box is given its full time to recover, and there are two of them. One after the other, the cases took 69 minutes. So `build-rootfs` builds the root filesystem once and publishes its SHA-256 (a fingerprint of the file). The job that makes the signed image and each leg fetch that file and stop if the fingerprint differs. Each leg boots its own box, brings it to the state its cases start from, and must record exactly its own list of cases. The channel is signed only when all three are green (`RELEASE_LEGS` in [`battery_legs.py`](../../test/qemu/battery_legs.py)).
 - **Two independent locks:** RAUC signature (who built it) and TUF (is this the newest honest list). Breaking one is not enough.
 
 ## 9. Check yourself

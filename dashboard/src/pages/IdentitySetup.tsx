@@ -15,7 +15,7 @@ type FinishBody = components['schemas']['SetupFinishBody'];
 
 /** After first setup (owner), or once after a person joined with an invite or signed in with the box's rescue code. */
 export function IdentitySetup({ owner, arrival, onDone }: { owner: boolean; arrival?: Arrival; onDone: () => void }) {
-  const { api, signOut } = useSignedIn();
+  const { api, leave } = useSignedIn();
   const me = usePoll(() => api.me(), 0);
   const [busy, run] = useBusy();
   const [kit, setKit] = useState<components['schemas']['SetupKit']>();
@@ -94,7 +94,7 @@ export function IdentitySetup({ owner, arrival, onDone }: { owner: boolean; arri
         <Button variant="primary" disabled={busy} onClick={loadKit}>{t('kit.continue')}</Button>
       </> : <Button variant="primary" className="dash-signin-onward" onClick={onDone}>{t('enrol.identity.done')}</Button>}
     </>}
-    <Button variant="ghost" disabled={busy} onClick={signOut}>{t('account.signout')}</Button>
+    <Button variant="ghost" disabled={busy} onClick={leave}>{t('account.signout')}</Button>
     {error && <p role="alert" className="om-note om-tone-bad">{error}</p>}
   </SignInCard>;
 }

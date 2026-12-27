@@ -7,9 +7,9 @@ Low-code programming for event-driven applications
 
 | | |
 |---|---|
-| Version | 5.0.10 (upstream release `5.0.10`, published 2026-11-17) |
-| Licence | `Apache-2.0`, Market class **L1** (licence gate, scan of 2026-12-13) |
-| Tier | `community` (set by CI: sdk/tools/app-gate) |
+| Version | 5.0.12 (upstream release `5.0.12`, published 2026-12-18) |
+| Licence | `Apache-2.0`, Market class **L1** (licence gate, scan of 2026-12-20) |
+| Tier | `verified` (set by CI: sdk/tools/app-gate) |
 | Quality | `bronze` (computed by the gate from its evidence, never set by hand) |
 | Category | automation |
 | GitHub | <https://github.com/node-red/node-red> |
@@ -33,7 +33,7 @@ Storage: PVC `node-red-data` 2Gi.
 
 Images:
 
-- `docker.io/nodered/node-red:5.0.10@sha256:3622786c15b6f57f61bf1d0ece59d06a18b742c5c8955f588d189b6bee8dc97d`
+- `docker.io/nodered/node-red:5.0.12@sha256:00fffe22270e5d7428240f1ba249dcb5ef7559e2744ffe0878d6d5eb94d032c8`
 
 <!-- onemind:notes:begin -->
 ## What it is
@@ -71,10 +71,10 @@ From the upstream Docker guide, <https://nodered.org/docs/getting-started/docker
 
 ## Latest security scan
 
-Scanned 2026-12-13T20:44:32Z by `sdk/tools/app-gate`: **pass**. Licence `Apache-2.0` class L1; smoke test pass.
+Scanned 2026-12-20T10:46:18Z by `sdk/tools/app-gate`: **pass**. Licence `Apache-2.0` class L1; smoke test pass.
 
 | Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
 |---|---|---|---|---|---|---|
-| `docker.io/nodered/node-red:5.0.10@sha256:3622786c15b6f57f61bf1d0ece59d06a18b742c5c8955f588d189b6bee8dc97d` | amd64, arm64 | 0 (0) | 41 | 0 infected (daily-28210) | 0 | unsigned |
+| `docker.io/nodered/node-red:5.0.12@sha256:00fffe22270e5d7428240f1ba249dcb5ef7559e2744ffe0878d6d5eb94d032c8` | amd64, arm64 | 0 (0) | 26 | 0 infected (daily-28217) | 0 | unsigned |
 
 Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.

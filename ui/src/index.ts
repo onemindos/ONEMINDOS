@@ -27,6 +27,8 @@ export { Button } from './components/Button';
 export type { ButtonProps, ButtonVariant } from './components/Button';
 export { Card } from './components/Card';
 export type { CardProps } from './components/Card';
+export { ContextMenu, nativeContextMenu } from './components/ContextMenu';
+export type { ContextAction } from './components/ContextMenu';
 export { Dialog } from './components/Dialog';
 export type { DialogProps } from './components/Dialog';
 export { EmptyState } from './components/EmptyState';
@@ -44,7 +46,7 @@ export { StatusPill, FreshnessPill, FRESHNESS_GLYPH, TONE_WORD } from './compone
 export { StatusGlyph } from './components/StatusGlyph';
 export type { GlyphKind, StatusGlyphProps } from './components/StatusGlyph';
 export type { StatusPillProps } from './components/StatusPill';
-export { Table } from './components/Table';
+export { Table, TableScroll } from './components/Table';
 export type { Column, TableProps } from './components/Table';
 export { ThemeSwitch } from './components/ThemeSwitch';
 export { ToastProvider, useToast, TOAST_MS } from './components/Toast';

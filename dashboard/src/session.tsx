@@ -5,6 +5,7 @@ import { DEMO_TOKENS } from './api/fixtures';
 import { MockApi } from './api/mock';
 import { ApiError, type Principal, type PrincipalRole } from './api/types';
 import { brand } from './brand.generated';
+import { forgetOthers } from './apps/notes/kept';
 import { clearContactVault } from './data/contactVault';
 import { personKey } from './data/prefs';
 import type { LoginResult, Me, PrincipalInfo } from './api/wiring';
@@ -86,11 +87,14 @@ interface SessionCtx {
   signIn(token: string): Promise<void>;
   /** After the hub accepted a person (password, passkey, setup, invite, recovery): the sign-in is this browser's. */
   signedIn(answer?: Partial<Pick<LoginResult, 'access_token'>>): Promise<void>;
-  /** From the lock screen, or while the page waits for an unlock: end the locked sign-in and go to the sign-in page. */
+  /** While the page is locked or waits for an unlock: end the locked sign-in and go to the sign-in page. */
   leaveLock(): void;
   /** A client with no credentials, for the routes that sign a person in (login, setup, enrol). */
   anon: OneMindApi;
+  /** The sign-in is over, also when the hub says it ran out. Text that was not saved waits for the same person. */
   signOut(): void;
+  /** The person pressed Sign out, on the page or on the lock screen: their text that was not saved leaves every tab this signs out. */
+  leave(): void;
   markForbidden(): void;
 }
 
@@ -202,6 +206,18 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
   const stopTelling = useRef(() => {});
   const screenWait = useRef<number | undefined>(undefined);
 
+  // Text that was not saved waits through the screen lock and a sign-in that ran out, for the same person. When somebody
+  // else signs in, or the person presses Sign out in any tab of this browser, it leaves the tab. Effects, because the
+  // pages hand their text over while they go away.
+  const [timesLeft, setTimesLeft] = useState(0);
+  const personId = (session?.account ?? session?.principal)?.id;
+  useEffect(() => { if (personId) forgetOthers(personId); }, [personId]);
+  useEffect(() => { if (timesLeft) forgetOthers(); }, [timesLeft]);
+  const forgetAll = useCallback(() => {
+    forgetOthers(); // now, so no page that opens next can read it, and again once the open pages are gone
+    setTimesLeft((n) => n + 1);
+  }, []);
+
   // Reuse the same lookup for role abilities and the first-run recovery-kit gate.
   const needsMe = !!session && (!session.scoped || session.setupPending === undefined);
   const meKey = session?.key;
@@ -265,6 +281,7 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
     stopTelling.current();
     if (fromHere) writeRecord(record);
     if (record.state === 'out') writeAppSession(null);
+    if (record.state === 'out' && record.left) forgetAll();
     tabLock.current = false;
     show(null, record.state === 'locked' ? record.summary : null);
     closedBy.current = record;
@@ -274,7 +291,7 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
       const now = readRecord();
       if (now && now.state === record.state && !now.told) writeRecord({ ...now, told: true });
     });
-  }, [anon, show]);
+  }, [anon, forgetAll, show]);
 
   /** Locked without a snapshot of the workspace: the time was over when the page opened, or the hub said so. */
   const closeUnseen = useCallback((told: boolean, person?: string) => {
@@ -428,6 +445,12 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
     if (tabLock.current) endToken(null);
     else close({ state: 'out', at: Date.now(), told: false });
   }, [close, endToken]);
+  const leave = useCallback(() => {
+    if (tabLock.current || sessionRef.current?.token) { // a token sign-in is this tab's own, so is its Sign out
+      forgetAll();
+      endToken(null);
+    } else close({ state: 'out', at: Date.now(), told: false, left: true });
+  }, [close, endToken, forgetAll]);
 
   const markForbidden = useCallback(() => {
     setSession((s) => (s ? { ...s, canDecide: 'no' } : s));
@@ -435,7 +458,7 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
 
   useAppRenewal(session, waiting !== null);
 
-  const value = useMemo(() => ({ session, locked, waiting, lock, signIn, signedIn, leaveLock, anon, signOut, markForbidden }), [session, locked, waiting, lock, signIn, signedIn, leaveLock, anon, signOut, markForbidden]);
+  const value = useMemo(() => ({ session, locked, waiting, lock, signIn, signedIn, leaveLock, anon, signOut, leave, markForbidden }), [session, locked, waiting, lock, signIn, signedIn, leaveLock, anon, signOut, leave, markForbidden]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
@@ -449,5 +472,5 @@ export function useSession(): SessionCtx {
 export function useSignedIn(): Session & Omit<SessionCtx, 'session'> {
   const c = useSession();
   if (!c.session) throw new Error('not signed in');
-  return { ...c.session, locked: c.locked, waiting: c.waiting, lock: c.lock, signIn: c.signIn, signedIn: c.signedIn, leaveLock: c.leaveLock, anon: c.anon, signOut: c.signOut, markForbidden: c.markForbidden };
+  return { ...c.session, locked: c.locked, waiting: c.waiting, lock: c.lock, signIn: c.signIn, signedIn: c.signedIn, leaveLock: c.leaveLock, anon: c.anon, signOut: c.signOut, leave: c.leave, markForbidden: c.markForbidden };
 }

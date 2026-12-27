@@ -30,7 +30,7 @@ Every OneMind machine (Beelink, Pi 5, Jetson, droplet, a VM) runs one small prog
 | `disk_*` | `statfs` of `ONEMIND_DISK_PATH` (default `/`), GB = 10⁹ bytes |
 | `tpm2` | `/sys/class/tpm/tpm0/tpm_version_major` = 2, or `tpmrm0` exists |
 | `secure_boot` | efivar `SecureBoot-8be4df61-…` byte 5: 1 → `enabled`, 0 → `disabled`; no `/sys/firmware/efi` → `unsupported`; UEFI but variable unreadable → `unknown` |
-| `k3s` | present: k3s binary or `/etc/rancher/k3s`; role `server` if `/var/lib/rancher/k3s/server` or `k3s.yaml` exists, else `agent`; ready: server runs `k3s kubectl get --raw /readyz` (= `ok`), agent uses `systemctl is-active k3s-agent` |
+| `k3s` | present: k3s binary or `/etc/rancher/k3s`; role `server` if `/var/lib/rancher/k3s/server` or `k3s.yaml` exists, else `agent`; ready: server runs `k3s kubectl get --raw /readyz` (= `ok`), agent uses `systemctl is-active k3s-agent`, and on an image worker (`/data/onemind/etc/k3s-agent.yaml` exists) its container engine must also answer through `/run/onemind/agent-engine.sock` |
 | `rauc` | `rauc status --output-format=json` when `rauc` is installed |
 | `gpu` | `/proc/driver/nvidia/gpus/*/information` (Model line), else `nvidia-smi --query-gpu=name`; Jetson: integrated GPU, model from the device tree |
 

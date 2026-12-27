@@ -8,13 +8,29 @@ import { ApiError } from '../../api/types';
 import { usePoll } from '../../lib/hooks';
 import { SessionProvider, useSession, useSignedIn } from '../../session';
 import { LockScreen } from './LockScreen';
-import { inKiosk, readIdleLock, readLock, saveIdleLock, useIdleLock } from './state';
+import { renderApp } from '../../test/helpers';
+import { inKiosk, readIdleLock, readLock, saveIdleLock, saveLock, useIdleLock } from './state';
 
 afterEach(() => {
   sessionStorage.clear();
   localStorage.clear();
   vi.useRealTimers();
 });
+
+it.each([true, false].flatMap(kiosk => [false, true].map(locked => ({ kiosk, locked }))))(
+  'applies the kiosk context policy (kiosk $kiosk, locked $locked)', async ({ kiosk, locked }) => {
+    if (kiosk) sessionStorage.setItem('onemind.kiosk', '1');
+    if (locked) saveLock({ boxName: 'Home Hub', waiting: 0 });
+    renderApp();
+    if (locked) {
+      expect(fireEvent.contextMenu(await screen.findByRole('heading', { name: 'Home Hub is locked' }))).toBe(!kiosk);
+      fireEvent.click(screen.getByRole('button', { name: 'Unlock' }));
+    }
+    const username = await screen.findByLabelText(/username/i);
+    expect(fireEvent.contextMenu(username)).toBe(true);
+    expect(fireEvent.contextMenu(screen.getByRole('heading', { level: 1 }), { shiftKey: true })).toBe(!kiosk);
+  },
+);
 
 it('clears the credential and destroys polls while locked; only fresh sign-in restores the workspace', async () => {
   sessionStorage.setItem('onemind.token', 'original');

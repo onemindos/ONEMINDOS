@@ -9,6 +9,7 @@ import { TrialBanner } from './components/TrialBanner';
 import { UpdateNeeded } from './components/UpdateNeeded';
 import { takeInvite } from './lib/invite';
 import { useUpdateNeeded } from './lib/protocol';
+import { OpenAppProvider } from './lib/appOpener';
 import { HubProvider, useHub } from './data/hub';
 import { preferenceStores } from './data/prefs';
 import { FirstRun, useWizardPending } from './pages/FirstRun';
@@ -20,6 +21,8 @@ import { BoxCodeHost } from './lib/boxcode';
 import { VerificationHost } from './lib/verification';
 import { Shell } from './shell/Shell';
 import { LockScreen } from './shell/lock/LockScreen';
+import { inKiosk } from './shell/lock/state';
+import { nativeContextMenu } from '@onemind/ui';
 import { KioskKeyboard } from './shell/keyboard/KioskKeyboard';
 import { KioskScreenCode } from './shell/KioskScreenCode';
 import { DevLayerBanner } from './components/DevLayerBanner';
@@ -52,9 +55,11 @@ function Appliance() {
         ) : (
         <>
         <TrialBanner />
-        <Shell>
-          <ScreenRoutes />
-        </Shell>
+        <OpenAppProvider>
+          <Shell>
+            <ScreenRoutes />
+          </Shell>
+        </OpenAppProvider>
         </>
         )}
       </Appearance>
@@ -109,10 +114,17 @@ function InviteWhileSignedIn({ onStay }: { onStay: () => void }) {
 
 /** `invite`: the code main.tsx took out of the address before anything else read it. */
 export function App({ mock, invite: opened }: { mock: boolean; invite?: string }) {
-  const { session, locked, waiting, leaveLock } = useSession();
+  const { session, locked, waiting, leaveLock, leave } = useSession();
   const [invite, setInvite] = useState(() => opened ?? takeInvite());
   const [arrival, setArrival] = useState<Arrival>();
   useEffect(() => { if (!session) setArrival(undefined); }, [session]);
+  useEffect(() => {
+    const onContextMenu = (e: MouseEvent) => {
+      if (inKiosk() && !e.defaultPrevented && !nativeContextMenu(e.target, e.clientX, e.clientY)) e.preventDefault();
+    };
+    window.addEventListener('contextmenu', onContextMenu);
+    return () => window.removeEventListener('contextmenu', onContextMenu);
+  }, []);
   const update = useUpdateNeeded();
   return (
     <LocaleProvider person={session?.person ?? null}>
@@ -122,7 +134,7 @@ export function App({ mock, invite: opened }: { mock: boolean; invite?: string }
           <KioskKeyboard />
           <KioskScreenCode />
           <DevLayerBanner />
-          {locked ? <LockScreen summary={locked} mock={mock} onSignOut={leaveLock} /> : update ? <UpdateNeeded state={update} /> : <>
+          {locked ? <LockScreen summary={locked} mock={mock} onSignOut={leave} /> : update ? <UpdateNeeded state={update} /> : <>
             {waiting && <WaitingScreen waiting={waiting} workOpen={!!session} onSignIn={leaveLock} />}
             {/* The open work stays as it is behind the lock; nothing of it is shown. */}
             {session ? <div style={{ display: waiting ? 'none' : 'contents' }}>{invite ? <InviteWhileSignedIn onStay={() => setInvite('')} />

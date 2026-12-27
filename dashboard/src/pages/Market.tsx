@@ -6,8 +6,8 @@ import { AppMachineFit } from './AppMachineFit';
 import { useMemo } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { AppDetail, Market as StoreMarket, PageHeader, type Collection, type LoadState } from '@onemind/ui';
-import { openUrl, toStoreApp } from '../data/adapters';
-import { openAppOrSay } from '../lib/openApp';
+import { onBox, toStoreApp } from '../data/adapters';
+import { useOpenApp } from '../lib/appOpener';
 import { useSignedIn } from '../session';
 import { ActionStatus } from '../shell/ActionJobs';
 import { AppDepth } from './AppDepth';
@@ -86,11 +86,12 @@ export { StoreTabs };
 export function Market() {
   const hub = useHub();
   const shell = useShell();
-  const { api, token, mock } = useSignedIn();
+  const { token, mock } = useSignedIn();
   const { enabled: spacesOn } = useSpacesDesktop();
   const sdk = useGateway(token);
   const systemApps = usePoll(() => spacesOn && !mock ? readSystemApps(sdk) : Promise.resolve(undefined), 30_000);
   const navigate = useNavigate();
+  const { open: openInstalled } = useOpenApp();
   const { appId } = useParams();
   const [search] = useSearchParams();
   const pluginsOnly = search.get('plugins') === '1';
@@ -104,9 +105,7 @@ export function Market() {
   const byId = (id: string) => hub.apps.data?.find((a) => a.id === id);
   const open = (id: string) => {
     const a = byId(id);
-    if (a?.browser && a.installed) return navigate(href.browser(id));  // #692: a window with the person's own profile
-    const url = a ? openUrl(a) : undefined;
-    if (a && url) openAppOrSay(api, a.name || a.id, url);
+    if (a && onBox(a)) openInstalled(a);
     else navigate(href.manage(id));
   };
   const appJob = hub.actionList.find((a) => a.params.app_id === appId);

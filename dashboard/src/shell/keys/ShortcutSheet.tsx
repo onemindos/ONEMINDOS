@@ -2,7 +2,7 @@
 import { Dialog } from '@onemind/ui';
 import { KEYMAP, type Group } from './keymap';
 
-const GROUPS: Group[] = ['Open', 'Windows', 'Workspaces', 'Tiling', 'Help'];
+const GROUPS: Group[] = ['Open', 'Windows', 'Workspaces', 'Tiling', 'Notes', 'Help'];
 
 /** Every entry of the keymap, grouped. Opens with "?" and from Launchpad. */
 export function ShortcutSheet({ open, onClose }: { open: boolean; onClose: () => void }) {

@@ -7,10 +7,11 @@
   position: static;
   width: auto;
   height: auto;
+  min-height: 1lh; /* keeps its line while an app's name is still loading */
   clip: auto;
 }
 .dsk-dock-spaces .dsk-tile-mark { background: white; }
-.dsk-dock-spaces [data-screen] { color: white; background: var(--spaces-tile, var(--om-color-surface-raised)); }
+.dsk-dock-spaces [data-screen] { color: white; background: var(--spaces-tile, var(--om-color-dock-tile)); }
 .dsk-dock-spaces [data-screen='home'] { --spaces-tile: #2f6f76; }
 .dsk-dock-spaces [data-screen='map'] { --spaces-tile: #387a46; }
 .dsk-dock-spaces [data-screen='approvals'] { --spaces-tile: #1e6870; }

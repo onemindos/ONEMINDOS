@@ -20,6 +20,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
 from ..auth import Principal
+from ..backups.store import BackupsRepository
 from ..context import Gateway
 from ..guard import reads_body
 from ..errors import error_response, error_responses
@@ -147,7 +148,7 @@ ORDER = 180
 
 def register(app: FastAPI, gw: Gateway) -> None:
     settings = gw.settings.section(PhotosSettings)
-    svc = PhotosService(settings, PhotosRepository(gw.db), gw.clock, gw.events, gw.audit)
+    svc = PhotosService(settings, PhotosRepository(gw.db), gw.clock, gw.events, gw.audit, BackupsRepository(gw.db))
     principal = gw.principal
     app.add_exception_handler(PhotosError, _photos_error)
     app.add_exception_handler(LibraryEscape, _library_escape)

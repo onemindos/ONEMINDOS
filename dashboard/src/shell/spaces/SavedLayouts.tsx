@@ -1,21 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 import { uuid4 } from '@onemind/sdk';
 import { Button, Dialog } from '@onemind/ui';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { applySavedLayout, MAX_SAVED_LAYOUTS, type SavedSpaceLayout, type Space, type SpaceWindow } from './model';
+import { MenuItem, MenuSection, type RunFromMenu } from './SpaceMenu';
 
 export interface LayoutWindows {
   captureWindows: () => SpaceWindow[];
   restoreWindows: (windows: SpaceWindow[]) => boolean;
 }
 
-export function SavedLayouts({ space, change, captureWindows, restoreWindows }: LayoutWindows & {
+/** The saved layouts in the Space menu. The shortcuts and the dialog also work while the menu is closed. */
+export function SavedLayouts({ space, change, captureWindows, restoreWindows, open, run }: LayoutWindows & {
   space: Space;
   change: (space: Space) => void;
+  open: boolean;
+  run: RunFromMenu;
 }) {
   const [saving, setSaving] = useState(false);
   const [name, setName] = useState('');
+  const nameField = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
   const layouts = space.saved_layouts;
   const selected = layouts?.find(layout => layout.id === space.active_layout_id);
@@ -26,7 +31,9 @@ export function SavedLayouts({ space, change, captureWindows, restoreWindows }: 
   const apply = useCallback((layout: SavedSpaceLayout) => {
     restoreWindows(layout.windows);
     change(applySavedLayout(space, layout));
-  }, [change, restoreWindows, space]);
+    // The layout brings its own windows: the desktop has the focus, whichever window had it before.
+    navigate('/');
+  }, [change, navigate, restoreWindows, space]);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
@@ -38,11 +45,10 @@ export function SavedLayouts({ space, change, captureWindows, restoreWindows }: 
       event.preventDefault();
       event.stopPropagation();
       apply(layout);
-      navigate('/');
     }
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [apply, layouts, navigate]);
+  }, [apply, layouts]);
 
   function save() {
     const { kind, layout, split, wallpaper, slots, display_id } = space;
@@ -56,22 +62,19 @@ export function SavedLayouts({ space, change, captureWindows, restoreWindows }: 
     setSaving(false);
   }
 
-  return <div className="spaces-layout-controls">
-    <select aria-label="Saved layout" value={selected?.id ?? ''} onChange={event => {
-      const layout = layouts?.find(item => item.id === event.currentTarget.value);
-      if (layout) apply(layout);
-    }}>
-      <option value="" disabled>Current layout</option>
-      {layouts?.map((layout, index) => <option value={layout.id} key={layout.id}>{layout.name} (Ctrl+Alt+{index + 1})</option>)}
-    </select>
-    <Button variant="secondary" size="sm" onClick={() => { setName(''); setSaving(true); }}>Save current as layout</Button>
-    {selected && <Button variant="secondary" size="sm" onClick={() => apply(selected)}>Reset to saved</Button>}
-    <Dialog open={saving} title="Save current as layout" onClose={() => setSaving(false)}>
+  return <>
+    {open && !!layouts?.length && <MenuSection title="Saved layouts">
+      {layouts.map((layout, index) => <MenuItem key={layout.id} chosen={layout === selected} shortcut={`Ctrl+Alt+${index + 1}`}
+        onClick={() => run(() => apply(layout))}>{layout.name}</MenuItem>)}
+    </MenuSection>}
+    {open && <MenuItem onClick={() => run(() => { setName(''); setSaving(true); })}>Save this layout</MenuItem>}
+    {open && selected && <MenuItem onClick={() => run(() => apply(selected))}>Go back to the saved layout</MenuItem>}
+    <Dialog open={saving} title="Save this layout" initialFocus={nameField} onClose={() => setSaving(false)}>
       <form onSubmit={event => { event.preventDefault(); if (cleanName && (!atLimit || existing)) save(); }}>
-        <div className="spaces-form"><label>Layout name <input autoFocus required value={name} maxLength={80} onChange={event => setName(event.currentTarget.value)} /></label></div>
+        <div className="spaces-form"><label>Layout name <input ref={nameField} required value={name} maxLength={80} onChange={event => setName(event.currentTarget.value)} /></label></div>
         {atLimit && <p>This space has nine layouts. Enter an existing name to update it.</p>}
         <div className="spaces-actions"><Button type="submit" disabled={!cleanName || (atLimit && !existing)}>{existing ? 'Update saved layout' : 'Save layout'}</Button></div>
       </form>
     </Dialog>
-  </div>;
+  </>;
 }

@@ -12,6 +12,9 @@ export function BuiltinRecordProposal({ app, actionId }: { app: string; actionId
       <Link to={`/apps/${encodeURIComponent(app)}/records/${encodeURIComponent(proposal.record_id)}`}>Open current record</Link>
     );
     if (proposal.change === 'delete') return <p>Delete version {proposal.version}. {current}</p>;
+    if (proposal.change === 'restore') return proposal.from_version
+      ? <p>Make version {proposal.from_version} the newest version. {current}</p>
+      : <p>Bring this deleted item back as it was.</p>;
     const record = proposal.record;
     return <>
       <p>{proposal.change === 'create' ? 'Create a record.' : `Update version ${proposal.record.version}.`} {current}</p>
