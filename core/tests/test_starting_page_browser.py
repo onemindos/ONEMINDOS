@@ -31,8 +31,9 @@ import uvicorn
 from onemind_core.app import create_app
 
 PAGE = Path(__file__).resolve().parents[2] / "os/rootfs/layers/onemind/usr/share/onemind/screen/starting.html"
+# google-chrome first: on GitHub's Ubuntu machines AppArmor lets it start its sandbox, and the chromium there cannot.
 BROWSER = os.environ.get("ONEMIND_TEST_CHROMIUM") or next(
-    (p for p in map(shutil.which, ("chromium", "google-chrome", "chrome-headless-shell")) if p), None)
+    (p for p in map(shutil.which, ("google-chrome", "chromium", "chrome-headless-shell")) if p), None)
 CORP = b"cross-origin-resource-policy"
 
 
