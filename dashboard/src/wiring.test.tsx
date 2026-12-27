@@ -38,6 +38,7 @@ describe('sign-in', () => {
     await u.type(screen.getByLabelText('Setup token'), MOCK_SETUP_TOKEN);
     await u.type(screen.getByLabelText('Username'), 'owner');
     await u.type(screen.getByLabelText(/^Password/), 'a-long-passphrase');
+    await u.type(screen.getByLabelText('Confirm password'), 'a-long-passphrase');
     await u.click(screen.getByRole('button', { name: 'Create the owner' }));
     expect(await screen.findByRole('heading', { name: 'Welcome to OneMind' }, T)).toBeInTheDocument();
     expect(window.sessionStorage.getItem('onemind.wizard')).toBeNull();
@@ -52,9 +53,11 @@ describe('sign-in', () => {
     await u.type(screen.getByLabelText('Setup token'), 'wrong');
     await u.type(screen.getByLabelText('Username'), 'owner');
     await u.type(screen.getByLabelText(/^Password/), 'short');
+    await u.type(screen.getByLabelText('Confirm password'), 'short');
     await u.click(screen.getByRole('button', { name: 'Create the owner' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('at least 12 characters');
     await u.type(screen.getByLabelText(/^Password/), '-and-much-longer');
+    await u.type(screen.getByLabelText('Confirm password'), '-and-much-longer');
     await u.click(screen.getByRole('button', { name: 'Create the owner' }));
     await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('setup token was not accepted'), T);
   });
