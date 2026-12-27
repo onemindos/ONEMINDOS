@@ -1,24 +1,36 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useParams } from 'react-router';
-import { InstalledList, PageHeader, type InstalledApp, type StoreActionRequest } from '@onemind/ui';
+import { InstalledList, NO_ANSWER, PageHeader, type InstalledApp, type LoadState, type StoreActionRequest } from '@onemind/ui';
 import { onBox, toInstalled } from '../data/adapters';
 import { useOpenApp } from '../lib/appOpener';
-import { useHub } from '../data/hub';
+import { useHub, type Hub } from '../data/hub';
+import { noAnswer } from '../data/hubState';
 import { href } from '../shell/routes';
 import { useShell } from '../shell/Shell';
-import { loadState, StoreTabs } from './Market';
+import { StoreTabs } from './Market';
 import { AppFabricState } from './AppFabricState';
 import { AppManagement } from './AppManagement';
 import { AppRegistryCard } from './market/AppRegistryCard';
 import { OpenWith } from './default-apps/DefaultApps';
+
+/** The list as the page shows it: "last known" only when the hub is late or silent, never while the page still asks. */
+function installedState(hub: Pick<Hub, 'apps' | 'state' | 'timeOf'>): LoadState {
+  const { data, error } = hub.apps;
+  const answered = error && !noAnswer(error) ? error : undefined;
+  if (data !== undefined) return { kind: 'ready', fetched_at: hub.timeOf(hub.apps), stale: hub.state === 'late' || hub.state === 'silent', refresh_error: answered?.message };
+  if (answered) return { kind: 'error', code: answered.code, message: answered.message };
+  return hub.state === 'silent' ? { kind: 'error', code: NO_ANSWER, message: '' } : { kind: 'loading' };
+}
 
 export function Installed() {
   const hub = useHub();
   const shell = useShell();
   const { open, box } = useOpenApp();
   const { appId } = useParams();
-  const state = loadState(hub.apps, hub);
-  const checkedAt = hub.asOf ?? new Date(0).toISOString();
+  const state = installedState(hub);
+  const checkedAt = hub.timeOf(hub.apps);
+  // While the hub answers, the list is as fresh as its own last answer; it ages once the hub is late or silent.
+  const now = checkedAt && (hub.state === 'connecting' || hub.state === 'answering') ? Date.parse(checkedAt) : hub.now;
   const installed: InstalledApp[] = (hub.apps.data ?? []).filter(onBox).map((a) => toInstalled(a, checkedAt, undefined, box));
 
   const onRequest = (req: StoreActionRequest) => {
@@ -33,7 +45,7 @@ export function Installed() {
     <OpenWith />
     <AppRegistryCard />
     <AppFabricState nameFor={(id) => hub.nodes.data?.find((n) => n.node_id === id)?.hostname ?? id} />
-    <InstalledList apps={installed} state={state} now={hub.now} manageHref={href.manage} onOpen={(inst) => {
+    <InstalledList apps={installed} state={state} now={now} manageHref={href.manage} onOpen={(inst) => {
       const app = hub.apps.data?.find((a) => a.id === inst.app.id);
       if (app) open(app);
     }} onRequest={onRequest} onRetry={hub.reloadAll} />

@@ -203,7 +203,7 @@ export function toHomeApp(a: CatalogApp, loc?: Pick<Location, 'protocol' | 'host
 }
 
 /** An installed app for the manager. The hub reports no node or health per app in v0. */
-export function toInstalled(a: CatalogApp, checkedAt: string, loc?: Pick<Location, 'protocol' | 'hostname'>, box?: BoxAddress): InstalledApp {
+export function toInstalled(a: CatalogApp, checkedAt: string | undefined, loc?: Pick<Location, 'protocol' | 'hostname'>, box?: BoxAddress): InstalledApp {
   const opening = appOpening(a, box, loc);
   return {
     app: toStoreApp(a),
@@ -542,7 +542,7 @@ export function toActionPlan(a: Action): ActionPlan | undefined {
   return {
     action_id: a.id,
     plan_hash: a.plan_sha256,
-    computed_at: a.created_at ?? new Date(0).toISOString(),
+    computed_at: a.created_at,
     effects,
     undo: a.type === 'config.apply' ? 'reapply' : a.type === ('app.delete_data' as string) ? 'one-way' : 'reversible',
   };

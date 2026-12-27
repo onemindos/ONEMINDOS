@@ -2,12 +2,11 @@
 // Home's Backups widget, fed by GET /v1/backups/status (served by the gateway; its OpenAPI schema
 // is unconstrained, so every field is checked here and nothing is invented). A backup counts as
 // "proved" only when the gateway reports a verified restore; until then the widget says so.
-import { OneMindError } from '@onemind/sdk';
 import type { BackupStatus, HomeLoadable } from '@onemind/ui';
-import { ApiError } from '../api/types';
 import { usePoll, type Polled } from '../lib/hooks';
 import { useSignedIn } from '../session';
-import { useGateway } from '../lib/gateway';
+import { useGateway, viaSdk } from '../lib/gateway';
+import { loadable } from './loadable';
 
 const iso = (v: unknown): string | null => (typeof v === 'string' && v && !Number.isNaN(Date.parse(v)) ? v : null);
 const label = (d: unknown): string => {
@@ -45,16 +44,7 @@ export function useHomeBackups(enabled: boolean): HomeBackups {
   const sdk = useGateway(token);
   const p: Polled<BackupStatus> = usePoll(async () => {
     if (mock || !enabled) return NO_BACKUPS(new Date().toISOString());
-    try {
-      return toBackupStatus(await sdk.call<unknown>({ method: 'GET', path: '/v1/backups/status' }), new Date().toISOString());
-    } catch (e) {
-      if (e instanceof OneMindError) throw new ApiError(e.status, e.status === 401 ? 'unauthenticated' : e.status === 403 ? 'permission_denied' : 'unknown', e.message, e.reason);
-      throw e;
-    }
+    return toBackupStatus(await viaSdk(() => sdk.call<unknown>({ method: 'GET', path: '/v1/backups/status' })), new Date().toISOString());
   }, 30_000);
-  let value: HomeLoadable<BackupStatus>;
-  if (p.data !== undefined) value = { state: 'ready', data: p.data };
-  else if (p.error) value = { state: 'error', error: p.error.code, message: p.error.message };
-  else value = { state: 'loading' };
-  return { value, reload: p.reload };
+  return { value: loadable(p), reload: p.reload };
 }
