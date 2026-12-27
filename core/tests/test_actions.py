@@ -75,20 +75,44 @@ def test_expires_at_in_past_is_409_expired(client, clock):
         lambda b: b.update(expires_at="2026-11-11T22:10:00"),  # no timezone
     ],
 )
-def test_malformed_request_is_422(client, clock, mutate):
+@pytest.mark.parametrize(("error_headers", "code"), [
+    ({}, "conflict"),
+    ({"OneMind-Errors": "2"}, "invalid_request"),
+])
+def test_malformed_request_is_422(client, clock, mutate, error_headers, code):
     body = action_body(clock)
     mutate(body)
-    r = client.post("/v1/actions", json=body, headers=OWNER)
+    r = client.post("/v1/actions", json=body, headers={**OWNER, **error_headers})
     assert r.status_code == 422
-    # Only section 3 codes and only the {error, message} envelope.
-    assert r.json()["error"] == "conflict"
+    assert r.json()["error"] == code
     assert set(r.json()) == {"error", "message"} and r.json()["message"]
+    assert "OneMind-Errors" in r.headers["Vary"]
+
+
+@pytest.mark.parametrize("content", [b"{", b"\xff"], ids=["invalid-json", "invalid-utf8"])
+@pytest.mark.parametrize(("error_headers", "code"), [
+    ({}, "conflict"),
+    ({"OneMind-Errors": "2"}, "invalid_request"),
+])
+def test_unparseable_body_is_422_with_negotiated_code(client, content, error_headers, code):
+    r = client.post("/v1/actions", content=content,
+                    headers={**OWNER, **error_headers, "Content-Type": "application/json"})
+    assert r.status_code == 422
+    assert r.json()["error"] == code
 
 
 def test_wrong_method_uses_a_contract_code(client):
     r = client.delete("/v1/actions", headers=OWNER)
     assert r.status_code == 405
     assert r.json() == {"error": "not_found", "message": "method not allowed on this resource"}
+
+
+@pytest.mark.parametrize("path", ["/v1/actions", "/v1/actions/example/approve"])
+def test_wrong_method_opts_in_to_method_not_allowed(client, path):
+    r = client.delete(path, headers={**OWNER, "OneMind-Errors": "2"})
+    assert r.status_code == 405
+    assert r.json() == {"error": "method_not_allowed", "message": "method not allowed on this resource"}
+    assert "POST" in r.headers["Allow"].split(", ")
 
 
 def test_remove_of_not_installed_app_is_stale_precondition(client, clock):

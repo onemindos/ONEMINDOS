@@ -129,7 +129,10 @@ def register(app: FastAPI, gw: Gateway) -> None:
         return KioskState(enabled=flag.exists())
 
     @app.get("/v1/instance/kiosk/screen", tags=["instance"], operation_id="instance.kiosk.screen",
-             response_model=KioskScreen, responses=error_responses(404))
+             response_model=KioskScreen, responses={
+                 404: {**error_responses(404)[404],
+                       "description": "Caller is outside the local kiosk account (not_found), including owner API clients"},
+             })
     def kiosk_screen(request: Request):
         """What the box's own screen must show now: the box code while setup is open, the phone pairing QR while an
         owner has opened pairing there. Answers only the box screen's own account over loopback; 404 to everyone

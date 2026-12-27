@@ -35,6 +35,9 @@ import (
 // Version of this SDK.
 const Version = "0.1.0"
 
+// ErrorsHeader opts in to the error codes in contract §12.2 when set to "2".
+const ErrorsHeader = "OneMind-Errors"
+
 const (
 	defaultTimeout = 10 * time.Second
 	maxBody        = 32 << 20
@@ -252,6 +255,7 @@ func (c *Client) Raw(ctx context.Context, method, path string, headers map[strin
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	req.Header.Set("User-Agent", c.userAgent)
+	req.Header.Set(ErrorsHeader, "2")
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
@@ -416,6 +420,7 @@ func (c *Client) once(ctx context.Context, r request, payload []byte, out any) (
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", c.userAgent)
+	req.Header.Set(ErrorsHeader, "2")
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

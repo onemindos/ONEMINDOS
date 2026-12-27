@@ -5,7 +5,7 @@
 
 import type { OneMind } from "./client.js";
 import { errorFor, OneMindError } from "./errors.js";
-import { PROTOCOL_HEADER, PROTOCOL_VERSION } from "./protocol.js";
+import { ERRORS_HEADER, PROTOCOL_HEADER, PROTOCOL_VERSION } from "./protocol.js";
 import { canShareEvents, sharedEvents, type SharedEventOptions } from "./shared-events.js";
 export type { SharedEventOptions } from "./shared-events.js";
 
@@ -104,6 +104,7 @@ export class EventsApi {
     const url = `${this.om.baseUrl}${route}${qs}`;
     const headers: Record<string, string> = {
       Accept: "text/event-stream",
+      [ERRORS_HEADER]: "2",
       [PROTOCOL_HEADER]: String(PROTOCOL_VERSION),
       ...(auth ?? await this.om.authHeader()),
       ...(last ? { "Last-Event-ID": last } : {}),

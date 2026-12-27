@@ -6,7 +6,7 @@
 // only the contact routes, so these calls use it and not the signed-in session; they never use usePoll, because a
 // 401 there would sign the person out of the dashboard. Nothing here approves for anyone: the person types or picks.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { OneMind, OneMindError, type components } from '@onemind/sdk';
+import { ERRORS_HEADER, OneMind, OneMindError, type components } from '@onemind/sdk';
 import { Button, Card } from '@onemind/ui';
 import { useSignedIn } from '../session';
 import { useGateway } from '../lib/gateway';
@@ -170,7 +170,9 @@ function LegacyContact({ cred, shownKey, onDismissKey, onResigned }: { cred: Con
     try { await job(); await reload(); } catch (e) { setError(why(e)); }
   };
   const download = () => act(async () => {
-    const res = await fetch(`${window.location.origin}/v1/legacy/export/download`, { method: 'GET', headers: { Authorization: `Bearer ${cred.token}` } });
+    const res = await fetch(`${window.location.origin}/v1/legacy/export/download`, {
+      method: 'GET', headers: { Authorization: `Bearer ${cred.token}`, [ERRORS_HEADER]: '2' },
+    });
     if (!res.ok) throw new Error((await res.text().catch(() => '')) || `The download was refused (${res.status}).`);
     const a = document.createElement('a');
     a.href = URL.createObjectURL(await res.blob());

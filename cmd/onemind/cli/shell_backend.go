@@ -175,6 +175,7 @@ func (l liveShell) Legacy(ctx context.Context, prompt, conversation string, emit
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/x-ndjson")
+	req.Header.Set(onemind.ErrorsHeader, "2")
 	req.Header.Set("Idempotency-Key", freshKey())
 	req.Header.Set("User-Agent", "onemind-cli-shell")
 	if t.token != "" {

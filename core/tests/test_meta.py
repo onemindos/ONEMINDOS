@@ -1,5 +1,8 @@
 """Contract §3: /healthz, /openapi.json, auth (401), /v1/instance, static dashboard."""
 
+import json
+from pathlib import Path
+
 import pytest
 
 from conftest import ADULT, AGENT, GUEST, OWNER, make_client
@@ -62,6 +65,7 @@ def test_openapi_documents_contract_statuses_and_error_body(client):
     paths = doc["paths"]
     create = paths["/v1/actions"]["post"]["responses"]
     assert {"200", "201", "401", "403", "404", "409", "422"} <= set(create)
+    assert "invalid_request with OneMind-Errors: 2, otherwise conflict" in create["422"]["description"]
     approve = paths["/v1/actions/{action_id}/approve"]["post"]["responses"]
     assert {"200", "401", "403", "404", "409"} <= set(approve)
     assert approve["403"]["content"]["application/json"]["schema"]["$ref"].endswith("/ErrorBody")
@@ -72,8 +76,24 @@ def test_openapi_documents_contract_statuses_and_error_body(client):
         "permission_denied", "stale_precondition", "expired", "conflict",
         "outcome_unknown", "not_found", "unauthenticated",
         "rate_limited", "payload_too_large", "policy_refused", "unavailable",  # contract §12.2; §12.2: feature off or dependency down (backups, files storage, fabric joins); always with a reason
-        "upgrade_required",  # 400: the app's protocol generation is below the hub's minimum (#697, sdk/contracts/protocol-versions.md)
+        "upgrade_required", "invalid_request", "method_not_allowed",
     }
+
+
+def test_openapi_operations_are_routed(client):
+    spec_path = Path(__file__).resolve().parents[2] / "sdk/openapi/onemind-v1.json"
+    documents = (client.get("/openapi.json").json(), json.loads(spec_path.read_text(encoding="utf-8")))
+    routed = {
+        (method, route.path_format)
+        for route in client.app.routes
+        for method in getattr(route, "methods", ())
+    }
+    http_methods = {"get", "put", "post", "delete", "options", "head", "patch", "trace"}
+    for source, doc in zip(("live", "committed"), documents, strict=True):
+        listed = {(method.upper(), path) for path, item in doc["paths"].items()
+                  for method in item if method in http_methods}
+        assert listed
+        assert not (missing := listed - routed), (source, sorted(missing))
 
 
 def test_every_error_is_documented_as_json_error_body(client):

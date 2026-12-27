@@ -110,6 +110,7 @@ func (s *EventsService) once(ctx context.Context, o SubscribeOptions, last *stri
 	}
 	req.Header.Set("Accept", "text/event-stream")
 	req.Header.Set("User-Agent", s.c.userAgent)
+	req.Header.Set(ErrorsHeader, "2")
 	if *last != "" {
 		req.Header.Set("Last-Event-ID", *last)
 	}

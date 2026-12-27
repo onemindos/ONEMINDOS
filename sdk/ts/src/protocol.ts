@@ -5,6 +5,7 @@
  *  request; the hub serves N and N-1 and refuses older with `upgrade_required`. */
 export const PROTOCOL_VERSION = 2;
 export const PROTOCOL_HEADER = "X-OneMind-Protocol";
+export const ERRORS_HEADER = "OneMind-Errors";
 export const PROTOCOL_MIN_HEADER = "X-OneMind-Protocol-Min";
 export const PROTOCOL_MAX_HEADER = "X-OneMind-Protocol-Max";
 

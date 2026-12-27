@@ -15,13 +15,14 @@ const range = (min: number, max = min) => ({ [PROTOCOL_MIN_HEADER]: String(min),
 afterEach(() => resetProtocolState());
 
 describe('protocol generation (sdk/contracts/protocol-versions.md)', () => {
-  it('sends X-OneMind-Protocol on every call, ours and the SDK’s', async () => {
+  it('sends the protocol and error headers on dashboard and SDK calls', async () => {
     const f = vi.fn(async () => Response.json({ name: 'box', version: '0', hub_node_id: null }, { headers: range(1, PROTOCOL_VERSION) }));
     const api = new HttpApi({ token: 't', fetchFn: f });
     await api.onboardingState().catch(() => undefined);
     await api.instance();
     for (const [, init] of f.mock.calls as unknown as [string, RequestInit][]) {
       expect((init.headers as Record<string, string>)[PROTOCOL_HEADER]).toBe(String(PROTOCOL_VERSION));
+      expect(new Headers(init.headers).get('OneMind-Errors')).toBe('2');
     }
     expect(f.mock.calls.length).toBeGreaterThanOrEqual(2);
   });
