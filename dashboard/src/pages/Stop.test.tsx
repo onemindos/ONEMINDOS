@@ -3,6 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { components } from '@onemind/sdk';
 import { afterEach, expect, it, vi } from 'vitest';
+import { forgetStopScopes } from '../shell/stop/namedStops';
 import { renderApp } from '../test/helpers';
 import { spacesResponse } from '../test/spacesHub';
 
@@ -89,7 +90,7 @@ function hub({ accept = true, refuse = [], verifyResume = false, named = false }
   return sent;
 }
 
-afterEach(() => { vi.unstubAllGlobals(); passkey.get.mockReset(); });
+afterEach(() => { vi.unstubAllGlobals(); forgetStopScopes(); passkey.get.mockReset(); });
 
 async function openStop(user: ReturnType<typeof userEvent.setup>, token = 'owner-demo') {
   renderApp({ token, mock: false, knownRole: false, route: '/settings/desktop' });
@@ -107,12 +108,12 @@ it('releases the exact app hold after owner verification and leaves the guest he
   const sent = hub({ named: true, verifyResume: true });
   passkey.get.mockResolvedValue({ id: 'fixture-passkey' });
   const panel = await openStop(user);
-  const what = panel.getByRole('combobox', { name: 'What' });
+  const what = await panel.findByRole('combobox', { name: 'What' });
   await within(what).findByRole('option', { name: 'App whoami' });
   expect(within(what).queryByRole('option', { name: 'App absent' })).toBeNull();
-  for (const [id, label] of [['app:whoami', 'App whoami'], ['machine:guest', 'Virtual machine guest']]) {
+  for (const [id, label] of [['app:whoami', 'App whoami'], ['machine:guest', 'Virtual machine guest']] as const) {
     await user.selectOptions(what, id);
-    await user.click(panel.getByRole('button', { name: 'Stop', exact: true }));
+    await user.click(panel.getByRole('button', { name: 'Stop' }));
     await confirm(user, 'Stop');
     expect(await panel.findByRole('button', { name: `Resume ${label} · Pause` })).toBeVisible();
   }
@@ -275,7 +276,7 @@ it('cancels the shared identity prompt without resuming AI and reports the confi
   const sent = hub({ verifyResume: true });
   const panel = await openStop(user);
   await pressStopEverything(user, panel);
-  await panel.findByText('AI agent requests blocked · confirmed');
+  await panel.findByText('AI agents are stopped');
   expect(puts(sent)).toBe(1);
   expect(sent).not.toContain('POST /v1/auth/step-up/options');
 
@@ -286,7 +287,7 @@ it('cancels the shared identity prompt without resuming AI and reports the confi
   await user.click(within(verification).getByRole('button', { name: 'Cancel' }));
   const message = 'Resume cancelled. AI agents are still stopped.';
   expect(await panel.findByText(message)).toBeVisible();
-  expect(panel.getByText('AI agent requests blocked · confirmed')).toBeVisible();
+  expect(panel.getByText('AI agents are stopped')).toBeVisible();
   await user.click(panel.getByRole('button', { name: 'Close Stop' }));
   const notice = within(await screen.findByRole('complementary', { name: 'Stop status' }));
   expect(notice.getByRole('status')).toHaveTextContent(message);
@@ -305,12 +306,12 @@ it('uses the same passkey verification on a phone before resuming AI', async () 
   hub({ verifyResume: true });
   const panel = await openStop(user);
   await pressStopEverything(user, panel);
-  await panel.findByText('AI agent requests blocked · confirmed');
+  await panel.findByText('AI agents are stopped');
   await user.click(panel.getByRole('button', { name: 'Resume AI agents' }));
   await confirm(user, 'Resume AI agents');
   const verification = await screen.findByRole('dialog', { name: 'Confirm it’s you' });
   await user.click(within(verification).getByRole('button', { name: 'Use a passkey' }));
-  expect(await panel.findByText('AI agent requests available · confirmed')).toBeVisible();
+  expect(await panel.findByText('AI agents may work now')).toBeVisible();
   const resumeAttempts = vi.mocked(fetch).mock.calls.filter(([url, init]) =>
     new URL(String(url)).pathname === '/v1/agents/kill-switch' && init?.method === 'PUT' && JSON.parse(String(init.body)).on === false);
   expect(resumeAttempts.map(([, init]) => new Headers(init?.headers).get('OneMind-Step-Up'))).toEqual([null, 'fixture-resume-grant']);

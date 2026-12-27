@@ -31,7 +31,7 @@ function firstSpace(id: string, width: number, height: number, occupied: CardRec
 }
 
 /** Keep every valid existing position before making room for newly discovered cards. */
-export function reconcileLayout(cards: HomeCard[], saved: CardRect[] = []): CardRect[] {
+export function reconcileLayout(cards: Pick<HomeCard, 'id' | 'size'>[], saved: CardRect[] = []): CardRect[] {
   const present = new Set(cards.map(card => card.id));
   const occupied: CardRect[] = [];
   for (const rect of saved) {

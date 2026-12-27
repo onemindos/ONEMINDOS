@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { lazy, Suspense, useEffect, type ComponentType, type LazyExoticComponent } from 'react';
-import { createPath, createRoutesFromElements, Link, matchRoutes, Navigate, Route, Routes, useLocation, type Params } from 'react-router';
+import { createPath, createRoutesFromElements, Link, matchRoutes, Navigate, Route, Routes, useLocation } from 'react-router';
 import { StateView } from '@onemind/ui';
 import { SCREENS, SETTINGS_PAGES, windowIdForScreen } from '../../screens/registry';
 import { SETTINGS_DESTINATIONS } from '../../screens/settingsDestinations';

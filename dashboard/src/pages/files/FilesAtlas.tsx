@@ -30,7 +30,8 @@ export function FilesBackup({ children }: { children: ReactNode }) {
     const runs = await readOrNull(sdk, '/v1/backups/runs');
     return runs === null ? null : toBackupState(raw, runs);
   }, 60_000);
-  useEffect(() => { if (readsBackups) void backups.reload(); }, [readsBackups, backups.reload]);
+  const reload = backups.reload;
+  useEffect(() => { if (readsBackups) void reload(); }, [readsBackups, reload]);
   const state = backups.error ? undefined : backups.data ?? undefined;
   return <Ctx.Provider value={state}>{children}</Ctx.Provider>;
 }

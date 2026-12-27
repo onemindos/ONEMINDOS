@@ -156,7 +156,8 @@ function LauncherGrid() {
   function renderTile(tile: TileData, group: string) {
     const { id, name, to, opening: how, program } = tile;
     const realApp = tile.app;
-    const busy = box?.opening.includes(program ?? (tile.debian ? `desktop:${tile.debian.id}` : '')) || undefined;
+    const target = program ?? (tile.debian && (`desktop:${tile.debian.id}` as const));
+    const busy = (target && box?.opening.includes(target)) || undefined;
     const note = how && 'reason' in how ? `${labelId}-${group.replaceAll(' ', '-')}-${key(tile)}-reason` : undefined;
     const opens = !!realApp && how?.kind !== 'no-page' && how?.kind !== 'not-running' && how?.kind !== 'window';
     function openTile() {
