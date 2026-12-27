@@ -1,6 +1,6 @@
 #!/usr/bin/python3 -I
 # SPDX-License-Identifier: Apache-2.0
-"""Keep Waybar available beside native windows and whenever touch is possible."""
+"""Keep Waybar away while the dashboard, which has the bar inside it, is on the screen; show it in every other case."""
 
 import os
 from pathlib import Path
@@ -63,17 +63,28 @@ def dashboard_window():
     return [f"app_id:{name}" for name in DASHBOARD_WINDOWS]
 
 
-def watch_commands(names, hidden):
-    """What ends when the answer to "is the dashboard in front?" may have changed. `waitfor` looks at a window again on
-    each of its events, so a page that moves on inside the same window, which changes only the title, is noticed.
+def window_is(names, *asked):
+    return subprocess.run([*WLRCTL, "find", *names, *asked], check=False, timeout=1,
+                          stdout=subprocess.DEVNULL).returncode == 0
+
+
+def watch_commands(names, hidden, starting=False):
+    """What ends when the answer to "is the dashboard there, and no page before it in front?" may have changed. Which
+    other window is in front does not matter, so a program that opens or closes ends none of them. `waitfor` looks at a
+    window again on each of its events, so a page that moves on inside the same window, which changes only the title, is
+    noticed. `starting`: a page before the dashboard is in front of a second window that has it.
 
     Never ask whether the window fills the screen: the protocol's number for that state is 0, and wlrctl 0.2.2 takes a 0
     for "not there" (contains_value() in its toplevel.c). It would never see the state, and always see its opposite.
     labwc's rule makes the window fill the screen, and a smaller dashboard still has its own bar inside."""
+    if starting:
+        return [[*WLRCTL, "waitfor", *names, DASHBOARD_TITLE, "state:active"],
+                [*WLRCTL, "waitfor", *names, *BEFORE_TITLES, "state:inactive"],
+                [*WLRCTL, "wait", *names, *BEFORE_TITLES]]
     if not hidden:
-        return [[*WLRCTL, "waitfor", *names, DASHBOARD_TITLE, "state:active"]]
-    return [[*WLRCTL, "waitfor", *names, DASHBOARD_TITLE, "state:inactive"],
-            [*WLRCTL, "waitfor", *names, *BEFORE_TITLES, "state:active"],
+        return [[*WLRCTL, "waitfor", *names, DASHBOARD_TITLE, "state:unminimized"]]
+    return [[*WLRCTL, "waitfor", *names, DASHBOARD_TITLE, "state:minimized"],
+            [*WLRCTL, "waitfor", *names, *BEFORE_TITLES],     # also behind a program: the dashboard is gone then
             [*WLRCTL, "wait", *names, DASHBOARD_TITLE]]
 
 
@@ -113,16 +124,18 @@ def follow_desktop(bar, monitor):
     names = dashboard_window()
     try:
         while can_hide_bar():
-            active = subprocess.run([*WLRCTL, "find", *names, DASHBOARD_TITLE, "state:active"],
-                                    check=False, timeout=1, stdout=subprocess.DEVNULL).returncode == 0
-            if hidden != active:
+            there = window_is(names, DASHBOARD_TITLE, "state:unminimized")
+            starting = there and window_is(names, *BEFORE_TITLES, "state:active")
+            hide = there and not starting
+            if hidden != hide:
                 bar.send_signal(signal.SIGUSR1)
-                hidden = active
+                hidden = hide
             elif looked:
-                # With two OneMind windows, the one behind ends the watch at once, every time: look once a second then.
+                # Beside one OneMind window, a second one that is minimized, or that still shows a page before the
+                # dashboard, ends the watch at once, every time: look once a second then.
                 time.sleep(1)
             looked = True
-            if not watch_change(monitor, bar, watch_commands(names, hidden)):
+            if not watch_change(monitor, bar, watch_commands(names, hidden, starting)):
                 break
     finally:
         if hidden and bar.poll() is None:
