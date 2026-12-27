@@ -111,6 +111,17 @@ describe('a name and a password', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Use a passkey' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('No passkey was used. Try again, or use your name and password.');
   });
+
+  it('a passkey the hub refuses on the sign-in page points to the name and password', async () => {
+    vi.spyOn(webauthn, 'webauthnSupported').mockReturnValue(true);
+    vi.spyOn(webauthn, 'getPasskey').mockResolvedValue({} as Awaited<ReturnType<typeof webauthn.getPasskey>>);
+    hub.answers['/v1/auth/login/options'] = [Response.json({ challenge_id: 'c', expires_at: '2030-01-01T00:00:00Z', publicKey: {} })];
+    hub.answers['/v1/auth/login'] = [no(401, 'unauthenticated')];
+    open();
+    fireEvent.click(await screen.findByRole('button', { name: 'Use a passkey' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^That passkey does not open this box\. Use your name and password\.$/);
+    expect(screen.getByLabelText('Password')).toBeVisible();
+  });
 });
 
 describe('the second step', () => {
@@ -123,7 +134,7 @@ describe('the second step', () => {
     expect(screen.queryByRole('alert')).toBeNull(); // nothing went wrong
     const field = screen.getByLabelText('Code from your phone');
     expect([...document.querySelectorAll('input')]).toEqual([field]);
-    expect(field).toHaveFocus();
+    await waitFor(() => expect(field).toHaveFocus());
     expect(field).toHaveAttribute('autocomplete', 'one-time-code');
     expect(await violations()).toEqual([]);
     type('Code from your phone', '012345');
@@ -141,7 +152,7 @@ describe('the second step', () => {
     expect(onStep()).toEqual([steps[0]]);
     expect(screen.queryByLabelText('Password')).toBeNull();
     expect(screen.getByLabelText('Code from your phone')).toHaveValue('');
-    expect(screen.getByLabelText('Code from your phone')).toHaveFocus();
+    await waitFor(() => expect(screen.getByLabelText('Code from your phone')).toHaveFocus());
     type('Code from your phone', '012345');
     press('Continue');
     expect(await desktop()).toBeVisible();
@@ -324,7 +335,8 @@ describe('Need help?', () => {
     await title('Sign in to OneMind');
     await screen.findByText('Home Hub');
     press('Need help?');
-    expect(await title('Need help?')).toHaveFocus();
+    const help = await title('Need help?');
+    await waitFor(() => expect(help).toHaveFocus());
     await screen.findByRole('button', { name: 'I forgot my password' });
     expect(rows()).toEqual(['I forgot my password', 'I am locked out', 'I have a code from the box', 'I have an invite code', 'Trust this box', 'Sign in with an access token']);
     expect(await violations()).toEqual([]);
