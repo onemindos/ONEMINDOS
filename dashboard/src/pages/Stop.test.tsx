@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { components } from '@onemind/sdk';
 import { afterEach, expect, it, vi } from 'vitest';
 import { renderApp } from '../test/helpers';
 import { spacesResponse } from '../test/spacesHub';
@@ -13,14 +14,17 @@ vi.mock('../lib/webauthn', async importOriginal => ({
 }));
 
 type Refusal = 'write' | 'read-after-write';
+type StopView = components['schemas']['StopView'];
 /** `refuse`: what the hub turns down next for pace. */
-function hub({ accept = true, refuse = [], verifyResume = false }: { accept?: boolean; refuse?: Refusal[]; verifyResume?: boolean } = {}) {
+function hub({ accept = true, refuse = [], verifyResume = false, named = false }:
+  { accept?: boolean; refuse?: Refusal[]; verifyResume?: boolean; named?: boolean } = {}) {
   const tooMany = () => Response.json({ error: 'rate_limited', reason: 'rate', message: 'too many requests' }, { status: 429 });
   let readsRefused = false;
   let stopped = false;
   let ruleEnabled = true;
   let agentCancelled = false;
   const sent: string[] = [];
+  const holds = new Map<string, StopView>();
   const agent = () => ({ id: 'agent:fixture', budget_per_day: 20, used_24h: 1, pending_approvals: 0, cancelled: agentCancelled });
   const rule = () => ({ id: 'rul_fixture', name: 'Night backup', enabled: ruleEnabled });
   vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
@@ -53,7 +57,30 @@ function hub({ accept = true, refuse = [], verifyResume = false }: { accept?: bo
     if (path === '/v1/automation/rules') return Response.json([rule()]);
     if (path === '/v1/automation/rules/rul_fixture/disable') { ruleEnabled = false; return Response.json(rule()); }
     if (path === '/v1/automation/rules/rul_fixture') return Response.json(rule());
-    if (path === '/v1/machines') return Response.json([{ name: 'test-guest' }]);
+    if (path === '/openapi.json') return Response.json({ components: { schemas: { StopScope: { properties: {
+      kind: { enum: named ? ['category', 'app', 'machine'] : ['category'] },
+    } } } } });
+    if (path === '/v1/apps') return Response.json([{ id: 'whoami', installed: true }, { id: 'absent', installed: false }]);
+    if (path === '/v1/machines') return Response.json([{ name: named ? 'guest' : 'test-guest' }]);
+    if (path === '/v1/stop' && method === 'GET') return Response.json([...holds.values()]);
+    if (path === '/v1/stop' && method === 'POST') {
+      const body: components['schemas']['StopRequest'] = JSON.parse(String(options?.body));
+      const id = `stop-${body.scope.kind}-${body.scope.id}`;
+      const row: StopView = { ...body, id, active: true, created_at: '2026-12-26T10:00:00Z', expires_at: null, resumed_at: null,
+        targets: [{ kind: body.scope.kind, id: body.scope.id ?? 'all', status: 'confirmed', detail: 'Stopped' }] };
+      holds.set(id, row);
+      return Response.json(row);
+    }
+    if (path.startsWith('/v1/stop/') && method === 'DELETE') {
+      const id = path.split('/').at(-1)!;
+      const row = holds.get(id)!;
+      if (verifyResume && new Headers(options?.headers).get('OneMind-Step-Up') !== 'fixture-resume-grant') {
+        return Response.json({ error: 'unauthenticated', message: 'Confirm it is you', reason: 'step_up_required',
+          details: [{ step_up: { op: 'stop.resume', target: id, body: {}, required_level: 'L2', box: 'alt' } }] }, { status: 401 });
+      }
+      holds.delete(id);
+      return Response.json({ ...row, active: false });
+    }
     if (path === '/v1/auth/sessions') return Response.json([{ id: 'one', client: 'dashboard' }, { id: 'two', client: 'dashboard' }]);
     if (path === '/v1/tokens') return Response.json([]);
     if (path === '/v1/network') return Response.json({ available: true, interfaces: [{ name: 'eth-test' }] });
@@ -74,6 +101,30 @@ async function confirm(user: ReturnType<typeof userEvent.setup>, accessibleName:
   const dialog = await screen.findByRole('alertdialog');
   await user.click(within(dialog).getByRole('button', { name: accessibleName }));
 }
+
+it('releases the exact app hold after owner verification and leaves the guest held', async () => {
+  const user = userEvent.setup();
+  const sent = hub({ named: true, verifyResume: true });
+  passkey.get.mockResolvedValue({ id: 'fixture-passkey' });
+  const panel = await openStop(user);
+  const what = panel.getByRole('combobox', { name: 'What' });
+  await within(what).findByRole('option', { name: 'App whoami' });
+  expect(within(what).queryByRole('option', { name: 'App absent' })).toBeNull();
+  for (const [id, label] of [['app:whoami', 'App whoami'], ['machine:guest', 'Virtual machine guest']]) {
+    await user.selectOptions(what, id);
+    await user.click(panel.getByRole('button', { name: 'Stop', exact: true }));
+    await confirm(user, 'Stop');
+    expect(await panel.findByRole('button', { name: `Resume ${label} · Pause` })).toBeVisible();
+  }
+  expect(passkey.get).not.toHaveBeenCalled();
+  await user.click(panel.getByRole('button', { name: 'Resume App whoami · Pause' }));
+  await confirm(user, 'Release Stop');
+  await user.click(await screen.findByRole('button', { name: 'Use a passkey' }));
+  await waitFor(() => expect(panel.queryByRole('button', { name: 'Resume App whoami · Pause' })).toBeNull());
+  expect(passkey.get).toHaveBeenCalledOnce();
+  expect(sent.filter(call => call.startsWith('DELETE /v1/stop/'))).toEqual(Array(2).fill('DELETE /v1/stop/stop-app-whoami'));
+  expect(panel.getByRole('button', { name: 'Resume Virtual machine guest · Pause' })).toBeVisible();
+});
 
 it('uses the existing kill switch, checks the hub, then keeps a review and resume bar', async () => {
   const user = userEvent.setup();
