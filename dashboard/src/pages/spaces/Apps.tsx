@@ -96,6 +96,7 @@ function LauncherGrid() {
   const selfHosted: TileData[] = (apps.error ? [] : apps.data ?? []).flatMap(app => {
     if (!onBox(app) || appIdFor(app.id) !== app.id || !appWebPath(app.id)) return [];
     const listed = systemById.get(app.id);
+    if (listed?.enabled === false) return [];
     const name = app.name || listed?.name || app.id;
     const candidate = { ...app, name, status: app.status ?? listed?.status ?? (app.installed ? 'installed' : '') };
     const how = opening(candidate);
