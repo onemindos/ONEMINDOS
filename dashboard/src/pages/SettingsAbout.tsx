@@ -12,7 +12,6 @@ import { DeviceCard } from './DeviceCard';
 import { PrivacyCard } from './PrivacyCard';
 import { RenameBoxCard } from './RenameBoxCard';
 import { SettingsBusEvents } from './SettingsBusEvents';
-import { SettingsEngine } from './SettingsEngine';
 import { SettingsSubjects } from './SettingsSubjects';
 import { PositionCard } from './PositionCard';
 import { UpsCard } from './UpsCard';
@@ -55,7 +54,10 @@ export function SettingsAbout() {
         </p>
         <AboutBox boxName={i?.name} />
       </details>
-      <SettingsEngine />
+      <Card title="Messages between your computers (NATS)">
+        <p>Whether the message engine runs, how full its storage is, and the link of each computer.</p>
+        <Link to="/fabric/messages">Open Messages in Fabric</Link>
+      </Card>
       <SettingsBusEvents />
       <SettingsSubjects />
       <SpatialStatus />

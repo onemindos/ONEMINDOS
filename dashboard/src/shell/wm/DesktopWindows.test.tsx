@@ -57,7 +57,7 @@ it('drops unknown and restricted screens from a simple person’s saved session'
   personStorage('sam')!.setItem('shell.windows', JSON.stringify(['/gone', '/sources', '/settings/users', '/settings/removed', '/nodes', '/market'].map(path => ({ path, rect }))));
   renderApp({ token: 'guest-demo' });
   await screen.findByRole('region', { name: 'Market' });
-  expect(screen.queryByRole('region', { name: 'Nodes' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Fabric' })).toBeNull();
   expect(personStorage('sam')!.getItem('shell.windows')).not.toMatch(/gone|sources|settings|nodes/);
 });
 

@@ -36,8 +36,7 @@ const PLACES: Record<string, readonly { label: string; href: string; owner?: boo
   approvals: [{ label: 'What happened before', href: '/activity' }],
   storage: [{ label: 'Open Files', href: '/files' }, { label: 'Backups', href: '/backups' }],
   backups: [{ label: 'Storage', href: '/storage' }],
-  machines: [{ label: 'Add a machine', href: '/add-machine', owner: true }],
-  nodes: [{ label: 'Add a machine', href: '/add-machine', owner: true }],
+  fabric: [{ label: 'Overview', href: '/fabric' }, { label: 'Add', href: '/fabric/add', owner: true }],
 };
 const DESKTOP = [{ label: 'Open an app', href: '/spaces-apps', key: 'Alt A' }, { label: 'Wallpaper and colours', href: '/settings/appearance' }, { label: 'Desktop and dock', href: '/settings/desktop' }];
 

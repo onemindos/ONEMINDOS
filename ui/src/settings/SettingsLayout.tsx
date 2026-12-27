@@ -48,7 +48,7 @@ export const SETTINGS_SECTIONS: SettingsSectionMeta[] = [
   { id: 'updates', label: 'Updates', icon: 'updates', group: 'Apps & updates', keywords: ['os', 'version', 'channel', 'rollback', 'release notes', 'slot'] },
   { id: 'storage', label: 'Storage', icon: 'disk', group: 'Storage & backups', keywords: ['disk', 'space', 'usage', 'categories'] },
   { id: 'backups', label: 'Backups', icon: 'backups', group: 'Storage & backups', keywords: ['restore', 'snapshot', 'usb', 's3', 'emergency kit'] },
-  { id: 'devices', label: 'Devices & nodes', icon: 'nodes', group: 'Devices & radios', keywords: ['fabric', 'join', 'qr', 'hub', 'worker', 'leaf', 'add node', 'bluetooth', 'wifi', 'radio'] },
+  { id: 'devices', label: 'Devices & machines', icon: 'nodes', group: 'Devices & radios', keywords: ['fabric', 'nodes', 'computers', 'machines', 'phones', 'robots', 'nats', 'join', 'qr', 'hub', 'worker', 'leaf', 'add node', 'bluetooth', 'wifi', 'radio'] },
   { id: 'ai', label: 'AI', icon: 'agent', group: 'AI', keywords: ['model', 'api key', 'anthropic', 'claude', 'legacy', 'chat', 'voice', 'speech', 'assistant'] },
   { id: 'agents', label: 'Agents & MCP', icon: 'agent', group: 'AI', keywords: ['ai', 'hermes', 'mcp', 'tools', 'revoke', 'suspend'] },
   { id: 'appearance', label: 'Appearance', icon: 'eye', group: 'Display & sound', keywords: ['theme', 'dark', 'light', 'accent', 'wallpaper', 'colour', 'color', 'density', 'font'] },

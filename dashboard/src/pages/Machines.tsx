@@ -131,7 +131,7 @@ export function Machines() {
   return (
     <>
       <PageHeader
-        title="Machines"
+        title="Virtual machines"
         lede="Virtual machines on this box. Every change here is a request: it waits in Approvals and nothing runs until an owner approves it."
         actions={on
           ? <Button variant="primary" disabled={!supported || blocked || eligible !== true} onClick={() => setCreating(true)}>Request a machine</Button>

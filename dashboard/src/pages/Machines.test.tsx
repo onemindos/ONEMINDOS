@@ -60,7 +60,7 @@ function setup(opts: { eligible?: boolean; machines?: unknown[]; failFirst?: boo
 describe('Machines screen', () => {
   it('is in the navigation and shows each state in the gateway words', async () => {
     setup({ lookupRole: true, machines: [row('web', 'running'), row('db', 'stopped'), row('new', 'creating'), row('lost', 'unknown')] });
-    expect((await screensNav(userEvent.setup())).getByRole('link', { name: 'Machines' })).toBeInTheDocument();
+    expect((await screensNav(userEvent.setup())).getByRole('link', { name: 'Fabric' })).toBeInTheDocument();
     await userEvent.setup().keyboard('{Escape}');
     const list = await screen.findByRole('list', { name: 'Machines' });
     expect(within(list).getByText('Running')).toBeInTheDocument();

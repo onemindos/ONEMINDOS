@@ -45,7 +45,7 @@ import { QuickSettings } from './quick/QuickSettings';
 import { effectiveView, useViewChoice } from './quick/viewPref';
 import { brand } from '../brand.generated';
 import { useSignedIn } from '../session';
-import { navItems } from '../screens/registry';
+import { navItems, pageIdFor } from '../screens/registry';
 import { href, navId, toRoute } from './routes';
 import { decideState, meRetryDelay, roleOf, showsNav, viewFor, type View } from './roles';
 import { usePoll } from '../lib/hooks';
@@ -308,7 +308,7 @@ function ShellContent({ children }: { children: ReactNode }) {
   // The strip's counts: real answers only. Nothing is drawn before GET /v1/nodes and GET /v1/actions first answer.
   const fleet = hub.nodes.data ? fleetCounts(nodes.map((n) => hub.nodeStatus(n))) : undefined;
   const waitingKnown = hub.actions.data !== undefined ? waiting : undefined;
-  const machines = nav.some((n) => n.id === 'nodes') ? nodes.map((n) => ({ id: n.node_id, name: n.hostname, status: hub.nodeStatus(n) })) : [];
+  const machines = showsNav('nodes', view, role) ? nodes.map((n) => ({ id: n.node_id, name: n.hostname, status: hub.nodeStatus(n) })) : [];
   const waitingRequests = pending.map((a) => ({ id: a.id, type: a.type, appId: appIdOf(a.params) }));
   return (
     <ShellCtx.Provider value={api}>
@@ -386,7 +386,7 @@ function appIdOf(params: unknown): string | undefined {
 export function paletteShows(c: PaletteCommand, view: View, role?: string | null): boolean {
   if (!c.href) return true;
   const to = toRoute(c.href);
-  return to === undefined || showsNav(navId(to.split('?')[0] ?? '/'), view, role);
+  return to === undefined || showsNav(pageIdFor(to.split('?')[0] ?? '/'), view, role);
 }
 
 /** Activity entries are needed by Home and Activity; computed once per actions answer. */

@@ -221,7 +221,7 @@ export const NAV_COMMANDS: PaletteCommand[] = [
   { id: 'go:approvals', group: 'Go to', title: 'Approvals', icon: 'approvals', href: '#/approvals', keywords: ['requests', 'pending'] },
   { id: 'go:activity', group: 'Go to', title: 'Activity', icon: 'activity', href: '#/activity', keywords: ['audit', 'log', 'history'] },
   { id: 'go:alerts', group: 'Go to', title: 'Alerts', icon: 'bell', href: '#/notifications', keywords: ['notifications', 'inbox'] },
-  { id: 'go:nodes', group: 'Go to', title: 'Nodes', icon: 'nodes', href: '#/nodes', keywords: ['machines', 'fabric', 'servers'] },
+  { id: 'go:nodes', group: 'Go to', title: 'Fabric', icon: 'nodes', href: '#/fabric', keywords: ['nodes', 'machines', 'computers', 'devices', 'phones', 'robots', 'nats', 'engine', 'control hub', 'onefleet', 'servers'] },
   { id: 'go:backups', group: 'Go to', title: 'Backups', icon: 'backups', href: '#/backups', keywords: ['restore', 'snapshot'] },
   { id: 'go:updates', group: 'Go to', title: 'Updates', icon: 'updates', href: '#/updates', keywords: ['upgrade', 'release', 'version'] },
   { id: 'go:settings', group: 'Go to', title: 'Settings', icon: 'settings', href: '#/settings', keywords: ['preferences'] },

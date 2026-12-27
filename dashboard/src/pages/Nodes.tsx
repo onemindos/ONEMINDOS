@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Nodes: one card per machine from GET /v1/nodes. Status is the gateway's verdict aged on the
+// Computers, a part of Fabric: one card per machine (a node) from GET /v1/nodes. Status is the gateway's verdict aged on the
 // hub clock, so a stale or offline machine keeps its last values but never looks live.
 import { useRef, useState } from 'react';
 import { Link } from 'react-router';
@@ -10,8 +10,6 @@ import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { href } from '../shell/routes';
 import { NodeMetrics } from './nodes/NodeMetrics';
-import { Radios } from './nodes/Radios';
-import { PhonesCard } from './PhonesCard';
 import { useGateway } from '../lib/gateway';
 
 type WakeRequest = components['schemas']['FeatureActionRequest'];
@@ -75,8 +73,7 @@ export function Nodes() {
   const stale = hub.freshness === 'stale' || hub.freshness === 'offline';
   return (
     <>
-      <PageHeader title="Nodes" lede="The machines in this OneMind. Each sends a heartbeat every 10 s; after 30 s without one it is stale, after 2 minutes offline." />
-      <p><Link to="/add-machine">Add a machine</Link></p>
+      <PageHeader title="Computers" lede="The computers in this OneMind. Each sends a heartbeat every 10 s; after 30 s without one it is stale, after 2 minutes offline." />
       {nodes === undefined ? (
         hub.nodes.error ? (
           <StateView state="error" error={{ error: hub.nodes.error.code === 'network' ? 'unreachable' : hub.nodes.error.code === 'unauthenticated' ? 'unauthenticated' : 'not_found', message: hub.nodes.error.message }} onRetry={hub.reloadAll} />
@@ -104,8 +101,6 @@ export function Nodes() {
           </ul>
         </>
       )}
-      <Radios />
-      <PhonesCard />
     </>
   );
 }

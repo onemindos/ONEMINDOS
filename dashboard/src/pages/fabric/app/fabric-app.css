@@ -1,0 +1,35 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Fabric: the side list beside the part. The app's own colour is blue; red stays for what needs somebody. */
+.fab {
+  --fab: light-dark(#2b67ab, #8cbaff);
+  --fab-soft: color-mix(in srgb, var(--fab) 13%, transparent);
+  container: fab / inline-size; height: 100%; min-height: 0;
+}
+.fab { display: flex; gap: var(--om-space-4); align-items: flex-start; }
+.fab-side { flex: none; width: 11rem; position: sticky; top: 0; display: flex; flex-direction: column; gap: var(--om-space-3); }
+.fab-group h2 { margin: 0 0 4px; padding: 0 10px; font-size: var(--om-font-size-xs); font-weight: var(--om-font-weight-medium); color: var(--om-color-text-muted); }
+.fab-group ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 2px; }
+.fab-side a { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 10px; border-radius: 9px; color: var(--om-color-text); text-decoration: none; font-size: var(--om-font-size-sm); }
+.fab-side a:hover { background: color-mix(in srgb, var(--om-color-text) 7%, transparent); }
+.fab-side a:focus-visible { outline: 2px solid var(--om-color-focus); outline-offset: 1px; }
+.fab-side a .om-icon { flex: none; color: var(--fab); }
+.fab-side li a[aria-current] { background: var(--fab-soft); font-weight: var(--om-font-weight-semibold); }
+.fab-side .fab-add { justify-content: center; border: 1px solid color-mix(in srgb, var(--fab) 45%, transparent); font-weight: var(--om-font-weight-medium); }
+.fab-side .fab-add[aria-current] { background: var(--fab-soft); }
+.fab-main { flex: 1; min-width: 0; }
+
+/* Little room: the list folds to its icons. The names stay for a screen reader and on hover. */
+@container fab (max-width: 36rem) {
+  .fab-side { width: 40px; gap: var(--om-space-2); }
+  .fab-side a { justify-content: center; padding: 0; min-height: 40px; }
+  .fab-side a > span, .fab-side .fab-add { font-size: 0; }
+  .fab-side a > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .fab-side .fab-add { gap: 0; }
+  .fab-group h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .fab-group + .fab-group { padding-top: var(--om-space-2); border-top: 1px solid var(--om-color-border); }
+}
+@container fab (max-width: 36rem) {
+  /* A phone keeps the buttons of a card at the bottom of the screen; in this short window they would lie over the card. */
+  .fab .fab-main .om-card .om-card-foot { position: static; }
+  .fab-main .om-pill { white-space: normal; max-width: 100%; }
+}

@@ -58,6 +58,9 @@ export function showsNav(id: string, view: View, role?: string | null): boolean 
   // Approvals is for the owner, who decides. Adults, teens, children and guests cannot, and the
   // role is not known yet in the 'unknown' view, so nothing is offered until it is.
   if (id === 'approvals' && (view === 'unknown' || cannotDecide(role))) return false;
+  // Fabric is offered to those who may see its parts. Its address stays open to everybody signed in, for the live
+  // events, as before; the app then shows only what this person may read.
+  if (id === 'fabric' && !canOpenProScreen(view)) return false;
   if (OWNER_SCREENS.has(id) && role !== 'owner') return false;
   return !PRO_SCREENS.has(id) || canOpenProScreen(view);
 }

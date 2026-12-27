@@ -11,7 +11,7 @@ import type { ApiError, CatalogApp } from '../api/types';
 import { useBuiltinApps, type BuiltinApp } from '../apps/registry';
 import { useHub } from '../data/hub';
 import { APP_NOT_FOUND, appScreen } from '../lib/appScreens';
-import { SCREENS } from '../screens/registry';
+import { appScreenOf, SCREENS } from '../screens/registry';
 import { useSpacesDesktop } from './spacesDesktop';
 import { routeFor } from './wm/ScreenRoutes';
 
@@ -39,7 +39,7 @@ export function identifyWindow(path: string, { builtins, loading, catalogue }: A
   const route = routeFor(path);
   const screen = route?.screen ?? SCREENS.find((s) => s.path === path);
   if (!screen) return UNNAMED;
-  if (screen.id !== 'app') return { title: screen.title, icon: screen.icon };
+  if (screen.id !== 'app') { const { title, icon } = appScreenOf(screen); return { title, icon }; }
   const { appId = '', '*': rest = '' } = route!.params;
   const own = appScreen(appId, rest);
   const ownScreen = () => identifyWindow(own!.path, { builtins, loading, catalogue });
