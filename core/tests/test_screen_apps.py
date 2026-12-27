@@ -129,7 +129,7 @@ def test_app_pages_do_not_become_dashboard_or_native_program(box, metadata):
     assert c.get("/v1/me", headers=metadata).status_code == 404
     assert c.post("/v1/system/screen-keys", json={"key": "brighter", "level": 50}, headers=metadata).status_code == 404
     assert "x-onemind-app-handoff" not in issue(c, origin={}).headers
-    scope = {"type": "http", "client": BOX, "server": ("127.0.0.1", 8080),
+    scope = {"type": "http", "path": "/v1/system/screen-keys", "client": BOX, "server": ("127.0.0.1", 8080),
              "headers": [(b"host", HOST.encode()), *((k.lower().encode(), v.encode()) for k, v in metadata.items())]}
     assert not screenpeer.from_box_screen_program(Request(scope))
     assert screenpeer.from_box_screen_program(Request({**scope, "headers": [(b"host", HOST.encode())]}))
