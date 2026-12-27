@@ -7,6 +7,7 @@ import { App } from '../App';
 import { DEMO_TOKENS } from '../api/fixtures';
 import { MockApi } from '../api/mock';
 import { SessionProvider } from '../session';
+import { withClassicDesktop } from '../test/spacesHub';
 
 const OBS = 'md.obsidian.Obsidian';
 const icon = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNocFD4DwAEBAHg8uuA+QAAAABJRU5ErkJggg==';
@@ -23,7 +24,7 @@ function mount(route: (method: string, path: string, query: string, body: unknow
     const u = new URL(String(url));
     return route(init?.method ?? 'GET', u.pathname, u.search, init?.body ? JSON.parse(String(init.body)) : undefined);
   });
-  vi.stubGlobal('fetch', fetch);
+  vi.stubGlobal('fetch', withClassicDesktop(fetch));
   window.sessionStorage.setItem('onemind.token', token);
   render(<MemoryRouter initialEntries={['/desktop-apps']}><SessionProvider deps={{ mock: false, makeApi: () => new MockApi(token), knownPrincipal: () => DEMO_TOKENS[token] }}><App mock={false} /></SessionProvider></MemoryRouter>);
   return fetch;

@@ -7,6 +7,7 @@ import { App } from '../App';
 import { DEMO_TOKENS } from '../api/fixtures';
 import { MockApi } from '../api/mock';
 import { SessionProvider } from '../session';
+import { withClassicDesktop } from '../test/spacesHub';
 
 const rule = { id: 'rule_1', revision: 1, name: 'Nightly backup check', enabled: true, trigger: { schedule: { cron: '0 3 * * *', tz: 'box' } }, actions: [{ type: 'app.restart', params: { app_id: 'whoami' } }], last_fired_at: '2026-11-19T03:00:00Z', breaker: null, failures: 0 };
 const data: Record<string, unknown> = {
@@ -23,7 +24,7 @@ function mount(override?: (path: string, init?: RequestInit) => Response, token 
     const path = new URL(String(url)).pathname;
     return override ? override(path, init) : response(data[path]);
   });
-  vi.stubGlobal('fetch', fetch);
+  vi.stubGlobal('fetch', withClassicDesktop(fetch));
   window.sessionStorage.setItem('onemind.token', token);
   render(<MemoryRouter initialEntries={['/automation']}><SessionProvider deps={{ mock: false, makeApi: () => new MockApi(token), knownPrincipal: () => DEMO_TOKENS[token] }}><App mock={false} /></SessionProvider></MemoryRouter>);
   return { fetch, methods };

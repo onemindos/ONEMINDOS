@@ -7,6 +7,7 @@ import { App } from '../App';
 import { DEMO_TOKENS } from '../api/fixtures';
 import { MockApi } from '../api/mock';
 import { SessionProvider } from '../session';
+import { withClassicDesktop } from '../test/spacesHub';
 
 function response(value: unknown, code = 200) {
   return new Response(JSON.stringify(value), { status: code, headers: { 'content-type': 'application/json' } });
@@ -26,7 +27,7 @@ function mount(opts: { token?: string; enabled?: boolean; refuse?: boolean; mock
     if (method === 'PUT') enabled = JSON.parse(String(init?.body)).enabled;
     return response({ enabled, apply: "The box's own screen switches within a few seconds." });
   });
-  vi.stubGlobal('fetch', fetch);
+  vi.stubGlobal('fetch', withClassicDesktop(fetch));
   window.sessionStorage.setItem('onemind.token', token);
   render(
     <MemoryRouter initialEntries={['/settings/appearance']}>

@@ -35,7 +35,21 @@ const RAW_FETCH_ALLOWED = new Set([
   'lib/gateway.ts',
   // The legacy contact's export is a binary tar download the JSON client cannot carry, read with the contact token.
   'pages/ContactSide.tsx',
+  // The second step at the box's own screen is a form post before anyone is signed in, and its answer is a redirect with
+  // the new sign-in in a cookie, not JSON. (The shared transport would not send it twice either: it repeats only reads.)
+  'pages/SignIn.tsx',
+  // The question whether a sign-in failed to carry over is asked while nobody has an open session; the page gives it up
+  // when it closes, and a refusal is an ordinary answer that must not reach the session as a lock.
+  'shell/lock/state.ts',
 ]);
+
+/** Paths left out of the public description on purpose: only the page on the box's own screen may call them, and the
+ *  gateway answers anyone else with 404. Whole paths only, never a prefix: a new one has to be added here by hand. */
+const BOX_SCREEN_ONLY = [
+  '/v1/auth/screen/handoff/factor',
+  '/v1/auth/screen/handoff/fallback-lock',
+  '/v1/auth/screen/handoff/idle',
+];
 
 describe('one API client (CI-08)', () => {
   it('has no raw fetch/XHR outside the allowlisted transport files', () => {
@@ -43,7 +57,7 @@ describe('one API client (CI-08)', () => {
     expect(bad.map((f) => f.path)).toEqual([]);
   });
 
-  it('only calls /v1 paths that exist in the generated OpenAPI file', () => {
+  it('only calls /v1 paths that exist in the generated OpenAPI file, or that only the box screen may call', () => {
     const spec = JSON.parse(specRaw) as { paths: Record<string, unknown> };
     const templates = Object.keys(spec.paths).map((p) => new RegExp(`^${p.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{[^}]+\}/g, '[^/]+')}$`));
     const used: Array<{ file: string; path: string }> = [];
@@ -59,6 +73,13 @@ describe('one API client (CI-08)', () => {
     expect(Object.keys(spec.paths).length).toBeGreaterThan(100);
     expect(used.length).toBeGreaterThan(20);
     const unknown = used.filter((u) => !templates.some((t) => t.test(u.path)));
-    expect(unknown).toEqual([]);
+    expect(unknown.filter((u) => !BOX_SCREEN_ONLY.includes(u.path))).toEqual([]);
+    // The list names exactly the undescribed paths in use: a path that got a description, or that nobody calls, leaves it.
+    expect([...new Set(unknown.map((u) => u.path))].sort()).toEqual(BOX_SCREEN_ONLY);
+  });
+
+  it('keeps the paths of the box screen out of the public description', () => {
+    const { paths } = JSON.parse(specRaw) as { paths: Record<string, unknown> };
+    expect(BOX_SCREEN_ONLY.filter((path) => path in paths)).toEqual([]);
   });
 });

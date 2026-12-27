@@ -5,8 +5,9 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { renderApp } from '../test/helpers';
 import { newSpacesDocument } from '../test/spacesHub';
+import { CHOICE_WAIT_MS } from './spacesDesktop';
 
-function hub(initial: SpacesDocument | number | (() => Response) = newSpacesDocument()) {
+function hub(initial: SpacesDocument | number | (() => Response | Promise<Response>) = newSpacesDocument()) {
   let doc = typeof initial === 'object' ? initial : undefined;
   let revision = 1;
   let stopped = false;
@@ -74,6 +75,31 @@ it('keeps the classic layout for a person whose box says classic_desktop', async
   renderApp({ token: 'owner-demo', mock: false });
   expect(await screen.findByRole('button', { name: /screens and apps/ })).toBeVisible();
   expect(screen.queryByRole('region', { name: 'Spaces desktop' })).not.toBeInTheDocument();
+});
+
+it('opens the classic layout at once for a person who chose it, never the Spaces desktop first', async () => {
+  let answer: (response: Response) => void = () => undefined;
+  const { requests } = hub(() => new Promise<Response>((resolve) => { answer = resolve; }));
+  renderApp({ token: 'owner-demo', mock: false });
+  expect(await screen.findByText('Opening your desktop…')).toBeVisible();
+  // Neither desktop has started: the box was asked for the choice and for nothing a desktop shows.
+  await waitFor(() => expect(requests).toContain('GET /v1/me/spaces'));
+  expect(requests).not.toContain('GET /v1/status');
+  expect(screen.queryByText('STOP')).toBeNull();
+  answer(Response.json(newSpacesDocument({ classic_desktop: true }), { headers: { etag: '"1"' } }));
+  expect(await screen.findByRole('button', { name: /screens and apps/ })).toBeVisible();
+});
+
+it('offers Stop after a moment when the box says nothing at all', async () => {
+  hub(() => new Promise<Response>(() => {}));
+  renderApp({ token: 'owner-demo', mock: false });
+  expect(await screen.findByText('Opening your desktop…')).toBeVisible();
+  // In the bar STOP is a button once its controls are there (shell/bar/StopItem.tsx).
+  const stop = await screen.findByRole('button', { name: /^STOP/ }, { timeout: CHOICE_WAIT_MS + 1500 });
+  expect(stop).toBeVisible();
+  await userEvent.setup().click(stop);
+  expect(await screen.findByRole('checkbox', { name: 'AI agents' })).toBeVisible();
+  expect(screen.queryByText('Opening your desktop…')).toBeNull();
 });
 
 it('keeps the Spaces shell and its owner Stop action when the box cannot answer', async () => {
