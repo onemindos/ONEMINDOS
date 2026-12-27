@@ -56,6 +56,7 @@ import { routeFor, StandaloneScreen } from './wm/ScreenRoutes';
 
 interface ShellApi {
   nav: NavItem[];
+  go: (href: string) => boolean;
   openPalette: () => void;
   /** Request an app action from anywhere, with the toasts; resolves to the action id. */
   requestApp: ReturnType<typeof useAppRequest>['requestApp'];
@@ -83,7 +84,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
 function ShellContent({ children }: { children: ReactNode }) {
   const hub = useHub();
-  const { principal, account: signedInAccount, person, leave, lock, mock, api: client } = useSignedIn();
+  const { principal, account: signedInAccount, person, token, leave, lock, waiting: waitingFor, mock, api: client } = useSignedIn();
   const navigate = useNavigate();
   const location = useLocation();
   const route = routeFor(location.pathname);
@@ -219,7 +220,10 @@ function ShellContent({ children }: { children: ReactNode }) {
   // Route plain in-app links from ui components through the router (no reload).
   const onClickCapture = (e: MouseEvent<HTMLDivElement>) => {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-    const a = (e.target as HTMLElement).closest('a');
+    const target = e.target as HTMLElement;
+    // Let the tile consume the click synthesized when a long press ends.
+    if (e.detail > 0 && target.closest('[data-context-held]')) return;
+    const a = target.closest('a');
     if (!a || a.target || a.hasAttribute('download')) return;
     const raw = a.getAttribute('href') ?? '';
     if (raw === '#om-main' || raw.startsWith('#om')) return;
@@ -238,7 +242,8 @@ function ShellContent({ children }: { children: ReactNode }) {
   const canLock = knownPerson?.kind !== 'agent';
   const lockNow = () => lock({ boxName, waiting, ...(displayName ? { person: displayName } : {}) });
   const idle = useIdleLockPreference(knownPerson?.kind === 'person' ? knownPerson.id : undefined, role === 'owner');
-  useIdleLock(canLock && knownPerson ? idle : 0, lockNow);
+  // Behind the box's locked screen this page is closed already, and the unlock there counts as a use (session.tsx).
+  useIdleLock(canLock && knownPerson && !waitingFor ? idle : 0, lockNow, !mock && !token && !waitingFor);
   const previewMenu = layout === 'desktop' && spacesOn;
   const openAlerts = feed.alertsKnown && feed.alerts ? countOpenAlerts(feed.alerts) : undefined;
   const attention = !mock && ((!hub.actions.error && waiting > 0) || (openAlerts ?? 0) > 0);
@@ -294,7 +299,7 @@ function ShellContent({ children }: { children: ReactNode }) {
       </Button>
     </>
   );
-  const api: ShellApi = { openPalette, requestApp, view, role, layout, nav };
+  const api: ShellApi = { openPalette, requestApp, view, role, layout, nav, go };
 
   if (display) return <ShellCtx.Provider value={api}>
     <main id="om-main"><StandaloneScreen load={display.load} /></main>

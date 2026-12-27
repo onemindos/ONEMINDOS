@@ -4,10 +4,18 @@
 // `onemind` line, with a copy button; a command that changes something is marked "asks a person" and only files a
 // request that waits in Approvals (D-027). Moved out of DesktopShell.tsx first (DESIGN-GAP lane A1), grown here (B).
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { AppIcon, Button, Icon, type NavItem, type PaletteCommand } from '@onemind/ui';
+import { useNavigate } from 'react-router';
+import { AppIcon, Button, ContextMenu, Icon, type NavItem, type PaletteCommand } from '@onemind/ui';
+import { onBox } from '../data/adapters';
+import { useHub } from '../data/hub';
+import { appMenuActions } from '../lib/appActions';
+import { useOpenApp } from '../lib/appOpener';
 import type { DockApp } from './DesktopShell';
 import { MACHINE_WORD, SCOPE_LABEL, asksAPerson, commandLine, launcherItems, searchLauncher, type LauncherItem, type LauncherMachine, type LauncherScope } from './launcher';
 import { overlayOpen } from './overlay';
+import { inKiosk } from './lock/state';
+import { href } from './routes';
+import { useShell } from './Shell';
 import { Badge, ScreenTile } from './tiles';
 
 export interface LaunchpadProps {
@@ -19,11 +27,16 @@ export interface LaunchpadProps {
   commands?: PaletteCommand[];
   /** Run a command the way the palette does: open its screen, or file its request. */
   onRun?: (c: PaletteCommand) => void;
+  onOpen?: (href: string) => void;
   onClose: () => void;
   onShortcuts: () => void;
 }
 
-export function Launchpad({ nav, apps, machines = [], commands = [], onRun, onClose, onShortcuts }: LaunchpadProps) {
+export function Launchpad({ nav, apps, machines = [], commands = [], onRun, onOpen, onClose, onShortcuts }: LaunchpadProps) {
+  const hub = useHub();
+  const { requestApp } = useShell();
+  const { opening, open } = useOpenApp();
+  const navigate = useNavigate();
   const [q, setQ] = useState('');
   const [scope, setScope] = useState<LauncherScope>('all');
   const [copied, setCopied] = useState<string | null>(null);
@@ -95,16 +108,29 @@ export function Launchpad({ nav, apps, machines = [], commands = [], onRun, onCl
 
   const tile = (i: LauncherItem, index?: number) => {
     if (i.command) return null;
-    return (
-      <li key={i.key}>
-        <a href={i.href} className="dsk-launchpad-item" data-best={index === undefined ? undefined : String(index)} onClick={onClose}>
+    const tileProps = { className: 'dsk-launchpad-item', 'data-best': index === undefined ? undefined : String(index) };
+    const contents = <>
           {i.app ? <AppIcon app={i.app} size={i.kind === 'apps' && index === undefined ? 84 : 56} /> : i.nav ? <ScreenTile id={i.nav.id} icon={i.nav.icon} size={44} /> : <span className="dsk-tile" aria-hidden="true"><Icon name="nodes" size={22} /></span>}
           <span className="dsk-launchpad-label">{i.title}</span>
           {i.machine && <small className={`dsk-launchpad-state dsk-fleet-${MACHINE_WORD[i.machine.status]}`}><span className="dsk-state-dot" aria-hidden="true" />{MACHINE_WORD[i.machine.status]}</small>}
           {i.nav && <Badge item={i.nav} />}
-        </a>
-      </li>
-    );
+    </>;
+    if (i.machine) return <li key={i.key}><a {...tileProps} href={i.href} onClick={onClose}>{contents}</a></li>;
+    const app = i.app && !hub.apps.error ? hub.apps.data?.find(a => a.id === i.app?.id && onBox(a)) : undefined;
+    const how = app && opening(app);
+    const opens = how && how.kind !== 'not-running' && how.kind !== 'no-page';
+    const openTile = () => {
+      onClose();
+      if (opens) open(app!);
+      else if (i.href) (onOpen ?? navigate)(i.href);
+    };
+    const settings = () => { onClose(); navigate(href.manage(i.app!.id)); };
+    return <ContextMenu key={i.key} label={i.title} kiosk={inKiosk()}
+      actions={appMenuActions(hub, app, how, openTile, settings, requestApp)}>{(trigger, hint) =>
+      <li {...trigger}>{opens
+        ? <button {...tileProps} {...hint} type="button" onClick={openTile}>{contents}</button>
+        : <a {...tileProps} {...hint} href={i.href} onClick={onClose}>{contents}</a>}</li>
+    }</ContextMenu>;
   };
   const commandRow = (i: LauncherItem, index?: number) => {
     const c = i.command!;
