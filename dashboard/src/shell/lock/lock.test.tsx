@@ -26,7 +26,7 @@ it.each([true, false].flatMap(kiosk => [false, true].map(locked => ({ kiosk, loc
       expect(fireEvent.contextMenu(await screen.findByRole('heading', { name: 'Home Hub is locked' }))).toBe(!kiosk);
       fireEvent.click(screen.getByRole('button', { name: 'Unlock' }));
     }
-    const username = await screen.findByLabelText(/username/i);
+    const username = await screen.findByLabelText('Name');
     expect(fireEvent.contextMenu(username)).toBe(true);
     expect(fireEvent.contextMenu(screen.getByRole('heading', { level: 1 }), { shiftKey: true })).toBe(!kiosk);
   },
