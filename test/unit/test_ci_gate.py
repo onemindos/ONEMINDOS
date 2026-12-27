@@ -31,6 +31,17 @@ class Verdict(unittest.TestCase):
             self.assertEqual(len(v["failed"]), 1)
             self.assertTrue(v["failed"][0].startswith(f"{name}=failure"))
 
+    def test_unrelated_label_does_not_hide_earlier_failures(self):
+        anchor = at(run(1, "gate-signal"), 0)
+        late_image = at(run(4, "image", conclusion="skipped"), 3600)
+        late_image.update(path=gate.image_scope.IMAGE, display_title=gate.image_scope.IRRELEVANT_LABEL)
+        failures = [at(run(2, "image", conclusion="failure"), 0),
+                    at(run(3, "ci-core", conclusion="failure"), 0)]
+        label_gate = at(run(SELF, "merge-gate", "in_progress", None), 3600)
+        verdict = gate.verdict([anchor, *failures, late_image, label_gate], SELF, ready_anchor=anchor)
+        self.assertEqual([reason.split()[0] for reason in verdict["failed"]],
+                         ["ci-core=failure", "image=failure"])
+
     def test_cancelled_and_timed_out_block(self):
         v = gate.verdict([run(1, "ci-core", conclusion="cancelled"), run(2, "image", conclusion="timed_out")], SELF)
         self.assertEqual(len(v["failed"]), 2)
@@ -152,6 +163,16 @@ class Loop(unittest.TestCase):
         with mock.patch.dict(os.environ, self.ENV), mock.patch.object(gate, "fetch_runs", lambda *a: next(calls)), \
                 mock.patch.object(gate.time, "sleep", lambda s: None), mock.patch("builtins.print"):
             return gate.main()
+
+    def test_ready_pr_must_pass_image_verification(self):
+        env = dict(self.ENV, PR="7", HEAD_REPO="o/r", HEAD_BRANCH="feature")
+        for proof, code in (("passing", 0), ("failed", 1)):
+            with mock.patch.dict(os.environ, env), \
+                    mock.patch.object(gate, "fetch_runs", return_value=[run(1, "ci")]), \
+                    mock.patch.object(gate, "check_image", return_value=(proof, "image evidence")) as check, \
+                    mock.patch.object(gate.time, "sleep"), mock.patch("builtins.print"):
+                self.assertEqual(gate.main(), code)
+                self.assertEqual(check.call_count, 1)
 
     def test_waits_then_passes(self):
         self.assertEqual(self.main([run(1, "ci-core", "in_progress", None)], [run(1, "ci-core")]), 0)

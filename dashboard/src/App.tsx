@@ -98,7 +98,7 @@ function WaitingScreen({ waiting, workOpen, onSignIn }: { waiting: Waiting; work
 }
 
 export function App({ mock }: { mock: boolean }) {
-  const { session, locked, waiting, leaveLock } = useSession();
+  const { session, locked, waiting, leaveLock, leave } = useSession();
   const [newMember, setNewMember] = useState(false);
   useEffect(() => { if (!session) setNewMember(false); }, [session]);
   const update = useUpdateNeeded();
@@ -110,7 +110,7 @@ export function App({ mock }: { mock: boolean }) {
           <KioskKeyboard />
           <KioskScreenCode />
           <DevLayerBanner />
-          {locked ? <LockScreen summary={locked} mock={mock} onSignOut={leaveLock} /> : update ? <UpdateNeeded state={update} /> : <>
+          {locked ? <LockScreen summary={locked} mock={mock} onSignOut={leave} /> : update ? <UpdateNeeded state={update} /> : <>
             {waiting && <WaitingScreen waiting={waiting} workOpen={!!session} onSignIn={leaveLock} />}
             {/* The open work stays as it is behind the lock; nothing of it is shown. */}
             {session ? <div style={{ display: waiting ? 'none' : 'contents' }}><SignedInApp key={session.key} newMember={newMember} onEnrolled={() => setNewMember(false)} /></div>

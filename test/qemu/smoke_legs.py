@@ -365,8 +365,12 @@ def check_workflow(path: Path = WORKFLOW) -> list[str]:
             errors.append(f"{GATE_JOB} must be named `smoke` (the check name downstream knows)")
         needs = gate.get("needs")
         needs = [needs] if isinstance(needs, str) else needs
-        if needs != [LEG_JOB]:
-            errors.append(f"{GATE_JOB} must need exactly [{LEG_JOB}], has {needs}")
+        if needs != ["scope", LEG_JOB]:
+            errors.append(f"{GATE_JOB} must need exactly [scope, {LEG_JOB}], has {needs}")
+        expected = ("${{ always() && !github.event.pull_request.draft && needs.scope.outputs.smoke == 'true'"
+                    " && (inputs.only || 'all') == 'all' }}")
+        if gate.get("if") != expected:
+            errors.append(f"{GATE_JOB} must aggregate every full, non-draft smoke run with always()")
         if "always()" not in str(gate.get("if", "")):
             errors.append(f"{GATE_JOB} must run with always(), or a failed leg would turn the check into `skipped`")
         text = json.dumps(gate.get("steps") or [])

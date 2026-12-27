@@ -9,6 +9,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ApiError } from './api/types';
 import { App } from './App';
+import { forgetOthers, keep, keptText } from './apps/notes/kept';
 import { preferenceStores } from './data/prefs';
 import { FilesApi } from './files/api';
 import { askBoxCode } from './lib/boxcode';
@@ -772,6 +773,67 @@ describe('signing out', () => {
     await settle();
     expect(hub.session).toBeNull();
     expect(screen.getByText('sign-in page')).toBeVisible();
+  });
+});
+
+describe('text of a note that was not saved', () => {
+  function Probe() { ctx = useSession(); return null; }
+  const waits = () => keptText('u-owner')?.fields.title;
+  const press = async (name: string) => { fireEvent.click(screen.getByRole('button', { name })); await settle(); };
+  /** The real page, signed in, with a text that waits as Notes leaves it. */
+  beforeEach(async () => {
+    hub.desktop = true;
+    hub.signIn();
+    writeLastUse(Date.now());
+    render(<MemoryRouter><SessionProvider deps={deps}><App mock={false} /><Probe /></SessionProvider></MemoryRouter>);
+    await settle(2_000);
+    keep('u-owner', { fields: { kind: 'note', title: 'Half a thought', body: '', node_id: null, place_id: null, tags: [], shared_roles: [], shared_agents: [] } });
+  });
+  afterEach(() => forgetOthers());
+  const lock = async () => { act(() => ctx.lock({ boxName: 'Home Hub', person: 'Sam Rivera' })); await settle(); };
+  const signIn = async (person: string) => {
+    hub.signIn(person);
+    await act(() => ctx.signedIn({}));
+  };
+
+  it('waits through the page\'s lock for the same person, and leaves when somebody else signs in there', async () => {
+    await lock();
+    expect(waits()).toBe('Half a thought');
+    await signIn('u-owner');
+    expect(waits()).toBe('Half a thought');
+    await lock();
+    await signIn('u-teen');
+    expect(waits()).toBeUndefined();
+  });
+
+  it('leaves on Sign out on the page', async () => {
+    act(() => ctx.leave());
+    await settle();
+    expect(waits()).toBeUndefined();
+    expect(hub.session).toBeNull();
+    expect(readRecord()).toMatchObject({ state: 'out', told: true });
+  });
+
+  it('leaves on Sign out on the lock screen', async () => {
+    await lock();
+    await press('Sign out');
+    expect(screen.getByLabelText('Username')).toBeVisible();
+    expect(waits()).toBeUndefined();
+    expect(hub.session).toBeNull();
+  });
+
+  it('waits when the sign-in ran out, and when the person signs in again behind the box\'s locked screen', async () => {
+    hub.screenLocked = true;
+    await settle(60_000);
+    await press('Sign in again');
+    expect(hub.session).toBeNull();
+    expect(waits()).toBe('Half a thought');
+    hub.screenLocked = false;
+    await signIn('u-owner');
+    hub.session = null; // over at the hub
+    await settle(60_000);
+    expect(screen.getByLabelText('Username')).toBeVisible();
+    expect(waits()).toBe('Half a thought');
   });
 });
 

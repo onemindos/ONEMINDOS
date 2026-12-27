@@ -83,7 +83,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
 function ShellContent({ children }: { children: ReactNode }) {
   const hub = useHub();
-  const { principal, account: signedInAccount, person, token, signOut, lock, waiting: waitingFor, mock, api: client } = useSignedIn();
+  const { principal, account: signedInAccount, person, token, leave, lock, waiting: waitingFor, mock, api: client } = useSignedIn();
   const navigate = useNavigate();
   const location = useLocation();
   const route = routeFor(location.pathname);
@@ -290,7 +290,7 @@ function ShellContent({ children }: { children: ReactNode }) {
         Desktop view
       </Button>
       {canLock && <Button size="sm" variant="ghost" onClick={lockNow}>Lock now</Button>}
-      <Button size="sm" variant="ghost" onClick={signOut}>
+      <Button size="sm" variant="ghost" onClick={leave}>
         Sign out
       </Button>
     </>
@@ -350,7 +350,7 @@ function ShellContent({ children }: { children: ReactNode }) {
             askOpen={spacesOn && askOpen}
             onAskClose={() => setAskOpen(false)}
             onConsoleView={() => setLayout('console')}
-            onSignOut={signOut}
+            onSignOut={leave}
             onLock={canLock ? lockNow : undefined}
           >
             {children}

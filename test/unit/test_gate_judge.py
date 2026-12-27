@@ -44,12 +44,16 @@ def signal(rid=100, at=0, title=J.READY, **kw):
 GREEN = [run(1, "ci"), run(2, "hygiene"), run(3, "image")]
 
 
+def passing_image(_number):
+    return "passing", "full image passed"
+
+
 class Look(unittest.TestCase):
     """The table: what one look at the commit answers."""
 
     def look(self, runs, pulls=READY_PR, now=3600):
         with mock.patch("builtins.print"):
-            return J.look(pulls, runs, T0 + now)
+            return J.look(pulls, runs, T0 + now, passing_image)
 
     def test_table(self):
         running = {"status": "in_progress"}
@@ -73,6 +77,12 @@ class Look(unittest.TestCase):
                 got = self.look(runs)
                 self.assertEqual((got[0], got[2]), (state, 0))
                 self.assertIn(words, got[1])
+
+    def test_current_ready_signal_requires_accepted_image_evidence(self):
+        r = signal(title=J.gate.image_scope.READY_PREFIX + "ready_for_review:2026-12-26T12:00:00Z")
+        for result, expected in (("passing", "success"), ("pending", "pending"), ("failed", "failure")):
+            self.assertEqual(J.look(READY_PR, [r, *GREEN], T0 + 3600,
+                                    lambda pr: (result, "image evidence"))[0], expected)
 
     def test_a_draft_is_pending_even_when_all_is_green(self):
         self.assertEqual(self.look([signal(), *GREEN], [{"number": 7, "draft": True}])[0], "pending")
@@ -197,7 +207,8 @@ class Judge(unittest.TestCase):
         if variable is None:
             del env["STATUS_NAME"]
         with mock.patch.dict(os.environ, env), mock.patch.object(J, "api", api), \
-                mock.patch.object(J.gate, "fetch_runs", fetch), mock.patch.object(J.time, "sleep", sleep), \
+                mock.patch.object(J.gate, "fetch_runs", fetch), mock.patch.object(J.gate, "check_image", return_value=("passing", "")), \
+                mock.patch.object(J.time, "sleep", sleep), \
                 mock.patch.object(J.time, "time", lambda: self.now), mock.patch("builtins.print"):
             code = J.main(["judge"])
         for sha, body in self.written:
@@ -328,7 +339,9 @@ class Workflows(unittest.TestCase):
         heard = set(load("gate-signal.yml")[1]["pull_request"]["types"])
         extra = {p.name: set(on["pull_request"]["types"]) - heard for p in WF.glob("*.y*ml")
                  for on in [load(p.name)[1]] if "pull_request" in triggers(on)}
-        self.assertEqual({name: types for name, types in extra.items() if types}, {"ui-quality.yml": {"labeled", "unlabeled"}})
+        self.assertEqual({name: types for name, types in extra.items() if types}, {
+            "ui-quality.yml": {"labeled", "unlabeled"}, "image.yml": {"labeled"}, "gate.yml": {"labeled"},
+        })
         self.assertTrue(load("ui-quality.yml")[0]["run-name"].startswith(
             "${{ (github.event.action == 'labeled' || github.event.action == 'unlabeled') && format('" + LABEL_RUN + " ("))
         self.assertIn(f"startsWith(github.event.workflow_run.display_title, '{LABEL_RUN}')", self.jobs["judge"]["if"])
@@ -386,9 +399,8 @@ class Workflows(unittest.TestCase):
         self.assertEqual(d["permissions"], {})
         self.assertEqual(J.SIGNAL, ".github/workflows/gate-signal.yml")      # the file loaded above
         self.assertEqual(d["name"], "gate-signal")
-        self.assertEqual(d["run-name"].replace("${{ github.event.action == 'converted_to_draft' && 'back to draft' || "
-                                                 "github.event.pull_request.draft && 'draft' || 'ready' }}", "ready"),
-                         J.READY)
+        self.assertIn("format('ready | {0}:{1}', github.event.action, github.event.pull_request.updated_at)",
+                      d["run-name"])
         self.assertEqual(J.BACK_TO_DRAFT, "gate-signal: back to draft")
         self.assertEqual(list(d["jobs"]), ["signal"])
         self.assertNotIn("uses", json.dumps(d["jobs"]))
@@ -493,7 +505,7 @@ class Events(unittest.TestCase):
             runs[r["id"]] = r
             if self.looks(action, r, attempt=attempt):
                 with mock.patch("builtins.print"):
-                    status = J.look(pulls, list(runs.values()), T0 + 9000)[0]
+                    status = J.look(pulls, list(runs.values()), T0 + 9000, passing_image)[0]
             self.assertEqual(status, want, f"step {n}: {action} {r['name']}")
         return status
 
@@ -529,7 +541,7 @@ class Events(unittest.TestCase):
         # a look by hand, or any later one, finds it green
         done = [signal(), run(1, "ci"), run(3, "image", conclusion="skipped")]
         with mock.patch("builtins.print"):
-            self.assertEqual(J.look(READY_PR, done, T0 + 9000)[0], "success")
+            self.assertEqual(J.look(READY_PR, done, T0 + 9000, passing_image)[0], "success")
 
     def test_back_to_draft_takes_a_green_back(self):
         self.story([signal(), *GREEN], ("requested", signal(200, at=5000, title=J.BACK_TO_DRAFT, status="queued"), 1, "pending"),
