@@ -354,3 +354,6 @@ dashboard builtinapps.purge_record app-frame-screens
 group records-person-in-the-app issue=#1874 Deleting for good is a person's own act in the app, behind one question. An agent can drive the command line with its owner's token, and an agent must have no way to delete for good (WO-103), so there is no command. Several at once is the bar over a list a person ticks in the app; on the command line each record's delete, restore and tag change is its own request that an owner approves. Founder to confirm.
 cli builtinapps.purge_record records-person-in-the-app
 cli builtinapps.change_records records-person-in-the-app
+group download-place-screens issue=#693 WO-98 is split as its order asks: this is the hub's half, with `onemind files downloads show`. The callers are its second half: the box screen's download message ("Open", "Show", "What now?"), the card on Held downloads and the Inbox line that leads to the file on every device. Delete these lines there.
+dashboard files.downloads.show download-place-screens
+mobile files.downloads.show download-place-screens
