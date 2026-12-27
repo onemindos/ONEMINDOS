@@ -1202,6 +1202,28 @@ class DesktopPanel(unittest.TestCase):
             self.assertEqual((sent, steps), (["SIGUSR1", "SIGUSR1", "SIGUSR1", "SIGUSR2"], []), name)
             self.assertFalse([word for argv in asked for word in argv if "maximized" in word])
 
+    def test_two_dashboard_windows_cost_one_look_a_second(self):
+        follow, name = self.panel["follow_desktop"], self.launcher_names()[0]
+        windows, looks, order = [True, False], 5, []     # one in front, one behind; only the first look changes the bar
+
+        def find(argv, **_):
+            order.append("look")
+            return Mock(returncode=0 if any(self.matches(argv, name, "OneMind", active) for active in windows) else 1)
+
+        def change(_monitor, _bar, commands):
+            # The window behind matches a command of the hidden bar as soon as it starts.
+            self.assertTrue(any(self.matches(c, name, "OneMind", active) for active in windows for c in commands[:2]))
+            order.append("watch")
+            return order.count("look") < looks
+
+        bar = Mock()
+        bar.poll.return_value = 0
+        with (patch.dict(follow.__globals__, {"watch_change": change, "can_hide_bar": lambda: True}),
+              patch("subprocess.run", side_effect=find), patch("time.sleep", side_effect=lambda s: order.append(s))):
+            follow(bar, Mock())
+        self.assertEqual([call.args[0].name for call in bar.send_signal.call_args_list], ["SIGUSR1"])
+        self.assertEqual(order, ["look", "watch"] + ["look", 1, "watch"] * (looks - 1))
+
     @staticmethod
     def launcher_names():
         return runpy.run_path(str(LAYER / "usr/lib/onemind/onemind_desktop_lifecycle.py"))["DASHBOARD_WINDOWS"]

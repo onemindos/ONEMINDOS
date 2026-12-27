@@ -9,6 +9,7 @@ from selectors import DefaultSelector, EVENT_READ
 import signal
 import subprocess
 import sys
+import time
 
 
 WAYBAR = ["/usr/bin/waybar", "-c", "/etc/xdg/waybar/onemind.conf", "-s", "/etc/xdg/waybar/onemind.css"]
@@ -108,7 +109,7 @@ def watch_change(monitor, bar, commands):
 
 
 def follow_desktop(bar, monitor):
-    hidden = False
+    hidden, looked = False, False
     names = dashboard_window()
     try:
         while can_hide_bar():
@@ -117,6 +118,10 @@ def follow_desktop(bar, monitor):
             if hidden != active:
                 bar.send_signal(signal.SIGUSR1)
                 hidden = active
+            elif looked:
+                # With two OneMind windows, the one behind ends the watch at once, every time: look once a second then.
+                time.sleep(1)
+            looked = True
             if not watch_change(monitor, bar, watch_commands(names, hidden)):
                 break
     finally:
