@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { OneMind } from '@onemind/sdk';
-import { desktopFirst, PAGE_DESKTOP } from './desktopFirst';
 import type { SpacesDocument } from './model';
 
 type SpacesApi = OneMind['me']['spaces'];
@@ -21,12 +20,8 @@ function errorText(error: unknown) {
 }
 
 /** Keep the user's hub document and only one If-Match save in flight at a time. */
-export function useSpaces(hub: SpacesApi | undefined) {
+export function useSpaces(api: SpacesApi | undefined) {
   const [state, setState] = useState<State>(initial);
-  const openNow = useRef<string | undefined>(undefined);
-  const api = useMemo(() => hub && PAGE_DESKTOP ? desktopFirst(hub, () => openNow.current) : hub, [hub]);
-  const openId = state.data?.spaces.active_space_id;
-  useEffect(() => { if (openId) openNow.current = openId; }, [openId]);
   const [reload, setReload] = useState(0);
   const epoch = useRef(0);
   useEffect(() => {

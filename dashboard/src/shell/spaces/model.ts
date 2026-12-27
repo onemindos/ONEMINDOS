@@ -17,6 +17,8 @@ export type SavedSpaceLayout = components['schemas']['SavedSpaceLayout'];
 export type SpaceWindow = components['schemas']['SpaceWindow'];
 export type Layout = Space['layout'];
 
+/** The Space every person starts in: the wallpaper, the dock and the windows they put there. The hub hands it out first. */
+export const DESKTOP_ID = 'desktop';
 export const MAX_SPACES = 10;
 export const MAX_TABS = 12;
 export const MAX_SAVED_LAYOUTS = 9;

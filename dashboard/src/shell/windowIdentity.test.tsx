@@ -68,7 +68,7 @@ const appWindow = () => waitFor(() => {
 const dock = () => within(screen.getByRole('navigation', { name: 'Main' }));
 /** Nothing the desktop draws around the page is called "App". */
 function neverApp() {
-  for (const node of document.querySelectorAll('.wm-title-text, .dsk-dock-label, .dsk-preview-app, [data-window-id] > .om-visually-hidden')) {
+  for (const node of document.querySelectorAll('.wm-title-text, .dsk-dock-label, .bar-app-name, [data-window-id] > .om-visually-hidden')) {
     expect(node.textContent).not.toMatch(/^App\b(?! not found)/);
   }
   expect(screen.queryByRole('button', { name: /\bApp( menu)?$/ })).toBeNull();

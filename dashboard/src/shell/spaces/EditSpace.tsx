@@ -27,7 +27,8 @@ export function EditSpace({ space, sites, displays, pinnedTo, close, update, cha
   captureWindows: LayoutWindows['captureWindows'];
   apply: (layout: SavedSpaceLayout) => void;
   duplicate?: () => void;
-  remove: () => void;
+  /** Not there for the Desktop: it stays, and it stays a desktop. */
+  remove?: () => void;
 }) {
   const [name, setName] = useState(space.name);
   const [removing, setRemoving] = useState(false);
@@ -59,9 +60,9 @@ export function EditSpace({ space, sites, displays, pinnedTo, close, update, cha
           {space.place_id && !sites && <option value={space.place_id}>Checking…</option>}
           {sites?.map(site => <option value={site.id} key={site.id}>{site.name}</option>)}
         </select></label>
-        <label>Kind <select value={space.kind} onChange={event => update({ ...space, kind: event.currentTarget.value as Space['kind'] })}>
+        {remove && <label>Kind <select value={space.kind} onChange={event => update({ ...space, kind: event.currentTarget.value as Space['kind'] })}>
           <option value="panels">Panels</option><option value="desktop">Full desktop</option>
-        </select></label>
+        </select></label>}
         <label>Layout display <select value={space.display_id ?? ''} aria-describedby={displayHelp} onChange={event => {
           const value = event.currentTarget.value;
           if (!value || available.some(monitor => monitor.connector === value)) update({ ...space, display_id: value || null });
@@ -86,7 +87,7 @@ export function EditSpace({ space, sites, displays, pinnedTo, close, update, cha
     </fieldset>
     <div className="spaces-actions">
       <Button variant="secondary" onClick={duplicate} disabled={!duplicate}>Duplicate</Button>
-      <Button variant="danger" onClick={() => removing ? remove() : setRemoving(true)}>{removing ? `Remove ${space.name} for good` : 'Remove this Space'}</Button>
+      {remove && <Button variant="danger" onClick={() => removing ? remove() : setRemoving(true)}>{removing ? `Remove ${space.name} for good` : 'Remove this Space'}</Button>}
     </div>
   </div></Dialog>;
 }

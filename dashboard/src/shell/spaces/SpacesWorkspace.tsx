@@ -8,8 +8,7 @@ import { useGateway } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
 import { routeFor, ScreenRoutes } from '../wm/ScreenRoutes';
-import { addPanel, editSpace, layoutSpace, MAX_SPACES, panelScreen, selectSpace, type Layout, type Space } from './model';
-import { DESKTOP_ID, PAGE_DESKTOP } from './desktopFirst';
+import { addPanel, DESKTOP_ID, editSpace, layoutSpace, MAX_SPACES, panelScreen, selectSpace, type Layout, type Space } from './model';
 import { Panels } from './Panels';
 import { PlainDesktop } from './PlainDesktop';
 import { useSpacesController } from './SpacesController';
@@ -150,8 +149,6 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows, windowsIn
     return true;
   };
   const overview = space.id === 'overview';
-  // Nothing a person sets on the page's own Desktop would be kept, so it offers no settings yet.
-  const fixed = overview || (PAGE_DESKTOP && space.id === DESKTOP_ID);
   const pinnedTo = Object.entries(doc.display_pins ?? {}).filter(([, spaceId]) => spaceId === space.id).map(([id]) => id);
   const panelOptions = [...nav.filter(item => item.id !== 'home' && item.id !== 'spaces'), ...['legacy', 'fabric', 'apps', 'health'].flatMap(id => {
     const screen = panelScreen(id);
@@ -173,7 +170,7 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows, windowsIn
       </Group>
       <Group label="Change Spaces">
         <Row icon="plus" off={doc.spaces.length >= MAX_SPACES ? 'No room for more' : undefined} onClick={() => run(openNewSpace)}>New Space</Row>
-        {!fixed && <Row icon="settings" onClick={() => run(() => setCustomize(true))}>Edit this Space</Row>}
+        {!overview && <Row icon="settings" onClick={() => run(() => setCustomize(true))}>Edit this Space</Row>}
       </Group>
     </>}</SpaceMenu>, menuSlot)}
     {messageSlot && (store.error || issue) && createPortal(<aside className="spaces-messages" aria-label="Space messages">
@@ -201,12 +198,12 @@ export function SpacesWorkspace({ nav, captureWindows, restoreWindows, windowsIn
       append(next);
       setCreating(false);
     }} />}
-    {customize && !fixed && <EditSpace key={`edit-${space.id}`} space={space} sites={sites.loading && !sites.data ? undefined : sites.data ?? []} displays={displays} pinnedTo={pinnedTo}
+    {customize && !overview && <EditSpace key={`edit-${space.id}`} space={space} sites={sites.loading && !sites.data ? undefined : sites.data ?? []} displays={displays} pinnedTo={pinnedTo}
       close={() => setCustomize(false)} update={change} changeLayout={changeLayout} captureWindows={captureWindows}
       addPanel={() => { setCustomize(false); setPicker(-1); }}
       apply={layout => { setCustomize(false); applyLayout(layout); }}
       duplicate={doc.spaces.length < MAX_SPACES ? () => { append({ ...space, id: uuid4(), name: `${space.name.slice(0, 75)} copy` }); setCustomize(false); } : undefined}
-      remove={() => {
+      remove={space.id === DESKTOP_ID ? undefined : () => {
         update(current => ({ ...current, active_space_id: current.spaces.find(item => item.id !== space.id)!.id, spaces: current.spaces.filter(item => item.id !== space.id) }));
         setCustomize(false);
       }} />}

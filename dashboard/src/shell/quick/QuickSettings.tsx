@@ -5,7 +5,7 @@
 // and focus returns to the button; the button says aria-expanded, so the desktop's Esc rule leaves
 // the windows alone while it is open. The button is named "Quick controls" because the Network page
 // test forbids any button there whose name contains "set".
-import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { OneMindError } from '@onemind/sdk';
 import { Button, Dialog, Icon, formatAgo, useOptionalCustomize } from '@onemind/ui';
@@ -18,7 +18,6 @@ import { href } from '../routes';
 import { PRO_ROLES, type View } from '../roles';
 import { backupTile, networkTile, storageTile, updatesTile, UNKNOWN, type TileValue } from './quickData';
 import { type ViewChoice } from './viewPref';
-import { QuickExtraContext } from './quickExtra';
 import './quick.css';
 import { useGateway } from '../../lib/gateway';
 
@@ -29,7 +28,6 @@ export interface QuickSettingsProps {
   view: View;
   viewChoice: ViewChoice;
   onViewChoice: (c: ViewChoice) => void;
-  triggerLabel?: string;
 }
 
 function useSdk() {
@@ -70,7 +68,7 @@ export function QuickSettings(props: QuickSettingsProps) {
 
   return (
     <div className="oms-bell-wrap">
-      <button ref={btn} type="button" className={open ? 'oms-bell oms-bell-open' : 'oms-bell'} aria-expanded={open} aria-controls={popId} aria-label={props.triggerLabel ?? 'Quick controls'} title={props.triggerLabel ?? 'Quick settings'} onClick={() => setOpen((v) => !v)}>
+      <button ref={btn} type="button" className={open ? 'oms-bell oms-bell-open' : 'oms-bell'} aria-expanded={open} aria-controls={popId} aria-label="Quick controls" title="Quick settings" onClick={() => setOpen((v) => !v)}>
         <Icon name="settings" size={20} />
       </button>
       <div ref={pop} id={popId} className="oms-pop qs-pop" role="region" aria-label="Quick settings" hidden={!open}>
@@ -83,10 +81,8 @@ export function QuickSettings(props: QuickSettingsProps) {
 function Panel({ role, view, viewChoice, onViewChoice, onModal, onNavigate }: QuickSettingsProps & { onModal: (b: boolean) => void; onNavigate: () => void }) {
   const { mock } = useSignedIn();
   const proRole = role !== undefined && role !== null && PRO_ROLES.has(role);
-  const extra = useContext(QuickExtraContext);
   return (
     <>
-      {extra}
       <ThemeSection />
       <section className="qs-sec" aria-labelledby="qs-view">
         <h3 id="qs-view" className="qs-title">View</h3>

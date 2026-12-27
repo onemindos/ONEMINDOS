@@ -4,8 +4,7 @@
 // (it stays in the document); one they changed in any way is theirs and stays. The hub part is `default_spaces` in
 // core/onemind_core/spaces.py: when it no longer hands these out, this file goes.
 import type { IconName } from '@onemind/ui';
-import { DESKTOP_ID } from './desktopFirst';
-import type { Space, SpacesDocument } from './model';
+import { DESKTOP_ID, type Space, type SpacesDocument } from './model';
 
 type Start = Pick<Space, 'name' | 'kind' | 'layout' | 'wallpaper'> & { tabs: string[][] };
 const start = (name: string, wallpaper: string, tabs: string[][] = [], kind: Space['kind'] = 'panels'): Start =>

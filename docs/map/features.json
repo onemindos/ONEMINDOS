@@ -38,11 +38,11 @@
       "area": "Interface shell",
       "feature": "Top bar / menu bar (place status, mode chip, bell, account menu)",
       "status": "partly",
-      "what": "Box name, online/stale/offline freshness, mesh and UPS facts, mode chip, bell and person menu (Lock now, Console view, sign out).",
-      "reach": "Dashboard desktop (PreviewMenuBar.tsx, DesktopShell PersonMenu)",
-      "proof": "shell/atlasShell.test.tsx, shell/polish.test.ts",
+      "what": "On the Spaces desktop one bar: OneMind menu (person, about this box, recent, power requests, switch person, lock, sign out), the Space's name and menu, the app in front, box health, network, sound, battery, control centre, STOP, and the clock with everything that needs a person. Each is a button with its own panel. The classic desktop keeps its status words, bell and person menu.",
+      "reach": "Dashboard desktop (PreviewMenuBar.tsx, bar/, DesktopShell PersonMenu)",
+      "proof": "shell/bar/bar.test.tsx, shell/bar/StopItem.test.tsx, ui/test/e2e/preview-menu-bar.spec.ts, tests/e2e/specs/03e-one-bar.spec.ts",
       "refs": "",
-      "gap": "Still named 'Preview' menu bar; mesh and UPS facts need api.meshView / api.ups wired on the box.",
+      "gap": "Bluetooth, Wi-Fi, sound and power profile are drawn as 'Not connected yet' until the hub offers them (bar/controls.ts).",
       "alsoIn": []
     },
     {
@@ -105,10 +105,10 @@
       "feature": "Stop (global and per-item stop/resume)",
       "status": "partly",
       "what": "Owner stops all agent requests, cancels one agent, pauses an automation; hub read-back confirms. Groups list apps, machines, sessions, tokens, network.",
-      "reach": "Dashboard /stop (preview only), stop notice in shell, per-item buttons",
-      "proof": "pages/Stop.test.tsx, pages/StopHolds.test.tsx, pages/AgentStop.test.tsx, shell/atlasShell.test.tsx",
+      "reach": "STOP in the bar opens a panel to pick what stops and for how long; Dashboard /stop has the rest; stop notice in shell, per-item buttons",
+      "proof": "pages/Stop.test.tsx, pages/StopHolds.test.tsx, pages/AgentStop.test.tsx, shell/atlasShell.test.tsx, shell/bar/StopItem.test.tsx",
       "refs": "#1377, #1421",
-      "gap": "Apps, Machines, Sessions, Tokens, Network rows are list-only; hidden unless Spaces preview is on; no physical safety stop.",
+      "gap": "Sessions, Tokens and Network are on the Stop page only; no physical safety stop.",
       "alsoIn": []
     },
     {
@@ -177,7 +177,7 @@
       "feature": "Quick settings panel",
       "status": "works",
       "what": "Quick toggles and facts with 'Unknown' when the host did not answer.",
-      "reach": "Dashboard top bar quick settings",
+      "reach": "Classic desktop and Console view, top bar",
       "proof": "shell/quick/QuickSettings.test.tsx",
       "refs": "",
       "gap": "Several values are read-only facts, not toggles.",
