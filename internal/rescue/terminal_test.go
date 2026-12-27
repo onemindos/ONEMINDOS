@@ -14,6 +14,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -362,12 +364,125 @@ func TestPageHasNonceCSPAndOffer(t *testing.T) {
 	}
 }
 
+// walkJSON calls visit with the place (a JSON pointer) and the text of every key and every string value below v.
+func walkJSON(v any, place string, visit func(place, text string)) {
+	switch v := v.(type) {
+	case map[string]any:
+		for k, child := range v {
+			at := place + "/" + strings.NewReplacer("~", "~0", "/", "~1").Replace(k)
+			visit(at+" (key)", k)
+			walkJSON(child, at, visit)
+		}
+	case []any:
+		for i, child := range v {
+			walkJSON(child, place+"/"+strconv.Itoa(i), visit)
+		}
+	case string:
+		visit(place, v)
+	}
+}
+
+// terminalInAPI says what in an OpenAPI document could be a terminal; nothing is the good answer. The one exception is
+// the name of the box's own terminal program, which an owner opens on the box's own screen from the page shown there
+// (core/onemind_core/routers/screen_programs.py): one value in three lists. No keystroke and no output passes the
+// gateway, and the checks on the two schemas keep it so.
+func terminalInAPI(b []byte) ([]string, error) {
+	var doc map[string]any
+	if err := json.Unmarshal(b, &doc); err != nil {
+		return nil, err
+	}
+	const schemas, open = "/components/schemas/", "/paths/~1v1~1instance~1screen~1open/post/"
+	const asJSON = "/content/application~1json/schema/$ref"
+	want := map[string]string{
+		schemas + "BoxScreen/properties/programs/items/enum/1":      "terminal",
+		schemas + "ProgramOpen/properties/program/anyOf/0/enum/1":   "terminal",
+		schemas + "ProgramOpened/properties/program/anyOf/0/enum/1": "terminal",
+		open + "requestBody" + asJSON:                               "#" + schemas + "ProgramOpen",
+		open + "responses/200" + asJSON:                             "#" + schemas + "ProgramOpened",
+		schemas + "ProgramOpened/properties/program (key)":          "program",
+		schemas + "ProgramOpened/properties/came_forward (key)":     "came_forward",
+	}
+	var wrong []string
+	seen := map[string]bool{}
+	walkJSON(doc, "", func(place, text string) {
+		field, isField := strings.CutPrefix(place, schemas+"ProgramOpened/properties/")
+		isField = isField && strings.HasSuffix(field, " (key)") && !strings.Contains(field, "/")
+		if !isField && !strings.Contains(strings.ToLower(text), "terminal") && !strings.Contains(text, schemas+"ProgramOpen") {
+			return
+		}
+		if want[place] != text {
+			wrong = append(wrong, place+": "+text)
+			return
+		}
+		seen[place] = true
+	})
+	for place := range want {
+		if !seen[place] {
+			wrong = append(wrong, place+": not there")
+		}
+	}
+	sort.Strings(wrong)
+	return wrong, nil
+}
+
 // The gateway's agent surface must not contain a terminal: it exists only in the rescue process.
 func TestNoTerminalInTheGatewaySurface(t *testing.T) {
 	root := filepath.Join("..", "..")
-	for _, f := range []string{"sdk/openapi/onemind-v1.json"} {
-		if b, err := os.ReadFile(filepath.Join(root, f)); err == nil && bytes.Contains(bytes.ToLower(b), []byte("terminal")) {
-			t.Errorf("%s mentions a terminal", f)
+	const spec = "sdk/openapi/onemind-v1.json"
+	b, err := os.ReadFile(filepath.Join(root, spec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrong, err := terminalInAPI(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range wrong {
+		t.Errorf("%s mentions a terminal, or the one exception changed: %s", spec, w)
+	}
+	// The guard itself: each made-up addition to a copy in memory must be refused.
+	object := func(v any, keys ...string) map[string]any {
+		for _, k := range keys {
+			v = v.(map[string]any)[k]
+		}
+		return v.(map[string]any)
+	}
+	for name, change := range map[string]func(doc map[string]any){
+		"a path": func(d map[string]any) { object(d, "paths")["/v1/Terminal"] = map[string]any{} },
+		"an operation": func(d map[string]any) {
+			object(d, "paths", "/v1/instance/screen", "get")["operationId"] = "terminal.get"
+		},
+		"a field name": func(d map[string]any) {
+			object(d, "components", "schemas", "BoxScreen", "properties")["terminal_id"] = map[string]any{}
+		},
+		"a description": func(d map[string]any) { object(d, "info")["description"] = "Opens a TERMINAL." },
+		"another list": func(d map[string]any) {
+			object(d, "components", "schemas")["Other"] = map[string]any{"enum": []any{"terminal"}}
+		},
+		"another value": func(d map[string]any) {
+			object(d, "components", "schemas", "BoxScreen", "properties", "programs", "items")["enum"] = []any{"browser", "web-terminal"}
+		},
+		"a second route": func(d map[string]any) {
+			object(d, "paths")["/v1/x"] = map[string]any{"$ref": "#/components/schemas/ProgramOpen"}
+		},
+		"a second answer": func(d map[string]any) {
+			object(d, "paths", "/v1/instance/screen/open", "post", "responses")["201"] = map[string]any{"$ref": "#/components/schemas/ProgramOpened"}
+		},
+		"output coming back": func(d map[string]any) {
+			object(d, "components", "schemas", "ProgramOpened", "properties")["output"] = map[string]any{"type": "string"}
+		},
+	} {
+		var doc map[string]any
+		if err := json.Unmarshal(b, &doc); err != nil {
+			t.Fatal(err)
+		}
+		change(doc)
+		changed, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if wrong, err := terminalInAPI(changed); err != nil || len(wrong) == 0 {
+			t.Errorf("%s was not refused (%v)", name, err)
 		}
 	}
 	out, err := exec.Command("grep", "-rli", "--include=*.py", "-e", "pty.spawn", "-e", "/terminal", filepath.Join(root, "core", "onemind_core")).Output()

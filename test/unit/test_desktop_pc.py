@@ -24,6 +24,12 @@ GENERATION = "a" * 32
 LIVE_SEAT = {"state": "live", "owner": True, "launch_generation": GENERATION}
 
 
+def window_name(command):
+    """The Wayland app id Chromium gives the window of this command: host, "_" and path, each "/" as "_", and the profile."""
+    address = urlsplit(next(a for a in command if a.startswith("--app=")).removeprefix("--app="))
+    return f"chrome-{address.hostname or ''}_{address.path.replace('/', '_')}-Default"
+
+
 class Desktop(unittest.TestCase):
     def setUp(self):
         with patch.object(sys, "path", [str(KIOSK), *sys.path]):
@@ -440,7 +446,7 @@ class EverydayApps(unittest.TestCase):
         commands = {"cliphist", "notify-send", "slurp", "swappy", "wf-recorder", "wlsunset", "wob", "xdg-user-dirs-update"}
         pattern = re.compile(r"(?<![\w-])(%s)(?![\w-])" % "|".join(sorted(commands)))
         for path in LAYER.rglob("*"):
-            if path.is_file():
+            if path.is_file() and path.parent.name != "__pycache__":     # Python's own, left by a test that ran a file
                 self.assertIsNone(pattern.search(path.read_text()), path)
 
     def test_the_bar_is_decluttered_and_launches_the_everyday_apps_with_vendored_icons(self):
@@ -929,10 +935,15 @@ class OwnPrograms(unittest.TestCase):
     def test_onemind_itself_is_never_taken_for_the_browser(self):
         # On Wayland --class does not name an --app window: Chromium makes the name from the address and the profile
         # (seen on a real box: chrome-<host>__-Default). wlrctl compares whole names.
-        address = next(a for a in self.launcher["browser_args"](Path("/p"), kiosk=False) if a.startswith("--app="))
-        window = f"chrome-{urlsplit(address.removeprefix('--app=')).hostname}__-Default"
-        self.assertEqual(window, "chrome-localhost__-Default")
-        self.assertNotIn(window, [w for names in self.launcher["WINDOWS"].values() for w in names])
+        # Every address the code opens the dashboard's window with, in the order of the list.
+        opened = (self.launcher["start_url"](True), self.launcher["start_url"](False),
+                  self.launcher["handoff"].FORM.as_uri() + "#private")     # what private_launch() returns
+        windows = tuple(window_name(self.launcher["browser_args"](Path("/p"), kiosk=False, url=url)) for url in opened)
+        self.assertEqual(windows, self.launcher["DASHBOARD_WINDOWS"])
+        for url in (self.launcher["KIOSK_URL"], self.launcher["FALLBACK_URL"]):
+            self.assertEqual(window_name(self.launcher["browser_args"](Path("/p"), kiosk=False, url=url)), windows[0])
+        for window in windows:
+            self.assertNotIn(window, [w for names in self.launcher["WINDOWS"].values() for w in names])
         desktop = (LAYER / "usr/local/share/applications/chromium.desktop").read_text()
         self.assertIn("StartupWMClass=chromium", desktop.splitlines())
 
@@ -1116,6 +1127,103 @@ class DesktopPanel(unittest.TestCase):
         self.assertFalse(no_touchscreen(self.PAD + "\n" + self.TOUCH))
         self.assertFalse(no_touchscreen("N: input/event1\nE: ID_INPUT=1\n"))
         self.assertFalse(no_touchscreen(""))
+
+    @staticmethod
+    def unknown(ev, kind=""):
+        """A device without a kind, as `udevadm info --export-db` prints it: the parent input record, then its event node."""
+        at = "/devices/platform/pcspkr/input/input9"
+        parent = "" if ev is None else f'P: {at}\nM: input9\nE: PRODUCT=10/1f/1/100\nE: NAME="PC Speaker"\n{ev}E: ID_INPUT=1\n\n'
+        return f"{parent}P: {at}/event9\nM: event9\nN: input/event9\nE: DEVNAME=/dev/input/event9\nE: ID_INPUT=1\n{kind}\n"
+
+    def test_a_device_without_a_kind_keeps_the_bar_only_if_it_may_send_positions(self):
+        no_touchscreen = self.panel["no_touchscreen"]
+        self.assertTrue(no_touchscreen(self.unknown("E: EV=40001\n")))                       # a beeper: sound only
+        self.assertTrue(no_touchscreen(self.unknown("E: EV=40001\n") + self.PAD))
+        for ev in ("E: EV=b\n", "E: EV=1b\n", "E: EV=8\n", "", "E: EV=\n", "E: EV=what\n", None):
+            self.assertFalse(no_touchscreen(self.unknown(ev) + self.PAD), ev)
+        # A touch screen always keeps it, whatever its parent says.
+        self.assertFalse(no_touchscreen(self.unknown("E: EV=40001\n", "E: ID_INPUT_TOUCHSCREEN=1\n")))
+        self.assertFalse(no_touchscreen(self.unknown("E: EV=40001\n") + self.TOUCH))
+
+    @staticmethod
+    def matches(command, app_id, title, active):
+        """wlrctl 0.2.2's is_matched(): whole names; one of the app_id:, one of the title:, and every state:. It never sees
+        that a window is maximized (the protocol's number for it is 0), so unmaximized is true of every window."""
+        asked = {"app_id": [], "title": [], "state": []}
+        for word in command[3:]:
+            key, _, value = word.partition(":")
+            asked[key].append(value)
+        real = {"active": active, "inactive": not active, "maximized": False, "unmaximized": True}
+        return app_id in asked["app_id"] and title in asked["title"] and all(real[state] for state in asked["state"])
+
+    def test_the_bar_goes_only_when_the_dashboard_itself_is_in_front(self):
+        commands, names = self.panel["watch_commands"], self.panel["dashboard_window"]()
+        lists = self.launcher_names()
+        self.assertEqual(names, ["app_id:" + name for name in lists])
+        [shown], hidden = commands(names, False), commands(names, True)
+        self.assertEqual([command[2] for command in (shown, *hidden)], ["waitfor", "waitfor", "waitfor", "wait"])
+        starting = re.search("<title>(.*)</title>", (LAYERS / "onemind/usr/share/onemind/screen/starting.html").read_text())[1]
+        form = re.search("<title>(.*)</title>", (LAYER / "usr/lib/onemind/onemind_screen_handoff.py").read_text())[1]
+        board = re.search("<title>(.*)</title>", (ROOT / "dashboard/index.html").read_text())[1]
+        for name in lists:
+            for before in (starting, form):
+                self.assertFalse(self.matches(shown, name, before, True), (name, before))      # the bar stays
+                self.assertTrue(any(self.matches(c, name, before, True) for c in hidden))      # and comes back
+            self.assertTrue(self.matches(shown, name, board, True), name)     # the page moved on: only the title changed
+            self.assertFalse(any(self.matches(c, name, board, True) for c in hidden[:2]), name)     # it waits, without a spin
+            self.assertFalse(self.matches(shown, name, board, False))
+            self.assertTrue(any(self.matches(c, name, board, False) for c in hidden[:2]), name)
+        for other in ("chrome-localhost__app-Default", "chrome-example.org__-Default", "chromium"):    # an installed web app
+            self.assertFalse(any(self.matches(c, other, board, True) for c in (shown, *hidden)), other)
+
+    def test_the_bar_hides_and_comes_back_for_each_name(self):
+        """follow_desktop() itself, with every wlrctl command answered as the real program would answer it."""
+        follow = self.panel["follow_desktop"]
+        for name in self.launcher_names():
+            # In front, then another window is, then in front again; then the source of events is lost.
+            steps, sent, asked = [True, False, True], [], []
+
+            def find(argv, **_):
+                asked.append(argv)
+                return Mock(returncode=0 if self.matches(argv, name, "OneMind", steps[0]) else 1)
+
+            def change(_monitor, _bar, commands):
+                asked.extend(commands)
+                self.assertFalse(any(self.matches(c, name, "OneMind", steps[0]) for c in commands if c[2] == "waitfor"))
+                steps.pop(0)
+                return bool(steps) and any(self.matches(c, name, "OneMind", steps[0]) for c in commands if c[2] == "waitfor")
+
+            bar = Mock()
+            bar.poll.return_value = None
+            bar.send_signal.side_effect = lambda signal: sent.append(signal.name)
+            with (patch.dict(follow.__globals__, {"watch_change": change, "can_hide_bar": lambda: True}),
+                  patch("subprocess.run", side_effect=find)):
+                follow(bar, Mock())
+            self.assertEqual((sent, steps), (["SIGUSR1", "SIGUSR1", "SIGUSR1", "SIGUSR2"], []), name)
+            self.assertFalse([word for argv in asked for word in argv if "maximized" in word])
+
+    @staticmethod
+    def launcher_names():
+        return runpy.run_path(str(LAYER / "usr/lib/onemind/onemind_desktop_lifecycle.py"))["DASHBOARD_WINDOWS"]
+
+    def test_the_find_that_hides_the_bar_asks_for_the_dashboards_title(self):
+        follow = self.panel["follow_desktop"]
+        with (patch.dict(follow.__globals__, {"watch_change": Mock(return_value=False), "can_hide_bar": lambda: True}),
+              patch("subprocess.run", return_value=Mock(returncode=1)) as run):
+            bar = Mock()
+            follow(bar, Mock())
+        bar.send_signal.assert_not_called()
+        [shown] = self.panel["watch_commands"](self.panel["dashboard_window"](), False)
+        self.assertEqual(run.call_args.args[0], [*shown[:2], "find", *shown[3:]])
+
+    def test_labwc_has_one_rule_for_each_name_of_the_dashboards_window(self):
+        lists = self.launcher_names()
+        rules = ElementTree.parse(LAYER / "etc/xdg/onemind-labwc/rc.xml").getroot().find("windowRules")
+        ours = [rule for rule in rules if rule.get("identifier") != "onemind-dashboard"]
+        self.assertEqual([rule.attrib for rule in ours],
+                         [{"identifier": name, "type": "normal", "serverDecoration": "no"} for name in lists])
+        self.assertEqual([[action.attrib for action in rule] for rule in ours], [[{"name": "Maximize"}]] * len(lists))
+        self.assertFalse([name for name in lists if set(name) & set("*?[\\")])    # labwc reads the name as a shell pattern
 
     def test_hotplug_or_loss_of_input_detection_restores_native_waybar(self):
         follow = self.panel["follow_desktop"]

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { NetworkError, OneMindError, UnexpectedResponseError, type OneMind } from '@onemind/sdk';
 import { LAYOUTS, type SpacesDocument } from './model';
 
@@ -48,7 +48,8 @@ function errorText(error: unknown, retries = false) {
 /** Keep the user's hub document and only one If-Match save in flight at a time. */
 export function useSpaces(api: SpacesApi | undefined) {
   const [stored, setState] = useState<State>({ ...initial, api });
-  const state = stored.api === api ? stored : { ...initial, api };
+  // One object per answer and client: the save effect below depends on it, so it may not be new on every render.
+  const state = useMemo<State>(() => (stored.api === api ? stored : { ...initial, api }), [stored, api]);
   if (stored.api !== api) setState(state);
   const [reload, setReload] = useState(0);
   const epoch = useRef(0);

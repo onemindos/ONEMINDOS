@@ -4155,6 +4155,7 @@ case "$e" in /dev/tty[0-9]*) fold -w 160 "/dev/vcs${e#/dev/tty}" 2>/dev/null | g
 echo "== F96 evidence end"
 """
 STARTING_RING = (0x24, 0x37, 0x3B)
+BAR_HEIGHT = 34   # the box's own bar ("height" in etc/xdg/waybar/onemind.conf; test/unit holds the two equal)
 
 
 def shows_starting_page(image):
@@ -4164,7 +4165,7 @@ def shows_starting_page(image):
             raise ValueError("screenshot is not a binary PPM")
         width, _ = map(int, f.readline().split())
         f.readline()
-        pixels = f.read()
+        pixels = f.read()[3 * width * BAR_HEIGHT:]   # the bar lies over the page: the edges of its text have the ring's colour
     ring = [i // 3 for i in range(0, len(pixels) - 2, 3)
             if all(abs(pixels[i + k] - STARTING_RING[k]) <= 3 for k in range(3))]
     if not 150 <= len(ring) <= 700:

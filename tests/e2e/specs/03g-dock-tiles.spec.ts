@@ -9,7 +9,7 @@ const env = hubEnv();
 const E = env as HubEnv;
 skipUnlessExpected('missing' in env, 'missing' in env ? env.missing : '');
 
-// These are the nine colours the Spaces dock already gave individual screens.
+// These are the eight colours the Spaces dock already gave individual screens.
 const individualColours = {
   home: '#2f6f76',
   map: '#387a46',
@@ -17,7 +17,6 @@ const individualColours = {
   files: '#3b7dd8',
   market: '#ad5825',
   backups: '#5b6470',
-  machines: '#3a4446',
   fabric: '#0d1424',
   trash: '#626e6a',
 };
@@ -59,5 +58,6 @@ for (const theme of ['light', 'dark'] as const) {
     for (const [id, colour] of Object.entries(individualColours)) {
       await checkTile(dock, id, colour, 3);
     }
+    await expect(dock.locator('[data-screen="machines"]'), 'Machines is a part of Fabric, which has its tile above').toHaveCount(0);
   });
 }

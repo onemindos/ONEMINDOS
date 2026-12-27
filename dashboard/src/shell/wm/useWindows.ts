@@ -81,6 +81,8 @@ export function useWindows(activeSpace?: WindowSpace) {
   const order = useRef<string[]>([]);
   const loaded = useRef<{ person: string; key: string } | undefined>(undefined);
   const stacks = useRef(new Map<string, Windows>());
+  /** Windows the person placed or maximised before their own stack was loaded: that size wins over the saved one. */
+  const placedEarly = useRef(new Set<string>());
   // A hub reload may briefly hide the active ID. Keep its stack until the document returns.
   const retainedKey = spacesOn && loaded.current?.person === person ? loaded.current?.key : undefined;
   const key = space ? `${WINDOWS_KEY}.${space.id}` : retainedKey ?? WINDOWS_KEY;
@@ -100,9 +102,17 @@ export function useWindows(activeSpace?: WindowSpace) {
   }, [role, spacesOn, view]);
 
   const update = useCallback((next: Windows) => {
+    const before = latest.current;
     latest.current = next;
     setWindows(next);
-    if (!person || loaded.current?.person !== person || loaded.current.key !== key) return;
+    if (!person || loaded.current?.person !== person || loaded.current.key !== key) {
+      for (const was of before) {
+        const now = next.find(w => w.id === was.id);
+        if (!now) placedEarly.current.delete(was.id);
+        else if (now.rect !== was.rect || now.maximised !== was.maximised) placedEarly.current.add(was.id);
+      }
+      return;
+    }
     stacks.current.set(scope, next);
     try {
       storage?.setItem(key, save(next.filter(w => allowed(w.path))));
@@ -133,6 +143,7 @@ export function useWindows(activeSpace?: WindowSpace) {
       if (waitingForSpace) pendingRestore.current = undefined;
       const match = atDesktop ? undefined : routeFor(path);
       const next = match && (spacesOn || !match.screen.spacesOnly) ? open(latest.current, match.window, path) : [];
+      if (!next.length) placedEarly.current.clear();
       latest.current = next;
       setWindows(next);
       return;
@@ -172,6 +183,14 @@ export function useWindows(activeSpace?: WindowSpace) {
         toast.show({ title: `Closed ${identify(next[0]!.path).title || 'a window'} to make room` });
       }
       next = open(next, match.window, path, wsRef.current);
+    }
+    if (first) {
+      const early = latest.current.filter(w => placedEarly.current.has(w.id));
+      next = next.map(w => {
+        const placed = early.find(item => item.id === w.id);
+        return placed ? { ...w, rect: placed.rect, maximised: placed.maximised, own: placed.own } : w;
+      });
+      placedEarly.current.clear();
     }
     // At "/" the desktop has focus: the windows stay where they are over it (Atlas), none of them active.
     if (narrow) {

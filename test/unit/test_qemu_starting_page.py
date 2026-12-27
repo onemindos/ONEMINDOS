@@ -3,7 +3,7 @@
 
 The rule under test: a browser that never leaves the "OneMind is starting" page is a FAIL in all three.
 """
-import contextlib, hashlib, importlib.util, io, os, subprocess, sys, tempfile, unittest
+import contextlib, hashlib, importlib.util, io, os, re, subprocess, sys, tempfile, unittest
 from pathlib import Path
 from shlex import quote
 from unittest import mock
@@ -266,8 +266,19 @@ class F96TheStartingPageMovesOn(unittest.TestCase):
         self.assertFalse(fb.shows_starting_page(self.ppm([])))
         self.assertFalse(fb.shows_starting_page(self.ppm([(x, y) for x in range(60, 150) for y in range(60, 150)])))   # a tile
         self.assertFalse(fb.shows_starting_page(self.ppm([(x, 5) for x in range(200)] + [(x, 9) for x in range(100)])))  # lines
+        self.assertFalse(fb.shows_starting_page(self.ppm([(x, 95) for x in range(200)] + [(x, 99) for x in range(100)])))
         with open(os.path.join(ROOT, "os/rootfs/layers/onemind/usr/share/onemind/screen/starting.html"), encoding="utf-8") as f:
             self.assertIn("border: 3px solid #%02x%02x%02x" % fb.STARTING_RING, f.read())
+
+    def test_the_box_bars_own_text_is_not_read_as_part_of_the_ring(self):
+        with open(os.path.join(ROOT, "os/rootfs/layers/desktop-pc/etc/xdg/waybar/onemind.conf"), encoding="utf-8") as f:
+            self.assertEqual(re.findall(r'"height": (\d+)', f.read()), [str(fb.BAR_HEIGHT)])
+        ring = [(x, y) for x in range(800) for y in range(400)
+                if 45 <= ((x - 400) ** 2 + (y - 200) ** 2) ** 0.5 <= 46.5 and y > 170]
+        text = [(x, y) for x, y in zip(range(20, 760, 90), (9, 14, 11, 17, 20, 12, 16, 24, fb.BAR_HEIGHT - 1))]
+        self.assertTrue(fb.shows_starting_page(self.ppm(ring + text, 800, 400)))
+        self.assertFalse(fb.shows_starting_page(self.ppm(text, 800, 400)))                                   # the bar alone
+        self.assertFalse(fb.shows_starting_page(self.ppm(ring + [(20, fb.BAR_HEIGHT)], 800, 400)))    # below it all counts
 
     def test_the_hub_is_held_by_its_own_start_and_the_image_starts_the_screen(self):
         hold = fb.F96_HOLD
