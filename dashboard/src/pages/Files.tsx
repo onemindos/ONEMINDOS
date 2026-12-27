@@ -5,15 +5,16 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router';
 import { uuid4, type components } from '@onemind/sdk';
-import { Button, Card, Dialog, Meter, PageHeader, StatusPill } from '@onemind/ui';
+import { Button, Card, ContextMenu, Dialog, Meter, PageHeader, StatusPill, type ContextAction } from '@onemind/ui';
 import { MediaFacts, useMediaDetails } from '../apps/photos/media';
 import { FilesApi, human, UploadCancelled, type CreatedShare, type Entry, type FileRequest, type FileRoot, type Preview, type ShareLink, type TrashItem } from '../files/api';
 import { fileLocation, fileLocationRoot, type FileLocation } from '../files/location';
-import { SendToButton } from './FilesSendTo';
+import { SendToFile } from './FilesSendTo';
 import { postDocument } from '../files/office';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { useShell } from '../shell/Shell';
+import { inKiosk } from '../shell/lock/state';
 import { FilesQuotas } from './FilesQuotas';
 import { FilesDownloads } from './FilesDownloads';
 import { FilesDropZone, FilesFooter, FilesLayout, useBackupState } from './files/FilesAtlas';
@@ -28,6 +29,12 @@ const tabName: Record<Tab, string> = {
 type Office = components['schemas']['OfficeEngineView'];
 const parent = (p: string) => p.replace(/\/[^/]+$/, '') || '/';
 const when = (iso: string) => (Number.isNaN(Date.parse(iso)) ? iso : new Date(iso).toLocaleString());
+const kioskTransfer = "Not at the box's own screen.";
+
+function fileButton(action: ContextAction, name?: string) {
+  return <Button size="sm" variant="secondary" aria-label={name} disabled={!!action.unavailable}
+    title={action.unavailable} onClick={action.run}>{action.label}</Button>;
+}
 
 export function Files() {
   const { token, person, mock, account, principal } = useSignedIn();
@@ -120,6 +127,10 @@ function CopyCount({ entry }: { entry: Entry }) {
 function Browser({ api, space, run, canShare, onChanged, office, initialDir = space.path, initialPreview }: BrowserProps & {
   initialDir?: string; initialPreview?: Entry;
 }) {
+  const { role } = useShell();
+  const kiosk = inKiosk();
+  const mayWrite = space.writable || role === 'owner' || role === 'adult' || role === 'child' || role === 'teen';
+  const readOnly = space.writable ? undefined : 'Read-only here.';
   const [dir, setDir] = useState(initialDir);
   const entries = usePoll(() => api.list(space.root, dir), 30_000);
   const [seen, setSeen] = useState<{ entry: Entry; preview?: Preview; image?: string; error?: string }>();
@@ -199,6 +210,7 @@ function Browser({ api, space, run, canShare, onChanged, office, initialDir = sp
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   }, `Could not download ${e.name}`);
   const upload = async (files: FileList | null) => {
+    if (kiosk || !space.writable) return;
     setUploadError(''); setUploadNote('');
     for (const f of Array.from(files ?? [])) {
       const stop = new AbortController();
@@ -224,18 +236,46 @@ function Browser({ api, space, run, canShare, onChanged, office, initialDir = sp
     office.extensions.includes(/\.([^.]+)$/.exec(entry.name)?.[1]?.toLowerCase() ?? ''));
   const backup = useBackupState();
   const showCopies = !!backup && files.some((e) => e.type === 'file' && copiesOf(backup, e.changed_at) !== undefined);
+  const newFolder = { label: 'New folder', unavailable: readOnly, run: () => { setName(''); setFolderOpen(true); } };
+  const uploadFiles = { label: 'Upload files', unavailable: readOnly ?? (kiosk ? kioskTransfer : progress ? 'An upload is in progress.' : undefined),
+    run: () => input.current?.click() };
+  const refresh = { label: 'Refresh files', run: () => void entries.reload() };
+  const up = { label: 'Up one folder', unavailable: dir === space.path ? 'Already at the top of this space.' : undefined,
+    run: () => setDir(parent(dir)) };
+  const folderActions = [...(mayWrite ? [newFolder, uploadFiles] : []), refresh, up];
+  const fileRow = (e: Entry, send?: () => void) => {
+    const isFolder = e.type === 'dir';
+    const openEntry = { label: 'Open', unavailable: opening && !isFolder ? 'A document is opening.' : undefined, run: () => open(e) };
+    const fetchEntry = { label: 'Download', unavailable: kiosk ? kioskTransfer : undefined, run: () => download(e) };
+    const sendEntry = send && { label: 'Send to…', run: send };
+    const share = canShare && e.type === 'file' && { label: 'Share link', run: () => setSharing(e) };
+    const rename = mayWrite && { label: 'Rename', unavailable: readOnly, run: () => { setNewName(e.name); setRenaming(e); } };
+    const versions = e.type === 'file' && { label: 'History', run: () => setHistory(e) };
+    const trash = mayWrite && { label: 'Move to trash', unavailable: readOnly, run: () => setDoomed(e) };
+    const candidates: (ContextAction | false | undefined)[] = [openEntry, !isFolder && fetchEntry, sendEntry, share, rename, versions, trash];
+    return <ContextMenu key={e.path} label={e.name} kiosk={kiosk} actions={candidates.filter((action): action is ContextAction => !!action)}>{(trigger, hint) => <tr {...trigger}>
+      <td><Button {...hint} size="sm" variant="ghost" aria-label={`${isFolder ? 'Open folder' : office ? 'Open document' : 'Preview'} ${e.name}`}
+        disabled={!!openEntry.unavailable} title={openEntry.unavailable} onClick={openEntry.run}>{isFolder ? '📁 ' : ''}{e.name}</Button></td>
+      <td>{isFolder ? '' : human(e.size)}</td><td>{when(e.mtime)}</td>
+      {showCopies && <td><CopyCount entry={e} /></td>}
+      <td>{!isFolder && fileButton(fetchEntry, `Download ${e.name}`)}{' '}
+        {sendEntry && fileButton(sendEntry, `Send ${e.name} to an app`)}{' '}
+        {rename && fileButton(rename, `Rename ${e.name}`)}{' '}
+        {versions && fileButton(versions, `History of ${e.name}`)}{' '}
+        {share && fileButton(share, `Share link for ${e.name}`)}{' '}
+        {trash && fileButton(trash, `Move ${e.name} to trash`)}</td>
+    </tr>}</ContextMenu>;
+  };
   return <Card title={space.name} aside={<span className="om-hint">{human(space.used_bytes)} used{space.quota_bytes ? ` of ${human(space.quota_bytes)}` : ''}{space.free_bytes !== null ? ` · ${human(space.free_bytes)} free on the box` : ''}</span>}>
     <nav aria-label="Folder path">
       <Button size="sm" variant="ghost" onClick={() => setDir(space.path)}>{space.name}</Button>
       {crumbs.map((c, i) => <span key={i}> / <Button size="sm" variant="ghost" onClick={() => setDir('/' + crumbs.slice(0, i + 1).join('/'))}>{c}</Button></span>)}
     </nav>
     <div role="toolbar" aria-label="Folder actions">
-      {dir !== space.path && <Button size="sm" variant="secondary" onClick={() => setDir(parent(dir))}>Up one folder</Button>}
-      <Button size="sm" variant="secondary" onClick={() => void entries.reload()}>Refresh files</Button>
-      {space.writable ? <>
-        <Button size="sm" onClick={() => input.current?.click()} disabled={!!progress}>Upload files</Button>
-        <Button size="sm" variant="secondary" onClick={() => { setName(''); setFolderOpen(true); }}>New folder</Button>
-      </> : <span className="om-hint">Read-only here.</span>}
+      {fileButton(up)}
+      {fileButton(refresh)}
+      {mayWrite && <><Button size="sm" onClick={uploadFiles.run} disabled={!!uploadFiles.unavailable} title={uploadFiles.unavailable}>Upload files</Button>{fileButton(newFolder)}</>}
+      {readOnly && <span className="om-hint">{readOnly}</span>}
       <input ref={input} type="file" multiple hidden aria-label="Choose files to upload" onChange={(e) => void upload(e.target.files)} />
     </div>
     {progress && <div>
@@ -257,23 +297,16 @@ function Browser({ api, space, run, canShare, onChanged, office, initialDir = sp
         sandbox="allow-forms allow-scripts allow-same-origin allow-downloads" />
     </>}
     {entries.error && entries.data !== undefined && <p role="status">Could not refresh. Showing the folder as last fetched.</p>}
-    <Load res={entries} what="Loading folder">{() => files.length === 0 ? <p>{office ? 'No documents in this folder.' : 'This folder is empty.'}</p> : <table className="om-table">
-      <thead><tr><th scope="col">Name</th><th scope="col">Size</th><th scope="col">Modified</th>{showCopies && <th scope="col">Backed up</th>}<th scope="col">Actions</th></tr></thead>
-      <tbody>{files.map((e) => <tr key={e.path}>
-        <td><Button size="sm" variant="ghost" aria-label={`${e.type === 'dir' ? 'Open folder' : office ? 'Open document' : 'Preview'} ${e.name}`}
-          disabled={opening && e.type !== 'dir'} onClick={() => open(e)}>{e.type === 'dir' ? '📁 ' : ''}{e.name}</Button></td>
-        <td>{e.type === 'dir' ? '' : human(e.size)}</td><td>{when(e.mtime)}</td>
-        {showCopies && <td><CopyCount entry={e} /></td>}
-        <td>{e.type !== 'dir' && <Button size="sm" variant="secondary" aria-label={`Download ${e.name}`} onClick={() => download(e)}>Download</Button>}{' '}
-          {e.type !== 'dir' && <><SendToButton api={api} space={space} entry={e} />{' '}</>}
-          {space.writable && <><Button size="sm" variant="secondary" aria-label={`Rename ${e.name}`} onClick={() => { setNewName(e.name); setRenaming(e); }}>Rename</Button>{' '}</>}
-          {e.type === 'file' && <><Button size="sm" variant="secondary" aria-label={`History of ${e.name}`} onClick={() => setHistory(e)}>History</Button>{' '}</>}
-          {canShare && e.type === 'file' && <><Button size="sm" variant="secondary" aria-label={`Share link for ${e.name}`} onClick={() => setSharing(e)}>Share link</Button>{' '}</>}
-          {space.writable && <Button size="sm" variant="secondary" aria-label={`Move ${e.name} to trash`} onClick={() => setDoomed(e)}>Move to trash</Button>}</td>
-      </tr>)}</tbody>
-    </table>}</Load>
-    {files.length > 0 && <FilesFooter entries={files} />}
-    {space.writable && <FilesDropZone busy={!!progress} onFiles={(f) => void upload(f)} />}
+    <ContextMenu key={dir} label="Folder actions" kiosk={kiosk} actions={folderActions}>{trigger =>
+      <div {...trigger} role="region" aria-label="Folder contents" aria-keyshortcuts="Shift+F10" tabIndex={0}>
+        <Load res={entries} what="Loading folder">{() => files.length === 0 ? <p>{office ? 'No documents in this folder.' : 'This folder is empty.'}</p> : <table className="om-table">
+          <thead><tr><th scope="col">Name</th><th scope="col">Size</th><th scope="col">Modified</th>{showCopies && <th scope="col">Backed up</th>}<th scope="col">Actions</th></tr></thead>
+          <tbody>{files.map(e => e.type === 'dir' ? fileRow(e)
+            : <SendToFile key={e.path} api={api} space={space} entry={e}>{send => fileRow(e, send)}</SendToFile>)}</tbody>
+        </table>}</Load>
+        {files.length > 0 && <FilesFooter entries={files} />}
+        {space.writable && !kiosk && <FilesDropZone busy={!!progress} onFiles={(f) => void upload(f)} />}
+      </div>}</ContextMenu>
     {seen && <Card as="article" title={`Preview: ${seen.entry.name}`} variant="sunken" aside={<Button size="sm" variant="ghost" onClick={closePreview}>Close preview</Button>}>
       {seen.error ? <p role="alert">{seen.error}</p> : !seen.preview ? <p role="status">Loading preview…</p> : <>
         <dl className="om-facts"><div><dt>Type</dt><dd>{seen.preview.mime}</dd></div><div><dt>Size</dt><dd>{human(seen.preview.size)}</dd></div>
@@ -368,8 +401,13 @@ function TrashTab({ api, run, canUseSharedTrash, owner }: { api: FilesApi; run: 
     </div>
     {filed && <p role="status">Request {filed} filed. Nothing is deleted until a person approves it in the Sharing tab.</p>}
     <Load res={items} what="Loading the trash">{(rows: TrashItem[]) => rows.length === 0 ? <p>The trash is empty.</p> : <ul>
-      {rows.map((t) => <li key={t.id}><strong>{t.name}</strong> from {t.path} · {human(t.size)} · trashed {when(t.trashed_at)} · deleted for good {when(t.purge_at)}{' '}
-        <Button size="sm" variant="secondary" aria-label={`Restore ${t.name}`} onClick={() => void run(async () => { await api.restore(t.id); await items.reload(); }, `Could not restore ${t.name}`)}>Restore</Button></li>)}
+      {rows.map(t => {
+        const restore = () => void run(async () => { await api.restore(t.id); await items.reload(); }, `Could not restore ${t.name}`);
+        return <ContextMenu key={t.id} label={t.name} kiosk={inKiosk()} actions={[{ label: 'Restore', run: restore }]}>{(trigger, hint) =>
+          <li {...trigger}><strong>{t.name}</strong> from {t.path} · {human(t.size)} · trashed {when(t.trashed_at)} · deleted for good {when(t.purge_at)}{' '}
+            <Button {...hint} size="sm" variant="secondary" aria-label={`Restore ${t.name}`} onClick={restore}>Restore</Button>
+          </li>}</ContextMenu>;
+      })}
     </ul>}</Load>
     <Dialog role="alertdialog" open={owner && confirm} onClose={() => setConfirm(false)} title="Ask to empty the trash for good" description="This files a request. Nothing is deleted until it is approved, and what it deletes is shown to the approver first."
       actions={<Button onClick={ask}>File the request</Button>}><p>Trash: {which === 'home' ? 'mine' : 'shared'}.</p></Dialog>

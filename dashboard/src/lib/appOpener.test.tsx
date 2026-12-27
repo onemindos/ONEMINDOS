@@ -2,7 +2,7 @@
 // WO-115: one table of addresses × apps, read in every place that lists or opens an installed app. Each place must
 // show every app and give the same answer. The expected sentences are written out here, not taken from the code.
 import { ToastProvider } from '@onemind/ui';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
 import { MemoryRouter, useLocation } from 'react-router';
@@ -15,6 +15,7 @@ import { ReachBoxHelp } from '../pages/ReachBoxHelp';
 import { SimpleHome } from '../pages/SimpleHome';
 import { AppsSpace } from '../pages/spaces/Apps';
 import { AskBar } from '../shell/ask/AskBar';
+import { Launchpad } from '../shell/Launchpad';
 import { seriousViolations } from '../test/helpers';
 import { OpenAppProvider, useOpenApp } from './appOpener';
 
@@ -29,12 +30,14 @@ const api = vi.hoisted(() => ({
   instanceAddress: vi.fn(), openAppSession: vi.fn(), appSettings: vi.fn(async () => ({ fields: [], values: {} })), appLogs: vi.fn(async () => ''),
 }));
 const signedIn = { api, token: 't', mock: false, principal: { id: 'owner', role: 'owner' } };
+const permissions = { canRequest: 'yes', actionList: [] as { params: { app_id: string }; state: string }[] };
+const requestApp = vi.fn();
 vi.mock('../session', () => ({ useSignedIn: () => signedIn, useSession: () => ({ signOut: vi.fn() }) }));
 vi.mock('../data/hub', async (real) => ({ ...(await real<object>()), useHub: () => ({
-  instance: { data: {} }, nodes: { data: [] }, actionList: [], actions: { data: [] }, apps: { data: APPS, loading: false },
-  freshness: 'live', canRequest: 'yes', now: Date.now(), asOf: new Date().toISOString(), reloadAll: vi.fn(), appName: (id: string) => id,
+  instance: { data: {} }, nodes: { data: [] }, actions: { data: [] }, apps: { data: APPS, loading: false },
+  ...permissions, freshness: 'live', now: Date.now(), asOf: new Date().toISOString(), reloadAll: vi.fn(), appName: (id: string) => id,
 }) }));
-vi.mock('../shell/Shell', () => ({ useShell: () => ({ role: 'owner', view: 'pro', nav: [], requestApp: vi.fn(), openPalette: vi.fn() }), useActivity: () => ({ events: [] }) }));
+vi.mock('../shell/Shell', () => ({ useShell: () => ({ role: 'owner', view: 'pro', nav: [], requestApp, openPalette: vi.fn() }), useActivity: () => ({ events: [] }) }));
 vi.mock('../shell/spacesDesktop', async (real) => ({ ...(await real<object>()), useSpacesDesktop: () => ({ enabled: true }) }));
 vi.mock('../pages/HomeRecent', () => ({ HomeRecent: () => null }));
 vi.mock('../pages/default-apps/DefaultApps', () => ({ OpenWith: () => null }));
@@ -48,6 +51,9 @@ const firstUrl = window.location.href;
 let tab: { opener: unknown; close: ReturnType<typeof vi.fn>; location: { href: string } };
 
 beforeEach(() => {
+  permissions.canRequest = 'yes';
+  permissions.actionList = [];
+  requestApp.mockClear();
   api.instanceAddress.mockReset().mockResolvedValue(BOX);
   api.openAppSession.mockReset().mockResolvedValue(undefined);
   tab = { opener: 1, close: vi.fn(), location: { href: 'about:blank' } };
@@ -121,6 +127,21 @@ const noRawPort = () => {
 describe.each(ADDRESSES)('OneMind opened at %s', (_label, at, want) => {
   const known = async () => { if (want.link) await waitFor(() => expect(api.instanceAddress).toHaveBeenCalled()); };
 
+  it.each(['Apps page', 'Launchpad'])('opens the same app from the %s menu', async surface => {
+    show(at, surface === 'Apps page' ? <AppsSpace /> : <Launchpad nav={[]} apps={APPS.map(a =>
+      ({ id: a.id, name: a.name, href: '/installed/' + a.id }))} onClose={() => {}} onShortcuts={() => {}} />);
+    const tile = await screen.findByRole('button', { name: /CyberChef/ });
+    if (want.link) await waitFor(() => expect(api.instanceAddress).toHaveBeenCalled());
+    if (surface === 'Apps page' && want.reason) await waitFor(() => expect(tile).toHaveAccessibleDescription(want.reason));
+    fireEvent.contextMenu(tile);
+    const menu = screen.getByRole('menu', { name: 'CyberChef' });
+    expect(within(menu).getAllByRole('menuitem').map(item => item.getAttribute('aria-label')))
+      .toEqual(['Open', 'App settings', 'Restart', 'Stop', 'Remove…']);
+    await userEvent.click(within(menu).getByRole('menuitem', { name: 'Open' }));
+    await expectAnswer(want);
+    noRawPort();
+  });
+
   it.each(PLACES)('%s shows every installed app and says the same', async (_place, page, row) => {
     show(at, page());
     await known();
@@ -166,6 +187,35 @@ describe.each(ADDRESSES)('OneMind opened at %s', (_label, at, want) => {
     await userEvent.click(screen.getByRole(want.here ? 'link' : 'button', { name: /Ask an agent/ }));
     await expectAnswer({ here: mine(want.here), reason: mine(want.reason), link: mine(want.link) });
   });
+});
+
+it.each([
+  ['Restart', 'app.restart'], ['Stop', 'app.stop'], ['Remove…', 'app.remove'], ['Start', 'app.start'],
+])('uses App Management’s request for %s', async (label, action) => {
+  const app = label === 'Start' ? APPS[2]! : APPS[0]!;
+  show(BOX.url, <><AppsSpace /><AppManagement appId={app.id} /></>);
+  const tile = within(screen.getByRole('list', { name: 'OneMind apps' })).getByText(app.name);
+  fireEvent.contextMenu(tile);
+  fireEvent.click(screen.getByRole('menuitem', { name: label }));
+  fireEvent.click(screen.getByRole('button', { name: label }));
+  expect(requestApp.mock.calls).toEqual([[action, app.id], [action, app.id]]);
+});
+
+it('hides management for an account without requests and explains a pending request', async () => {
+  permissions.canRequest = 'no';
+  show(BOX.url, <AppsSpace />);
+  fireEvent.contextMenu(await screen.findByRole('button', { name: /CyberChef/ }));
+  expect(screen.getAllByRole('menuitem').map(item => item.getAttribute('aria-label'))).toEqual(['Open']);
+  cleanup();
+  permissions.canRequest = 'yes';
+  permissions.actionList = [{ params: { app_id: 'cyberchef' }, state: 'awaiting_approval' }];
+  show(BOX.url, <><AppsSpace /><AppManagement appId="cyberchef" /></>);
+  fireEvent.contextMenu(within(screen.getByRole('list', { name: 'OneMind apps' })).getByText('CyberChef'));
+  const restart = screen.getByRole('menuitem', { name: 'Restart' });
+  expect(restart).toHaveAccessibleDescription('A request for this app is waiting.');
+  expect(screen.getByRole('button', { name: 'Restart' })).toBeDisabled();
+  fireEvent.click(restart);
+  expect(requestApp).not.toHaveBeenCalled();
 });
 
 describe('the message', () => {

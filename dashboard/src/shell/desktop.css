@@ -245,6 +245,7 @@
 .dsk-launchpad-small { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: var(--om-space-3) var(--om-space-2); }
 .dsk-launchpad-small .dsk-launchpad-label { font-size: var(--om-font-size-xs); color: var(--om-color-text-muted); }
 .dsk-launchpad-item { position: relative; display: flex; flex-direction: column; align-items: center; gap: var(--om-space-2); padding: var(--om-space-2); border-radius: 16px; color: var(--om-color-text); text-decoration: none; }
+button.dsk-launchpad-item { width: 100%; background: transparent; border: 0; font: inherit; cursor: pointer; }
 .dsk-launchpad-item > :first-child { transition: transform var(--dsk-t-fast) var(--dsk-ease); }
 .dsk-launchpad-item:hover > :first-child { transform: scale(1.08); }
 .dsk-launchpad-item .dsk-badge { top: 2px; right: calc(50% - 30px); }

@@ -27,6 +27,8 @@ export { Button } from './components/Button';
 export type { ButtonProps, ButtonVariant } from './components/Button';
 export { Card } from './components/Card';
 export type { CardProps } from './components/Card';
+export { ContextMenu, nativeContextMenu } from './components/ContextMenu';
+export type { ContextAction } from './components/ContextMenu';
 export { Dialog } from './components/Dialog';
 export type { DialogProps } from './components/Dialog';
 export { EmptyState } from './components/EmptyState';

@@ -468,7 +468,7 @@ function DesktopShellContent(props: DesktopShellProps) {
         )}
       </nav>}
 
-      {launchpad && <Launchpad nav={nav} apps={apps} machines={machines} commands={commands} onRun={onRunCommand} onClose={() => setLaunchpad(false)} onShortcuts={() => { setLaunchpad(false); setSheet(true); }} />}
+      {launchpad && <Launchpad nav={nav} apps={apps} machines={machines} commands={commands} onRun={onRunCommand} onOpen={onOpen} onClose={() => setLaunchpad(false)} onShortcuts={() => { setLaunchpad(false); setSheet(true); }} />}
       <ShortcutSheet open={sheet} onClose={() => setSheet(false)} />
       <ModeEffects />
       {props.askOpen && props.onAskClose && <AskBar onClose={props.onAskClose} />}

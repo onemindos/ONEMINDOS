@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -60,8 +60,68 @@ function mount(handler: (c: Call) => Response | Promise<Response> | undefined = 
   return calls;
 }
 afterEach(() => {
+  window.sessionStorage.removeItem('onemind.kiosk');
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+it.each(['owner-demo', 'adult-demo', 'child-demo', 'guest-demo'])('offers ordered and permitted Files actions to %s', async who => {
+  if (who === 'guest-demo') mount(c => c.path === '/v1/files/roots' ? json([{ ...roots[0], root: 'shared', writable: false }]) : undefined, who);
+  else mount(() => undefined, who);
+  const file = await screen.findByRole('button', { name: 'Preview notes.txt' });
+  fireEvent.contextMenu(file);
+  const menu = screen.getByRole('menu', { name: 'notes.txt' });
+  const names = () => within(menu).getAllByRole('menuitem').map(item => item.getAttribute('aria-label'));
+  expect(names()).toEqual(['Open', 'Download', ...(['owner-demo', 'adult-demo'].includes(who) ? ['Send to…', 'Share link'] : []),
+    ...(who === 'guest-demo' ? [] : ['Rename']), 'History', ...(who === 'guest-demo' ? [] : ['Move to trash'])]);
+  fireEvent.click(within(menu).getByRole('menuitem', { name: 'Open' }));
+  expect(await screen.findByText('hello notes')).toBeVisible();
+
+  const docs = screen.getByRole('button', { name: 'Open folder Docs' });
+  fireEvent.contextMenu(docs);
+  const folder = screen.getByRole('menu', { name: 'Docs' });
+  expect(within(folder).getAllByRole('menuitem').map(item => item.getAttribute('aria-label')))
+    .toEqual(who === 'guest-demo' ? ['Open'] : ['Open', 'Rename', 'Move to trash']);
+  fireEvent.click(within(folder).getByRole('menuitem', { name: 'Open' }));
+  expect(await screen.findByText('This folder is empty.')).toBeVisible();
+  fireEvent.contextMenu(screen.getByRole('region', { name: 'Folder contents' }));
+  expect(within(screen.getByRole('menu', { name: 'Folder actions' })).getAllByRole('menuitem').map(item => item.getAttribute('aria-label')))
+    .toEqual([...(who === 'guest-demo' ? [] : ['New folder', 'Upload files']), 'Refresh files', 'Up one folder']);
+});
+
+it('greys the same transfer actions on the box and leaves the browser menu on an input', async () => {
+  window.sessionStorage.setItem('onemind.kiosk', '1');
+  mount();
+  const file = await screen.findByRole('button', { name: 'Preview notes.txt' });
+  expect(screen.getByRole('button', { name: 'Download notes.txt' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Upload files' })).toBeDisabled();
+  expect(fireEvent.contextMenu(screen.getByRole('heading', { name: 'Files', level: 1 }), { shiftKey: true })).toBe(false);
+  fireEvent.contextMenu(file, { shiftKey: true });
+  const download = screen.getByRole('menuitem', { name: 'Download' });
+  expect(download).toHaveAccessibleDescription("Not at the box's own screen.");
+  expect(download).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.keyDown(download, { key: 'Escape' });
+  fireEvent.click(screen.getByRole('button', { name: 'New folder' }));
+  expect(fireEvent.contextMenu(await screen.findByRole('textbox', { name: 'Folder name' }))).toBe(true);
+});
+
+async function fileAction(u: ReturnType<typeof userEvent.setup>, entry: string, via: string, label: string, button: string) {
+  if (via === 'button') await u.click(await screen.findByRole('button', { name: button }));
+  else {
+    const target = await screen.findByRole('button', { name: `Preview ${entry}` });
+    fireEvent.contextMenu(target);
+    await u.click(within(screen.getByRole('menu', { name: entry })).getByRole('menuitem', { name: label }));
+  }
+}
+
+it.each(['button', 'menu'])('restores the same Trash entry via %s', async via => {
+  const calls = mount(c => c.path === '/v1/files/ops' ? json({}) : undefined);
+  fireEvent.click(await screen.findByRole('button', { name: 'Trash' }));
+  const restore = await screen.findByRole('button', { name: 'Restore old.txt' });
+  if (via === 'menu') fireEvent.contextMenu(restore);
+  fireEvent.click(via === 'menu' ? screen.getByRole('menuitem', { name: 'Restore' }) : restore);
+  await waitFor(() => expect(calls.filter(c => c.method === 'POST').map(c => JSON.parse(c.body)))
+    .toEqual([{ op: 'restore_trash', trash_id: 'tr_1' }]));
 });
 
 it('browses real folders from the routes, previews a text file and passes axe', async () => {
@@ -78,13 +138,18 @@ it('browses real folders from the routes, previews a text file and passes axe', 
   expect(await seriousViolations(screen.getByRole('main'))).toEqual([]);
 });
 
-it('uploads over tus: create, then PATCH from the returned offset', async () => {
+it.each(['button', 'menu'])('uploads via %s over tus: create, then PATCH from the returned offset', async via => {
   const calls = mount((c) => {
     if (c.path === '/v1/files/uploads' && c.method === 'POST') return new Response('{}', { status: 201, headers: { Location: '/v1/files/uploads/upl_1', 'Upload-Offset': '0' } });
     if (c.path === '/v1/files/uploads/upl_1' && c.method === 'PATCH') return new Response(null, { status: 204, headers: { 'Upload-Offset': '3' } });
   });
   const u = userEvent.setup();
-  await u.upload(await screen.findByLabelText('Choose files to upload'), new File(['abc'], 'a b.txt', { type: 'text/plain' }));
+  const input = await screen.findByLabelText('Choose files to upload');
+  const picker = vi.spyOn(input, 'click');
+  if (via === 'menu') fireEvent.contextMenu(screen.getByRole('region', { name: 'Folder contents' }));
+  await u.click(screen.getByRole(via === 'menu' ? 'menuitem' : 'button', { name: 'Upload files' }));
+  expect(picker).toHaveBeenCalledOnce();
+  await u.upload(input, new File(['abc'], 'a b.txt', { type: 'text/plain' }));
   await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true));
   const create = calls.find((c) => c.method === 'POST')!;
   expect(create.headers.get('Tus-Resumable')).toBe('1.0.0');
@@ -96,10 +161,17 @@ it('uploads over tus: create, then PATCH from the returned offset', async () => 
   expect(patch.headers.get('Content-Type')).toBe('application/offset+octet-stream');
 });
 
-it('moves to the trash only after a confirmation, with the exact path', async () => {
+it.each(['button', 'menu'])('requests the same download from the gateway via %s', async via => {
+  const calls = mount(c => c.path === '/v1/files/download' ? json({ reason: 'download_refused' }, 403) : undefined);
+  await fileAction(userEvent.setup(), 'notes.txt', via, 'Download', 'Download notes.txt');
+  await waitFor(() => expect(calls.filter(c => c.path === '/v1/files/download').map(c =>
+    Object.fromEntries(c.search))).toEqual([{ root: 'home:owner', path: '/notes.txt' }]));
+});
+
+it.each(['button', 'menu'])('moves to the trash via %s only after a confirmation, with the exact path', async via => {
   const calls = mount((c) => c.path === '/v1/files/ops' ? json({}) : undefined);
   const u = userEvent.setup();
-  await u.click(await screen.findByRole('button', { name: 'Move notes.txt to trash' }));
+  await fileAction(u, 'notes.txt', via, 'Move to trash', 'Move notes.txt to trash');
   expect(calls.some((c) => c.path === '/v1/files/ops')).toBe(false);
   await u.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Move to trash' }));
   await waitFor(() => expect(calls.find((c) => c.path === '/v1/files/ops')).toBeDefined());
@@ -198,7 +270,7 @@ it('lets an owner review and approve a request they filed themselves', async () 
   expect(JSON.parse(calls.find((c) => c.path.endsWith('/approve'))!.body)).toEqual({ plan_sha256: 'sha256:abc' });
 });
 
-it('sends a file to an app that accepts files: a pointer, keyed once, never the content', async () => {
+it.each(['button', 'menu'])('sends a file via %s to an app that accepts files: a pointer, keyed once, never the content', async via => {
   const calls = mount((c) => {
     if (c.path === '/v1/share/targets') return json({ type: 'file', targets: [{ app_id: 'photos', name: 'Photos', verbs: ['open', 'add'] }] });
     if (c.path === '/v1/share/types') return json({ types: [{ name: 'file', title: 'A file', data_class: 'files', ref: 'file' }, { name: 'note', title: 'A note', data_class: 'notes', ref: 'note' }] });
@@ -206,7 +278,7 @@ it('sends a file to an app that accepts files: a pointer, keyed once, never the 
     return undefined;
   });
   const u = userEvent.setup();
-  await u.click(await screen.findByRole('button', { name: 'Send notes.txt to an app' }));
+  await fileAction(u, 'notes.txt', via, 'Send to…', 'Send notes.txt to an app');
   expect(calls.find((c) => c.path === '/v1/share/targets')!.search.get('type')).toBe('file');
   const dialog = within(await screen.findByRole('dialog'));
   // What apps can hand to each other, from GET /v1/share/types, in words (no internal type ids).
@@ -362,10 +434,10 @@ it('explains an empty list instead of showing nothing', async () => {
   expect(await screen.findByText(/No person has a home space yet/)).toBeInTheDocument();
 });
 
-it('requests a rename with the new name only, then reloads the folder', async () => {
+it.each(['button', 'menu'])('requests a rename via %s with the new name only, then reloads the folder', async via => {
   const calls = mount((c) => c.path === '/v1/files/ops' ? json({ ...request, id: 'frq_rename', type: 'files.rename' }, 202) : undefined);
   const u = userEvent.setup();
-  await u.click(await screen.findByRole('button', { name: 'Rename notes.txt' }));
+  await fileAction(u, 'notes.txt', via, 'Rename', 'Rename notes.txt');
   const dlg = screen.getByRole('dialog');
   const field = within(dlg).getByLabelText('New name');
   expect(field).toHaveValue('notes.txt');
@@ -385,11 +457,11 @@ it('requests a rename with the new name only, then reloads the folder', async ()
   await waitFor(() => expect(lists()).toBeGreaterThan(listsBefore));
 });
 
-it('requests a share link and shows the secret once, with recipient instructions', async () => {
+it.each(['button', 'menu'])('requests a share link via %s and shows the secret once, with recipient instructions', async via => {
   const calls = mount((c) => c.path === '/v1/files/shares' && c.method === 'POST'
     ? json(createdShare, 202) : undefined);
   const u = userEvent.setup();
-  await u.click(await screen.findByRole('button', { name: 'Share link for notes.txt' }));
+  await fileAction(u, 'notes.txt', via, 'Share link', 'Share link for notes.txt');
   expect(screen.queryByRole('button', { name: 'Share link for Docs' })).toBeNull();
   const dlg = screen.getByRole('dialog');
   await u.selectOptions(within(dlg).getByLabelText('Expires after'), '1 day');
@@ -636,13 +708,13 @@ it('refuses to submit a WOPI token to an unconfigured launch origin', () => {
 const earlier = { version: '7-20261119T100000Z', cadence: 'timeline', taken_at: '2026-11-19T10:00:00Z', size: 9, mtime: '2026-11-19T09:00:00Z' };
 const history = (versions: unknown[], over: Record<string, unknown> = {}) => ({ root: 'home:owner', path: '/notes.txt', enabled: true, exists: true, versions, ...over });
 
-it('lists the earlier copies of a file and restores one beside the original', async () => {
+it.each(['button', 'menu'])('lists the earlier copies of a file via %s and restores one beside the original', async via => {
   const calls = mount((c) => {
     if (c.path === '/v1/files/versions') return json(history([earlier]));
     if (c.path === '/v1/files/ops' && c.method === 'POST') return json({ name: 'notes (restored).txt', path: '/notes (restored).txt', type: 'file', size: 9, mtime: '2026-11-19T09:00:00Z', root: 'home:owner', restored_from: earlier.version });
   });
   const u = userEvent.setup();
-  await u.click(await screen.findByRole('button', { name: 'History of notes.txt' }));
+  await fileAction(u, 'notes.txt', via, 'History', 'History of notes.txt');
   const dlg = within(await screen.findByRole('dialog', { name: 'History of notes.txt' }));
   expect(calls.find((c) => c.path === '/v1/files/versions')!.search.get('path')).toBe('/notes.txt');
   await u.click(await dlg.findByRole('button', { name: /^Restore the copy from/ }));
