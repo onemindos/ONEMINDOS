@@ -49,8 +49,10 @@ import { trackBarHeight } from './trackBarHeight';
 import { SpacesController, useSpacesController } from './spaces/SpacesController';
 import { addPanel, editSpace } from './spaces/model';
 import { ModeChip, ModeEffects } from './modes/ModeControls';
-import { NeedsYouMenu, NeedsYouProvider } from './NeedsYou';
-import { PreviewMenuBar } from './PreviewMenuBar';
+import { NeedsYouProvider } from './NeedsYou';
+import { PreviewMenuBar, type BarFacts } from './PreviewMenuBar';
+import { BarProvider } from './bar/barItem';
+import { useRecentApps } from './bar/recentApps';
 import { BoxScreenProvider } from './boxScreen';
 import { AskBar } from './ask/AskBar';
 import { StopNotice } from './stop/StopControls';
@@ -75,9 +77,9 @@ export interface DesktopShellProps {
   status?: ReactNode;
   /** The notification bell. */
   bell?: ReactNode;
-  previewMenuBar?: boolean;
+  /** Given on the Spaces desktop: its menu bar, and what the bar shows. */
+  menuBar?: BarFacts;
   controlCentre?: ReactNode;
-  knownAttention?: boolean;
   canStop?: boolean;
   nav: NavItem[];
   /** Nav id of the current route ('home' = the desktop). */
@@ -218,8 +220,10 @@ function PersonMenu({ person, displayName, demo, onConsoleView, onSignOut, onLoc
 export function DesktopShell(props: DesktopShellProps) {
   // Only the Spaces desktop shows what the box's own screen has, so only it asks.
   const content = <DesktopShellContent {...props} />;
-  const desktop = props.previewMenuBar && !props.demo ? <BoxScreenProvider>{content}</BoxScreenProvider> : content;
-  return <SpacesController><WindowNamesProvider>{props.previewMenuBar && !props.demo ? <NeedsYouProvider>{desktop}</NeedsYouProvider> : desktop}</WindowNamesProvider></SpacesController>;
+  const live = props.menuBar && !props.demo;
+  return <SpacesController><WindowNamesProvider><BarProvider>
+    {live ? <NeedsYouProvider><BoxScreenProvider>{content}</BoxScreenProvider></NeedsYouProvider> : content}
+  </BarProvider></WindowNamesProvider></SpacesController>;
 }
 
 function DesktopShellContent(props: DesktopShellProps) {
@@ -264,6 +268,12 @@ function DesktopShellContent(props: DesktopShellProps) {
   const runBarOn = !spacesOn && runBar && !!onRunCommand;
   const runRef = useRef<HTMLInputElement>(null);
   const front = wm.windows.find(item => item.id === wm.active);
+  const recent = useRecentApps(front?.path, identify);
+  const showing = onWorkspace(wm.windows, wm.workspace).filter(item => !item.minimised);
+  function showDesktop() {
+    wm.update(wm.windows.map(item => showing.includes(item) ? { ...item, minimised: true } : item));
+    void navigate('/');
+  }
   const account = <PersonMenu person={person} displayName={displayName} demo={demo} onConsoleView={onConsoleView} onSignOut={onSignOut} onLock={onLock} usageHref={nav.some((n) => n.id === 'usage') ? '/usage' : undefined} />;
 
   // The window starts under the menu bar, which can wrap on phones: track its height.
@@ -319,22 +329,29 @@ function DesktopShellContent(props: DesktopShellProps) {
       </a>
       <EdgeSwipes onCommand={gesture} />
       <div ref={barRef} className="dsk-stop-header">
-      <header className={props.previewMenuBar ? 'dsk-bar dsk-preview-bar' : 'dsk-bar'}>
-        {props.previewMenuBar ? (
+      <header className={props.menuBar ? 'dsk-bar dsk-preview-bar' : 'dsk-bar'}>
+        {props.menuBar ? (
           <PreviewMenuBar
             workspace={wm.workspace}
             onSwitchWorkspace={wm.switchWorkspace}
-            clock={<Clock now={now} timeZone={timeZone} />}
-            controlCentre={props.controlCentre}
-            notifications={demo ? bell : <NeedsYouMenu bell={bell} />}
-            account={account}
+            {...props.menuBar}
+            boxName={boxName}
+            now={now}
+            timeZone={timeZone}
+            person={{ initial: avatarInitial(displayName, person?.id), id: person?.id, name: displayName, role: person?.role }}
+            recent={recent}
+            onShowDesktop={showing.length ? showDesktop : undefined}
+            onConsoleView={onConsoleView}
+            onLock={onLock}
+            onSignOut={onSignOut}
             demo={demo}
-            attention={props.knownAttention}
             canStop={props.canStop}
             onSearch={onSearch}
+            onAsk={() => props.onOpen?.('/ask')}
             spaceSlot={setMenuSlot}
             front={front ? {
               id: front.id,
+              path: front.path,
               title: identify(front.path).title,
               maximised: front.maximised,
               onMinimise: () => wm.dismiss(front.id, true),

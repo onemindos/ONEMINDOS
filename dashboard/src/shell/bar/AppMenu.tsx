@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: Apache-2.0
+// The name of the app in front, with what this app can do and what can be done with its window.
+import { useShell } from '../Shell';
+import { navId } from '../routes';
+import { BAR_APPS, type BarApps } from './appItems';
+import { BarItem } from './barItem';
+import { Group, Row, SwitchRow } from './parts';
+
+export interface FrontWindow {
+  id: string;
+  /** Where the window is now. */
+  path: string;
+  /** Empty while the app's name is not known yet. */
+  title: string;
+  maximised: boolean;
+  onMinimise: () => void;
+  onMaximise?: () => void;
+  onClose: () => void;
+}
+
+/** Places inside an app, by its id. The ones this person may not see are left out. */
+const PLACES: Record<string, readonly { label: string; href: string; owner?: boolean }[]> = {
+  notes: [{ label: 'New note', href: '/apps/notes?new=1' }, { label: 'All notes', href: '/apps/notes' }],
+  files: [{ label: 'All files', href: '/files' }, { label: 'Trash', href: '/files/trash' }],
+  market: [{ label: 'Built in', href: '/built-in' }, { label: 'My requests', href: '/market/requests' }, { label: 'Kits', href: '/kits' }, { label: 'Installed apps', href: '/installed' }],
+  installed: [{ label: 'Open Market', href: '/market' }],
+  settings: [{ label: 'My account', href: '/settings/account' }, { label: 'Appearance', href: '/settings/appearance' }, { label: 'Notifications', href: '/settings/notifications' }, { label: 'About this box', href: '/settings/about' }],
+  approvals: [{ label: 'What happened before', href: '/activity' }],
+  storage: [{ label: 'Open Files', href: '/files' }, { label: 'Backups', href: '/backups' }],
+  backups: [{ label: 'Storage', href: '/storage' }],
+  machines: [{ label: 'Add a machine', href: '/add-machine', owner: true }],
+  nodes: [{ label: 'Add a machine', href: '/add-machine', owner: true }],
+};
+const DESKTOP = [{ label: 'Open an app', href: '/spaces-apps', key: 'Alt A' }, { label: 'Wallpaper and colours', href: '/settings/appearance' }, { label: 'Desktop and dock', href: '/settings/desktop' }];
+
+/** "notes" for /apps/notes/records/1, else the screen's id. */
+export const appIdOf = (path: string) => /^\/apps\/([^/?#]+)/.exec(path)?.[1] ?? navId(path.split(/[?#]/)[0]!);
+
+export function AppMenu({ front, barApps }: { front?: FrontWindow; barApps: BarApps }) {
+  const { role } = useShell();
+  if (!front) return <BarItem id="app" side="left" title="Desktop" label="Desktop menu" phone="hide" className="bar-app-name" content={<span>Desktop</span>}>
+    {() => <Group label="Desktop">{DESKTOP.map(row => <Row key={row.href} href={row.href} shortcut={row.key}>{row.label}</Row>)}</Group>}
+  </BarItem>;
+  const { title, maximised, onMinimise, onMaximise, onClose } = front;
+  const id = appIdOf(front.path);
+  const places = PLACES[id]?.filter(place => !place.owner || role === 'owner');
+  const own = BAR_APPS.find(app => app.id === id);
+  return <BarItem id="app" side="left" title={title || 'Window'} label={title ? `${title} menu` : 'Window menu'} phone="hide" className="bar-app-name" content={<span>{title}</span>}>
+    {({ run }) => <>
+      {places && <Group label={title}>{places.map(place => <Row key={place.href} href={place.href}>{place.label}</Row>)}</Group>}
+      {own && <Group label="In the bar">
+        <SwitchRow name="Show in the bar" state={barApps.isOn(own.id) ? `${own.name} has its own item` : 'Off'} on={barApps.isOn(own.id)} onChange={on => barApps.set(own.id, on)} />
+      </Group>}
+      <Group label="Window">
+        <Row onClick={() => run(onMinimise)}>Minimise</Row>
+        {onMaximise && <Row onClick={() => run(onMaximise)}>{maximised ? 'Make smaller' : 'Make big'}</Row>}
+        <Row shortcut="Esc" onClick={() => run(onClose)}>Close</Row>
+      </Group>
+    </>}
+  </BarItem>;
+}

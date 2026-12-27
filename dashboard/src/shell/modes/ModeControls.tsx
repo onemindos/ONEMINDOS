@@ -7,7 +7,7 @@ import { useSpacesDesktop } from '../spacesDesktop';
 import { MODE_LABELS, useHubMode, type Mode } from './hubMode';
 import './modes.css';
 
-const MODE_HINTS: Record<Mode, string> = {
+export const MODE_HINTS: Record<Mode, string> = {
   calm: 'Everyday view', focus: 'Focused work', away: 'Away from your place',
   night: 'Dim the desktop', ops: 'Operations view', omni: 'Emergency display · 30 minutes',
 };

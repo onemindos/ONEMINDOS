@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
-  Activity, Battery, BatteryCharging, BatteryFull, BatteryLow, BatteryMedium, BatteryWarning, Bell, Check, ChevronRight,
+  Activity, Battery, Bluetooth, HeartPulse, LogOut, Power, RotateCcw, NotebookPen, Store, SunDim, Volume2, BatteryCharging, BatteryFull, BatteryLow, BatteryMedium, BatteryWarning, Bell, Check, ChevronRight,
   Clock, DatabaseBackup, EthernetPort, ExternalLink, Gauge,
   Globe, Grid2x2, HardDrive, House, Info, Link2, Lock, Map, Menu, Mic, Monitor, Moon,
   Network, Plus, QrCode, RefreshCw, Search, Server, ShieldCheck, SlidersHorizontal,
@@ -51,6 +51,15 @@ const ICONS = {
   'wifi-off': WifiOff,
   ethernet: EthernetPort,
   microphone: Mic,
+  bluetooth: Bluetooth,
+  health: HeartPulse,
+  'sign-out': LogOut,
+  power: Power,
+  notes: NotebookPen,
+  market: Store,
+  restart: RotateCcw,
+  brightness: SunDim,
+  sound: Volume2,
 } as const;
 
 export type IconName = keyof typeof ICONS;
