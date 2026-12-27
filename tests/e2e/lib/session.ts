@@ -1,18 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 
 /** The box name the golden path saves when it finishes first-run setup (see finishFirstRun). */
 const FIRST_RUN_BOX = 'home-hub';
 
 /**
- * The token form sits under "Other ways to sign in", which the screen folds shut when the browser
- * can use a passkey (and leaves open when it cannot). Open it only when it is shut.
+ * Type a secret without fill()/type()/keyboard.insertText(): Playwright writes their value into the step title, which
+ * lands in the HTML report CI uploads. An evaluate step's title carries no arguments. The native setter plus an input
+ * event is what React's onChange listens to.
  */
+export async function typeSecret(field: Locator, secret: string): Promise<void> {
+  await field.evaluate((el, value) => {
+    const input = el as HTMLInputElement;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }, secret);
+}
+
+/** The token form is under "Need help?" on the sign-in page (WO-77). */
 export async function openTokenForm(page: Page): Promise<void> {
   const field = page.getByLabel('Access token');
-  // The heading names the box once first-run setup saved a box name (PR #563); "OneMind" before that.
-  await expect(page.getByRole('heading', { level: 1, name: new RegExp(`^Welcome to (OneMind|${FIRST_RUN_BOX})$`) })).toBeVisible();
-  if (!(await field.isVisible())) await page.getByText('Other ways to sign in', { exact: true }).click();
+  await expect(page.getByRole('heading', { level: 1, name: 'Sign in to OneMind', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Need help?', exact: true }).click();
+  await page.getByRole('button', { name: 'Sign in with an access token', exact: true }).click();
   await expect(field).toBeVisible();
 }
 
@@ -22,15 +32,8 @@ export async function signIn(page: Page, token: string, throughWizard = false): 
   await openTokenForm(page);
   const field = page.getByLabel('Access token');
   await field.click();
-  // Not fill()/type()/keyboard.insertText(): Playwright writes their value into the step title, which
-  // lands in the HTML report CI uploads. An evaluate step's title carries no arguments. The native
-  // setter plus an input event is what React's onChange listens to.
-  await field.evaluate((el, value) => {
-    const input = el as HTMLInputElement;
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
-    input.dispatchEvent(new Event('input', { bubbles: true }));
-  }, token);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await typeSecret(field, token);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   const nav = page.getByRole('navigation', { name: 'Main' });
   // The wizard's page heading (h1 "Set up OneMind") is visually hidden; each step's title is its visible
   // h2, and a fresh box opens on the first step, "Welcome" ("Build the map", founder decision 2026-12-02,
