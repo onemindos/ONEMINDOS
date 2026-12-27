@@ -4,6 +4,8 @@
 The rule under test: a browser that never leaves the "OneMind is starting" page is a FAIL in all three.
 """
 import contextlib, hashlib, importlib.util, io, os, subprocess, sys, tempfile, unittest
+from pathlib import Path
+from shlex import quote
 from unittest import mock
 from urllib.parse import unquote
 
@@ -103,6 +105,26 @@ class TheBrowserAndTheLog(unittest.TestCase):
 
 
 class F36AndF44(unittest.TestCase):
+    def test_f44_distinguishes_the_dashboard_bind_from_the_ordinary_handoff_block(self):
+        ordinary = '{"URLBlocklist": ["file:///run/onemind-session/handoff/start.html"]}'
+        kiosk = '{"URLBlocklist": ["*", "file://*"], "AllowFileSelectionDialogs": false}'
+        expanded = '{"URLBlocklist": ["file:///run/onemind-session/handoff/start.html", "file://*"]}'
+        script = 'ok() { echo "$1=$2"; }\nd=123\nbrowser_policy=$1\nordinary_policy=$2\nkiosk_policy=$3\n'
+        script += fb.F44_POLICY_PROBE.replace("/usr/bin/python3", quote(sys.executable), 1)
+        with tempfile.TemporaryDirectory() as directory:
+            browser_file, ordinary_file, kiosk_file = (Path(directory) / name for name in ("browser", "ordinary", "kiosk"))
+            kiosk_file.write_text(kiosk, encoding="utf-8")
+            for browser, outside, want in ((kiosk, ordinary, "locked/open"),
+                                           (ordinary, ordinary, "open/open"),
+                                           (kiosk, expanded, "locked/locked")):
+                with self.subTest(want=want):
+                    browser_file.write_text(browser, encoding="utf-8")
+                    ordinary_file.write_text(outside, encoding="utf-8")
+                    result = subprocess.run(["/bin/sh", "-c", script, "f44-policy",
+                                             str(browser_file), str(ordinary_file), str(kiosk_file)],
+                                            capture_output=True, check=True, text=True, timeout=10)
+                    self.assertEqual(result.stdout.strip(), f"G={want}")
+
     SESSION = {"GREETD": "active", "LABWC": "1", "CHROMIUM": "0", "CHOICES": "2"}
     FACTS = {"A": "ok", "B": "ok", "C": "ok", "D": "onemind-kiosk:700", "DSRC": "/data/x", "DPART": "/dev/vda5",
              "E": "HOME=/home/onemind-kiosk", "F": "ok", "G": "locked/open", "GB": "starting"}

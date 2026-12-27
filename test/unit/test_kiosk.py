@@ -131,17 +131,17 @@ class PanelGpu(unittest.TestCase):
 
 class BrowserPolicy(unittest.TestCase):
     """Chromium's managed policy: only the local gateway, no devtools, downloads, files, printing or saved passwords."""
-    # The lockdown file is bound over the image's empty placeholder in the dashboard's units only (below).
+    # Dashboard units bind the lockdown over the ordinary handoff-file block.
     PATH = os.path.join(ROOT, "os", "rootfs", "layers", "onemind", "usr", "lib", "onemind", "chromium-kiosk", "onemind-kiosk.json")
     MANAGED = os.path.join(ROOT, "os", "rootfs", "layers", "onemind", "etc", "chromium", "policies", "managed")
     BIND = ("BindReadOnlyPaths=/usr/lib/onemind/chromium-kiosk/onemind-kiosk.json:"
             "/etc/chromium/policies/managed/onemind-kiosk.json")
 
     def test_every_unit_that_shows_the_dashboard_binds_the_lockdown(self):
-        # The image-wide file is an empty placeholder, so a unit without the bind would show an unlocked browser.
+        # The ordinary browser's only restriction here is the handoff file block.
         import json
         with open(os.path.join(self.MANAGED, "onemind-kiosk.json")) as f:
-            self.assertEqual(json.load(f), {})
+            self.assertEqual(json.load(f), {"URLBlocklist": ["file:///run/onemind-session/handoff/start.html"]})
         self.assertIn(self.BIND, read("systemd", "system", "onemind-kiosk.service").splitlines())
         greetd = os.path.join(ROOT, "os", "rootfs", "layers", "desktop-pc", "usr", "lib", "systemd", "system", "greetd.service")
         with open(greetd) as f:
@@ -162,6 +162,30 @@ class BrowserPolicy(unittest.TestCase):
                         starters.add(name)
         self.assertEqual(starters, {"onemind_kiosk.py", "onemind-desktop"})
         self.assertIn("ExecStart=/usr/lib/onemind/onemind-kiosk", read("systemd", "system", "onemind-kiosk.service"))
+
+    def test_the_image_checks_the_exact_ordinary_policy_and_explains_a_mismatch(self):
+        import json
+        import subprocess
+        import sys
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        board = Path(ROOT) / "os/boards/x86_64-efi/post-install.sh"
+        script = board.read_text(encoding="utf-8").split("<<'PY_CHROMIUM_POLICY'\n", 1)[1].split("\nPY_CHROMIUM_POLICY", 1)[0]
+        with open(os.path.join(self.MANAGED, "onemind-kiosk.json"), encoding="utf-8") as policy:
+            exact = json.load(policy)
+        with TemporaryDirectory() as directory:
+            policy = Path(directory) / "ordinary.json"
+            for contents, valid in ((exact, True), ({}, False),
+                                    ({"URLBlocklist": [*exact["URLBlocklist"], "file://*"]}, False),
+                                    ({**exact, "AllowFileSelectionDialogs": False}, False)):
+                with self.subTest(valid=valid, contents=contents):
+                    policy.write_text(json.dumps(contents, indent=2), encoding="utf-8")
+                    result = subprocess.run([sys.executable, "-I", "-c", script, str(policy)],
+                                            capture_output=True, text=True, check=False, timeout=10)
+                    self.assertEqual(result.returncode, 0 if valid else 1)
+                    if not valid:
+                        self.assertIn(f"found {contents!r}", result.stderr)
 
     def test_the_privacy_settings_apply_to_every_chromium(self):
         # The no-call-out half stays image-wide, so the desktop's regular browser makes no background calls either.

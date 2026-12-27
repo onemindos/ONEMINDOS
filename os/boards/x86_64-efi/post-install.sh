@@ -43,8 +43,21 @@ grep -qx 'inode/directory=thunar.desktop' /etc/xdg/mimeapps.list
 desktop-file-validate /usr/local/share/applications/chromium.desktop /usr/local/share/applications/foot.desktop
 grep -q mdns4_minimal /etc/nsswitch.conf
 getent passwd onemind-kiosk | cut -d: -f6 | grep -qx /home/onemind-kiosk
-# Chromium's kiosk lockdown is bound only into the dashboard's units; the image-wide file is an empty placeholder.
-test "$(cat /etc/chromium/policies/managed/onemind-kiosk.json)" = '{}'
+# The ordinary browser blocks only the one-time handover file. Dashboard units bind their own kiosk policy.
+/usr/bin/python3 -I - /etc/chromium/policies/managed/onemind-kiosk.json <<'PY_CHROMIUM_POLICY'
+import json
+import sys
+
+path = sys.argv[1]
+expected = {"URLBlocklist": ["file:///run/onemind-session/handoff/start.html"]}
+try:
+    with open(path, encoding="utf-8") as policy:
+        found = json.load(policy)
+except (OSError, ValueError) as exc:
+    raise SystemExit(f"{path}: cannot read ordinary Chromium policy: {exc}")
+if found != expected:
+    raise SystemExit(f"{path}: expected {expected!r}, found {found!r}")
+PY_CHROMIUM_POLICY
 # Worklist 60: the screen lock asks the gateway, never the kiosk account's (empty) Unix password; downloads go to quarantine.
 # WO-75: brings a window of the box's own programs to the front (onemind-desktop program-request).
 test -x /usr/bin/wlrctl

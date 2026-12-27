@@ -2636,6 +2636,16 @@ def f36(vm, work):
 
 # F44 (CRITERIA-FIRSTBOOT.md section 41): the desktop's everyday tools, a lasting home, and the kiosk lockdown
 # scoped to the dashboard's units. Runs right after F36 on the same boot; reads only.
+F44_POLICY_PROBE = r"""
+[ -n "$d" ] && cmp -s "$browser_policy" "$kiosk_policy" && in=locked || in=open
+/usr/bin/python3 -I -c 'import json, sys
+with open(sys.argv[1], encoding="utf-8") as policy:
+    sys.exit(json.load(policy) != {"URLBlocklist": ["file:///run/onemind-session/handoff/start.html"]})
+' "$ordinary_policy" 2>/dev/null && out=open || out=locked
+ok G "$in/$out"
+"""
+
+
 F44_PROBE = r"""
 ok() { echo "$1=$2"; }
 for b in /usr/bin/thunar /usr/bin/foot /usr/libexec/xdg-desktop-portal-gtk; do [ -x "$b" ] || miss="$miss $b"; done
@@ -2654,10 +2664,10 @@ grep -qxF "davs://$(hostname).local/dav/Home OneMind Files" $h/.config/gtk-3.0/b
 d=$(pgrep -u onemind-kiosk -f '[/]usr/lib/chromium/chromium.*--app=http://(localhost|127[.]0[.]0[.]1):8080/' | head -n1)
 # Section 74: none after a slow start of the hub; then the one that was started with the starting page is asked.
 [ -n "$d" ] && ok GB dashboard || { ok GB starting; d=$(pgrep -u onemind-kiosk -f '[/]usr/lib/chromium/chromium.*--app=file:///usr/share/onemind/screen/starting[.]html' | head -n1); }
-grep -q '"URLBlocklist"' /proc/$d/root/etc/chromium/policies/managed/onemind-kiosk.json 2>/dev/null && in=locked || in=open
-grep -q '"URLBlocklist"' /etc/chromium/policies/managed/onemind-kiosk.json && out=locked || out=open
-ok G "$in/$out"
-"""
+ordinary_policy=/etc/chromium/policies/managed/onemind-kiosk.json
+browser_policy=/proc/$d/root$ordinary_policy
+kiosk_policy=/usr/lib/onemind/chromium-kiosk/onemind-kiosk.json
+""" + F44_POLICY_PROBE
 
 
 def f44_judge(got, look):
