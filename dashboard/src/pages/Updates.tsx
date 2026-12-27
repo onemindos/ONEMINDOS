@@ -17,6 +17,7 @@ import { uuidv4 } from '../lib/uuid';
 import { useSignedIn } from '../session';
 import { href } from '../shell/routes';
 import { Load } from './parts';
+import updatesScreen from '../screens/updates/screen';
 import { useGateway } from '../lib/gateway';
 
 type Rec = Record<string, unknown>;
@@ -48,7 +49,7 @@ async function call(client: OneMind, method: 'GET' | 'POST', path: string, body?
 
 export function Updates() {
   const { token, person, mock } = useSignedIn();
-  return mock ? <><PageHeader title="OS updates" /><p role="status">Connect to a real hub to see OS updates. Demo mode has no update data.</p></> : <LiveUpdates key={person} token={token} />;
+  return mock ? <><PageHeader title={updatesScreen.title} /><p role="status">Connect to a real hub to see OS updates. Demo mode has no update data.</p></> : <LiveUpdates key={person} token={token} />;
 }
 
 function LiveUpdates({ token }: { token: string }) {
@@ -83,7 +84,7 @@ function LiveUpdates({ token }: { token: string }) {
   };
 
   return <div className="dash-stack">
-    <PageHeader title="OS updates" lede="The system version each machine runs, its A and B slots, and the update on offer. Requesting an install or going back files an approval; nothing changes from this page." />
+    <PageHeader title={updatesScreen.title} lede="The system version each machine runs, its A and B slots, and the update on offer. Requesting an install or going back files an approval; nothing changes from this page." />
     <Button onClick={() => { void status.reload(); void history.reload(); }}>Refresh updates</Button>
     {filed && <p role="status">{filed.what} {filed.id}: {filed.state}. It waits for the owner{filed.what === 'Go-back request' || filed.what === 'Settings change' ? ', who approves it with a passkey (or the password while the account has no stronger factor)' : ''}. <Link to={href.approval(filed.id)}>Open request in Approvals</Link></p>}
     {failed && <p className="om-note om-tone-bad" role="status">Could not file the request: {failed}</p>}
