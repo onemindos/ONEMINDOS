@@ -3,6 +3,8 @@
 made-up /proc with a clock of its own. No VM. On Linux the recorder also watches real processes once."""
 import base64, importlib.util, inspect, json, os, subprocess, sys, tempfile, textwrap, time, unittest
 
+from test_qemu_firstboot_checks import F81F83ScreenLock
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
@@ -29,12 +31,12 @@ def program(name="chromium", started=25.0, same_look=False, kind=LR.WINDOW):
 
 class Judge(unittest.TestCase):
     def checks(self, rec):
-        return FB.f84_judge(True, {"A": "812", "B": "1", "C": "", "D": "1", "RECORD": rec}, (0.99, False))[1]
+        return FB.f84_judge(True, {"A": "812", "B": "1", "C": "", "D": "1", "RECORD": rec}, F81F83ScreenLock.SHUT)[1]
 
     def verdict(self, rec):
         c = self.checks(rec)
         self.assertTrue(all(c[k] for k in ("a_desktop_up", "b_locked_at_start", "d_still_locked_after_boot_open",
-                                           "e_locked_colour")), c)
+                                           "e_locked")), c)
         return c["c_ready_says_locked"], c["f_nothing_opens_before_it"]
 
     def test_the_file_may_come_a_moment_after_the_lock(self):
