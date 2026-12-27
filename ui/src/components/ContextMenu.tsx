@@ -218,7 +218,7 @@ export function ContextMenu({ label, actions, kiosk = false, children }: {
         onContextMenu={e => {
           if (kiosk || !e.shiftKey) e.preventDefault();
           e.stopPropagation();
-          const beganOutside = backdropButton.current === 2;
+          const beganOutside = backdropButton.current !== null;
           backdropButton.current = null;
           if (beganOutside && e.target === e.currentTarget) close();
         }}

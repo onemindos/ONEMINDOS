@@ -71,6 +71,15 @@ it('moves through unavailable items, announces why, and activates eligible items
   expect(target).toHaveFocus();
 });
 
+it('dismisses on a Ctrl-click that starts on the backdrop with button 0', () => {
+  const { target } = setup();
+  fireEvent.contextMenu(target);
+  const backdrop = screen.getByRole('menu').parentElement!;
+  fireEvent(backdrop, Object.assign(new Event('pointerdown', { bubbles: true }), { button: 0, ctrlKey: true }));
+  fireEvent.contextMenu(backdrop, { button: 0, ctrlKey: true });
+  expect(screen.queryByRole('menu')).toBeNull();
+});
+
 it('opens after 500 ms, cancels on movement, and consumes a duplicate Android event and the release click', () => {
   vi.useFakeTimers();
   const { target, normal } = setup();
