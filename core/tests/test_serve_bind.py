@@ -4,11 +4,17 @@ LAN address (2-VM criterion N2-5 checks the same on a real box)."""
 
 from __future__ import annotations
 
+import logging
 import socket
+import threading
+import time
 from dataclasses import replace
 from pathlib import Path
 
+import httpx
 import pytest
+import uvicorn
+from websockets.sync.client import connect as ws_connect
 
 from onemind_core import serve
 from onemind_core.netconf import MeshSettings, NetSettings
@@ -220,13 +226,136 @@ def test_tor_port_is_validated():
 _FAKE = "om_wopi_" + "x" * 8  # built at run time so no secret-shaped literal sits in the repo
 
 
-@pytest.mark.parametrize("text", [
-    "GET /v1/files/wopi/files/f1?access_token={t} HTTP/1.1",
-    "POST /v1/files/wopi/files/f1/contents?x=1&ACCESS_TOKEN={t}&y=2",
+@pytest.mark.parametrize("text, logged", [
+    ("GET /v1/files/wopi/files/f1?access_token={t} HTTP/1.1", "GET /v1/files/wopi/files/f1 HTTP/1.1"),
+    ("POST /v1/files/wopi/files/f1/contents?x=1&ACCESS_TOKEN={t}&y=2", "POST /v1/files/wopi/files/f1/contents"),
 ])
-def test_redact_query_hides_the_access_token(text):
-    out = serve.redact_query(text.format(t=_FAKE))
-    assert "om_wopi_" not in out and "access_token=[redacted]" in out.lower()
+def test_redact_query_hides_the_access_token(text, logged):
+    assert serve.redact_query(text.format(t=_FAKE)) == logged
+
+
+# WO-15: what a person types travels in the query (?q=...), so the log holds the path only. All made up.
+TYPED = {
+    "a search word": ("q=quokkaphone", ["quokkaphone"]),
+    "a street address": ("q=12%20Nowhere%20Street%2C%20Elsewhere&limit=5", ["Nowhere", "Elsewhere", "limit"]),
+    "a street address, + for spaces": ("near=12+Nowhere+Street&q=quokkaphone", ["Nowhere", "quokkaphone"]),
+    "quotes and a second ?": ('q="quokkaphone"?&near="Nowhere"', ["quokkaphone", "Nowhere"]),
+}
+SHARE = "oms_" + "x" * 43  # built at run time, as _FAKE
+
+# One access line in each shape the filter handles. uvicorn itself writes the first.
+SHAPES = {
+    "tuple": ('%s - "%s %s HTTP/%s" %d', lambda address: ("192.0.2.7:5", "GET", address, "1.1", 200)),
+    "dict": ('%(client)s - "%(method)s %(path)s HTTP/%(http)s" %(status)d',
+             lambda address: ({"client": "192.0.2.7:5", "method": "GET", "path": address, "http": "1.1", "status": 200},)),
+    "plain": ('192.0.2.7:5 - "GET {} HTTP/1.1" 200', None),
+}
+
+
+def _access_record(shape: str, address: str) -> logging.LogRecord:
+    """The record a handler gets for `GET address`, after the filter of uvicorn.access."""
+    msg, args = SHAPES[shape]
+    record = logging.LogRecord("uvicorn.access", logging.INFO, __file__, 1, msg if args else msg.format(address),
+                               args(address) if args else None, None)
+    assert serve.RedactAccessToken().filter(record)
+    return record
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize("typed", TYPED)
+def test_typed_words_never_reach_an_access_record(shape, typed):
+    query, words = TYPED[typed]
+    record = _access_record(shape, "/v1/search?" + query)
+    assert record.getMessage() == '192.0.2.7:5 - "GET /v1/search HTTP/1.1" 200'
+    assert not [w for w in (*words, "?") if w in repr(vars(record)).replace(__file__, "")]
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+def test_a_share_secret_and_a_token_never_reach_an_access_record(shape):
+    record = _access_record(shape, f"/v1/share/{SHARE}/items/0?inline=true&access_token={_FAKE}")
+    assert record.getMessage() == '192.0.2.7:5 - "GET /v1/share/[redacted]/items/0 HTTP/1.1" 200'
+    assert SHARE not in repr(vars(record)) and _FAKE not in repr(vars(record))
+
+
+@pytest.mark.parametrize("line, logged", [
+    ('192.0.2.7:5 - "GET /v1/search?q=12 Nowhere Street HTTP/1.1" 200', '192.0.2.7:5 - "GET /v1/search HTTP/1.1" 200'),
+    ('192.0.2.7:5 - "GET /v1/search?q=quokkaphone" 200', '192.0.2.7:5 - "GET /v1/search" 200'),
+    ('GET /v1/search?q="12 Nowhere"Street', "GET /v1/search"),
+    ('192.0.2.7:5 - "GET /v1/search HTTP/1.1" 200', '192.0.2.7:5 - "GET /v1/search HTTP/1.1" 200'),
+])
+def test_a_ready_made_line_loses_the_query_and_keeps_the_rest(line, logged):
+    assert serve.redact_query(line) == logged
+
+
+async def _any_answer(scope, receive, send):
+    """The smallest app that takes HTTP, WebSocket and lifespan."""
+    if scope["type"] == "lifespan":
+        for _ in range(2):
+            await send({"type": (await receive())["type"] + ".complete"})
+    elif scope["type"] == "websocket":
+        await receive()
+        if scope["path"] == "/v1/refused":
+            return await send({"type": "websocket.close"})
+        await send({"type": "websocket.accept"})
+        await send({"type": "websocket.close"})
+    else:
+        await send({"type": "http.response.start", "status": 200, "headers": [(b"content-length", b"0")]})
+        await send({"type": "http.response.body", "body": b""})
+
+
+def test_a_real_listener_logs_paths_only(caplog):
+    """The three places a request's address is logged: uvicorn's access line, uvicorn's WebSocket line (logger
+    uvicorn.error) and httpx's line for each request the gateway makes itself (INFO, as __main__ sets it)."""
+    server = serve._Server(uvicorn.Config(_any_answer, log_config=serve.log_config()))
+    caplog.set_level(logging.INFO, logger="httpx")
+    written: list[logging.LogRecord] = []
+
+    class Capture(logging.Handler):
+        def emit(self, record):
+            written.append(record)
+
+    capture = Capture()
+    loggers = [logging.getLogger(n) for n in ("uvicorn.access", "uvicorn.error", "httpx")]
+    for logger in loggers:
+        logger.addHandler(capture)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        at = f"127.0.0.1:{sock.getsockname()[1]}"
+        thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+        thread.start()
+        try:
+            deadline = time.monotonic() + 30
+            while not server.started:
+                assert thread.is_alive() and time.monotonic() < deadline, "uvicorn did not start"
+                time.sleep(0.02)
+            with httpx.Client(timeout=30, trust_env=False) as client:
+                for query, _ in TYPED.values():
+                    assert client.get(f"http://{at}/v1/search?{query}").status_code == 200
+            with ws_connect(f"ws://{at}/v1/machines/m1/console?ticket=quokkaphone", proxy=None):
+                pass
+            with pytest.raises(Exception, match="403"):
+                ws_connect(f"ws://{at}/v1/refused?ticket=quokkaphone", proxy=None)
+        finally:
+            server.should_exit = True
+            thread.join(timeout=30)
+            for logger in loggers:
+                logger.removeHandler(capture)
+    lines = [r.getMessage() for r in written]
+    assert sum('"GET /v1/search HTTP/1.1" 200' in line for line in lines) == len(TYPED), lines
+    assert sum(f'GET http://{at}/v1/search "HTTP/1.1 200 OK"' in line for line in lines) == len(TYPED), lines
+    assert any('"WebSocket /v1/machines/m1/console" [accepted]' in line for line in lines), lines
+    assert any('"WebSocket /v1/refused" 403' in line for line in lines), lines
+    seen = "\n".join([*lines, *(repr(r.args) for r in written)])
+    assert not [w for w in ("?", "quokkaphone", "Nowhere", "Elsewhere", "ticket") if w in seen], lines
+
+
+def test_a_traceback_on_the_error_logger_stays_whole():
+    """uvicorn.error also writes a failed start-up as text: a ? in it is not a query."""
+    text = 'Traceback (most recent call last):\n  raise ValueError("Is /data mounted? See /v1/system")\n'
+    record = logging.LogRecord("uvicorn.error", logging.ERROR, __file__, 1, text, None, None)
+    for name in serve.log_config()["loggers"]["uvicorn.error"]["filters"]:
+        assert serve.log_config()["filters"][name]["()"]().filter(record)
+    assert record.getMessage() == text
 
 
 def test_every_listener_gets_the_redacting_log_config(settings, monkeypatch):

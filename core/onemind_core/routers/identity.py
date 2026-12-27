@@ -666,6 +666,15 @@ def register(app: FastAPI, gw: Gateway) -> None:
             resp.delete_cookie(name, path="/", secure=cfg.cookie_secure, samesite="strict")
         return resp
 
+    @app.post("/v1/auth/session/lock", operation_id="auth.session.lock", tags=["auth"], status_code=204,
+              responses=R(401, 403, 409), openapi_extra={"security": [{"bearer": ["*"]}]})
+    def session_lock(request: Request, _: Principal = Depends(principal)):
+        """The signed-in page locks its own browser session (the session cookie and the OneMind-CSRF header). Every
+        other route but signing out and the locks then answers 401 session_locked, until the person signs in again,
+        which ends the locked session. A bearer sign-in has no page to lock: 409 not_a_browser_session."""
+        svc.lock_session(ctx_of(request))
+        return Response(status_code=204)
+
     # ---- the box screen's lock (worklist 60, identity/screenlock.py) ----------------------------------------
     @app.post("/v1/auth/screen/lock", operation_id="auth.screen.lock", tags=["auth"], response_model=ScreenLockResult,
               responses=R(401, 403))

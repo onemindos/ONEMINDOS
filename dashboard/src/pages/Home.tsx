@@ -9,7 +9,7 @@ import { useNavigate } from 'react-router';
 import { DesktopHome, HomeScreen, StateView, useOptionalCustomize, useToast, type ActionSummary, type BackupStatus, type StorageStatus, type HomeData, type HomeLayout, type HomeLoadable } from '@onemind/ui';
 import { ApiError } from '../api/types';
 import { useHomeExtras } from '../data/homeExtras';
-import { homeActivity, toActionSummary, toHomeApp, toHomeNode } from '../data/adapters';
+import { homeActivity, onBox, toActionSummary, toHomeApp, toHomeNode } from '../data/adapters';
 import { PASSKEY_NOT_USED, PASSKEY_UNAVAILABLE } from '../lib/approve';
 import { errorText, useHub, type Hub } from '../data/hub';
 import { useHomeBackups } from '../data/homeBackups';
@@ -18,6 +18,7 @@ import { useBoxStatus } from '../data/homeStatus';
 import { useHomeStorage } from '../data/homeStorage';
 import { loadable } from '../data/loadable';
 import { homeLayoutStore } from '../data/prefs';
+import { useOpenApp } from '../lib/appOpener';
 import { useSignedIn } from '../session';
 import { href } from '../shell/routes';
 import { decideState, showsNav } from '../shell/roles';
@@ -75,10 +76,11 @@ export function Home() {
   const shell = useShell();
   const customize = useOptionalCustomize();
   const { apps } = useHub();
+  const { opening, open } = useOpenApp();
   if (shell.view === 'unknown') return <StateView state="loading" what="Checking your role" skeleton="list" />;
   // On the desktop the run bar lives in the dock (shell/RunBar.tsx); the Console view keeps it on Home.
   const commandBar = customize?.prefs.commandBar && shell.layout !== 'desktop'
-    ? <HomeCommandBar openPalette={shell.openPalette} apps={shell.role === 'owner' ? apps.data ?? [] : []} />
+    ? <HomeCommandBar openPalette={shell.openPalette} opening={opening} onOpen={open} apps={shell.role === 'owner' ? apps.data ?? [] : []} />
     : undefined;
   return shell.view === 'simple' ? <SimpleHome commandBar={commandBar} /> : <ProHome commandBar={commandBar} />;
 }
@@ -152,7 +154,7 @@ function ProHome({ commandBar }: { commandBar: ReactNode }) {
     mesh: pro ? href.nodes : '',
     apps: href.market,
     storage: pro ? href.storage : '',
-    app: (id: string) => (hub.apps.data?.find((a) => a.id === id)?.installed ? href.manage(id) : href.app(id)),
+    app: (id: string) => (hub.apps.data?.some((a) => a.id === id && onBox(a)) ? href.manage(id) : href.app(id)),
     approval: (id: string) => href.approval(id),
   };
 

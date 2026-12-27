@@ -57,7 +57,7 @@ function ChangePassword() {
 }
 
 export function Account() {
-  const { api, signOut } = useSignedIn();
+  const { api, leave } = useSignedIn();
   const hub = useHub();
   const toast = useToast();
   const run = useRun();
@@ -77,7 +77,7 @@ export function Account() {
       <PageHeader title={t('account.title')} lede={t('account.lede')} />
       <Load res={me} what="Loading your account">
         {(m) => (
-          <Card title={m.principal.display_name ?? m.principal.id} subtitle={`${m.principal.kind}${m.principal.role ? `, ${m.principal.role}` : ''}`} aside={<Button variant="ghost" onClick={signOut}>{t('account.signout')}</Button>}>
+          <Card title={m.principal.display_name ?? m.principal.id} subtitle={`${m.principal.kind}${m.principal.role ? `, ${m.principal.role}` : ''}`} aside={<Button variant="ghost" onClick={leave}>{t('account.signout')}</Button>}>
             <p className="om-hint">{t('account.stepup')}</p>
             <StatusPill tone={m.step_up.passkeys_active ? 'ok' : 'neutral'} label={m.step_up.passkeys_active ? 'Passkeys active' : 'No passkey yet'} />
           </Card>

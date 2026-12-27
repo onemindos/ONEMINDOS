@@ -37,7 +37,7 @@ const routes = createRoutesFromElements(screens);
 export function routeFor(path: string) {
   const match = matchRoutes(routes, path)?.at(-1);
   const handle = match?.route.handle as { screen: (typeof SCREENS)[number]; owner?: string } | undefined;
-  return handle && { ...handle, section: match?.params.section };
+  return handle && { ...handle, params: match!.params, section: match!.params.section };
 }
 
 const loading = <StateView state="loading" what="This screen" skeleton="list" />;

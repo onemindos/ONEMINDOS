@@ -22,7 +22,7 @@ LEGACY_LABELS = ("onemind-local", "onemind-gate", "onemind-mq")
 UNTRUSTED_TRIGGERS = {"pull_request_target", "workflow_run", "issue_comment"}
 HOSTED_ONLY_WORKFLOWS = {
     "release.yml", "security-nightly.yml", "catalogue-publish.yml", "changes-collect.yml",
-    "dev-build.yml", "apps-gate-all.yml", "desktop-release.yml",
+    "dev-build.yml", "apps-gate-all.yml", "desktop-release.yml", "release-on-merge.yml",
 }
 
 

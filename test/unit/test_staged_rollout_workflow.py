@@ -69,7 +69,9 @@ class StagedRolloutWorkflow(unittest.TestCase):
         self.assertEqual(self.jobs["decide"]["outputs"]["version"], "${{ steps.pick.outputs.version }}")
 
     def test_a_rollout_change_builds_nothing(self):
-        self.assertIn("!inputs.rollout_version", self.jobs["check"]["if"])   # check gates rauc-keys, decide and build
+        self.assertIn("!inputs.rollout_version", self.jobs["rauc-keys"]["if"])   # rauc-keys gates decide and build
+        self.assertIn("rauc-keys", self.jobs["decide"]["needs"])
+        self.assertIn("!inputs.rollout_version", step(self.jobs["first-checks"], "check: package list")["if"])
         self.assertIn("inputs.rollout_version != ''", self.jobs["timestamp"]["if"])
         self.assertIn("github.event.schedule == '41 */6 * * *'", self.jobs["timestamp"]["if"])
 

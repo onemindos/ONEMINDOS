@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { OneMind, OneMindError, type components } from '@onemind/sdk';
-import { Card, PageHeader } from '@onemind/ui';
+import { Card, PageHeader, TableScroll } from '@onemind/ui';
 import { ApiError } from '../api/types';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
@@ -274,13 +274,13 @@ export function SettingsActivityMonitor() {
     <PageHeader title="Activity monitor" />
     <Card title="Apps and system services">
       {(usage.error || services.error) && <p role="status">Some current metrics are unknown. Older figures are marked stale.</p>}
-      <table><thead><tr>
+      <TableScroll label="Apps and system services"><table><thead><tr>
         <th scope="col" aria-sort={sort === 'name' ? 'ascending' : 'none'}><button type="button" onClick={() => setSort('name')}>Name</button></th>
         <th scope="col" aria-sort={sort === 'cpu' ? 'descending' : 'none'}><button type="button" onClick={() => setSort('cpu')}>CPU (mCPU)</button></th>
         <th scope="col" aria-sort={sort === 'memory' ? 'descending' : 'none'}><button type="button" onClick={() => setSort('memory')}>Memory (MiB)</button></th>
       </tr></thead><tbody>{rows.map((item) => <tr key={item.id} className={item.stale ? 'om-hint' : undefined}>
         <th scope="row">{item.name}{item.stale && ' · Stale'}</th><td>{item.cpu ?? 'Unknown'}</td><td>{item.memory?.toFixed(1) ?? 'Unknown'}</td>
-      </tr>)}</tbody></table>
+      </tr>)}</tbody></table></TableScroll>
       {!rows.length && <p>No measurements are available.</p>}
       <Link to="/usage">Usage history</Link>
     </Card>

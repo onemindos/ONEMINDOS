@@ -83,17 +83,32 @@ Originals keep their own names as plain files, so the photos survive without One
 
 ## 5. Receipt levels: `on_box`, `in_backup`, `in_verified_backup`
 
-The levels come from the backup coordinator's events (contract §12.8 v1 types), received in-process through `gw.events.subscribe`:
+> **In plain words.** Every photo carries a mark that says how safe it is. When a backup finishes, the backup service tells Photos which run it was. Photos looks that run up and asks one question: did it really copy the photo folder? If it did, every photo stored before the run started is now "in a backup". Later, a restore check takes the newest backup, puts its files back in a scratch folder and reads them all. If it passes, and Photos knows that backup, the same photos become "in a verified backup". A photo that arrives while a backup runs, or after it, waits for the next one. When something is unclear, the mark stays where it was.
 
-| Event | Payload Photos reads | Effect |
+Photos hears the backup service's events in-process (`gw.events.subscribe`):
+
+| Event | What Photos reads | Effect |
 |---|---|---|
-| `backup.run.finished` | `result: "succeeded"`, `snapshot_id`, `target_id`, `started_at` (RFC 3339), `units` containing `"photos"`, optional `finished_at` | records the snapshot |
-| `backup.verify.finished` | `result: "passed"`, `snapshot_id`, `target_id`, `unit: "photos"` (or `units`) | marks that snapshot verified |
-| `backup.snapshot.removed` (**proposed**, not in §12.8 yet) | `snapshot_id` or `snapshot_ids`, `target_id` (without it, the ids match on every target) | the snapshot no longer counts |
+| `backup.run.finished` | `run_id`, then that run's own record: its state, when it started, each unit's snapshot, and which folders it carried | records each snapshot that holds the photo folder |
+| `backup.verify.finished` | `passed`: every `{unit, snapshot_id}` that was restored and read back | marks those of them verified that were recorded above |
+| `backup.snapshot.removed` (**proposed**, not in contract §12.8 yet; nothing sends it today) | `snapshot_id` or `snapshot_ids`, `target_id` (without it, the ids match on every target) | the snapshot no longer counts |
 
-**Rule:** a photo is `in_backup` when it was on the box before the newest kept snapshot of the `photos` unit **started**, where "on the box" is the time read after its library file was linked and fsynced (or healed), and `in_verified_backup` when it was on the box before the newest kept **verified** snapshot started. Library files are never deleted yet, so a snapshot holds everything that existed when it started. Other events, failed runs and runs without the `photos` unit change nothing. Coverage counts per phone: `total` and `on_box` are the phone's receipts (equal until Trash exists), `backed_up` and `verified` apply the rule.
+**Which snapshot holds the photo folder** is answered in one place, `snapshots_holding` in `core/onemind_core/backups/units.py`, from what the run recorded and never from a unit name kept in Photos:
 
-**Asks of the backup stream** (CORE-BACKUP-8, gateway coordinator K3): back up `ONEMIND_PHOTOS_DIR` together with the gateway database as unit `photos`; publish the two §12.8 events with the fields above through `gw.events.publish_event`; add `backup.snapshot.removed` (contract owner) so a deleted or pruned snapshot stops counting. Without these events every photo stays `on_box`, which is the safe default.
+- **On a box from the image** the folder is copied inside the agent's `system` unit. First boot tells the gateway which folders the agent copies, and each run notes the ones its `system` snapshot carried (`carried`: a fingerprint of the folder, never its path).
+- **An agent with a `photos` unit** of the folder's own counts too. No agent makes one today.
+- **In development** nothing says that a folder is copied, so photos stay `on_box`. So they do on a box whose `ONEMIND_PHOTOS_DIR` points to a place the agent does not copy.
+
+A unit that failed never counts, even when it names a snapshot: the agent keeps a copy that missed files.
+
+**Only backup places the box still has count.** Photos stores the place with each snapshot and asks the backup service for its list of places whenever it reads a level. So when an owner removes a place, what only that place held goes back to `on_box` at once. A place removed while its backup is still running counts for nothing, although that run is recorded after the removal. A disk that is added again is a new place and counts from its next backup. Which copy counts when a box has two places is a later design: today any place the box still has counts.
+
+**Rule:** a photo is `in_backup` when it was on the box before the run that made the newest kept snapshot of the photo folder, in a place the box still has, **started**, where "on the box" is the time read after its library file was linked and fsynced (or healed), and `in_verified_backup` when it was on the box before the run of the newest kept **verified** snapshot started. Library files are never deleted yet, so a snapshot holds everything that existed when its run started. Failed runs, failed checks, checks of other units and snapshots Photos never recorded change nothing. Coverage counts per phone: `total` and `on_box` are the phone's receipts (equal until Trash exists), `backed_up` and `verified` apply the rule.
+
+**Still open** (CORE-BACKUP-8):
+
+- **Pruned snapshots keep counting.** Nothing sends `backup.snapshot.removed`, so the level does not drop when a snapshot is pruned. Nothing may offer to delete a photo because of its level until that is closed. Two places already tell people that such a photo may go from the phone: the command line (`onemind photos coverage` calls the number "safe to free on the phone") and the phone app (its photo backup screen says an item is safe to delete from the phone once its backup has passed a restore check).
+- **The agent's own weekly restore check does not raise the level.** It reaches the gateway as `backup.maintenance_passed`, which names no snapshot. Only a check asked for through the gateway (`POST /v1/backups/verify`) counts.
 
 ## 6. Settings (`@config_section("photos")`)
 
@@ -113,7 +128,8 @@ Photos needs no setup: it is on by default and the library lives in the data fol
 
 | Where | What | Run |
 |---|---|---|
-| `core/tests/test_photos.py` (38) | Happy path; replay and the race with a finishing request; offsets, overflow, short last part; three drops (raw ASGI disconnects) then one stored copy; stall; restart (disk rehash); flock busy; expiry and sweep; digest mismatch; duplicates; same person's second phone; no oracle across people with one inode; concurrent identical uploads; "a receipt alone is no proof"; a damaged copy healed in the person's own file and its level reset; a deleted library file asked for again; edited photo; validation; receipt levels from events; a snapshot that starts while a file is stored does not count; a removal without a target; paging; limits; names | `make -C core test`, and with `ONEMIND_TEST_DB_URL=postgresql://…` |
+| `core/tests/test_photos.py` (38) | Happy path; replay and the race with a finishing request; offsets, overflow, short last part; three drops (raw ASGI disconnects) then one stored copy; stall; restart (disk rehash); flock busy; expiry and sweep; digest mismatch; duplicates; same person's second phone; no oracle across people with one inode; concurrent identical uploads; "a receipt alone is no proof"; a damaged copy healed in the person's own file and its level reset; a deleted library file asked for again; edited photo; validation; receipt levels from the backup service's own runs and checks; a snapshot that starts while a file is stored does not count; a removal without a target; paging; limits; names | `make -C core test`, and with `ONEMIND_TEST_DB_URL=postgresql://…` |
+| `core/tests/test_photos_backup_levels.py` | The levels of §5, with the gateway's own backup service making every event: on a box with the settings the image's first boot writes, and with a `photos` unit. A backup, then a passed check; a photo that arrives during the run; a folder no unit copies; and what must change nothing (a failed run, a copy that missed files, a failed check, another unit's check, an unknown snapshot) | the same |
 | `test/photos/mobile-e2e.test.ts` + `run-mobile-e2e.sh` | The phone's real `runBackup` engine, `HttpPhotosApi` and SHA-256 code against a live gateway. A library with a duplicate, a second run sending nothing, a half-delivered chunk resumed with every byte sent once, and a second person asked for every byte; then the box's files are counted | `test/photos/run-mobile-e2e.sh <mobile dir>` (needs `feat/mobile-photos`; skips without it) |
 
 Result on 2026-11-12 after review: the full core suite passes on SQLite (342) and the photos tests on PostgreSQL 17 (38) on macOS. Before review: the full core suite passed on SQLite and PostgreSQL 17 on macOS (338), and on SQLite on Debian 13 arm64 in a Lima VM (Linux 6.12; 337, run before the race test was added; the photos tests on both tmpfs and ext4). The end-to-end run passes against SQLite and PostgreSQL: 4 jest tests, and on the box 6 stored copies, 6 + 1 library files and an empty staging folder.
@@ -129,7 +145,7 @@ Result on 2026-11-12 after review: the full core suite passes on SQLite (342) an
 | Device principals and source-scoped upload tokens | CORE-MOBILE-2, UMB-CLIENT-2 | Today a phone uses its person's token |
 | Trash, and "Trash never satisfies a receipt" | UMB-PHOTO-5 | `on_box` equals `total` until Trash exists |
 | Orphan library links after a crash before commit; weekly rehash (`photos_blobs.verified_at`); integrity alerts | UMB-PHOTO-8 | |
-| `backup.snapshot.removed` event; `photos` backup unit | contract owner, CORE-BACKUP-8 | §5 |
+| `backup.snapshot.removed` event; the snapshot's id in the result of the agent's weekly restore check | contract owner, CORE-BACKUP-8 | §5 "Still open" |
 | EXIF dates, thumbnails, kinds | UMB-PHOTO-2 | Months use the phone's creation time |
 | Encryption at rest | CORE-SEC-5 (LUKS2) | Photos are not encrypted on disk until then |
 | CLI (`onemind photos …`), MCP tools, dashboard pages | UMB-PHOTO-10, -9, -5 | |

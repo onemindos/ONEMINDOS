@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0
+# One file on the writable disk is both the worker's switch and its settings.
+# A second flag could disagree after a power cut. Both units test the role too.
+# k3s.service pulls this job in even when its own ExecCondition skips it.
+[Unit]
+Description=Kubernetes worker for the OneMind hub
+After=k3s.service network-online.target tailscaled.service onemind-firstboot.service
+RequiresMountsFor=/data /etc/rancher/node /var/lib/rancher /var/lib/kubelet /var/lib/cni /var/log
+ConditionPathExists=/data/onemind/etc/k3s-agent.yaml
+StartLimitIntervalSec=0
+
+[Service]
+Type=notify
+ExecCondition=/usr/lib/onemind/onemind-k3s-state agent
+EnvironmentFile=-/data/onemind/etc/k3s.env
+ExecStartPre=-/sbin/modprobe br_netfilter
+ExecStartPre=-/sbin/modprobe overlay
+ExecStartPre=/bin/sh -c 'mkdir -p /data/k3s/agent/images && ln -sfn /usr/lib/onemind/k3s-airgap-images.tar.zst /data/k3s/agent/images/k3s-airgap-images.tar.zst'
+ExecStartPre=/usr/lib/onemind/k3s-starter-images
+ExecStartPre=/usr/bin/onemindd mesh wait-ip --timeout 120s
+ExecStart=/usr/local/bin/k3s agent --config /data/onemind/etc/k3s-agent.yaml --data-dir /data/k3s \
+    --private-registry /usr/lib/onemind/k3s-agent-registries.yaml --protect-kernel-defaults \
+    --kubelet-arg=system-reserved=cpu=250m,memory=512Mi,ephemeral-storage=512Mi \
+    --kubelet-arg=kube-reserved=cpu=250m,memory=512Mi,ephemeral-storage=512Mi \
+    --kubelet-arg=eviction-hard=memory.available<256Mi,nodefs.available<5%%,imagefs.available<5%% \
+    --kubelet-arg=fail-swap-on=false
+ExecStartPost=/usr/bin/systemctl start --no-block onemind-agent-engine.socket
+# containerd, CNI and pods need the same devices, mounts and cgroups as the server.
+KillMode=process
+Delegate=yes
+LimitNOFILE=1048576
+LimitNPROC=infinity
+TasksMax=infinity
+OOMScoreAdjust=-900
+MemoryMin=512M
+TimeoutStartSec=0
+Restart=always
+RestartSec=5s

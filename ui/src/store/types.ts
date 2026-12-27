@@ -187,6 +187,10 @@ export interface InstalledApp {
   url?: string;
   /** Replaces "behind the OneMind sign-in" (and its lock) when `url` is not behind it, e.g. a v0 hub's direct app port. */
   url_note?: string;
+  /** "Open" does something from here even without a `url`: a window, or a message that says where the app opens. */
+  can_open?: boolean;
+  /** Short text for the list when there is no `url` ("No page of its own"); `url_note` is then the whole reason. */
+  url_label?: string;
   update?: ReleaseNote;
   data_size?: string;
   last_backup?: string | null;

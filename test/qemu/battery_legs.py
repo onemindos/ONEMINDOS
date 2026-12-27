@@ -26,7 +26,8 @@ tests leg at about 100 minutes, splitting `boot` (73) would cost a runner and sa
 Since 2026-12-19 (founder decision, CRITERIA-DATAFAIL.md section 5, a dated amendment) pull_request and merge_group
 runs, and only those, split TD1-TD3 off: the `tests` leg runs with datafail=skip and a `datafail` leg runs T0, T1 and
 then TD1-TD3 on its own copy of the same fixtures (79 min on run 50455598019, TD1-TD3 about 21 of it). Every other
-event (schedule, push, workflow_dispatch; and every caller of battery.yml but image.yml) keeps the full order.
+event (schedule, push, workflow_dispatch) keeps the full order, and so does nightly.yml. The release run
+(security-nightly.yml) has three legs of its own since 2026-12-26: RELEASE_LEGS below (CRITERIA.md section 13).
 
 Pass rules are unchanged: SB1-SB9 and U1-U5 block, RS1-RS5 do not until their first green run (battery.yml's
 continue-on-error on the rescue step), so the evidence check below reports a missing or red RS but fails only on SB
@@ -85,6 +86,17 @@ TIER3_ROWS = [
      "firstboot": True, "firewall": False},
 ]
 
+# ---- The release run (security-nightly.yml, job battery-x86_64-efi; CRITERIA.md section 13, WO-142). ----
+# FULL_ORDER is what that job ran as one leg until 2026-12-26, in order (run 51748228403). Each case is owned by one leg.
+# `start` are the cases a leg repeats to bring its own box to the state its own cases start from; they fail the leg too.
+# Measured minutes of the cases in that run: updates 27.5; stale-ready 7.4 + 19.6 = 27.0; datafail 7.4 + 22.2 = 29.6.
+FULL_ORDER = ["T0", "T1", "TN0", "TN1", "TN2", "T2", "T11", "T3", "T4d", "T4", "T4v", "T5", "T5v", "TD1", "TD2", "TD3"]
+RELEASE_LEGS = {
+    "updates": {"start": [], "own": ["T0", "T1", "TN0", "TN1", "TN2", "T2", "T11", "T3", "T4d", "T4", "T4v"]},
+    "stale-ready": {"start": ["T0", "T1", "T3"], "own": ["T5", "T5v"]},
+    "datafail": {"start": ["T0", "T1", "T3"], "own": ["TD1", "TD2", "TD3"]},
+}
+
 # The dispatch input `only` of image.yml: one leg by name, or all. Smoke legs are test/qemu/smoke_legs.py LEGS.
 SMOKE_LEGS = ["firstboot", "rollback", "powercut", "bootlock"]
 BATTERY_ONLY = {"battery-boot": BOOT_ROW, "battery-tests": TESTS_ROW}
@@ -130,6 +142,21 @@ def check_model() -> list[str]:
     if set(MINUTES) != set(UNITS):
         errors.append(f"MINUTES and UNITS differ: {sorted(set(MINUTES) ^ set(UNITS))}")
     return errors
+
+
+def release_cases(leg: str) -> list[str]:
+    """Every case id one release leg must record, each exactly once."""
+    if leg not in RELEASE_LEGS:
+        raise ValueError(f"unknown release leg {leg!r}; one of {list(RELEASE_LEGS)}")
+    return RELEASE_LEGS[leg]["start"] + RELEASE_LEGS[leg]["own"]
+
+
+def release_leg_errors(leg: str, recorded: list[str]) -> list[str]:
+    """What stops a release leg from passing besides a verdict: a case missing, repeated or not its own."""
+    want = release_cases(leg)
+    return ([f"{c} not recorded" for c in want if c not in recorded]
+            + [f"{c} recorded {recorded.count(c)} times" for c in want if recorded.count(c) > 1]
+            + [f"{c} is not a case of this leg" for c in sorted(set(recorded) - set(want))])
 
 
 def leg_minutes(leg: str) -> float:

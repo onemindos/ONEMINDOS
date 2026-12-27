@@ -38,9 +38,12 @@ class ChannelQueue(unittest.TestCase):
         jobs = NIGHTLY["jobs"]
         self.assertEqual(jobs["timestamp"]["if"],
                          include + " || (github.event_name == 'workflow_dispatch' && inputs.rollout_version != '')")
-        self.assertEqual(jobs["update-unit"]["if"],
+        self.assertEqual(jobs["first-checks"]["if"],
                          "${{ !github.event.pull_request.draft && " + exclude + " }}")
         self.assertEqual(jobs["root-expiry"]["if"], "github.event_name != 'pull_request' && " + exclude)
 
     def test_skipping_update_unit_still_blocks_the_build(self):
-        self.assertEqual(NIGHTLY["jobs"]["check"]["needs"], "update-unit")
+        # The unit tests and the package list are steps of one job (WO-143); every build goes through decide, which
+        # needs that job. test_release_first_checks.py walks the whole graph for each kind of run.
+        self.assertIn("first-checks", NIGHTLY["jobs"]["decide"]["needs"])
+        self.assertNotIn("if", NIGHTLY["jobs"]["decide"])

@@ -320,14 +320,21 @@ export function InstalledList({ apps, state, now, jobs = [], manageHref, onOpen,
                   {up && <StatusPill tone="info" label="Update" dot={false} />}
                 </div>
                 <div className="om-store-irow-actions">
-                  {inst.url ? (
-                    <Button size="sm" icon="external" disabled={inst.state === 'stopped'} title={inst.state === 'stopped' ? 'Stopped: start it from Manage first' : undefined} onClick={() => onOpen(inst)}>
-                      Open<span className="om-visually-hidden"> {inst.app.name}</span>
-                    </Button>
-                  ) : (
-                    // A disabled "Open" never said why; a service with no web page says so instead (PRINCIPLES P1).
-                    <span className="om-store-noweb">No web page</span>
-                  )}
+                  <span className="om-store-open">
+                    {(inst.url || inst.can_open) && (
+                      <Button size="sm" icon="external" disabled={inst.state === 'stopped'} title={inst.state === 'stopped' ? 'Stopped: start it from Manage first' : undefined}
+                        aria-describedby={!inst.url && inst.url_label ? `open-note-${inst.app.id}` : undefined} onClick={() => onOpen(inst)}>
+                        Open<span className="om-visually-hidden"> {inst.app.name}</span>
+                      </Button>
+                    )}
+                    {!inst.url && (inst.url_label || !inst.can_open) && (
+                      // A disabled "Open" never said why; the row says it instead (PRINCIPLES P1).
+                      <span className="om-store-noweb" id={`open-note-${inst.app.id}`}>
+                        <span aria-hidden={inst.url_note ? true : undefined}>{inst.url_label ?? 'No web page'}</span>
+                        {inst.url_note && <span className="om-visually-hidden">{inst.url_note}</span>}
+                      </span>
+                    )}
+                  </span>
                   <a className="om-btn om-btn-ghost om-btn-sm" href={manageHref(inst.app.id)}>
                     Manage<span className="om-visually-hidden"> {inst.app.name}</span>
                   </a>

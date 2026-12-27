@@ -32,3 +32,19 @@ nvme-cli
 dnsmasq-base
 modemmanager
 lisgd
+
+# The PC desktop's typefaces and small Wayland tools (Debian main, x86_64-efi only).
+cliphist
+fonts-inter
+fonts-jetbrains-mono
+fonts-liberation
+fonts-noto-color-emoji
+fonts-noto-core
+fonts-unifont
+libnotify-bin
+slurp
+swappy
+wf-recorder
+wlsunset
+wob
+xdg-user-dirs

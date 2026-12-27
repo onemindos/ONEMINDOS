@@ -67,7 +67,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-it('launches registered destinations with concrete IDs and leaves unavailable apps out of the grid', async () => {
+it('launches registered destinations with concrete IDs, shows every installed app and leaves unavailable apps out of the grid', async () => {
   render(<MemoryRouter><AppsSpace /></MemoryRouter>);
   const apps = screen.getByRole('list', { name: 'OneMind apps' });
   expect(within(apps).getByRole('link', { name: /OneMap/ })).toHaveAttribute('href', '/map');
@@ -75,7 +75,13 @@ it('launches registered destinations with concrete IDs and leaves unavailable ap
   expect(within(apps).getByRole('link', { name: /Firefox installed/ })).toHaveAttribute('href', '/browser/firefox');
   expect(within(apps).getByRole('link', { name: 'Studio' })).toHaveAttribute('href', '/studio');
   expect(within(apps).getByRole('link', { name: 'Terminal' })).toHaveAttribute('href', '/terminal');
-  for (const name of ['Photos', 'Jellyfin', 'Vault', 'Wellness', 'Notebook', 'Nextcloud']) expect(within(apps).queryByText(name)).toBeNull();
+  for (const name of ['Photos', 'Jellyfin', 'Vault', 'Wellness']) expect(within(apps).queryByText(name)).toBeNull();
+  // WO-115: an installed app without a page of its own used to be missing here. It shows, and leads to its page in OneMind.
+  for (const [name, id] of [['Notebook', 'notebook'], ['Nextcloud', 'nextcloud']] as const) {
+    const link = within(apps).getByRole('link', { name: new RegExp(name) });
+    expect(link).toHaveAttribute('href', `/installed/${id}`);
+    expect(link).toHaveAccessibleDescription(`${name} has no page of its own. It works in the background.`);
+  }
   expect(within(apps).getAllByRole('listitem')).toHaveLength(within(apps).getAllByRole('link').length);
   expect(SCREENS.find(screen => screen.id === 'apps')?.path).toBe('/spaces-apps');
   expect(toRoute('/apps')).toBe('/market');

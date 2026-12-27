@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError } from '../api/types';
 import { noAnswer, type Asked } from '../data/hubState';
 import { useSession } from '../session';
+import { isLocked } from './browserSession';
 import { steadyNow, wallTime } from './steadyClock';
 
 /** A clock that ticks every `ms`, so "last seen Ns ago" keeps counting up. */
@@ -30,7 +31,7 @@ export interface Polled<T> {
  * Fetch now and every `intervalMs` (heartbeats arrive every 10 s, §1).
  * On error the previous data is KEPT but `error` is set, so screens can say
  * "could not refresh, showing data from N s ago" instead of pretending.
- * A 401 signs the user out.
+ * A 401 signs the user out, unless it says "locked": then the page waits for the unlock (session.tsx).
  */
 export function usePoll<T>(fn: () => Promise<T>, intervalMs = 10_000): Polled<T> {
   const { signOut } = useSession();
@@ -69,7 +70,7 @@ export function usePoll<T>(fn: () => Promise<T>, intervalMs = 10_000): Polled<T>
       if (!alive.current || seq < applied.current) return;
       settle(); // A newer failure must also fence off older successes.
       const err = e instanceof ApiError ? e : new ApiError(0, 'unknown', String(e));
-      if (err.code === 'unauthenticated') signOut();
+      if (err.code === 'unauthenticated' && !isLocked(err)) signOut();
       setError(err);
       if (noAnswer(err)) setMissedAt(steadyNow());
       else setAnsweredAt(steadyNow());

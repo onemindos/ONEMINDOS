@@ -4,9 +4,10 @@
 // Approvals: they cannot decide anything, and the hub would refuse the data anyway.
 import type { ReactNode } from 'react';
 import { Button, Card, HUB_CONNECTING, HUB_NEVER_HEARD, HubLine, PageHeader, StateView, StatusPill } from '@onemind/ui';
-import { openUrl } from '../data/adapters';
+import { onBox } from '../data/adapters';
 import { errorText, useHub, type Hub } from '../data/hub';
 import { noAnswer } from '../data/hubState';
+import { OpenNote, useOpenApp } from '../lib/appOpener';
 import type { Polled } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { href } from '../shell/routes';
@@ -36,7 +37,8 @@ export function SimpleHome({ commandBar }: { commandBar?: ReactNode }) {
   const hub = useHub();
   const { principal } = useSignedIn();
   const shell = useShell();
-  const apps = (hub.apps.data ?? []).filter((a) => a.installed);
+  const { opening, open } = useOpenApp();
+  const apps = (hub.apps.data ?? []).filter(onBox);
   const running = apps.filter((a) => a.status === 'running').length;
   const mine = hub.actionList.filter((a) => !principal || !a.requested_by || a.requested_by.id === principal.id);
   const live = hub.state === 'answering' || hub.state === 'connecting';
@@ -59,11 +61,17 @@ export function SimpleHome({ commandBar }: { commandBar?: ReactNode }) {
         ) : (
           <ul className="dash-list" aria-label="My apps">
             {apps.map((a) => {
-              const url = openUrl(a);
+              const how = opening(a);
+              const name = a.name ?? a.id;
+              const note = 'reason' in how ? `my-app-note-${a.id}` : undefined;
+              const asks = how.kind !== 'no-page' && how.kind !== 'not-running';
               return (
                 <li key={a.id}>
-                  {url ? <a href={url} target="_blank" rel="noopener noreferrer">{a.name ?? a.id}<span className="om-visually-hidden"> (opens in a new tab)</span></a> : <a href={href.app(a.id)}>{a.name ?? a.id}</a>}{' '}
-                  <StatusPill tone={!live ? 'neutral' : a.status === 'running' ? 'ok' : 'warn'} label={`${a.status === 'running' ? 'Running' : a.status.replace(/_/g, ' ')}${live ? '' : ' (last known)'}`} />
+                  {asks
+                    ? <button type="button" className="om-link" aria-describedby={note} onClick={() => open(a)}>{name}{how.kind === 'here' && <span className="om-visually-hidden"> (opens in a new tab)</span>}</button>
+                    : <a href={href.manage(a.id)} aria-describedby={note}>{name}</a>}{' '}
+                  <StatusPill tone={!live ? 'neutral' : a.status === 'running' ? 'ok' : 'warn'} label={`${a.status === 'running' ? 'Running' : a.status.replace(/_/g, ' ')}${live ? '' : ' (last known)'}`} />{' '}
+                  {note && <OpenNote id={note} opening={how} />}
                 </li>
               );
             })}
