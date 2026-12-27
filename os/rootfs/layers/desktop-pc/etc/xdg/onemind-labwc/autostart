@@ -1,7 +1,8 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
 # Issue #2330: the screen starts locked, first, before the bar, the dashboard or any app. An owner's OneMind password
-# opens it (swaylock, as after idle). If the lock cannot be shown, the session ends and greetd shows the safe screen.
+# opens it (the sign-in screen, as after idle; swaylock if that fails, WO-72). If no lock can be shown, the session ends
+# and greetd shows the safe screen.
 # boot-open lifts it only while no account has a password yet (the first owner is made on this screen).
 /usr/lib/onemind/onemind-display boot-lock || { /usr/bin/labwc --exit; exit 0; }
 /usr/lib/onemind/onemind-display boot-open &

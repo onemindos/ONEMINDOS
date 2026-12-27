@@ -36,6 +36,12 @@ brightnessctl grim kanshi swayidle wl-clipboard wlopm wlr-randr
 # timer fires or an owner locks the screen; its PAM file (etc/pam.d/swaylock) checks the typed password with the
 # gateway (pam_exec, libpam-modules, already on the image), so the owner's own OneMind password unlocks it.
 swaylock
+# WO-72: the sign-in screen that shows first (swaylock is its fallback; it cannot draw words or ask for a name). It is
+# our own program on the same session lock, through Debian's GTK 3 binding for it. libgtk-session-lock0 is named here
+# because the binding's package does not depend on it. From the trixie package index, on top of this image's lists:
+# 10 packages, 2.2 MB on the box, 0.5 MB in the update file (GTK 3, python3 and python3-gi are already here). None starts
+# a service.
+gir1.2-gtk-3.0 gir1.2-gtksessionlock-0.1 libgtk-session-lock0 python3-gi
 # I13: offline spoken alerts (`onemind say`, internal/say). espeak-ng with its voice data is 27.8 MB measured (research
 # DEBIAN-PACKAGES.md row 11, not 3.8); the sound goes out through PipeWire's pw-cat (audio line below). Debian's "piper" is a gaming-mouse
 # tool, not speech, and speech-dispatcher (28.5 MB) is skipped on purpose: espeak-ng is called directly.
