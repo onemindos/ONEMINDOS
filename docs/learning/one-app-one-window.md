@@ -10,6 +10,8 @@ The OneMind desktop uses one window ID per app under D-016. Addresses keep the p
 | Projects | `work` | `/work`, `/projects`, `/apps/work`, `/apps/projects` |
 | Library | `library` | My books at `/apps/library` and Offline at `/library` |
 
+Every other app at `/apps/<id>`, and each Market browser at `/browser/<id>`, shares a page with the others and still has its own window: `app:notes`, `browser:firefox`. An address that only leads on to a screen, such as `/apps/files`, uses that screen’s window. `windowIdForScreen` in `dashboard/src/screens/registry.ts` is the one place that decides this. Saved windows keep only their address, so windows saved by an older version come back in the right one.
+
 My books appears when the gateway reports the native Library app as available. Offline remains a Pro screen. The dock recognizes the old `app:library` pin at its saved position and uses one tile for both tabs. Library’s engines keep their existing interfaces. My books uses Calibre-Web at `/v1/native-library/library`, and Offline uses Kiwix at `/v1/content`. The OneMap and Projects commands remain `onemind map` and `onemind work`.
 
 ## Debian

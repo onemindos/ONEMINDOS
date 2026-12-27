@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { uuid4 } from '@onemind/sdk';
-import { LIMIT as MAX_WINDOWS } from '../wm/store';
 import { routeFor } from '../wm/ScreenRoutes';
 import { isSpaceWindowPath, LAYOUTS, MAX_SAVED_LAYOUTS, MAX_TABS, SPLIT_MAX, SPLIT_MIN,
   type Layout, type SavedSpaceLayout, type Space, type SpaceSlot, type SpaceWindow } from './model';
 
 export const MAX_SPACE_KIT_BYTES = 128 * 1024;
+/** The windows a layout in a file may hold: what every hub takes (SavedSpaceLayout in core/onemind_core/spaces.py). */
+const MAX_WINDOWS = 8;
 const FORMAT = 'onemind-space-kit';
 const ID = /^[a-z0-9][a-z0-9-]{0,63}(?![\s\S])/;
 const WALLPAPER = /^[a-z][a-z0-9-]{0,63}(?![\s\S])/;

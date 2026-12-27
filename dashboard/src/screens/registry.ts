@@ -3,6 +3,7 @@
 // src/screens/settings-pages/<id>.ts is one Settings sub-page. Vite's import.meta.glob finds them at
 // build time, so adding a screen touches no shared list ("How to add a screen" in dashboard/README.md).
 import type { NavItem } from '@onemind/ui';
+import { builtInScreenPath } from '../lib/appLinks';
 import type { ScreenDef, SettingsPageDef } from './types';
 
 const screenFiles = import.meta.glob<{ default: ScreenDef }>('./*/screen.ts', { eager: true });
@@ -16,6 +17,9 @@ export const SETTINGS_FILES: Record<string, SettingsPageDef | undefined> = Objec
 export const SCREENS: readonly ScreenDef[] = Object.values(SCREEN_FILES)
   .filter((s): s is ScreenDef => !!s)
   .sort((a, b) => a.order - b.order);
+
+/** Where each screen without a parameter in its address stands, by its id. */
+export const SCREEN_PATHS: ReadonlyMap<string, string> = new Map(SCREENS.filter((s) => !s.path.includes(':')).map((s) => [s.id, s.path]));
 
 export const SETTINGS_PAGES: ReadonlyMap<string, SettingsPageDef> = new Map(
   Object.values(SETTINGS_FILES)
@@ -39,10 +43,23 @@ export const appScreenOf = (screen: ScreenDef): ScreenDef => (screen.partOf && b
 /** An app's id for a screen part or a saved dock pin. */
 export const appIdFor = (id: string): string => id === 'app:library' ? 'library' : byId.get(id)?.partOf ?? id;
 
-/** Saved Legacy records keep the hub-backed app page and share the Legacy window. */
-export function windowIdForScreen(screen: ScreenDef, pathname: string): string {
+/** Saved Legacy records keep the hub-backed app page and belong to Legacy. */
+function navIdForScreen(screen: ScreenDef, pathname: string): string {
   if (screen.id === 'app' && pathname.startsWith('/apps/legacy/records/')) return 'legacy';
   return appScreenOf(screen).id;
+}
+
+/**
+ * The window an address belongs to: one app, one window. The one place that says so. `screen` is the page the address
+ * leads to. Apps that share a page (/apps/<id>, /browser/<id>) have a window each, `app:notes`; an app address that only
+ * leads on to a screen of its own (/apps/files) belongs to that screen's window.
+ */
+export function windowIdForScreen(screen: ScreenDef, pathname: string): string {
+  const id = navIdForScreen(screen, pathname);
+  const [, app, rest = ''] = /^\/(?:apps|browser)\/([^/]+)\/?(.*)$/i.exec(pathname) ?? [];
+  if (!app || (id !== 'app' && id !== 'browser')) return id;
+  const own = id === 'app' ? builtInScreenPath(app, rest, SCREEN_PATHS) : undefined;
+  return own ? navIdFor(own) : `${id}:${app.toLowerCase()}`;
 }
 
 const firstSegment = (path: string) => path.split('/').filter(Boolean)[0] ?? 'home';
@@ -62,7 +79,7 @@ function pageFor(pathname: string): ScreenDef | undefined {
 /** The screen a pathname belongs to (a detail page or tab counts), as a nav id. */
 export function navIdFor(pathname: string): string {
   const owner = pageFor(pathname);
-  return owner ? windowIdForScreen(owner, pathname) : firstSegment(pathname);
+  return owner ? navIdForScreen(owner, pathname) : firstSegment(pathname);
 }
 
 /** The page itself, also when it is one part of another app: the id its permission goes by. */

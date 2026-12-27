@@ -61,7 +61,7 @@ function hub(list: (token: string) => BuiltinApp[] | Response | Promise<BuiltinA
   }));
 }
 const appWindow = () => waitFor(() => {
-  const found = document.querySelector<HTMLElement>('[data-window-id="app"]');
+  const found = document.querySelector<HTMLElement>('[data-window-id^="app:"]');
   expect(found).not.toBeNull();
   return found!;
 });
@@ -189,7 +189,7 @@ it('keeps an app in the dock under its own name: recent after it closes, and pin
   const user = userEvent.setup();
   renderApp({ token: 'owner-demo', route: '/apps/calendar', mock: false });
   await user.click(await screen.findByRole('button', { name: 'Close Calendar' }));
-  await waitFor(() => expect(document.querySelector('[data-window-id="app"]')).toBeNull());
+  await waitFor(() => expect(document.querySelector('[data-window-id^="app:"]')).toBeNull());
   const tile = dock().getByRole('link', { name: 'Calendar' });
   expect(tile).toHaveAttribute('href', '/apps/calendar');
   expect(tile).not.toHaveAttribute('data-open');
@@ -210,7 +210,7 @@ it('gives the classic dock the same name and icon', async () => {
   neverApp();
 });
 
-it('says which app it closed to make room', async () => {
+it('keeps the oldest window open and named when a ninth one opens', async () => {
   hub(undefined, false);
   const rect = { x: 0, y: 0, width: 50, height: 50 };
   personStorage('owner')!.setItem('shell.windows', JSON.stringify(
@@ -219,7 +219,11 @@ it('says which app it closed to make room', async () => {
   renderApp({ token: 'owner-demo', mock: false });
   await screen.findByRole('region', { name: 'Calendar' });
   await openScreen(user, /Market/);
-  expect(await screen.findByText('Closed Calendar to make room')).toBeInTheDocument();
+  expect(await screen.findByRole('region', { name: 'Market' })).toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'Calendar' })).toBeInTheDocument();
+  expect(dock().getByRole('link', { name: 'Calendar' })).toBeInTheDocument();
+  expect(screen.queryByText(/to make room/)).toBeNull();
+  expect(screen.getByRole('region', { name: 'Storage' })).toBeInTheDocument();
 });
 
 it('asks for the built-in list on the classic desktop only while an app window is open', async () => {
