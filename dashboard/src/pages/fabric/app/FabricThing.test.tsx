@@ -9,7 +9,8 @@ import { FabricThing } from './FabricThing';
 import { placeOf, thingPath } from './parts';
 
 const shell = vi.hoisted(() => ({ view: 'pro', role: 'owner' }));
-vi.mock('../../../session', () => ({ useSignedIn: () => ({ token: 't', person: 'nia', mock: false, signOut: vi.fn(), api: {} }), useSession: () => ({ signOut: vi.fn() }) }));
+const signOut = vi.hoisted(() => vi.fn()); // the same one at every draw, as in the page: a new one would start every reading again
+vi.mock('../../../session', () => ({ useSignedIn: () => ({ token: 't', person: 'nia', mock: false, signOut, api: {} }), useSession: () => ({ signOut }) }));
 vi.mock('../../../shell/Shell', () => ({ useShell: () => shell }));
 vi.mock('../../../data/hub', () => ({ useHub: () => ({ now: Date.now(), freshness: 'live', canRequest: 'yes', nodes: {}, reloadAll: vi.fn() }) }));
 vi.mock('../../updates/Fleet', () => ({ Fleet: () => null }));
@@ -28,7 +29,7 @@ function hub(answers: Record<string, unknown> = {}) {
     '/v1/fleet': { members, sources: [], counts: {}, versions: [], active_rollout_id: null },
     '/v1/machines': [{ name: 'web', node_id: 'shed', state: 'running' }, { name: 'other', node_id: 'box', state: 'running' }],
     '/v1/engine': { monitor: { state: 'up' }, nodes: [{ node_id: 'shed', link: 'down', rtt: null, outbox: { lag: 12 } }] },
-    '/v1/audit/events': Array.from({ length: 8 }, (_, i) => ({ seq: i + 1, ts: '2026-12-26T10:00:00Z', event: `node.event${i + 1}`, data: {}, principal: null, action_id: null, hash: 'abcdefghij' })), ...answers,
+    '/v1/audit/events': Array.from({ length: 8 }, (_, i) => ({ seq: i + 1, ts: new Date(Date.now() - 3_600_000).toISOString(), event: `node.event${i + 1}`, data: {}, principal: null, action_id: null, hash: 'abcdefghij' })), ...answers,
   };
   vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
     const at = new URL(String(url), window.location.origin);
@@ -67,6 +68,25 @@ it('shows a computer: how it is and since when, what runs on it, its link, the n
   // It still answers, only late: there is nothing to wake.
   expect(screen.queryByRole('button', { name: 'Request wake' })).toBeNull();
   expect(await seriousViolations(container)).toEqual([]);
+});
+
+it('asks only for newer events once it has read the last week', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const event = (seq: number) => ({ seq, ts: new Date(Date.now() - 3_600_000).toISOString(), event: `node.event${seq}`, data: {}, principal: null, action_id: null, hash: 'abcdefghij' });
+    const sent = hub({ '/v1/audit/events': [event(7), event(8)] });
+    const asked = () => sent.filter(one => one.call.startsWith('/v1/audit')).map(one => new URLSearchParams(one.call.split('?')[1]).get('after_seq'));
+    open('node:shed');
+    await (await card('Lately')).findByText('node.event8');
+    expect(asked()).toEqual(['0']);
+    hub({ '/v1/audit/events': [event(9)] });
+    const next = vi.mocked(fetch);
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(await (await card('Lately')).findByText('node.event9')).toBeVisible();
+    expect(next.mock.calls.map(([url]) => String(url)).filter(url => url.includes('/v1/audit')).map(url => new URL(url, window.location.origin).searchParams.get('after_seq'))).toEqual(['8']);
+    // What was there before stays on the list.
+    expect(within(await (await card('Lately')).findByRole('list')).getAllByRole('link').map(link => link.textContent)).toEqual(['node.event9', 'node.event8', 'node.event7']);
+  } finally { vi.useRealTimers(); }
 });
 
 it('offers to wake a computer only when it is off', async () => {

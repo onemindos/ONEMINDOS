@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // One page for everything that joined, whatever it is: what it is, how it is and since when, what runs on it, its link,
 // where it is, what happened with it lately, and only what the hub offers for it. What the hub does not say is named.
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import type { components } from '@onemind/sdk';
 import { Button, Card, PageHeader, StatusPill, formatAgo, secondsSince } from '@onemind/ui';
@@ -61,7 +61,7 @@ function LiveThing({ token, id }: { token: string; id: string }) {
     </Card>
     {nodeId && <Runs token={token} nodeId={nodeId} />}
     {nodeId && mayOpen(PARTS.find(p => p.id === 'messages')!, view, role) && <LinkCard token={token} nodeId={nodeId} hub={m.kind === 'hub'} />}
-    <Card title="Lately">{nodeId ? <Lately token={token} nodeId={nodeId} /> : <p>The hub keeps no events for a single {(KIND_WORDS[m.kind] ?? 'thing').toLowerCase()} yet. <Link to="/activity">Everything that happened</Link></p>}</Card>
+    <Card title="Lately">{nodeId ? <Lately key={nodeId} token={token} nodeId={nodeId} /> : <p>The hub keeps no events for a single {(KIND_WORDS[m.kind] ?? 'thing').toLowerCase()} yet. <Link to="/activity">Everything that happened</Link></p>}</Card>
     <Card title="What you can do">
       <div className="dash-actions"><FleetActions member={m} reload={fleet.reload} onDone={setDone} />{own(m)}</div>
       {!m.actions?.length && !(m.kind === 'node' && m.health === 'offline') && <p className="om-hint">{role === 'owner' ? 'The hub offers no action of its own for this one.' : 'Only an owner is offered actions here.'}</p>}
@@ -118,15 +118,16 @@ function LinkCard({ token, nodeId, hub }: { token: string; nodeId: string; hub: 
 const PAGE = 500, LATEST = 6;
 function Lately({ token, nodeId }: { token: string; nodeId: string }) {
   const sdk = useGateway(token);
+  // Read so far: the newest events, and the number of the last one. After the first time only newer ones are asked for.
+  const read = useRef<{ last: Audit[]; after: number }>({ last: [], after: 0 });
   const events = usePoll(async () => {
     // The hub answers oldest first: read the last week to its end, so what is shown is really the newest.
     const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
-    let last: Audit[] = [], after = 0;
     for (let page = 0; page < 6; page++) {
-      const rows = await viaSdk(() => sdk.call<Audit[]>({ method: 'GET', path: `/v1/audit/events?${new URLSearchParams({ node_id: nodeId, since, limit: String(PAGE), after_seq: String(after) })}` }));
-      last = [...last, ...rows].slice(-LATEST);
-      if (rows.length < PAGE) return last.reverse().map(toAuditEntry);
-      after = rows.at(-1)!.seq;
+      const rows = await viaSdk(() => sdk.call<Audit[]>({ method: 'GET', path: `/v1/audit/events?${new URLSearchParams({ node_id: nodeId, since, limit: String(PAGE), after_seq: String(read.current.after) })}` }));
+      const last = [...read.current.last, ...rows.filter(row => row.seq > read.current.after)].slice(-LATEST);
+      read.current = { last, after: Math.max(read.current.after, rows.at(-1)?.seq ?? 0) };
+      if (rows.length < PAGE) return last.filter(row => Date.parse(row.ts) >= Date.parse(since)).reverse().map(toAuditEntry);
     }
     return null;
   }, 60_000);
