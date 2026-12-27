@@ -21,7 +21,7 @@ type Slot = NonNullable<PluginInfo['slots']>[number];
 /** The design's five places, in its order, with what each one means in plain words. */
 export const PLACES: { slot: Slot['slot']; label: string; adds: string }[] = [
   { slot: 'home_tile', label: 'Home tile', adds: 'A tile on Home' },
-  { slot: 'map_layer', label: 'Map layer', adds: 'Its own layer on the Map' },
+  { slot: 'map_layer', label: 'Map layer', adds: 'Its own layer in OneMap' },
   { slot: 'settings_panel', label: 'Settings panel', adds: 'Its own settings' },
   { slot: 'commands', label: 'Commands', adds: 'Commands you can run from the CLI and the run bar' },
   { slot: 'dock_item', label: 'Dock item', adds: 'Opens its own window from the dock' },

@@ -91,7 +91,7 @@ function Checklist({ day, personId, zone }: { day: Date; personId?: string; zone
   }
 
   return <Card title="Checklist" as="section">
-    <Link to="/work">Open Work</Link>
+    <Link to="/work">Open Projects</Link>
     {notice && <p role="status">{notice}</p>}
     {tasks.error && tasks.data && <p role="status">Work could not refresh. Showing the last checklist.</p>}
     <Load res={tasks} what="Work checklist">{(rows) => {

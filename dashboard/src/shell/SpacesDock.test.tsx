@@ -25,7 +25,7 @@ it('leaves the regular desktop dock in place while the preview is off', async ()
   renderApp({ token: 'owner-demo' });
   const main = within(await dock());
   expect(main.getByRole('button', { name: /screens and apps/ })).toBeInTheDocument();
-  expect(main.getByRole('link', { name: 'Map' })).toBeInTheDocument();
+  expect(main.getByRole('link', { name: 'OneMap' })).toBeInTheDocument();
   expect(main.queryByText('Legacy')).not.toBeInTheDocument();
   expect(await main.findByRole('link', { name: 'Fabric' })).toBeInTheDocument(); // one app, so it stands in this dock too
   expect(main.queryByText('Trash')).not.toBeInTheDocument();

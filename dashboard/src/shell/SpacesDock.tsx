@@ -2,6 +2,7 @@
 import { AppIcon, Dialog, LegacyMark, type AppIconProps, type NavItem } from '@onemind/ui';
 import { useEffect, useMemo, useState } from 'react';
 import { appScreen } from '../lib/appScreens';
+import { appIdFor } from '../screens/registry';
 import { useSignedIn } from '../session';
 import type { DockApp } from './DesktopShell';
 import { useShell } from './Shell';
@@ -112,8 +113,15 @@ export function SpacesDock({ dock, running, current, canUseTrash, more = [], app
       let next = item;
       if (item.id === 'home' && spacesAvailable) next = { ...item, href: '/spaces?show=home' };
       else if (item.id === 'map') next = { ...item, label: 'OneMap' };
+      const id = dockId(next);
+      // Library uses one tile for both tabs. While closed, prefer the native books when the hub offers them.
+      if (appIdFor(id) === 'library') {
+        const previous = out.get('library');
+        if (!previous || next.open || (next.app && !previous.open)) out.set('library', { ...next, id: 'library' });
+        return;
+      }
       // Two windows on one app (its page and its manage page): the second keeps its window's id, so both have a tile.
-      const key = out.has(dockId(next)) ? next.id : dockId(next);
+      const key = out.has(id) ? next.id : id;
       if (!out.has(key)) out.set(key, next);
     };
     // First, so on the box's own screen Terminal is the box's terminal; everywhere else it is the page below.

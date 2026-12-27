@@ -36,22 +36,38 @@ export const HUES: Readonly<Record<string, readonly [string, string]>> = Object.
 const byId = new Map(SCREENS.map((s) => [s.id, s]));
 /** The app a screen belongs to: itself, or the app it is one part of. */
 export const appScreenOf = (screen: ScreenDef): ScreenDef => (screen.partOf && byId.get(screen.partOf)) || screen;
-/** The same for an id that may be an app's or anything else's. */
-export const appIdFor = (id: string): string => byId.get(id)?.partOf ?? id;
+/** An app's id for a screen part or a saved dock pin. */
+export const appIdFor = (id: string): string => id === 'app:library' ? 'library' : byId.get(id)?.partOf ?? id;
+
+/** Saved Legacy records keep the hub-backed app page and share the Legacy window. */
+export function windowIdForScreen(screen: ScreenDef, pathname: string): string {
+  if (screen.id === 'app' && pathname.startsWith('/apps/legacy/records/')) return 'legacy';
+  return appScreenOf(screen).id;
+}
 
 const firstSegment = (path: string) => path.split('/').filter(Boolean)[0] ?? 'home';
+const screenPaths = SCREENS.flatMap(screen => [screen.path, ...(screen.extra ?? []).map(route => route.path)]
+  .map(path => ({ path, screen })));
+
+function pageFor(pathname: string): ScreenDef | undefined {
+  // A registered app at /apps/<id> takes precedence over the generic app route.
+  const path = pathname.toLowerCase().replace(/\/$/, '') || '/';
+  const exact = screenPaths.find(route => route.path === path);
+  if (exact) return exact.screen;
+  const nested = screenPaths.find(route => route.path.endsWith('/*') && !route.path.includes(':')
+    && path.startsWith(route.path.slice(0, -1)));
+  return nested?.screen ?? screenPaths.find(route => firstSegment(route.path) === firstSegment(path))?.screen;
+}
 
 /** The screen a pathname belongs to (a detail page or tab counts), as a nav id. */
 export function navIdFor(pathname: string): string {
-  const seg = firstSegment(pathname);
-  const owner = SCREENS.find((s) => [s.path, ...(s.extra ?? []).map((e) => e.path)].some((p) => firstSegment(p) === seg));
-  return owner ? appScreenOf(owner).id : seg;
+  const owner = pageFor(pathname);
+  return owner ? windowIdForScreen(owner, pathname) : firstSegment(pathname);
 }
 
 /** The page itself, also when it is one part of another app: the id its permission goes by. */
 export function pageIdFor(pathname: string): string {
-  const seg = firstSegment(pathname);
-  return SCREENS.find((s) => [s.path, ...(s.extra ?? []).map((e) => e.path)].some((p) => firstSegment(p) === seg))?.id ?? seg;
+  return pageFor(pathname)?.id ?? firstSegment(pathname);
 }
 
 /** The sidebar / Launchpad items; `waiting` fills the Approvals badge. */

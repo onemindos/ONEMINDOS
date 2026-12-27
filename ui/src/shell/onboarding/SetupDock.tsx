@@ -11,7 +11,7 @@ import { ShellIcon, type ShellIconName } from '../icons';
 /** The Atlas dock's built-in items, in dock order (dashboard screens: Home, Map, Approvals, Files, Market). */
 const BUILT_IN: Array<{ id: string; label: string; icon: ShellIconName }> = [
   { id: 'home', label: 'Home', icon: 'home' },
-  { id: 'map', label: 'Map', icon: 'globe' },
+  { id: 'map', label: 'OneMap', icon: 'globe' },
   { id: 'approvals', label: 'Approvals', icon: 'approvals' },
   { id: 'files', label: 'Files', icon: 'folder' },
   { id: 'market', label: 'Market', icon: 'apps' },

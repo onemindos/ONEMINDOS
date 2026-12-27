@@ -47,7 +47,7 @@ export function OfflineMaps({ token }: { token: string }) {
   if (packs.error?.status === 403 && !packs.data) return null;
   return (
     <Card as="article" title="Offline maps">
-      <p>Map packs let maps work without the internet. They use disk space on this box. To add a region or import a map file, open <Link to="/map">Map</Link> and choose Map data.</p>
+      <p>Map packs let maps work without the internet. They use disk space on this box. To add a region or import a map file, open <Link to="/map">OneMap</Link> and choose Map data.</p>
       {filed && (
         <p role="status" className="om-note">
           Request {filed} was filed. <Link to="/approvals">Review it in Approvals</Link>: the pack stays until you approve.

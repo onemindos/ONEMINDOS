@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import screen from '../screens/legacy/screen';
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import type { components } from '@onemind/sdk';
@@ -67,7 +68,7 @@ export function Legacy() {
 
   return <div ref={workspace} className="dash-stack om-legacy-workspace">
     <LegacyMark size={40} />
-    <PageHeader title="Legacy" />
+    <PageHeader title={screen.title} />
     <Tabs key={tabsKey} label="Legacy" selected={tab} onChange={setTab} tabs={[
       { id: 'chat', label: 'Chat', keepMounted: true, content: mock
         ? <Card title="Chat"><p>Connect to a hub to chat with Legacy.</p></Card>

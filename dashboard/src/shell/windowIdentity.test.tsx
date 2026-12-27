@@ -98,6 +98,9 @@ it('names an app address after the app, and every other screen as before', () =>
   expect(title('/apps/files')).toBe('Files');
   expect(title('/apps/home')).toBe('Home');
   expect(title('/apps/legacy/records/1')).toBe('Legacy');
+  expect(title('/apps/onemap')).toBe('OneMap');
+  expect(title('/apps/work')).toBe('Projects');
+  expect(title('/library')).toBe('Library');
   expect(title('/apps/library')).toBe('Library');
   expect(title('/apps/library', { builtins: [LIBRARY] })).toBe('Library');
 
