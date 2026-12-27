@@ -12,6 +12,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.security import HTTPBearer
 from pydantic import BaseModel, Field, SecretStr, field_validator
 
+from .static import dashboard_index
 from ..apimodels import Action
 from ..auth import Principal
 from ..context import Gateway
@@ -23,7 +24,6 @@ from ..identity.approver_keys import KeyKind
 from ..identity.family_invites import FamilyInvites
 from ..jsonbody import JsonBody
 from ..permissions.remember import RememberChoice
-from .static import dashboard_index
 
 SIGNIN_HTML = Path(__file__).resolve().parent.parent / "identity" / "signin.html"
 
