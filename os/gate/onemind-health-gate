@@ -57,9 +57,16 @@ host_helper() {
 # One round of checks. An edge (role leaf, #751) runs no k3s server, so it is judged by the leaf check;
 # the role is read on every round, because first boot writes it while the gate is already running.
 leaf_box() { grep -qsx leaf "$STATE/etc/role"; }
+# A worker with the k3s agent's settings file runs the hub's agent and no cluster of its own (WO-55), so it is judged by
+# the agent check. The same two facts pick the service: onemind_k3s_state.py, select_k3s (a dangling link counts too).
+agent_box() {
+  [ "$(cat "$STATE/etc/role" 2>/dev/null)" = worker ] &&
+    { [ -e "$STATE/etc/k3s-agent.yaml" ] || [ -L "$STATE/etc/k3s-agent.yaml" ]; }
+}
 check() {
   local probe=/usr/lib/onemind/onemind-k3s-check
   leaf_box && probe=/usr/lib/onemind/onemind-leaf-check
+  agent_box && probe=/usr/lib/onemind/onemind-agent-check
   "$@" "$probe"
 }
 # Use uptime for the trial deadline so clock synchronization cannot shorten or extend it.
@@ -81,10 +88,10 @@ commit() { # mark-good booted; never fail silently (LAB-rauc finding 4)
   if e=$(rauc status mark-good booted 2>&1); then uki_record; return 0; fi
   log "COMMIT-ERROR: $(echo "$e" | tail -n1)"; return 1
 }
-watch_only() { # committed/fell-back boots: report k3s (or, on an edge, leaf) health, no action
+watch_only() { # committed/fell-back boots: report k3s (or, on an edge, leaf; on a worker, agent) health, no action
   local t0=$SECONDS r
   while [ $((SECONDS - t0)) -lt "$TIMEOUT" ]; do
-    WHAT=K3S; leaf_box && WHAT=LEAF
+    WHAT=K3S; leaf_box && WHAT=LEAF; agent_box && WHAT=AGENT
     r=$(check) && { log "${WHAT}-FRESH ok after $((SECONDS - t0))s: $r"; report_host; return; }
     sleep "$INTERVAL"
   done
@@ -140,7 +147,8 @@ trial)
       [ "$now" -lt "$deadline" ] || break
       # K3s imports its air-gap archives before kubelet starts. Only a pass or G3-G6
       # proves that both G1 (API) and G2 (fresh local kubelet) passed this round.
-      if [ "$kubelet_ready" = 0 ] && ! leaf_box &&
+      # An agent keeps the absolute limit: a hub that is away must not use up a shorter one.
+      if [ "$kubelet_ready" = 0 ] && ! leaf_box && ! agent_box &&
         [[ $result == ok\ * || $result == fail\ G[3-6]:* ]]; then
         kubelet_ready=1
         health_deadline=$((now + TIMEOUT))
@@ -163,7 +171,11 @@ trial)
           fi
           ok=0   # refused commit: keep trying until the deadline [C-LAB-debian-rugix-024]
         fi
+      elif [[ $result == wait\ * ]]; then   # only the agent check: this machine is fine, its hub is silent
+        log "CHECK wait at $((now - t0))s: $r"   # no pass, and the passes so far stay
       else
+        # The verdict on an agent reads the last line, so a round that broke off must not leave an old "wait" there.
+        [ -n "$result" ] || ! agent_box || r="fail: the check ended without a line"
         ok=0; log "CHECK fail at $((now - t0))s: $r"
         g=$(echo "$r" | sed -n 's/^fail G\([0-9]\).*/\1/p'); [ "${g:-0}" -gt "$worst" ] && worst=$g
       fi
@@ -176,6 +188,11 @@ trial)
   # Verdict (rev. 4): only a round that got past G1-G3 and then failed on a core pod (G4)
   # is "environment-bad" (re-offered, bounded); everything else is "image-bad" (final).
   verdict=image-bad; [ "$worst" = 4 ] && verdict=environment-bad
+  # An agent has no core pods. There the end counts, not the worst: only when the last full round says that every
+  # local check passed and the hub was silent is it the environment. A slow start before that changes nothing.
+  if agent_box; then
+    verdict=image-bad; [[ $r == wait\ * ]] && verdict=environment-bad
+  fi
   if [ "$(envget "${OTHER}_OK")" = 1 ]; then
     rauc status mark-bad booted >/dev/null 2>&1
     clear_pending

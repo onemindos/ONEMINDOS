@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useNavigate, useParams } from 'react-router';
+import { useParams } from 'react-router';
 import { InstalledList, PageHeader, type InstalledApp, type StoreActionRequest } from '@onemind/ui';
-import { toInstalled } from '../data/adapters';
-import { openAppOrSay } from '../lib/openApp';
-import { useSignedIn } from '../session';
+import { onBox, toInstalled } from '../data/adapters';
+import { useOpenApp } from '../lib/appOpener';
 import { useHub } from '../data/hub';
 import { href } from '../shell/routes';
 import { useShell } from '../shell/Shell';
@@ -16,12 +15,11 @@ import { OpenWith } from './default-apps/DefaultApps';
 export function Installed() {
   const hub = useHub();
   const shell = useShell();
-  const { api } = useSignedIn();
+  const { open, box } = useOpenApp();
   const { appId } = useParams();
-  const navigate = useNavigate();
   const state = loadState(hub.apps, hub);
   const checkedAt = hub.asOf ?? new Date(0).toISOString();
-  const installed: InstalledApp[] = (hub.apps.data ?? []).filter((a) => a.installed || ['stopped', 'failed', 'unknown', 'starting', 'stopping', 'restarting', 'updating', 'configuring', 'removing'].includes(a.status)).map((a) => toInstalled(a, checkedAt));
+  const installed: InstalledApp[] = (hub.apps.data ?? []).filter(onBox).map((a) => toInstalled(a, checkedAt, undefined, box));
 
   const onRequest = (req: StoreActionRequest) => {
     // Data deletion is a separate owner-only action, not a remove option.
@@ -36,8 +34,8 @@ export function Installed() {
     <AppRegistryCard />
     <AppFabricState nameFor={(id) => hub.nodes.data?.find((n) => n.node_id === id)?.hostname ?? id} />
     <InstalledList apps={installed} state={state} now={hub.now} manageHref={href.manage} onOpen={(inst) => {
-      if (hub.apps.data?.find((a) => a.id === inst.app.id)?.browser) navigate(href.browser(inst.app.id));  // #692
-      else if (inst.url) openAppOrSay(api, inst.app.name || inst.app.id, inst.url);
+      const app = hub.apps.data?.find((a) => a.id === inst.app.id);
+      if (app) open(app);
     }} onRequest={onRequest} onRetry={hub.reloadAll} />
     <p className="om-hint">Removal keeps app data. Deleting data is a separate owner-only operation.</p>
   </>;

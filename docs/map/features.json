@@ -279,11 +279,11 @@
       "area": "Built-in apps and connectors",
       "feature": "Notes",
       "status": "works",
-      "what": "Markdown notes with attachments, history and versions, saved on the box.",
+      "what": "Markdown notes in three columns, saved on the box: checklists, tags and places, search, files and pictures, earlier versions, sharing, several notes at once, recently deleted with bringing back.",
       "reach": "/apps/notes; records API; CLI; MCP",
-      "proof": "core/tests/test_notes_backend.py; apps/notes/Markdown.test.tsx",
-      "refs": "#1389, #1426",
-      "gap": "No backlinks; only 2 backend tests.",
+      "proof": "core/tests/test_notes_backend.py; apps/notes/*.test.ts(x); tests/e2e/specs/03f-notes.spec.ts",
+      "refs": "#1389, #1426, #2568",
+      "gap": "No backlinks, pinned notes or folders; a file may have up to 180 KiB.",
       "alsoIn": []
     },
     {

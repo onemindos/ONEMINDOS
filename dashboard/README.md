@@ -134,6 +134,25 @@ first part. `src/shell/spaces/SpaceMenu.tsx` is the menu; `SpacesWorkspace.tsx` 
 - **When the bar is full** the Space's name gets shorter first. "Needs you", STOP, the clock and the app's name keep
   their size. `tests/e2e/specs/03e-one-bar.spec.ts` measures that in a real browser.
 
+## A page fits its window
+
+A page asks how wide its own window is, not how wide the screen is. So the same page can stand in three columns in a
+large window and in one column in a small one, on the same screen. The browser does this by itself, without a script; it
+is called a container query.
+
+- **Who tells the page.** Five places carry the name `om-page`: a window, a panel of a Space, the desktop layer, the
+  Console view and a panel on a display. In a page's CSS write `@container om-page (max-width: 720px)`, not `@media`,
+  and `cqw` or `cqh` instead of `vw` or `vh`. The number is the room inside the padding, not the outer size.
+- **A list beside the page** moves above it in a narrow window. If it is so long that it would push the page's heading
+  out of view, fold it behind one button, as `MarketSidebar.tsx` does.
+- **What stays on the screen's width:** the frame around the pages (bar, dock, side menu) and full-screen pages such as
+  sign-in. The note beside `.om-main` in `ui/src/styles/components.css` says which is which.
+- **A wide table** goes into `TableScroll` from `@onemind/ui`: it scrolls inside itself, with the keyboard too.
+- **No `position: fixed` inside a page.** Some browsers then measure it from the page and not from the screen. Draw it
+  into `<body>` with a portal, as a dialog does.
+- **The test** is `ui/test/e2e/pages-fit.spec.ts`. It opens every page and pulls its window from 1600 to 480 px. A new
+  page needs one line there, or the test fails.
+
 ## Roles in the UI
 
 - **owner**: can request installs and approve or deny.
@@ -143,6 +162,23 @@ first part. `src/shell/spaces/SpaceMenu.tsx` is the menu; `SpacesWorkspace.tsx` 
 Against a real gateway the UI cannot know your role in advance (see gaps). It leaves the buttons
 on, the gateway enforces owner-only, and after a `403 permission_denied` the buttons switch off.
 The gateway is the security boundary; the UI only avoids offering what will be refused.
+
+## How opening an app works
+
+An installed app opens at its own name below the box's name, `<app>.<box>.local`, behind the OneMind sign-in, never at a raw port.
+An IP address or a public name has no names below it, so from there the app cannot open. One function gives the answer,
+`appOpening` in `src/data/adapters.ts`, and one hook carries it out, `useOpenApp` in `src/lib/appOpener.tsx`:
+
+| Answer | What the person gets |
+|---|---|
+| `here` | the app in a new tab, after the app sign-in |
+| `window` | a browser app in its OneMind window |
+| `elsewhere` | the reason, a link to the same app on the box's own name (from `GET /v1/instance/address`), and the help page `/help/box-name` |
+| `own-screen` | the reason (the page runs on `localhost`) |
+| `not-running`, `no-page` | the app's page in OneMind, with the reason on its card |
+
+A new list of installed apps filters with `onBox` (stopped apps count as installed) and opens with `useOpenApp().open(app)`.
+Do not call `openUrl` in a screen: it returns nothing for half of the cases above.
 
 ## v0 shortcuts (from the contract, listed as required)
 
@@ -161,7 +197,7 @@ The gateway is the security boundary; the UI only avoids offering what will be r
 - **Install progress** is the action state only (approved → applying → done); the executor reports
   no steps or health in v0. "Installed" is shown, never "Running".
 - **No placement plan:** the install review skips the node step and says the hub picks the node.
-- **Open** uses `http(s)://<this host>:<web_port>/`; per-app addresses behind the gateway login are §12 / SEC-P2.
+- **Open** works on a page served by a `.local` name (see "How opening an app works"). On the box's own screen (`localhost`) apps do not open yet.
 - **Notifications** are derived from actions and offline nodes; read state is per person, in this browser only.
 - **Bundle size** is ~530 kB (168 kB gzip) in one chunk; route-level code splitting is a follow-up.
 - Colour contrast is not measurable in jsdom (axe's `color-contrast` is off in unit tests); the ui

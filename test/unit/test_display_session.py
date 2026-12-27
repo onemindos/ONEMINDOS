@@ -864,6 +864,139 @@ class SessionLoop(unittest.TestCase):
         self.assertEqual(ran, [])                                          # idle while locked: no second swaylock
 
 
+class SavedBrightness(unittest.TestCase):
+    """WO-70 (Latitude 5540, 2026-12-25): a brightness saved in Settings never reached the panel of a box that shows the
+    desktop. onemind-display.service may write the backlight (group video) but cannot see the desktop's session; the
+    session's own loop ran brightnessctl, which may not write there, and the failure was swallowed."""
+
+    SET = ["/usr/bin/busctl", "--quiet", "call", "org.freedesktop.login1", "/org/freedesktop/login1/session/auto",
+           "org.freedesktop.login1.Session", "SetBrightness", "ssu", "backlight"]
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.conf, self.runtime, self.sysfs = (os.path.join(folder.name, d) for d in ("conf", "runtime", "backlight"))
+        for d in (self.conf, self.runtime, self.sysfs):
+            os.mkdir(d)
+        open(os.path.join(self.runtime, "wayland-0"), "w").close()
+        self.saves, self.level, self.ran, self.logged = 0, None, [], []
+        for name, fake in (("BACKLIGHT", self.sysfs), ("log", self.logged.append), ("publish", lambda env: True)):
+            patch = unittest.mock.patch.object(disp, name, fake, create=True)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def panel(self, name, top=96000, kind="raw"):
+        os.mkdir(os.path.join(self.sysfs, name))
+        for f, text in (("max_brightness", top), ("type", kind)):
+            with open(os.path.join(self.sysfs, name, f), "w") as out:
+                out.write(f"{text}\n")
+
+    def save(self, percent):
+        """What the gateway writes (core/onemind_core/display.py save): the level, then settings.json last."""
+        self.saves += 1
+        with open(os.path.join(self.conf, "brightness"), "w") as f:
+            f.write(f"{percent}\n")
+        with open(os.path.join(self.conf, "settings.json"), "w") as f:
+            f.write(" " * self.saves)      # another size each time, so a coarse file clock cannot hide a save
+
+    def box(self, argv, env, check, timeout):
+        """The box's rights: this session's user is not in video, so brightnessctl is refused; logind sets the level."""
+        self.ran.append(argv)
+        if argv[0] == "/usr/bin/brightnessctl":
+            return subprocess.CompletedProcess(argv, 1, stdout="", stderr="Can't modify brightness: Permission denied\n")
+        self.assertEqual(argv[:-2], self.SET)
+        self.level = int(argv[-1])
+        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+    def session(self, rounds, run=None, between=lambda n: None, spawn=lambda argv, env: FakeProc(argv)):
+        """The desktop's own loop, as labwc's autostart starts it. between(n) runs after poll n."""
+        polls = iter(range(1, rounds + 1))
+        return disp.session({"XDG_RUNTIME_DIR": self.runtime, "WAYLAND_DISPLAY": "wayland-0"},
+                            serve=lambda **kw: disp.serve(self.conf, sleep=lambda s: between(next(polls)), spawn=spawn,
+                                                          run=run or self.box, rounds=rounds, screens=lambda env: None,
+                                                          running=lambda: [], **kw))
+
+    def test_a_saved_number_reaches_the_panel_when_the_service_sees_no_session(self):
+        self.panel("intel_backlight")
+        self.save(70)
+        disp.serve(self.conf, sleep=lambda s: None, spawn=lambda argv, env: self.fail("no session, nothing to start"),
+                   run=lambda *a, **k: self.fail("the service sees no session"), find=lambda: None, rounds=3)
+        self.assertEqual(self.session(1), 0)
+        self.assertEqual(self.level, 67200)                                # 70 % of 96000, at the session's start
+        self.assertEqual(self.logged, [])
+
+    def test_a_new_number_follows_on_the_next_poll_and_is_set_once(self):
+        self.panel("intel_backlight")
+        self.save(50)
+        levels = []
+        self.session(4, between=lambda n: (levels.append(self.level), n == 2 and self.save(70)))
+        self.assertEqual(levels, [48000, 48000, 67200, 67200])
+        self.assertEqual(self.ran, [[*self.SET, "intel_backlight", "48000"], [*self.SET, "intel_backlight", "67200"]])
+
+    def test_a_failure_is_one_log_line_with_the_exit_code_and_no_retry(self):
+        self.panel("intel_backlight")
+        self.save(70)
+        with open(os.path.join(self.conf, "swayidle.conf"), "w") as f:
+            f.write("timeout 600 'x'\n")
+
+        def refused(argv, env, check, timeout):
+            self.ran.append(argv)
+            return subprocess.CompletedProcess(argv, 1, stdout="", stderr="Call failed: Session is not in foreground\nmore\n")
+
+        def dies(argv, env):              # a helper that ends at once is started again on every poll; the level is not
+            p = FakeProc(argv)
+            p.alive = False
+            return p
+        self.session(4, run=refused, spawn=dies)
+        self.assertEqual(len(self.ran), 1)
+        self.assertEqual(self.logged, [f"brightness not set: {' '.join(self.ran[0])}: exit code 1: "
+                                       "Call failed: Session is not in foreground"])
+
+    def test_a_tool_that_cannot_run_is_logged_and_the_screen_goes_on(self):
+        self.panel("intel_backlight")
+        self.save(70)
+
+        def missing(argv, **kw):
+            raise FileNotFoundError(2, "No such file or directory", argv[0])
+        self.assertEqual(self.session(3, run=missing), 0)
+        self.assertEqual(len(self.logged), 1)
+        self.assertIn("/usr/bin/busctl", self.logged[0])
+
+    def test_the_kiosk_service_still_uses_brightnessctl_and_says_when_it_fails(self):
+        self.panel("intel_backlight")
+        self.save(70)
+        disp.serve(self.conf, sleep=lambda s: None, spawn=lambda argv, env: FakeProc(argv), run=self.box,
+                   find=lambda: ("/run/onemind-kiosk", "wayland-0"), rounds=3, screens=lambda env: None)
+        self.assertEqual(self.ran, [["/usr/bin/brightnessctl", "--quiet", "set", "70%"]])
+        self.assertEqual(self.logged, ["brightness not set: /usr/bin/brightnessctl --quiet set 70%: exit code 1: "
+                                       "Can't modify brightness: Permission denied"])
+
+    def test_no_built_in_panel_or_no_saved_number_runs_and_logs_nothing(self):
+        self.save(70)
+        self.session(2)                                                    # a number, no panel
+        self.panel("intel_backlight")
+        self.save("")
+        self.session(2)                                                    # a panel, no number
+        self.assertEqual((self.ran, self.logged), ([], []))
+
+    def test_the_kernels_preferred_control_is_used(self):
+        # sysfs-class-backlight (kernel ABI): firmware before platform before raw. Two of the same kind: both.
+        self.panel("intel_backlight")
+        self.panel("nvidia_wmi_ec_backlight", 255, "firmware")
+        self.assertEqual(disp.logind_level(50), [[*self.SET, "nvidia_wmi_ec_backlight", "128"]])
+        self.panel("acpi_video0", 10, "firmware")
+        self.assertEqual([a[-2:] for a in disp.logind_level(5)], [["acpi_video0", "1"], ["nvidia_wmi_ec_backlight", "13"]])
+
+    def test_the_log_line_goes_to_the_system_log_not_the_terminal(self):
+        # greetd connects the session's stderr to its virtual terminal, so a print there never reaches the journal.
+        spec.loader.exec_module(fresh := importlib.util.module_from_spec(spec))
+        with unittest.mock.patch.object(fresh.syslog, "syslog") as sent:
+            fresh.log("brightness not set: x")
+        sent.assert_called_once_with(fresh.syslog.LOG_WARNING, "display: brightness not set: x")
+        r = disp.captured(["/bin/sh", "-c", "echo refused >&2; exit 3"], check=False, timeout=10)
+        self.assertEqual((r.returncode, r.stderr), (3, "refused\n"))      # what a real command says is kept for the line
+
+
 class IdleDefault(unittest.TestCase):
     """Issue #2384: a box nobody changed locks after 10 minutes without input and before it sleeps."""
 

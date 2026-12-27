@@ -381,7 +381,7 @@ def test_wopi_calls_leave_no_access_token_in_the_uvicorn_access_log(settings, cl
     lines = [r.getMessage() for r in captured.records]
     wopi_lines = [line for line in lines if "/v1/files/wopi/files/" in line]
     assert len(wopi_lines) >= 4, lines
-    assert all("access_token=[redacted]" in line for line in wopi_lines), wopi_lines
+    assert not [line for line in lines if "?" in line], lines  # the path only, no query at all
     for record in captured.records:
         for handler in access.handlers:
             if handler is not captured and handler.formatter is not None:

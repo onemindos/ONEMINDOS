@@ -83,6 +83,7 @@
 
 /* ── Desktop ────────────────────────────────────────────────────────────── */
 .dsk-desktop {
+  container: om-page / inline-size;
   width: 100%; max-width: none; margin: 0;
   /* Content stays 1120px wide and centred; the scrollbar sits at the screen edge. */
   padding: var(--om-space-6) max(var(--dsk-gap), calc((100% - 1120px) / 2)) var(--om-space-8);
@@ -156,11 +157,11 @@
 .dsk-close:hover { background: var(--om-color-accent); color: var(--om-color-accent-text); }
 .dsk-wbtn:focus-visible, .dsk-dock-item:focus-visible, .dsk-launchpad-item:focus-visible { outline: 2px solid var(--om-color-focus); outline-offset: 2px; }
 .dsk-flip { transform: scaleX(-1); }
-.dsk-window-body { flex: 1; min-height: 0; overflow: auto; padding: 60px clamp(var(--om-space-4), 4vw, var(--om-space-10)) var(--om-space-10); outline: none; scroll-padding-top: var(--om-space-4); }
+.dsk-window-body { container: om-page / size; flex: 1; min-height: 0; overflow: auto; padding: 60px clamp(var(--om-space-4), 4%, var(--om-space-10)) var(--om-space-10); outline: none; scroll-padding-top: var(--om-space-4); }
 
 /* Screens inside a window: one consistent, airy look for every page. */
 .dsk-window-body .om-page-head { margin-bottom: var(--om-space-6); align-items: flex-end; }
-.dsk-window-body .om-page-title { font-size: clamp(1.75rem, 1.3rem + 1.4vw, 2.375rem); font-weight: var(--om-font-weight-bold); letter-spacing: -0.03em; line-height: 1.1; }
+.dsk-window-body .om-page-title { font-size: clamp(1.75rem, 1.3rem + 1.4cqw, 2.375rem); font-weight: var(--om-font-weight-bold); letter-spacing: -0.03em; line-height: 1.1; }
 .dsk-window-body .om-page-lede { max-width: 68ch; color: var(--om-color-text-muted); font-size: var(--om-font-size-md); margin-top: var(--om-space-2); }
 .dsk-window-body .om-card {
   background: color-mix(in srgb, var(--om-color-surface-raised) 82%, transparent);

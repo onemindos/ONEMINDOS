@@ -475,3 +475,12 @@ The proposed order is to map the existing contracts first, run a small pilot, mo
 [D-007](#d-007--base-os-debian-13-is-the-shipping-base-z-38--b) keeps Debian 13 as the baseline. Any Debian 14 compatibility check requires a separate, isolated assessment.
 
 This approval covers the standing order only. Migration, a feature freeze, new dependencies, a full build, and runtime or CI changes are outside its scope.
+
+## D-050 · Debian first is a standing rule
+**Date:** 2026-12-26 · **Decided by:** Zeus
+> "we dont want to be fighting debian we want to expand it and leverage it."
+
+- Apply Debian first to every feature. Before design or code, check Debian 13 packages and systemd and kernel facilities. Start with what is already in the image, then look in Debian 13 `main` for packages on amd64 and arm64. Name every package because recommends are disabled. If neither fits, keep OneMind code small and build on Debian libraries.
+- Debian does the work, the gateway decides and logs, and OneMind shows it. Connect installed packages to OneMind and use their settings, drop-ins and interfaces. Avoid duplicate programs on the same screen, patched copies of Debian programs and bypasses of their configuration.
+- Every order and pull request records the options and versions checked, what Debian does, what OneMind writes and why Debian cannot do any work assigned to custom code. Send back pull requests that omit this section or reimplement a job a Debian package can do.
+- OneMind owns the cross-platform pages, dock and Spaces and the gateway's permissions, approvals and STOP. The founder chose OneMind's own file-sync engine on 2026-12-25 even though Debian ships Syncthing. Use pinned upstream releases for k3s, RAUC, NATS and Headscale when Debian lacks the required version. For the mesh client, OneMind builds its hardened client from pinned upstream Tailscale source under D-044. Any other exception requires founder approval recorded in this decision log.

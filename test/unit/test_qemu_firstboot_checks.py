@@ -645,10 +645,14 @@ class F81F83ScreenLock(unittest.TestCase):
         self.assertNotIn("record(", inspect.getsource(self.fb.starting_probe))
         p = self.fb.STARTING_PROBE
         for part in ('nsenter --target "$lw" --mount setpriv --reuid=$u', "env -i HOME=/home/$u",
-                     "file:///usr/share/onemind/screen/starting.html?next=%2F%3Fkiosk%3D1%26f8xprobe%3D$n",
-                     "timeout 20 /usr/bin/chromium", "--dump-dom", "--version", 'grep -c "f8xprobe=$n"',
+                     "file:///usr/share/onemind/screen/starting.html?next=%2Ff8xprobe-$n%3Fkiosk%3D1",
+                     "timeout 20 /usr/bin/chromium", "--dump-dom", "--version", 'grep -c "GET /f8xprobe-$n "',
                      "GET /healthz"):
             self.assertIn(part, p)
+        # Section 66: the gateway's log holds no query, so the marker is in the path of the page's next address.
+        from urllib.parse import unquote
+        after = unquote(p.split("starting.html?next=", 1)[1].split('"', 1)[0])
+        self.assertEqual(after.partition("?")[0], "/f8xprobe-$n")
         self.assertNotIn("Authorization", p)       # no sign-in
         self.assertNotIn("f81-owner-token", p)
 

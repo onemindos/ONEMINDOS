@@ -73,3 +73,35 @@ TD1–TD3 run after `T5`, on the battery's own disk and VM, from whatever commit
 **What the split run does not cover (reported, never claimed):** TD1–TD3 on a box that already went through the update
 history of `T2`–`T5` (a committed `B`, `image-bad` lines already in `bad-releases`, a used try counter). The full order
 covers that every night, on every push to `main`, and in every release run.
+
+## 6. Amendment 2026-12-26: the release run splits too (WO-142)
+
+**Founder order 2026-12-26 (Zeus, through Legacy AI; work order WO-142).** Written before the harness, the workflow or any
+run used it. §1–§4 are unchanged. §5 is unchanged for the runs it names.
+
+**Founder decision 2026-12-26, for releases only.** Asked whether the release test may run in parts although §5 says "A
+release needs a green full-order run", Zeus answered on December 26, 2026: "yes run it in three parts". So for **one**
+caller, the `battery-x86_64-efi` job of `security-nightly.yml`, this section replaces two sentences of §5: that the release
+path keeps the full order, and that a release needs a green full-order run. In their place:
+
+**A release needs all three parts green, together covering every case of the full order, on one root filesystem file that
+each part and the signed image's build check by SHA-256** (`CRITERIA.md` §13).
+
+**Every other run keeps the full order as §5 says:** `image.yml` on a push to `main` or `release/next`, on its nightly
+schedule and on a dispatch, and `nightly.yml`. Nothing in those runs changes.
+
+**Why:** the release's battery is one job that runs its cases one after the other: 109 minutes in run 51748228403. The
+order asks for the same cases as parallel legs, each case still run and still able to stop the release.
+
+**What changes:** the release run has three legs (`CRITERIA.md` §13). TD1–TD3 run in the leg `datafail`, on its own disk
+and VM: `T0`, `T1`, then `T3` (the good update, committed on `B`), then TD1–TD3 with nothing in between. The tables of §2
+and §4 judge them unchanged. The start state is slot `B`, version 2 committed, the same committed slot and version as in the
+full order. It is closer to the full order than §5's leg, which starts on slot `A`, version 1.
+
+**A leg passes only if** every verdict is PASS and it recorded exactly the cases `CRITERIA.md` §13 gives it, each once. The
+release needs all three legs green.
+
+**What the release run no longer covers (reported, never claimed):** TD1–TD3 on a box that has already refused two bad
+updates (`image-bad` lines for versions 3 and 4 in `bad-releases`, version 4 left in slot `A`). The full order of §1
+covers that in the runs named above, but on those runs' own builds, not on the release's, and a release does not wait for
+them.

@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router';
 import { uuid4, type components } from '@onemind/sdk';
-import { Button, Card, Dialog, Meter, PageHeader, StatusPill } from '@onemind/ui';
+import { Button, Card, Dialog, Meter, PageHeader, StatusPill, TableScroll } from '@onemind/ui';
 import { MediaFacts, useMediaDetails } from '../apps/photos/media';
 import { FilesApi, human, UploadCancelled, type CreatedShare, type Entry, type FileRequest, type FileRoot, type Preview, type ShareLink, type TrashItem } from '../files/api';
 import { fileLocation, fileLocationRoot, type FileLocation } from '../files/location';
@@ -257,7 +257,7 @@ function Browser({ api, space, run, canShare, onChanged, office, initialDir = sp
         sandbox="allow-forms allow-scripts allow-same-origin allow-downloads" />
     </>}
     {entries.error && entries.data !== undefined && <p role="status">Could not refresh. Showing the folder as last fetched.</p>}
-    <Load res={entries} what="Loading folder">{() => files.length === 0 ? <p>{office ? 'No documents in this folder.' : 'This folder is empty.'}</p> : <table className="om-table">
+    <Load res={entries} what="Loading folder">{() => files.length === 0 ? <p>{office ? 'No documents in this folder.' : 'This folder is empty.'}</p> : <TableScroll label="Files in this folder"><table className="om-table">
       <thead><tr><th scope="col">Name</th><th scope="col">Size</th><th scope="col">Modified</th>{showCopies && <th scope="col">Backed up</th>}<th scope="col">Actions</th></tr></thead>
       <tbody>{files.map((e) => <tr key={e.path}>
         <td><Button size="sm" variant="ghost" aria-label={`${e.type === 'dir' ? 'Open folder' : office ? 'Open document' : 'Preview'} ${e.name}`}
@@ -271,7 +271,7 @@ function Browser({ api, space, run, canShare, onChanged, office, initialDir = sp
           {canShare && e.type === 'file' && <><Button size="sm" variant="secondary" aria-label={`Share link for ${e.name}`} onClick={() => setSharing(e)}>Share link</Button>{' '}</>}
           {space.writable && <Button size="sm" variant="secondary" aria-label={`Move ${e.name} to trash`} onClick={() => setDoomed(e)}>Move to trash</Button>}</td>
       </tr>)}</tbody>
-    </table>}</Load>
+    </table></TableScroll>}</Load>
     {files.length > 0 && <FilesFooter entries={files} />}
     {space.writable && <FilesDropZone busy={!!progress} onFiles={(f) => void upload(f)} />}
     {seen && <Card as="article" title={`Preview: ${seen.entry.name}`} variant="sunken" aside={<Button size="sm" variant="ghost" onClick={closePreview}>Close preview</Button>}>

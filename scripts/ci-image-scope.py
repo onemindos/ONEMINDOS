@@ -1,27 +1,23 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""Decide how much of the image workflow a pull request needs (CI-14, leap run Day 1).
-
-Why: image.yml starts about 15 hosted jobs per PR (5 image builds, the first-boot smoke, 3 battery
-legs, 5 cloud images and the installer), 1-2 hours each, on GitHub Free's ~20 shared runners. Most
-PRs only change what the image *carries* (the gateway in core/, the dashboard, the design system
-and the app catalogue), not how the image is built, boots or updates. For those PRs the
-x86_64-efi first-boot smoke (F0-F4: the gateway really starts on the image) plus the e2e golden path
-(e2e.yml: install, dashboard, agent) are the useful signal. The full matrix still runs:
-  - for every PR that touches the OS itself (os/, test/qemu/, the Go daemon, the build files);
-  - on every push to main, so a payload change that breaks the battery shows up within hours;
-  - on manual dispatch.
-
-Input: the PR's changed file names (and the old names of renamed files), one per line, on stdin. Output (for $GITHUB_OUTPUT):
-`os=true` (run everything) or `os=false` (smoke only). Any doubt is `os=true`: an empty list,
-an unreadable list, or GitHub's 3000-file cap on the PR files API. The workflow itself writes
-`os=true` without calling this script when the files API fails.
-"""
+"""WO-145: classify a complete PR diff and verify its image and golden-path jobs."""
 from __future__ import annotations
 
+import json
+import os
 import re
 import sys
+import urllib.request
+from datetime import datetime
 
+FULL, PAYLOAD_MODE, ROOTFS, NONE = "full", "payload", "rootfs", "none"
+FORCE = "image:full"
+IMAGE = ".github/workflows/image.yml"
+E2E = ".github/workflows/e2e.yml"
+SIGNAL = ".github/workflows/gate-signal.yml"
+IRRELEVANT_LABEL = "image: unrelated label"
+FORCE_RUN = "image: force full"
+READY_PREFIX = "gate-signal: ready | "
 # What the image carries but does not boot or update with: the gateway, dashboard, design system, app
 # catalogue and the SDK sources the image copies (schemas and policy for the gateway, TypeScript for the
 # dashboard, Go for onemindd; a Go compile break is caught by ci-onemindd on every PR anyway).
@@ -93,14 +89,273 @@ def is_os(path: str) -> bool:
     return path.startswith(OS_PREFIXES)
 
 
-def main() -> int:
+# These groups did not start image.yml under the previous path filter.
+NO_IMAGE = ("docs/", "changes/", "site/", "mobile/", "sync-core/", "desktop/", "desktop-mac/",
+            ".github/", "scripts/", "test/", "tests/", "research/", "research-output/", "context/", "ui/",
+            "deploy/", "lab-kits/", "tips/", "tools/")
+NO_IMAGE_FILES = {"AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "README.md", "CHANGELOG.md",
+                  ".gitleaksignore", ".gitleaks.toml", ".gitattributes", ".gitignore", "BUILD-EFFORT-LEDGER.md",
+                  "DESIGN.md", "LICENSE", "RESEARCH-MISSION.md", "RESEARCH-MISSION-02-ONE-MIND-FABRIC.md",
+                  "SECURITY.md", "mkdocs.yml", "renovate.json", "requirements-dev.txt"}
+IMAGE_TRIGGER = ("os/", "test/qemu/", "test/printing/", "cmd/", "internal/", "core/", "dashboard/", "ui/src/", "apps/")
+IMAGE_TRIGGER_FILES = {"go.mod", "go.sum", ".dockerignore", "Makefile", IMAGE, ".github/workflows/battery.yml"}
+# Keep startup, global styles and components shared with the own-screen sign-in
+# and shell at the former smoke level. Only leaf dashboard and UI changes can skip.
+PROTECTED_PREFIXES = (
+    "dashboard/src/shell/", "dashboard/src/api/", "dashboard/src/data/", "dashboard/src/lib/",
+    "dashboard/src/i18n/", "dashboard/src/screens/", "dashboard/src/components/",
+    "dashboard/src/assets/", "dashboard/src/files/", "dashboard/src/pages/map/",
+    "dashboard/src/pages/Account", "dashboard/src/pages/SignIn", "dashboard/src/pages/FirstRun",
+    "dashboard/src/pages/Identity", "dashboard/src/pages/Recover", "dashboard/src/pages/Password",
+    "dashboard/src/pages/Verification", "dashboard/src/pages/TrustThisBox",
+    "dashboard/src/pages/Settings", "dashboard/src/pages/Home", "dashboard/src/pages/SimpleHome",
+    "dashboard/src/pages/AgentStop", "dashboard/src/pages/Stop", "dashboard/src/pages/AppRoute",
+    "dashboard/src/pages/AccessGrants", "dashboard/src/pages/Login", "dashboard/src/pages/Onboarding",
+    "ui/src/shell/", "ui/src/components/", "ui/src/cards/", "ui/src/styles/", "ui/src/tokens/", "ui/src/icons/",
+    "ui/src/lib/", "ui/src/customize/", "ui/src/home/", "ui/src/motion/", "ui/src/store/",
+    "ui/src/settings/", "ui/src/secrets/", "ui/src/network/", "ui/src/backups/",
+)
+PROTECTED_FILES = {"dashboard/src/main.tsx", "dashboard/src/App.tsx", "dashboard/src/session.tsx",
+                   "dashboard/src/pwa.ts", "dashboard/src/brand.generated.ts", "dashboard/src/pages/parts.tsx",
+                   "dashboard/src/apps/registry.ts", "dashboard/src/apps/weather/MenuBarWeather.tsx",
+                   "dashboard/src/pages/records.ts", "dashboard/src/pages/KioskCard.tsx",
+                   "dashboard/src/pages/DisplayCard.tsx", "dashboard/src/apps/weather/MenuBarWeather.test.tsx",
+                   "dashboard/src/pages/KioskCard.test.tsx", "dashboard/src/pages/DisplayCard.test.tsx", "ui/src/index.ts"}
+
+
+def starts_image(path):
+    return not not_image(path) and (path.startswith(IMAGE_TRIGGER) or path in IMAGE_TRIGGER_FILES)
+
+
+def known_path(path):
+    return (starts_image(path) or not_image(path) or path.startswith(NO_IMAGE + PAYLOAD + OS_PREFIXES)
+            or path in NO_IMAGE_FILES | OS_FILES)
+
+
+def rootfs_only(path):
+    return (path.startswith(("dashboard/src/", "ui/src/"))
+            and not path.startswith(PROTECTED_PREFIXES) and path not in PROTECTED_FILES
+            and not path.endswith((".css", ".json")))
+
+
+FULL_JOBS = {
+    "build-once (rootfs)", "Fixtures", "GRUB-route fixtures for the boot menu lock",
+    "Secure Boot test image", "installer", "image (x86_64-efi, ubuntu-24.04)", "smoke",
+    "battery-secureboot",
+    *(f"smoke-leg ({leg})" for leg in ("firstboot", "rollback", "powercut", "bootlock")),
+    *(f"battery-leg ({leg}) / battery" for leg in ("boot", "tests", "datafail")),
+    *(f"battery-leg (secureboot, {shard}/3) / battery" for shard in (1, 2, 3)),
+}
+ROOTFS_JOB = "build-once (rootfs)"
+
+
+PAYLOAD_JOBS = {"scope", ROOTFS_JOB, "Fixtures", "GRUB-route fixtures for the boot menu lock", "smoke",
+                *(f"smoke-leg ({leg})" for leg in ("firstboot", "rollback", "powercut", "bootlock"))}
+
+
+def classify(files: list[dict], count: int, labels: list[str]) -> str:
+    if not 0 < count < API_CAP or len(files) != count or FORCE in labels:
+        return FULL
+    paths = []
+    seen = set()
+    allow_new_skip = True
+    for entry in files:
+        name = entry["filename"]
+        status = entry["status"]
+        previous = entry.get("previous_filename")
+        if (not name or name in seen or status not in {"added", "modified", "removed", "renamed"}
+                or (status == "renamed") != bool(previous)):
+            return FULL
+        seen.add(name)
+        paths.append(name)
+        if previous:
+            paths.append(previous)
+        if status in {"renamed", "removed"}:
+            allow_new_skip = False
+    if any(not known_path(path) for path in paths):
+        return FULL
+    if not any(map(starts_image, paths)):
+        return NONE
+    if needs_full_image(paths):
+        return FULL
+    # Only documentation and the December 5 exclusions may accompany new skips.
+    payload = [path for path in paths if path.startswith(PAYLOAD)]
+    if allow_new_skip and payload and all(
+            rootfs_only(path) or not_image(path) or path.startswith(("docs/", "changes/", "tests/", "ui/test/", "ui/demo/")) for path in paths):
+        return ROOTFS
+    return PAYLOAD_MODE
+
+
+def read_api(repo, token, path):
+    request = urllib.request.Request(f"https://api.github.com/repos/{repo}/{path}", headers={
+        "Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "onemind-ci-image-scope",
+    })
+    with urllib.request.urlopen(request, timeout=20) as response:
+        return json.load(response)
+
+
+def _scope_identity(pr):
+    return (
+        pr["state"], pr["draft"], pr["head"]["sha"], pr["head"]["repo"]["full_name"],
+        pr["base"]["ref"], pr["base"]["sha"], pr["changed_files"],
+        any(label["name"] == FORCE for label in pr["labels"]),
+    )
+
+
+def scope(api, number, sha, repo, base_sha=None):
+    """Bind the file list to the current open, ready, same-repository PR."""
+    path = f"pulls/{int(number)}"
+    pr = api(path)
+    if (pr["state"] != "open" or pr["draft"] is not False or pr["head"]["sha"] != sha
+            or pr["base"]["ref"] != "main"
+            or pr["base"]["repo"]["full_name"] != repo
+            or (base_sha and pr["base"]["sha"] != base_sha)):
+        return FULL
+    labels = [label["name"] for label in pr["labels"]]
+    count = pr["changed_files"]
+    if not 0 < count < API_CAP or FORCE in labels:
+        return FULL
+    identity = _scope_identity(pr)
+    files = []
+    for offset in range(0, count, 100):
+        files.extend(api(f"{path}/files?per_page=100&page={offset // 100 + 1}"))
+    if len(files) != count:
+        return FULL
+    # The files endpoint cannot be pinned to a SHA. Refuse changes to scope inputs
+    # during pagination, while ignoring unrelated repository and PR activity.
+    if _scope_identity(api(path)) != identity:
+        return FULL
+    mode = classify(files, count, labels)
+    if mode == ROOTFS and pr["head"]["repo"]["full_name"] != repo:
+        return PAYLOAD_MODE
+    return mode
+
+
+def belongs(run: dict, number: int, sha: str, repo: str) -> bool:
+    head_repo = run.get("head_repository") or {}
+    return (run.get("event") == "pull_request" and run.get("head_sha") == sha
+            and head_repo.get("full_name") == repo and any(
+                pr.get("number") == number and pr.get("head", {}).get("sha") == sha
+                and pr.get("base", {}).get("ref") == "main" for pr in run.get("pull_requests", [])))
+
+
+def timestamp(run: dict) -> float:
+    return datetime.fromisoformat(run["created_at"].replace("Z", "+00:00")).timestamp()
+
+
+def newest(runs: list[dict], path: str) -> dict | None:
+    return max((r for r in runs if r.get("path") == path), key=lambda r: r["id"], default=None)
+
+
+def completed_jobs(api, run, sha):
+    if run.get("conclusion") != "success":
+        return {}
+    data = api(f"actions/runs/{run['id']}/jobs?filter=latest&per_page=100")
+    jobs = data["jobs"]
+    if not 0 < data["total_count"] == len(jobs) < 100:
+        return {}
+    if any(j.get("head_sha") != sha or j.get("run_id") != run["id"] for j in jobs):
+        return {}
+    by_name = {j["name"]: j for j in jobs}
+    return by_name if len(by_name) == len(jobs) else {}
+
+
+def golden_state(api, run, number, sha, repo, base_sha):
+    if not run or run["status"] != "completed":
+        return "pending", "missing current golden path"
+    if not belongs(run, number, sha, repo):
+        return "failed", "golden path belongs to a different PR"
+    bases = {p["base"]["sha"] for p in run["pull_requests"] if p["number"] == number}
+    if bases != {base_sha}:
+        return "failed", "golden path and image used different base revisions"
+    jobs = completed_jobs(api, run, sha)
+    if not all(jobs.get(name, {}).get("conclusion") == "success" for name in ("e2e-unit", "golden-path")):
+        return "failed", "golden path did not pass on this ready PR head"
+    return "passing", "current golden path passed"
+
+
+def proof(api, runs, number, sha, repo, head_repo, head_branch):
+    """Return (passing/pending/failed, reason) independently of workflow output claims."""
+    # GitHub omits PR associations for forks. A fork can use the full jobs for
+    # its own commit and branch, while an exemption also needs explicit PR association.
+    runs = [r for r in runs if r.get("event") == "pull_request" and r.get("head_sha") == sha
+            and (r.get("head_repository") or {}).get("full_name") == head_repo
+            and r.get("head_branch") == head_branch and r.get("display_title") != IRRELEVANT_LABEL
+            and (not r.get("pull_requests") or belongs(r, number, sha, head_repo))]
+    signal = newest(runs, SIGNAL)
+    title = signal.get("display_title", "") if signal else ""
+    if title == "gate-signal: ready" and not any(
+            r.get("display_title", "").startswith(("image | ", "e2e | "))
+            or r.get("display_title") == FORCE_RUN for r in runs):
+        # The caller still applies the former workflow verdict and readiness window.
+        return "passing", "legacy ready signal uses the previous checks"
+    if not title.startswith(READY_PREFIX):
+        return "pending", "missing ready PR signal"
+    epoch = title.removeprefix(READY_PREFIX)
+    since = timestamp(signal) - 5
+
+    def current(path, name, override=False):
+        # The same PR event supplies the action and updated time to all three
+        # workflows. Re-running an older workflow does not update this marker.
+        prefix = f"{name} | {epoch} | "
+        candidates = [r for r in runs if timestamp(r) >= since and (
+            r.get("display_title", "").startswith(prefix)
+            or (override and r.get("display_title") == FORCE_RUN
+                and r["id"] > signal["id"] and timestamp(r) >= timestamp(signal)))]
+        return newest(candidates, path)
+
+    mode = scope(api, number, sha, repo)
+    image = current(IMAGE, "image", override=True)
+    if mode == NONE and image is None:
+        return "passing", "no image work required"
+    if not image or image["status"] != "completed":
+        return "pending", "missing current image result"
+    jobs = completed_jobs(api, image, sha)
+
+    def succeeded(names):
+        return all(jobs.get(name, {}).get("conclusion") == "success" for name in names)
+
+    if succeeded(FULL_JOBS | {"scope"}):
+        return "passing", "full image passed"
+    if image["display_title"] == FORCE_RUN or not succeeded({"scope"}):
+        return "failed", "missing successful required image jobs"
+    if mode in {NONE, PAYLOAD_MODE, ROOTFS} and succeeded(PAYLOAD_JOBS):
+        return "passing", "existing payload smoke passed"
+    if mode == NONE:
+        if all(jobs.get(name, {}).get("conclusion") == "skipped" for name in (ROOTFS_JOB, "smoke")):
+            return "passing", "no image work required"
+        return "failed", "missing explicit image skip"
+    if mode != ROOTFS or not belongs(image, number, sha, repo):
+        return "failed", "missing successful required image jobs"
+    if not succeeded({ROOTFS_JOB}):
+        return "failed", "missing successful rootfs build"
+    if not all(jobs.get(name, {}).get("conclusion") == "skipped"
+               for name in ("smoke", "battery-secureboot")):
+        return "failed", "missing explicit boot-leg skip"
+    bases = {p["base"]["sha"] for p in image["pull_requests"] if p["number"] == number}
+    if len(bases) != 1:
+        return "failed", "image run has an ambiguous base revision"
+    return golden_state(api, current(E2E, "e2e"), number, sha, repo, bases.pop())
+
+
+def main():
+    env = os.environ
+    mode = FULL
     try:
-        files = sys.stdin.read().splitlines()
-    except (OSError, UnicodeDecodeError):
-        files = []
-    print(f"os={'true' if needs_full_image(files) else 'false'}")
+        repo, sha, base = env["GITHUB_REPOSITORY"], env["HEAD_SHA"], env["BASE_SHA"]
+        number = int(env["PR"])
+
+        def api(path):
+            return read_api(repo, env["GH_TOKEN"], path)
+
+        mode = scope(api, number, sha, repo, base)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        print("::warning::Could not verify image exemption evidence. Running the full image tests.")
+        mode = FULL
+    print(f"mode={mode}")
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.exit(main())

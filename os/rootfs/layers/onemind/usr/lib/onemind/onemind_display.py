@@ -4,7 +4,7 @@
 The gateway writes swayidle.conf, kanshi.conf and brightness in /data/onemind/display. This program runs as the kiosk user
 next to the compositor (cage on the kiosk, labwc on the desktop): it finds the Wayland socket, publishes the monitors
 (`wlr-randr --json`) for the gateway to read, starts swayidle (blank and wake through wlopm) and kanshi (monitor profiles),
-sets the backlight through brightnessctl, and restarts them within seconds when the owner saves new settings. It reads
+sets the backlight (WO-70 below), and restarts them within seconds when the owner saves new settings. It reads
 files and runs fixed programs with fixed arguments: no owner text ever reaches a shell. `shot PATH` takes a grim
 screenshot of the screen, for the first-boot check.
 
@@ -48,10 +48,21 @@ own runtime directory (/run/onemind-kiosk). The desktop runs the same loop itsel
 when that compositor goes. The sandbox is not loosened. Until the owner saves screen settings, swayidle uses the
 image's default (DEFAULT_IDLE: lock after 10 minutes, the gateway's DEFAULT_LOCK_MINUTES, and before sleep).
 
+WO-70, how a saved brightness reaches the panel. The gateway writes the percent; one program per kind of screen sets it,
+when the screen session starts and within one poll of each save:
+- the desktop (labwc): its own loop (`onemind-display session`) asks logind to set the backlight of its seat
+  (org.freedesktop.login1(5), Session.SetBrightness, through busctl). logind, which runs as root, writes the file, and
+  only for the user of the session in the foreground. So the session needs no group and no write access: its user is not
+  in video, and greetd's sandbox (ProtectKernelTunables=yes) keeps /sys read-only in there. onemind-display.service is
+  in video but cannot see the desktop's session (issue #2384 above), so it could not know when to set it.
+- the kiosk (cage in /run/onemind-kiosk): onemind-display.service runs brightnessctl, as before; it is in video.
+A level that cannot be set is one line in the system log with the command's exit code, and is not tried again until the
+next save or the next session start. A box with no built-in panel has nothing to set.
+
 UNVERIFIED on hardware: only the programs' behaviour on headless labwc is measured (research/DEBIAN-PACKAGES.md); cage's
 support for output power management, a real backlight and kanshi matching a real monitor are checked on the Dell.
 """
-import glob, json, os, re, signal, subprocess, sys, time, urllib.error, urllib.request
+import glob, json, os, re, signal, subprocess, sys, syslog, time, urllib.error, urllib.request
 
 CONF = "/data/onemind/display"
 STATE = "/run/onemind-display"
@@ -112,6 +123,61 @@ def brightness(path, read=_read):
     return v if 5 <= v <= 100 else None
 
 
+BACKLIGHT = "/sys/class/backlight"
+# The kernel's order when a panel has several controls (Documentation/ABI/stable/sysfs-class-backlight).
+BACKLIGHT_KINDS = ("firmware", "platform", "raw")
+# "auto": the caller's own session, or else its user's display session. busctl waits for logind's answer, so its exit
+# code says whether the level was written.
+SET_BRIGHTNESS = [BIN["busctl"], "--quiet", "call", "org.freedesktop.login1", "/org/freedesktop/login1/session/auto",
+                  "org.freedesktop.login1.Session", "SetBrightness", "ssu", "backlight"]
+
+
+def brightnessctl_level(pct):
+    """The command that sets the panel to pct percent from a service in the video group (the kiosk)."""
+    return [[BIN["brightnessctl"], "--quiet", "set", f"{pct}%"]]
+
+
+def panels(read=_read):
+    """(name, highest level) of the built-in panel's backlight, as the kernel lists it; [] when the box has none. Of
+    several controls the kernel's preferred kind counts; two of that kind (two graphics chips) are both returned."""
+    found = {}
+    for path in sorted(glob.glob(f"{BACKLIGHT}/*")):
+        try:
+            top, kind = int(read(f"{path}/max_brightness")), read(f"{path}/type").strip()
+        except (OSError, ValueError):
+            continue
+        if top > 0 and kind in BACKLIGHT_KINDS:
+            found.setdefault(kind, []).append((os.path.basename(path), top))
+    return next((found[kind] for kind in BACKLIGHT_KINDS if kind in found), [])
+
+
+def logind_level(pct):
+    """The commands that set the panel to pct percent from inside a screen session, through logind (WO-70)."""
+    return [[*SET_BRIGHTNESS, name, str(max(1, (top * pct + 50) // 100))] for name, top in panels()]
+
+
+def log(line):
+    """One line in the system log. Not a print: greetd connects the desktop session's stderr to its terminal."""
+    syslog.syslog(syslog.LOG_WARNING, f"display: {line}")
+
+
+def captured(argv, **kw):
+    """subprocess.run, keeping what the command prints for the log line."""
+    return subprocess.run(argv, capture_output=True, text=True, **kw)
+
+
+def set_level(argv, env, run=captured):
+    """Run one brightness command. A failure is one log line and never stops the screen."""
+    try:
+        r = run(argv, env=env, check=False, timeout=10)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log(f"brightness not set: {' '.join(argv)}: did not run: {exc}")
+        return
+    if r is not None and r.returncode != 0:
+        why = (r.stderr or "").strip().partition("\n")[0]
+        log(f"brightness not set: {' '.join(argv)}: exit code {r.returncode}: {why}")
+
+
 def owner_idle(conf=CONF, read=_read):
     """True once the owner saved screen settings: the gateway's swayidle.conf exists (even one that says never)."""
     try:
@@ -122,10 +188,10 @@ def owner_idle(conf=CONF, read=_read):
 
 
 def commands(conf=CONF, have=lambda p: has_rule(p, "timeout"), kanshi_have=lambda p: has_rule(p, "profile"), level=brightness,
-             idle_default=None, saved=owner_idle):
+             idle_default=None, saved=owner_idle, set_with=brightnessctl_level):
     """Every command the session runs for the settings in conf, as argument lists: (long-running, one-shot).
     idle_default (issue #2384): the image's swayidle file, used while the owner has saved no screen settings; a saved
-    file wins, also one in which the owner chose never to lock."""
+    file wins, also one in which the owner chose never to lock. set_with: percent to the commands that set it."""
     running = []
     if have(f"{conf}/swayidle.conf"):
         running.append([BIN["swayidle"], "-w", "-C", f"{conf}/swayidle.conf"])
@@ -136,7 +202,7 @@ def commands(conf=CONF, have=lambda p: has_rule(p, "timeout"), kanshi_have=lambd
     once = []
     pct = level(f"{conf}/brightness")
     if pct is not None:
-        once.append([BIN["brightnessctl"], "--quiet", "set", f"{pct}%"])
+        once.extend(set_with(pct))
     return running, once
 
 
@@ -610,11 +676,13 @@ def arrange(find=wayland, run=subprocess.run, sleep=time.sleep, tries=20, pause=
     return 0
 
 
-def serve(conf=CONF, sleep=time.sleep, spawn=subprocess.Popen, run=subprocess.run, find=wayland, rounds=None,
-          screens=None, idle_default=None, until_gone=False, running=lambda: own_swaylocks()):
+def serve(conf=CONF, sleep=time.sleep, spawn=subprocess.Popen, run=captured, find=wayland, rounds=None,
+          screens=None, idle_default=None, until_gone=False, running=lambda: own_swaylocks(), set_with=None):
     """Follow the settings and the screens until stopped. rounds limits the loop for tests; screens replaces
     follow_screens in them. until_gone (the desktop session's own loop, issue #2384): return once the compositor
-    it served is gone instead of waiting for the next one."""
+    it served is gone instead of waiting for the next one. set_with (WO-70): how the brightness is set, when not
+    with brightnessctl."""
+    options = {k: v for k, v in (("idle_default", idle_default), ("set_with", set_with)) if v is not None}
     children, last, seen, n, main = [], object(), None, 0, object()
     screens = screens or (lambda env: follow_screens(env, conf, kiosk=is_kiosk(env)))
     asked = lock_requested(conf)  # a request from before this service started is not a new one
@@ -631,17 +699,15 @@ def serve(conf=CONF, sleep=time.sleep, spawn=subprocess.Popen, run=subprocess.ru
                 env = dict(os.environ, XDG_RUNTIME_DIR=sock[0], WAYLAND_DISPLAY=sock[1])
                 sig = signature(conf)
                 now_main = screens(env)   # issue #2347: every poll, so a plugged or unplugged screen follows the rule
-                if sock != seen or sig != last or any(c.poll() is not None for c in children):
+                fresh = sock != seen or sig != last
+                if fresh or any(c.poll() is not None for c in children):
                     stop(children)
                     children.clear()
                     seen, last, main = sock, sig, now_main
                     publish(env)
-                    longrun, once = commands(conf) if idle_default is None else commands(conf, idle_default=idle_default)
-                    for argv in once:
-                        try:
-                            run(argv, env=env, check=False, timeout=10)
-                        except (OSError, subprocess.SubprocessError):
-                            pass   # a missing tool or a backlight this user may not set: the screen still works
+                    longrun, once = commands(conf, **options)
+                    for argv in once if fresh else ():   # not again because a helper ended: one attempt per save or start
+                        set_level(argv, env, run)
                     children.extend(spawn(argv, env=env) for argv in longrun)
                 elif now_main != main:
                     main = now_main
@@ -670,7 +736,7 @@ def session(env, serve=serve):
     if own_session(env) is None:
         print("display: no WAYLAND_DISPLAY in XDG_RUNTIME_DIR: not inside a screen session", file=sys.stderr)
         return 1
-    serve(find=lambda: own_session(env), idle_default=DEFAULT_IDLE, until_gone=True)
+    serve(find=lambda: own_session(env), idle_default=DEFAULT_IDLE, until_gone=True, set_with=logind_level)
     return 0
 
 

@@ -44,7 +44,7 @@ export { StatusPill, FreshnessPill, FRESHNESS_GLYPH, TONE_WORD } from './compone
 export { StatusGlyph } from './components/StatusGlyph';
 export type { GlyphKind, StatusGlyphProps } from './components/StatusGlyph';
 export type { StatusPillProps } from './components/StatusPill';
-export { Table } from './components/Table';
+export { Table, TableScroll } from './components/Table';
 export type { Column, TableProps } from './components/Table';
 export { ThemeSwitch } from './components/ThemeSwitch';
 export { ToastProvider, useToast, TOAST_MS } from './components/Toast';

@@ -12,6 +12,7 @@
 import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { flushSync } from 'react-dom';
+import { asksBeforeClose } from './wm/beforeClose';
 import { WindowFrame } from './wm/WindowFrame';
 import { useWindows } from './wm/useWindows';
 import { WORKSPACES, onWorkspace, position, toggleMax } from './wm/store';
@@ -239,6 +240,7 @@ function DesktopShellContent(props: DesktopShellProps) {
   const [desktopSeen, setDesktopSeen] = useState(atHome);
   if (atHome && !desktopSeen) setDesktopSeen(true);
   function closeWindow(id: string) {
+    if (asksBeforeClose(id, () => closeWindow(id))) return;
     const frame = rootRef.current?.querySelector<HTMLElement>(`[data-window-id="${id}"]`);
     if (document.startViewTransition && frame && window.matchMedia?.('(prefers-reduced-motion: no-preference)').matches) {
       frame.style.viewTransitionName = 'wm-dismiss';

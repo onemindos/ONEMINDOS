@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -200,6 +202,65 @@ func TestAgentReadyViaSystemctl(t *testing.T) {
 	if k := c.K3s(context.Background()); !k.Ready {
 		t.Fatalf("k3s agent should be ready: %+v", k)
 	}
+}
+
+// An image worker is ready only when its agent is up and its own container engine answers.
+func TestImageWorkerAgentReady(t *testing.T) {
+	root, err := os.MkdirTemp("", "om") // short: a unix socket path has room for about 100 characters
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	c := NewFixture(root, "amd64")
+	c.Timeout = 200 * time.Millisecond
+	for _, f := range []string{"usr/local/bin/k3s", imageAgentConfig, agentEngineSocket} {
+		if err := os.MkdirAll(filepath.Dir(c.path(f)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{"usr/local/bin/k3s", imageAgentConfig} {
+		if err := os.WriteFile(c.path(f), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	up := map[string]string{"systemctl is-active --quiet k3s-agent": ""}
+	check := func(why string, tools map[string]string, ready bool) {
+		t.Helper()
+		fakeTools(c, tools, "systemctl")
+		if k := c.K3s(context.Background()); !k.Present || k.Role == nil || *k.Role != "agent" || k.Ready != ready {
+			t.Fatalf("%s: %+v, want agent ready=%v", why, k, ready)
+		}
+	}
+	check("service up, no engine socket", up, false)
+
+	l, err := net.Listen("unix", c.path(agentEngineSocket))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Close() })
+	replies := make(chan string, 1)
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				return
+			}
+			if r := <-replies; r != "hang" {
+				_, _ = conn.Write([]byte(r))
+				_ = conn.Close()
+			} else {
+				t.Cleanup(func() { _ = conn.Close() })
+			}
+		}
+	}()
+	for _, reply := range []string{"", "no\n", "hang"} {
+		replies <- reply
+		check("engine says "+strconv.Quote(reply), up, false)
+	}
+	replies <- "ok\n"
+	check("service up, engine answers", up, true)
+	// Waiting for the hub: Type=notify keeps the service "activating", so is-active fails. The engine is not asked.
+	check("waiting for the hub", map[string]string{}, false)
 }
 
 // /dev/kvm is what the gateway's machines preflight reads (MACH-01, #281): present on the x86 box,

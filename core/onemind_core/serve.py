@@ -27,6 +27,7 @@ import ssl
 from collections.abc import Iterator
 from typing import Any
 
+import httpx
 import uvicorn
 
 from .ca import BoxCA
@@ -38,43 +39,63 @@ from .netpath import SCOPE_PATH_KEY, parse_networks
 
 log = logging.getLogger("onemind.serve")
 
-# A query-string secret uvicorn's access log must never write: WOPI hands the office engine its
-# om_wopi_ bearer token as ?access_token= (routers/wopi.py), and the access log prints each path
-# with its query string to stdout and so to journald.
-_SECRET_QUERY = re.compile(r"(?i)((?:^|[?&])access_token=)[^&\s\"]*")
+# The log holds where a request went, never what was typed. Everything after the "?" of an address is cut, because that
+# is where typed words travel (/v1/search?q=...), and tickets and tokens too (the machine console's ?ticket=, WOPI's
+# ?access_token=). A public share link's secret is part of its path, so it is replaced there. The method, the path and
+# the status stay. In plain words: docs/learning/09-gateway-approvals-agents-mcp.md section 10.
+# In a ready-made line the query ends at " HTTP/1.1", else at the closing quote, else the rest of the line goes.
+_QUERY = re.compile(r"\?(?:.*(?=\sHTTP/\d)|.*(?=\"(?:\s|$))|.*)")
 _SHARE_SECRET = re.compile(r"(/v1/share/)oms_[A-Za-z0-9_-]{43}(?=[/?\s\"]|$)")
 
 
 def redact_query(text: str) -> str:
-    """The text with every access_token query value replaced by [redacted]."""
-    return _SECRET_QUERY.sub(r"\1[redacted]", text)
+    """The log line without the query of its request."""
+    return _QUERY.sub("", text)
 
 
 def redact_access_secrets(text: str) -> str:
     return _SHARE_SECRET.sub(r"\1[redacted]", redact_query(text))
 
 
-class RedactAccessToken(logging.Filter):
-    """Redacts request credentials from uvicorn.access records before any handler sees them."""
+def _redact_argument(value: Any) -> Any:
+    """One argument of a log record: an address loses its query and a share secret, anything else is kept."""
+    if isinstance(value, httpx.URL):  # httpx logs the URL object itself
+        value = str(value)
+    return redact_access_secrets(value.partition("?")[0]) if isinstance(value, str) else value
+
+
+class RedactAddressArguments(logging.Filter):
+    """Redacts the addresses in a record's arguments before any handler sees them. The record's text is left alone:
+    uvicorn.error also writes tracebacks there."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         if isinstance(record.args, tuple):
-            record.args = tuple(redact_access_secrets(a) if isinstance(a, str) else a for a in record.args)
+            record.args = tuple(_redact_argument(a) for a in record.args)
         elif isinstance(record.args, dict):
-            record.args = {k: redact_access_secrets(v) if isinstance(v, str) else v for k, v in record.args.items()}
-        if isinstance(record.msg, str):
-            record.msg = redact_access_secrets(record.msg)
+            record.args = {k: _redact_argument(v) for k, v in record.args.items()}
         return True
 
 
-def log_config() -> dict[str, Any]:
-    """uvicorn's default logging config with RedactAccessToken on the uvicorn.access logger.
+class RedactAccessToken(RedactAddressArguments):
+    """The same for uvicorn.access, where the text is always a request line and is redacted too."""
 
-    Every listener takes it so neither WOPI tokens nor public share credentials reach the logs."""
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.msg, str):
+            record.msg = redact_access_secrets(record.msg)
+        return super().filter(record)
+
+
+def log_config() -> dict[str, Any]:
+    """uvicorn's default logging config, with a redacting filter on every logger that writes a request's address:
+    uvicorn.access (a line per request), uvicorn.error (a line per WebSocket) and httpx (a line per request the gateway
+    makes itself, such as a weather lookup). Every listener takes it."""
     cfg = copy.deepcopy(uvicorn.config.LOGGING_CONFIG)
-    cfg.setdefault("filters", {})["redact_access_token"] = {"()": RedactAccessToken}
-    access = cfg["loggers"].setdefault("uvicorn.access", {})
-    access["filters"] = [*access.get("filters", []), "redact_access_token"]
+    cfg.setdefault("filters", {}).update(redact_access_token={"()": RedactAccessToken},
+                                         redact_address_arguments={"()": RedactAddressArguments})
+    for name, redact in (("uvicorn.access", "redact_access_token"), ("uvicorn.error", "redact_address_arguments"),
+                         ("httpx", "redact_address_arguments")):
+        logger = cfg["loggers"].setdefault(name, {})
+        logger["filters"] = [*logger.get("filters", []), redact]
     return cfg
 
 
