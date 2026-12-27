@@ -96,6 +96,7 @@ export function toStoreApp(a: CatalogApp): StoreApp {
     installed: a.installed,
     links: a.links,
     tier: a.tier,
+    rescan_on_request: a.rescan_on_request,
     scan: a.scan,
     deploy_class: deployClass(a.tier),
   };

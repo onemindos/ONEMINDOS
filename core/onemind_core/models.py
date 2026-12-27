@@ -159,6 +159,9 @@ class CatalogApp(BaseModel):
     tier: Literal["verified", "community", "blocked"] | None = Field(
         description="Set by the app CI gate (§9.4); null when the manifest has none yet"
     )
+    rescan_on_request: bool = Field(
+        default=False, description="A stale pass can be requested because the box requires a fresh scan before install.",
+    )
     scan: ScanSummary | None = Field(
         description="Last scan, or null when apps/<id>/scan.json is missing or invalid. Install is "
         "refused (409 stale_precondition) unless result is pass and scanned_at is at most 7 days old"

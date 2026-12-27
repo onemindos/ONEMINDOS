@@ -55,6 +55,8 @@ describe('catalog → Market (TAXONOMY §1, §11.4)', () => {
     const [kuma] = makeApps(NOW);
     const s = toStoreApp(kuma!);
     expect(s.scan).toEqual(kuma!.scan);
+    expect(toStoreApp({ ...kuma!, rescan_on_request: true }).rescan_on_request).toBe(true);
+    expect(s.rescan_on_request).toBeUndefined();
     expect(s.tier).toBe('verified');
     expect(s.links?.github).toContain('github.com');
     const bare = toStoreApp({ ...kuma!, name: null, version: null, description: null, category: null, license: null, icon: null });

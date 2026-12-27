@@ -96,6 +96,30 @@ def iso(dt):
     return dt.isoformat().replace("+00:00", "Z")
 
 
+def test_market_only_offers_a_stale_request_with_a_box_scanner(client, stale):
+    def eligible():
+        apps = client.get("/v1/apps", headers=OWNER).json()
+        return next(a for a in apps if a["id"] == "uptime-kuma")["rescan_on_request"]
+
+    assert eligible() is False
+    scanner = use(client, FakeScanner())
+    assert eligible() is True
+    assert not scanner.calls  # browsing never starts a scan
+
+
+@pytest.mark.parametrize("age, offered", [
+    (timedelta(hours=1), False), (timedelta(days=6, hours=23), False), (timedelta(days=7, seconds=1), True),
+])
+def test_market_offers_a_rescan_only_for_a_pass_older_than_seven_days(client, clock, settings, age, offered):
+    app_dir = settings.apps_dir / "uptime-kuma"
+    with_image(app_dir)
+    write_scan(app_dir, clock.now - age)
+    use(client, FakeScanner())
+    app = next(a for a in client.get("/v1/apps", headers=OWNER).json() if a["id"] == "uptime-kuma")
+    assert app["scan"]["result"] == "pass"
+    assert app["rescan_on_request"] is offered
+
+
 def test_stale_ci_scan_no_longer_blocks_after_a_box_pass(client, clock, executor, settings, stale):
     scanner = use(client, FakeScanner())
     action_id = request(client, clock)
