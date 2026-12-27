@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { AppIcon, Icon } from '@onemind/ui';
 import { Unseen } from '../../lib/hooks';
@@ -10,7 +10,7 @@ import { useWindowNames } from '../windowIdentity';
 import { useKeymap } from '../keys/useKeymap';
 import { SnapFlyout } from './SnapFlyout';
 import { adjust, beginDrag, EDGES, smallest, smallestPercent, type Handle } from './geometry';
-import { WORKSPACES, type DesktopWindow, type Rect } from './store';
+import { HOME_COLUMN, WORKSPACES, type DesktopWindow, type Rect } from './store';
 import { SNAP_LAYOUTS, snapRect, step } from './tiling';
 import './snap.css';
 
@@ -98,6 +98,18 @@ export function WindowFrame({ item, z, active, narrow, here, unseen, tile, onSen
     'snap-down': () => (active && here && canSnap ? place('down') : false),
   });
   const up = parentPath(path.split(/[?#]/)[0]!);
+  const sizedHome = useRef(false);
+  useLayoutEffect(() => {
+    if (id !== 'home' || narrow || maximised || tile || sizedHome.current) return;
+    const stage = frame.current?.parentElement?.getBoundingClientRect();
+    if (!stage?.width || !stage.height) return;
+    sizedHome.current = true;
+    // The stock window is smaller. Keep a position the person already chose.
+    if (rect.x < HOME_COLUMN || rect.width !== 100 - HOME_COLUMN - 10 || rect.height !== 84) return;
+    const width = Math.min(100, 104000 / stage.width);
+    const height = Math.min(100, 68000 / stage.height);
+    onPosition({ x: (100 - width) / 2, y: (100 - height) / 2, width, height });
+  }, [id, maximised, narrow, onPosition, rect, tile]);
   const stageOf = () => frame.current?.parentElement?.getBoundingClientRect();
   function pointerDown(e: PointerEvent<HTMLButtonElement>, handle: Handle) {
     if (e.button !== 0 || narrow || tile || (maximised && handle !== 'move')) return;

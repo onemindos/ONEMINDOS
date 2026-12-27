@@ -81,8 +81,9 @@ export function toRoute(link: string): string | undefined {
   const q = query ? `?${query}` : '';
   switch (parts[0]) {
     case undefined:
-    case 'home':
       return '/';
+    case 'home':
+      return '/home' + q;
     case 'apps':
       return parts.length > 1 ? path + q : href.market + q;
     case 'store':

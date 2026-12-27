@@ -2,10 +2,10 @@
 // The widget grid. In edit mode each widget can be dragged, moved with buttons or arrow
 // keys, resized (S/M/L) and removed. Every change goes through layout.ts and is announced
 // in a polite live region, so it works without a mouse and with a screen reader.
-import { useState, type DragEvent, type KeyboardEvent } from 'react';
+import { useId, useState, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { Icon } from '../components/Icon';
 import { cx } from '../lib/cx';
-import { SIZE_LABEL, WIDGET_SIZES, isLocked, moveWidget, removeWidget, resizeWidget, type HomeLayout, type WidgetInstance } from './layout';
+import { SIZE_LABEL, WIDGET_SIZES, isLocked, moveWidget, removeWidget, resizeWidget, type HomeLayout, type WidgetSize } from './layout';
 import { renderWidget, widgetName, type WidgetContext } from './widgets';
 
 export interface WidgetGridProps {
@@ -15,10 +15,32 @@ export interface WidgetGridProps {
   ctx: WidgetContext;
 }
 
-function EditBar({ w, index, count, name, layout, onChange }: { w: WidgetInstance; index: number; count: number; name: string; layout: HomeLayout; onChange: WidgetGridProps['onChange'] }) {
-  const locked = isLocked(w);
-  const firstMovable = layout.widgets[0] && isLocked(layout.widgets[0]) ? 1 : 0;
-  const move = (to: number) => onChange(moveWidget(layout, w.id, to), `${name} moved to position ${Math.max(firstMovable, Math.min(count - 1, to)) + 1} of ${count}.`);
+export interface WidgetGridItem {
+  id: string;
+  name: string;
+  size: WidgetSize;
+  locked?: boolean;
+  body: ReactNode;
+}
+
+interface GridItemsProps {
+  items: readonly WidgetGridItem[];
+  editing: boolean;
+  sizes?: readonly WidgetSize[];
+  onMove: (id: string, to: number) => void;
+  onResize: (id: string, size: WidgetSize) => void;
+  onRemove: (id: string) => void;
+}
+
+function EditBar({ item, index, count, firstMovable, sizes, onMove, onResize, onRemove }: {
+  item: WidgetGridItem;
+  index: number;
+  count: number;
+  firstMovable: number;
+  sizes: readonly WidgetSize[];
+} & Pick<GridItemsProps, 'onMove' | 'onResize' | 'onRemove'>) {
+  const { id, locked, name, size } = item;
+  const move = (to: number) => onMove(id, Math.max(firstMovable, Math.min(count - 1, to)));
   const onKey = (e: KeyboardEvent<HTMLButtonElement>) => {
     if (locked) return;
     if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
@@ -29,6 +51,7 @@ function EditBar({ w, index, count, name, layout, onChange }: { w: WidgetInstanc
       move(index + 1);
     }
   };
+  const sizeGroup = useId();
   return (
     <div className="omh-editbar">
       {locked ? (
@@ -50,16 +73,16 @@ function EditBar({ w, index, count, name, layout, onChange }: { w: WidgetInstanc
       )}
       <fieldset className="omh-sizes">
         <legend className="om-visually-hidden">Size of {name}</legend>
-        {WIDGET_SIZES.map((s) => (
-          <label key={s} className={cx(w.size === s && 'omh-size-on')} title={SIZE_LABEL[s]}>
-            <input type="radio" name={`size-${w.id}`} value={s} checked={w.size === s} onChange={() => onChange(resizeWidget(layout, w.id, s), `${name} is now ${SIZE_LABEL[s].toLowerCase()}.`)} />
+        {sizes.map((s) => (
+          <label key={s} className={cx(size === s && 'omh-size-on')} title={SIZE_LABEL[s]}>
+            <input type="radio" name={sizeGroup} value={s} checked={size === s} onChange={() => onResize(id, s)} />
             <span aria-hidden="true">{s}</span>
             <span className="om-visually-hidden">{SIZE_LABEL[s]}</span>
           </label>
         ))}
       </fieldset>
       {!locked && (
-        <button type="button" className="omh-ibtn omh-remove" aria-label={`Remove ${name} from Home`} onClick={() => onChange(removeWidget(layout, w.id), `${name} removed from Home.`)}>
+        <button type="button" className="omh-ibtn omh-remove" aria-label={`Remove ${name} from Home`} onClick={() => onRemove(id)}>
           <Icon name="x" size={16} />
         </button>
       )}
@@ -68,53 +91,58 @@ function EditBar({ w, index, count, name, layout, onChange }: { w: WidgetInstanc
 }
 
 export function WidgetGrid({ layout, onChange, editing, ctx }: WidgetGridProps) {
+  const items = layout.widgets.map(w => ({
+    id: w.id, name: widgetName(w, ctx.data), size: w.size, locked: isLocked(w), body: renderWidget(w, ctx),
+  }));
+  const name = (id: string) => items.find(item => item.id === id)?.name;
+  return <WidgetGridItems items={items} editing={editing}
+    onMove={(id, to) => {
+      const next = moveWidget(layout, id, to);
+      if (next !== layout) onChange(next, `${name(id)} moved to position ${next.widgets.findIndex(w => w.id === id) + 1} of ${items.length}.`);
+    }}
+    onResize={(id, size) => onChange(resizeWidget(layout, id, size), `${name(id)} is now ${SIZE_LABEL[size].toLowerCase()}.`)}
+    onRemove={id => onChange(removeWidget(layout, id), `${name(id)} removed from Home.`)}
+  />;
+}
+
+/** Shared widget editing for stores that use a different card document. */
+export function WidgetGridItems({ items, editing, sizes = WIDGET_SIZES, onMove, onResize, onRemove }: GridItemsProps) {
   const [dragId, setDragId] = useState<string | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
-  const count = layout.widgets.length;
-
-  const dropOn = (target: WidgetInstance, e: DragEvent) => {
+  const firstMovable = items[0]?.locked ? 1 : 0;
+  const endDrag = () => { setDragId(null); setOverId(null); };
+  const dropOn = (index: number, e: DragEvent) => {
     e.preventDefault();
-    const id = dragId ?? e.dataTransfer.getData('text/plain');
-    setDragId(null);
-    setOverId(null);
-    if (!id || id === target.id) return;
-    const to = layout.widgets.findIndex((x) => x.id === target.id);
-    const w = layout.widgets.find((x) => x.id === id);
-    if (!w) return;
-    const name = widgetName(w, ctx.data);
-    const next = moveWidget(layout, id, to);
-    if (next !== layout) onChange(next, `${name} moved to position ${next.widgets.findIndex((x) => x.id === id) + 1} of ${count}.`);
+    if (dragId) onMove(dragId, index);
+    endDrag();
   };
 
   return (
     <ul className={cx('omh-grid', editing && 'omh-grid-editing')} aria-label="Widgets">
-      {layout.widgets.map((w, i) => {
-        const name = widgetName(w, ctx.data);
-        const canDrag = editing && !isLocked(w);
+      {items.map((item, i) => {
+        const canDrag = editing && !item.locked;
         return (
           <li
-            key={w.id}
-            className={cx('omh-cell', `omh-cell-${w.size}`, dragId === w.id && 'omh-dragging', overId === w.id && dragId !== w.id && 'omh-drop')}
+            key={item.id}
+            className={cx('omh-cell', `omh-cell-${item.size}`, dragId === item.id && 'omh-dragging', overId === item.id && dragId !== item.id && 'omh-drop')}
             draggable={canDrag}
             onDragStart={(e) => {
               if (!canDrag) return;
-              setDragId(w.id);
+              setDragId(item.id);
               e.dataTransfer.effectAllowed = 'move';
-              e.dataTransfer.setData('text/plain', w.id);
+              e.dataTransfer.setData('text/plain', item.id);
             }}
-            onDragEnd={() => {
-              setDragId(null);
-              setOverId(null);
-            }}
+            onDragEnd={endDrag}
             onDragOver={(e) => {
-              if (!editing || !dragId || isLocked(w)) return;
+              if (!canDrag || !dragId) return;
               e.preventDefault();
-              if (overId !== w.id) setOverId(w.id);
+              if (overId !== item.id) setOverId(item.id);
             }}
-            onDrop={(e) => editing && !isLocked(w) && dropOn(w, e)}
+            onDrop={(e) => canDrag && dragId && dropOn(i, e)}
           >
-            {editing && <EditBar w={w} index={i} count={count} name={name} layout={layout} onChange={onChange} />}
-            {renderWidget(w, ctx)}
+            {editing && <EditBar item={item} index={i} count={items.length} firstMovable={firstMovable} sizes={sizes}
+              onMove={onMove} onResize={onResize} onRemove={onRemove} />}
+            {item.body}
           </li>
         );
       })}

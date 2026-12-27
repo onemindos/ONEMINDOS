@@ -272,7 +272,7 @@ function DesktopShellContent(props: DesktopShellProps) {
   const location = useLocation();
   const navigate = useNavigate();
   const { enabled: spacesOn } = useSpacesDesktop();
-  const atHome = current === 'home' || (spacesOn && current === 'spaces');
+  const atHome = location.pathname === '/' || (spacesOn && current === 'spaces');
   const { doc: spacesDoc, update: updateSpaces } = useSpacesController();
   const activeSpace = spacesOn ? spacesDoc?.spaces.find(space => space.id === spacesDoc?.active_space_id) : undefined;
   // On a plain desktop no page is open, so the dock does not mark Home.

@@ -139,7 +139,7 @@ function useCalendarRecords(app: BuiltinApp, q: string, interval = 0) {
   }, interval);
 }
 
-export function CalendarAgenda({ app, day }: { app: BuiltinApp; day: Date }) {
+export function CalendarAgenda({ app, day, nextOnly = false }: { app: BuiltinApp; day: Date; nextOnly?: boolean }) {
   const pages = useCalendarRecords(app, '', 30_000);
   const start = addDays(day, 0);
   const end = addDays(day, 1);
@@ -155,9 +155,14 @@ export function CalendarAgenda({ app, day }: { app: BuiltinApp; day: Date }) {
         if (!details) return [];
         const begin = new Date(details.starts_at);
         const finish = new Date(details.ends_at);
-        return begin < end && finish > start && finish > begin ? [{ record, begin, finish }] : [];
+        return finish > begin && (nextOnly ? begin >= day : begin < end && finish > start) ? [{ record, begin, finish }] : [];
       }).sort((a, b) => +a.begin - +b.begin);
 
+      if (nextOnly) {
+        const next = scheduled[0];
+        return next ? <p><Link to={`${app.route}/records/${encodeURIComponent(next.record.id)}`}>{next.record.title}</Link>
+          {' · '}<time dateTime={next.begin.toISOString()}>{format(next.begin)}</time></p> : <p>No upcoming events.</p>;
+      }
       if (!scheduled.length) return <p>No events scheduled today.</p>;
       let latestEnd = -Infinity;
       return <ul className="dash-stack">{scheduled.map(({ record, begin, finish }, index) => {

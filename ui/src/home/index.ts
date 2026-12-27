@@ -8,7 +8,7 @@ export type { DesktopHomeProps, DesktopSummary } from './DesktopHome';
 export { HubLine, NO_ANSWER, CONNECTING as HUB_CONNECTING, NEVER_HEARD as HUB_NEVER_HEARD } from './HubLine';
 export { WidgetFrame } from './WidgetFrame';
 export type { WidgetFrameProps, WidgetBodyState } from './WidgetFrame';
-export { WidgetGrid } from './WidgetGrid';
+export { WidgetGrid, WidgetGridItems } from './WidgetGrid';
 export { WidgetGallery, galleryOptions as widgetGalleryOptions } from './WidgetGallery';
 export { AppGrid as HomeAppGrid, filterApps as filterHomeApps } from './AppGrid';
 export { Dock as HomeDock } from './Dock';

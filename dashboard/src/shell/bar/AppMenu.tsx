@@ -2,6 +2,8 @@
 // The name of the app in front, with what this app can do and what can be done with its window.
 import { AppIcon, getAppIdentity } from '@onemind/ui';
 import { useWindowNames } from '../windowIdentity';
+import { useAddToHome } from '../../screens/home/AddToHome';
+import { windowTarget } from '../../screens/home/targets';
 import { useShell } from '../Shell';
 import { navId } from '../routes';
 import { WORKSPACES, type Rect } from '../wm/store';
@@ -40,13 +42,14 @@ const PLACES: Record<string, readonly { label: string; href: string; owner?: boo
   backups: [{ label: 'Storage', href: '/storage' }],
   fabric: [{ label: 'Overview', href: '/fabric' }, { label: 'Add', href: '/fabric/add', owner: true }],
 };
-const DESKTOP = [{ label: 'Open an app', href: '/spaces-apps', key: 'Alt A' }, { label: 'Wallpaper and colours', href: '/settings/appearance' }, { label: 'Desktop and dock', href: '/settings/desktop' }];
+const DESKTOP = [{ label: 'Open Home', href: '/home' }, { label: 'Open an app', href: '/spaces-apps', key: 'Alt A' }, { label: 'Wallpaper and colours', href: '/settings/appearance' }, { label: 'Desktop and dock', href: '/settings/desktop' }];
 
 /** "notes" for /apps/notes/records/1, else the screen's id. */
 export const appIdOf = (path: string) => /^\/apps\/([^/?#]+)/.exec(path)?.[1] ?? navId(path.split(/[?#]/)[0]!);
 
 export function AppMenu({ front, barApps }: { front?: FrontWindow; barApps: BarApps }) {
-  const { role } = useShell();
+  const { role, view } = useShell();
+  const { action, dialog } = useAddToHome();
   const { identify } = useWindowNames();
   if (!front) return <BarItem id="app" side="left" title="Desktop" label="Desktop menu" phone="hide" className="bar-app-name" content={<span>Desktop</span>}>
     {() => <Group label="Desktop">{DESKTOP.map(row => <Row key={row.href} href={row.href} shortcut={row.key}>{row.label}</Row>)}</Group>}
@@ -59,13 +62,15 @@ export function AppMenu({ front, barApps }: { front?: FrontWindow; barApps: BarA
   const id = appIdOf(front.path);
   const places = PLACES[id]?.filter(place => !place.owner || role === 'owner');
   const own = BAR_APPS.find(app => app.id === id);
-  return <BarItem id="app" side="left" title={title || 'Window'} label={title ? `${title} menu` : 'Window menu'} phone="hide" className="bar-app-name" content={<>{tileApp && <AppIcon app={tileApp} source={source ?? "onemind"} size={18} />}<span>{title}</span></>}>
+  const add = action(windowTarget(front.path, view, role));
+  return <><BarItem id="app" side="left" title={title || 'Window'} label={title ? `${title} menu` : 'Window menu'} phone="hide" className="bar-app-name" content={<>{tileApp && <AppIcon app={tileApp} source={source ?? "onemind"} size={18} />}<span>{title}</span></>}>
     {({ run }) => <>
       {places && <Group label={title}>{places.map(place => <Row key={place.href} href={place.href}>{place.label}</Row>)}</Group>}
       {own && <Group label="In the bar">
         <SwitchRow name="Show in the bar" state={barApps.isOn(own.id) ? `${getAppIdentity(own.id)?.name ?? title} has its own item` : 'Off'} on={barApps.isOn(own.id)} onChange={on => barApps.set(own.id, on)} />
       </Group>}
       <Group label="Window">
+        {add && <Row onClick={() => run(add.run)}>{add.label}</Row>}
         <Row onClick={() => run(onMinimise)}>Minimise</Row>
         {onMaximise && <Row onClick={() => run(onMaximise)}>{maximised ? 'Back to its size' : 'Full size'}</Row>}
         {onSnap && <Row shortcut="Alt Shift ←" onClick={() => run(() => onSnap(left!.rect))}>Left half</Row>}
@@ -75,5 +80,5 @@ export function AppMenu({ front, barApps }: { front?: FrontWindow; barApps: BarA
         <Row shortcut="Esc" onClick={() => run(onClose)}>Close</Row>
       </Group>
     </>}
-  </BarItem>;
+  </BarItem>{dialog}</>;
 }
