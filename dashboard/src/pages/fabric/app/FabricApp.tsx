@@ -7,7 +7,6 @@ import { Link, useLocation } from 'react-router';
 import { Icon, PageHeader } from '@onemind/ui';
 import { ProOnly } from '../../../shell/ProOnly';
 import { useShell } from '../../../shell/Shell';
-import { AddMachine } from '../../AddMachine';
 import { AppTab, Overview as Services } from '../../ControlHub';
 import { DevicesScreen } from '../../devices/DevicesScreen';
 import { Machines } from '../../Machines';
@@ -16,6 +15,7 @@ import { Radios } from '../../nodes/Radios';
 import { PhonesCard } from '../../PhonesCard';
 import { SettingsEngine } from '../../SettingsEngine';
 import { FabricScreen } from '../FabricScreen';
+import { FabricAdd } from './FabricAdd';
 import { FabricOverview } from './FabricOverview';
 import { FabricThing } from './FabricThing';
 import { mayOpen, PARTS, partPath, placeOf, type Part, type PartId } from './parts';
@@ -32,7 +32,7 @@ const PAGES: Record<PartId, (pro: boolean) => ReactNode> = {
   live: () => <FabricScreen />,
   logs: () => <AppTab kind="logs" />,
   secrets: () => <AppTab kind="secrets" />,
-  add: () => <AddMachine />,
+  add: () => <FabricAdd />,
 };
 /** The parts whose own page has no heading of its own. */
 const LEDE: Partial<Record<PartId, string>> = {

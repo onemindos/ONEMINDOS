@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The parts of the Fabric app, its side list, and which address opens which part. The addresses from before Fabric
-// was one app (/nodes, /machines, /devices, /onefleet, /control-hub, /add-machine) keep working: each is a screen of
+// was one app (/nodes, /machines, /devices, /onefleet, /control-hub, /add-machine, /migrate) keep working: each is a screen of
 // its own in the registry with `partOf: 'fabric'`, so its permission stays the one it had.
 import type { NavItem } from '@onemind/ui';
 import type { View } from '../../../shell/roles';
@@ -45,7 +45,7 @@ export function mayOpen(part: Part, view: View, role?: string | null): boolean {
 }
 
 const OLD: Readonly<Record<string, PartId>> = {
-  nodes: 'computers', machines: 'virtual-machines', devices: 'devices', onefleet: 'overview', 'add-machine': 'add',
+  nodes: 'computers', machines: 'virtual-machines', devices: 'devices', onefleet: 'overview', 'add-machine': 'add', migrate: 'add',
 };
 
 export type Place = { part: Part; thing?: string };

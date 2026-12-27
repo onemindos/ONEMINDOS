@@ -10,7 +10,7 @@ const side = async () => within(await screen.findByRole('navigation', { name: 'F
 describe('where an address leads in Fabric', () => {
   it.each([
     ['/fabric', '', 'overview'], ['/onefleet', '', 'overview'], ['/nodes', '', 'computers'], ['/machines', '', 'virtual-machines'],
-    ['/devices', '', 'devices'], ['/add-machine', '', 'add'], ['/control-hub', '', 'services'], ['/control-hub', '?tab=logs', 'logs'],
+    ['/devices', '', 'devices'], ['/add-machine', '', 'add'], ['/migrate', '', 'add'], ['/control-hub', '', 'services'], ['/control-hub', '?tab=logs', 'logs'],
     ['/control-hub', '?tab=secrets', 'secrets'], ['/fabric/live', '', 'live'], ['/fabric/no-such-part', '', 'overview'],
   ])('%s%s opens %s', (path, search, part) => expect(placeOf(path, search).part.id).toBe(part));
 

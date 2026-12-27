@@ -66,3 +66,16 @@
 .fab-nats:focus-visible { outline: 2px solid var(--om-color-focus); outline-offset: 2px; }
 .fab-more { margin: 0; font-size: var(--om-font-size-sm); }
 @container fab (max-width: 30rem) { .fab-thing { width: 4.7rem; } .fab-map { height: 27rem; } }
+
+/* Add: four ways in, one tile for each. */
+.fab-ways { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: var(--om-space-3); }
+.fab-way { all: unset; box-sizing: border-box; display: flex; gap: var(--om-space-3); align-items: center; width: 100%; height: 100%; padding: var(--om-space-4); border: 1px solid var(--om-color-border); border-radius: 14px; background: var(--om-color-surface-raised); color: var(--om-color-text); }
+:is(a, button).fab-way { cursor: pointer; }
+:is(a, button).fab-way:hover { border-color: var(--fab); }
+.fab-way:focus-visible { outline: 2px solid var(--om-color-focus); outline-offset: 2px; }
+.fab-way .fab-dot { flex: none; margin: 0; }
+.fab-way > span:last-child { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.fab-way :is(small, em) { font-size: var(--om-font-size-sm); color: var(--om-color-text-muted); font-style: normal; }
+.fab-way[data-off] { background: none; border-style: dashed; }
+.fab-way[data-off] .fab-dot { border-style: dashed; border-color: var(--om-color-control-border); color: var(--om-color-text-muted); }
+.fab-way em { color: var(--om-color-text); }

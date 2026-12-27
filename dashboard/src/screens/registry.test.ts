@@ -60,7 +60,6 @@ describe('screen registry', () => {
       ['automation', '/automation', 'Your box'],
       ['updates', '/updates', 'Your box'],
       ['settings', '/settings', 'Your box'],
-      ['migrate', '/migrate', 'System'],
       ['agents', '/agents', 'System'],
       ['plugins', '/plugins', 'System'],
     ];
@@ -76,7 +75,7 @@ describe('screen registry', () => {
 
   it('gives an app and the pages that are a part of it one name, one window and no second tile', () => {
     const parts = SCREENS.filter((s) => s.partOf === 'fabric');
-    expect(parts.map((s) => s.id).sort()).toEqual(['add-machine', 'control-hub', 'devices', 'machines', 'nodes', 'onefleet']);
+    expect(parts.map((s) => s.id).sort()).toEqual(['add-machine', 'control-hub', 'devices', 'machines', 'migrate', 'nodes', 'onefleet']);
     for (const s of parts) {
       expect(navIdFor(s.path)).toBe('fabric');
       // The permission stays the page's own.
