@@ -137,12 +137,9 @@
   .notes-field, .notes-chip-new { font-size: var(--om-font-size-md); }
   .notes-chip-new { width: 9rem; }
 }
-/* With a mouse in a wide window the title and the check boxes stay small. A phone and a finger get the shared, larger ones (ui/src/styles/fields.css). */
+/* With a mouse in a wide window the title is as high as its letters. A phone and a finger get the shared height (ui/src/styles/fields.css). */
 @media not all and (pointer: coarse) {
   @container notes (min-width: 40rem) {
     .notes-title { min-height: 0; }
-    .notes input[type='checkbox'] { accent-color: auto; }
-    .notes input[type='checkbox']:not([class]) { width: 13px; height: 13px; margin: 3px 3px 3px 4px; vertical-align: baseline; }
-    .notes-sharing fieldset label { padding: 0; cursor: default; }
   }
 }
