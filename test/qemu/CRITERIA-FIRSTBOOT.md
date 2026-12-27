@@ -1019,7 +1019,7 @@ Record the gateway revocation time and timestamps and captures from each guest o
 - **Started with the starting page** means that one of its arguments is exactly `--app=file:///usr/share/onemind/screen/starting.html?next=%2F%3Fkiosk%3D1`, the address the image's own launcher gives it.
 - **The hub's log** is the journal of `onemind-gateway.service` of this boot, with the kernel's monotonic times. Only requests whose connection comes from `127.0.0.1` count.
 - **It reached the dashboard** means all of these: exactly one session's browser runs; it was started with the starting page; and after its start the hub's log shows `GET /` answered 200 and, at most **30 s** after that, a script of the dashboard (`GET /assets/….js`) answered 200. The starting page itself asks for nothing but `/healthz`, and a program that only fetches an address does not load the page's scripts. The probe of sections 64 and 66 asks for its own marked address, never for `/`.
-- **A screenshot shows the starting page** when the pixels within 3 per channel of `#24373b`, the page's ring, number **150 to 700** and lie in a rectangle whose width and height are each **70 to 100** pixels. (Measured on the repo's page at three moments of the turn: 335 to 341 pixels, 93 by 84 to 88.)
+- **A screenshot shows the starting page** when, below the box's own bar (the picture's top 34 rows), the pixels within 3 per channel of `#24373b`, the page's ring, number **150 to 700** and lie in a rectangle whose width and height are each **70 to 100** pixels. (Measured on the repo's page at three moments of the turn: 335 to 341 pixels, 93 by 84 to 88.)
 
 **F36 and F44 (g).** A browser that was started with the dashboard's address is judged exactly as before. Only when there is none:
 
