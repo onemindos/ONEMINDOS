@@ -131,12 +131,14 @@ fixtures: tools
 # DATAFAIL (test/qemu/CRITERIA-DATAFAIL.md section 5): after (default, the full order), skip or only; only image.yml's
 # pull_request and merge_group runs split.
 DATAFAIL ?= after
+# RELEASE_LEG (test/qemu/CRITERIA.md section 13): one leg of the release run's battery; empty = the whole battery.
+RELEASE_LEG ?=
 battery:
 	@$(call require-input,$(OUT)/fx-$(BOARD)/disk.img,$(MAKE) fixtures BOARD=$(BOARD) UPTO=$(UPTO))
 	mkdir -p $(OUT)/battery-$(BOARD)
 	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/run-tests.py --board $(BOARD) \
 	  --fixtures /out/fx-$(BOARD) --log /out/battery-$(BOARD)/serial.log --upto $(UPTO) \
-	  --datafail $(DATAFAIL) --results /out/battery-$(BOARD)/results.json
+	  --datafail $(DATAFAIL) $(if $(RELEASE_LEG),--release-leg $(RELEASE_LEG) )--results /out/battery-$(BOARD)/results.json
 
 .PHONY: gate-startup-test
 gate-startup-test:

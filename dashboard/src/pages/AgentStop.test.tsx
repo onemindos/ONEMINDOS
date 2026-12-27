@@ -13,14 +13,19 @@ function mount(token: string) {
   return render(<MemoryRouter initialEntries={['/settings/agents']}><SessionProvider deps={{ mock: false, makeApi: () => new MockApi(token), knownPrincipal: () => DEMO_TOKENS[token] }}><App mock={false} /></SessionProvider></MemoryRouter>);
 }
 function response(body: unknown, code = 200) { return new Response(JSON.stringify(body), { status: code, headers: { 'content-type': 'application/json' } }); }
-function gateway() {
-  let state: Record<string, unknown> = { on: false, changed_by: null, changed_at: null, reason: null };
+/** `refuse` answers the first writes instead of the hub: a 429 as the guard sends it, or an answer that got lost. */
+function gateway({ refuse = [], on = false }: { refuse?: Array<'pace' | 'lost' | 'ignored'>; on?: boolean } = {}) {
+  let state: Record<string, unknown> = { on, changed_by: null, changed_at: null, reason: null };
   const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(url)).pathname;
     if (path !== '/v1/agents/kill-switch') return response({ error: 'not_found', message: path }, 404);
     if (init?.method === 'PUT') {
       const body = JSON.parse(String(init.body));
+      const how = refuse.shift();
+      if (how === 'pace') return new Response(JSON.stringify({ error: 'rate_limited', reason: 'rate', message: 'too many requests', retry_after_s: 1 }), { status: 429, headers: { 'content-type': 'application/json', 'Retry-After': '1' } });
+      if (how === 'ignored') return response(state);
       state = { on: body.on, changed_by: { id: 'owner', kind: 'person', role: 'owner' }, changed_at: '2026-11-18T12:00:00Z', reason: body.reason ?? null };
+      if (how === 'lost') throw new TypeError('connection lost');
     }
     return response(state);
   });
@@ -56,4 +61,55 @@ it('shows the state to a non-owner without offering the switch', async () => {
   expect(await within(card).findByText('Agents running')).toBeInTheDocument();
   expect(within(card).queryByRole('button', { name: 'Stop all AI agents' })).not.toBeInTheDocument();
   expect(within(card).getByText('Only the owner can stop or resume agents.')).toBeInTheDocument();
+});
+
+const writes = (fetch: ReturnType<typeof gateway>) => fetch.mock.calls.filter(([, init]) => init?.method === 'PUT');
+const NOT_TAKEN = 'The agents are still running. The box did not take the stop. Try again.';
+
+async function pressStop() {
+  const card = await screen.findByRole('article', { name: 'Agent kill switch' });
+  const u = userEvent.setup();
+  await u.click(await within(card).findByRole('button', { name: 'Stop all AI agents' }));
+  const dialog = await screen.findByRole('alertdialog', { name: 'Stop all AI agents?' });
+  await u.click(within(dialog).getByRole('button', { name: 'Stop agents' }));
+  return { card, u, dialog };
+}
+
+it.each(['pace', 'ignored'] as const)('says in the open dialog that a stop did not happen (%s), and pressing again works', async (how) => {
+  const fetch = gateway({ refuse: [how] });
+  mount('owner-demo');
+  const { card, u, dialog } = await pressStop();
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(NOT_TAKEN);
+  expect(within(card).getByText('Agents running')).toBeInTheDocument();
+  expect(within(card).queryByText('All agents stopped')).not.toBeInTheDocument();
+  expect(writes(fetch)).toHaveLength(1); // the page never sends a change again by itself
+  const again = within(dialog).getByRole('button', { name: 'Stop agents' });
+  expect(again).toBeEnabled();
+  await u.click(again);
+  expect(await within(card).findByText('All agents stopped')).toBeInTheDocument();
+  expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  expect(screen.queryByText(NOT_TAKEN)).not.toBeInTheDocument();
+  expect(writes(fetch)).toHaveLength(2);
+});
+
+it('closes the dialog when the box reports the agents stopped although its answer was lost', async () => {
+  const fetch = gateway({ refuse: ['lost'] });
+  mount('owner-demo');
+  const { card } = await pressStop();
+  expect(await within(card).findByText('All agents stopped')).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument());
+  expect(screen.queryByText(NOT_TAKEN)).not.toBeInTheDocument();
+  expect(writes(fetch)).toHaveLength(1);
+});
+
+it('keeps the usual message for a failed resume, never the sentence for a stop', async () => {
+  gateway({ refuse: ['pace'], on: true });
+  mount('owner-demo');
+  const card = await screen.findByRole('article', { name: 'Agent kill switch' });
+  const u = userEvent.setup();
+  await u.click(await within(card).findByRole('button', { name: 'Resume AI agents' }));
+  await u.click(screen.getByRole('button', { name: 'Resume agents' }));
+  expect(await screen.findByText(/too many requests/)).toBeInTheDocument();
+  expect(screen.queryByText(NOT_TAKEN)).not.toBeInTheDocument();
+  expect(within(card).getByText('All agents stopped')).toBeInTheDocument();
 });

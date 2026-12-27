@@ -23818,8 +23818,8 @@
             "type": "string"
           },
           "name": {
-            "maxLength": 160,
-            "minLength": 1,
+            "description": "Any name. The answer has the name as kept: plain spaces, no invisible characters, - for a slash, 255 letters at most",
+            "maxLength": 1024,
             "title": "Name",
             "type": "string"
           }
