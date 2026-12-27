@@ -150,7 +150,10 @@ export function useNativeIdle(minutes: IdleMinutes, enabled: boolean) {
         });
         const data = result.ok ? await result.json() : null;
         if (request.signal.aborted) return;
-        seatUntil = result.ok ? started + SEAT_ANSWER_MS : 0;
+        // 404: this box has no such lock, or this is not its screen. Any other refusal, such as 401 for a session that is
+        // over, says nothing about the lock, so the last good answer stands for the rest of its time.
+        if (result.ok) seatUntil = started + SEAT_ANSWER_MS;
+        else if (result.status === 404) seatUntil = 0;
         const ms = data?.lease_ms;
         if (typeof ms === 'number' && ms > 0 && ms <= 7000 && performance.now() < started + ms) {
           window.clearTimeout(expire);
