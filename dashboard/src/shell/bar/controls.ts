@@ -3,7 +3,7 @@
 // either way; one without `connect` is drawn switched off with "Not connected yet". The order that brings a control to the
 // hub writes its `connect` here and changes nothing else: tiles, sliders, panels and the bar read only this list.
 import { createContext, useContext } from 'react';
-import { useBrightness, useDoNotDisturb, usePowerAction } from './connected';
+import { useBrightness, useDoNotDisturb, useRestart, useShutdown } from './connected';
 
 export const NOT_CONNECTED = 'Not connected yet';
 
@@ -63,8 +63,8 @@ export const CONTROLS: Controls = {
   doNotDisturb: { debian: 'the hub; mako shows the pop-ups', settings: '/settings/notifications', connect: useDoNotDisturb },
   powerMode: { debian: 'power-profiles-daemon' },
   sleep: { debian: 'systemd-logind' },
-  restart: { debian: 'systemd-logind', settings: '/settings/recovery', connect: () => usePowerAction('system.restart') },
-  shutdown: { debian: 'systemd-logind', settings: '/settings/recovery', connect: () => usePowerAction('system.shutdown') },
+  restart: { debian: 'systemd-logind', settings: '/settings/recovery', connect: useRestart },
+  shutdown: { debian: 'systemd-logind', settings: '/settings/recovery', connect: useShutdown },
 };
 
 /** The tests give another list here, to try a control both ways. */

@@ -3,8 +3,9 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { expect, it, vi } from 'vitest';
-import { NotificationBell } from '@onemind/ui';
-import { NeedsYouMenu, NeedsYouProvider } from './NeedsYou';
+import { BarProvider } from './bar/barItem';
+import { NotificationItem } from './bar/NotificationItem';
+import { NeedsYouProvider } from './NeedsYou';
 
 const signOut = vi.fn();
 vi.mock('../session', () => ({
@@ -15,10 +16,9 @@ vi.mock('../data/hub', () => ({
   useHub: () => ({ actions: { data: [] }, actionList: [] }),
 }));
 
-it('keeps other notifications and the read controls in the Spaces menu', async () => {
+it('keeps other notifications and the read controls beside what needs the person, in one panel', async () => {
   const user = userEvent.setup();
   const mark = vi.fn();
-  const markAll = vi.fn();
   const notice = {
     id: 'release-ready',
     kind: 'update_applied' as const,
@@ -29,19 +29,19 @@ it('keeps other notifications and the read controls in the Spaces menu', async (
     read: false,
     href: '/settings/updates',
   };
-  render(<MemoryRouter><NeedsYouProvider><NeedsYouMenu bell={
-    <NotificationBell items={[notice]} now={Date.parse(notice.created)} onSetRead={mark} onReadAll={markAll}
-      trigger={{ label: 'Needs you', content: 'Needs you' }} />
-  } /></NeedsYouProvider></MemoryRouter>);
+  render(<MemoryRouter><BarProvider><NeedsYouProvider>
+    <NotificationItem now={Date.parse(notice.created)} timeZone="UTC"
+      notices={{ items: [notice], covered: new Set(), state: 'ready', onRetry: vi.fn(), onOpen: vi.fn(), onSetRead: mark }} />
+  </NeedsYouProvider></BarProvider></MemoryRouter>);
 
-  await user.click(await screen.findByRole('button', { name: 'Needs you · All fine' }));
-  const drawer = screen.getByRole('dialog', { name: 'Needs you' });
-  expect(within(drawer).queryByText(notice.title)).toBeNull();
-  await user.keyboard('{Escape}');
-  await user.click(screen.getByRole('button', { name: 'Notifications, 1 unread' }));
-  expect(screen.getByText(notice.title)).toBeVisible();
-  await user.click(screen.getByRole('button', { name: `Mark as read: ${notice.title}` }));
-  expect(mark).toHaveBeenCalledWith([notice.id], true);
-  await user.click(screen.getByRole('button', { name: 'Mark all read' }));
-  expect(markAll).toHaveBeenCalledOnce();
+  await user.click(await screen.findByRole('button', { name: /nothing needs you$/ }));
+  const needs = screen.getByRole('region', { name: 'Needs you' });
+  expect(within(needs).getByText('Nothing needs you right now.')).toBeVisible();
+  expect(within(needs).queryByText(notice.title)).toBeNull();
+  const messages = within(screen.getByRole('region', { name: 'Messages' }));
+  expect(messages.getByText(notice.title)).toBeVisible();
+  await user.click(messages.getByRole('button', { name: `Clear ${notice.title}` }));
+  expect(mark).toHaveBeenLastCalledWith([notice.id], true);
+  await user.click(messages.getByRole('button', { name: 'Clear Updates' }));
+  expect(mark).toHaveBeenCalledTimes(2);
 });

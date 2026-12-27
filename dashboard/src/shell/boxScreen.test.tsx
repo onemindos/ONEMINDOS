@@ -85,9 +85,11 @@ it('adds nothing on any other device, also with kiosk=1 in the address', async (
   const nav = await dock({ route: '/?kiosk=1' });
   expect(await within(nav).findByRole('link', { name: 'Terminal' })).toHaveAttribute('href', '/terminal');
   expect(within(nav).queryByText('Browser')).toBeNull();
-  const place = screen.getByRole('group', { name: 'Your place' });
-  await waitFor(() => expect(place).toHaveTextContent(/^Online$/));
-  expect(within(place).queryAllByRole('img')).toEqual([]);
+  const place = within(screen.getByRole('group', { name: 'Your box' }));
+  await waitFor(() => expect(place.getByRole('button', { name: /^Box health: / })).toBeInTheDocument());
+  // What the box's own screen reports (its battery, how it is connected) is not claimed anywhere else.
+  expect(place.getByRole('button', { name: 'Network: Unknown' })).toBeInTheDocument();
+  expect(place.queryByRole('button', { name: /^Battery/ })).toBeNull();
 });
 
 it('adds nothing before the hub has answered', async () => {
@@ -95,7 +97,9 @@ it('adds nothing before the hub has answered', async () => {
   const nav = await dock();
   expect(within(nav).getByRole('link', { name: 'Terminal' })).toBeInTheDocument();
   expect(within(nav).queryByText('Browser')).toBeNull();
-  expect(within(screen.getByRole('group', { name: 'Your place' })).queryAllByRole('img')).toEqual([]);
+  const place = within(screen.getByRole('group', { name: 'Your box' }));
+  expect(place.getByRole('button', { name: 'Network: Unknown' })).toBeInTheDocument();
+  expect(place.queryByRole('button', { name: /^Battery/ })).toBeNull();
 });
 
 it('puts the Browser into a dock that was arranged before, and keeps it out once it is removed', async () => {
@@ -227,13 +231,15 @@ it('drops battery and network when the hub stops answering, and the tiles when i
   vi.useFakeTimers({ shouldAdvanceTime: true });
   const nav = await dock();
   await within(nav).findByRole('button', { name: 'Browser' });
-  const place = screen.getByRole('group', { name: 'Your place' });
+  const place = screen.getByRole('group', { name: 'Your box' });
+  expect(within(place).queryByRole('button', { name: 'Network: Unknown' })).toBeNull();
   hub.screen = 503;
   await act(() => vi.advanceTimersByTimeAsync(ASK_MS * 2 + 1000));
   expect(place).toHaveTextContent('82%');
   await act(() => vi.advanceTimersByTimeAsync(ASK_MS * 2)); // 61 seconds: it looks only when it asks
   expect(place).not.toHaveTextContent('82%');
-  expect(within(place).queryAllByRole('img')).toEqual([]);
+  expect(within(place).queryByRole('button', { name: /^Battery/ })).toBeNull();
+  expect(within(place).getByRole('button', { name: 'Network: Unknown' })).toBeInTheDocument();
   expect(within(nav).getByRole('button', { name: 'Browser' })).toBeInTheDocument();
   hub.screen = 404;
   await act(() => vi.advanceTimersByTimeAsync(ASK_MS));

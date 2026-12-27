@@ -15,7 +15,7 @@ import { flushSync } from 'react-dom';
 import { asksBeforeClose } from './wm/beforeClose';
 import { WindowFrame } from './wm/WindowFrame';
 import { useWindows } from './wm/useWindows';
-import { WORKSPACES, onWorkspace, position, toggleMax } from './wm/store';
+import { WORKSPACES, onWorkspace, position, snap, toggleMax } from './wm/store';
 import { LAYOUT_LABELS, nextLayout } from './wm/tiling';
 import { useKeymap } from './keys/useKeymap';
 import { ShortcutSheet } from './keys/ShortcutSheet';
@@ -120,6 +120,8 @@ export interface DesktopShellProps {
   onConsoleView: () => void;
   onSignOut: () => void;
   onLock?: () => void;
+  /** Locks and starts at the sign-in for somebody else. */
+  onSwitchPerson?: () => void;
   children: ReactNode;
 }
 
@@ -270,6 +272,14 @@ function DesktopShellContent(props: DesktopShellProps) {
   const front = wm.windows.find(item => item.id === wm.active);
   const recent = useRecentApps(front?.path, identify);
   const showing = onWorkspace(wm.windows, wm.workspace).filter(item => !item.minimised);
+  /** A window becomes a panel of the Space it stands in, where that Space is made of panels. */
+  const makePanel = (id: string) => activeSpace?.kind === 'panels' && activeSpace.id !== 'overview' && id !== 'spaces' ? () => {
+    const next = addPanel(activeSpace, id);
+    if (!next) return;
+    updateSpaces(doc => editSpace(doc, next));
+    wm.dismiss(id);
+    void navigate('/');
+  } : undefined;
   function showDesktop() {
     wm.update(wm.windows.map(item => showing.includes(item) ? { ...item, minimised: true } : item));
     void navigate('/');
@@ -343,6 +353,7 @@ function DesktopShellContent(props: DesktopShellProps) {
             onShowDesktop={showing.length ? showDesktop : undefined}
             onConsoleView={onConsoleView}
             onLock={onLock}
+            onSwitchPerson={props.onSwitchPerson}
             onSignOut={onSignOut}
             demo={demo}
             canStop={props.canStop}
@@ -354,6 +365,10 @@ function DesktopShellContent(props: DesktopShellProps) {
               path: front.path,
               title: identify(front.path).title,
               maximised: front.maximised,
+              workspace: front.ws,
+              onSend: wm.narrow ? undefined : n => wm.sendWindow(front.id, n),
+              onSnap: wm.narrow || wm.tiles[front.id] ? undefined : rect => wm.update(snap(wm.windows, front.id, rect)),
+              onMakePanel: makePanel(front.id),
               onMinimise: () => wm.dismiss(front.id, true),
               onMaximise: wm.narrow ? undefined : () => wm.update(toggleMax(wm.windows, front.id)),
               onClose: () => closeWindow(front.id),
@@ -417,21 +432,16 @@ function DesktopShellContent(props: DesktopShellProps) {
           the bare wallpaper comes back to it. One element in both cases, so Home never remounts. */}
       {atHome || managed ? (
         <div id={managed ? undefined : 'om-main'} role={managed ? undefined : 'main'} tabIndex={-1} className={`dsk-desktop${spacesOn ? ' dsk-spaces-desktop' : ''}`} inert={managed} aria-hidden={managed || undefined}>
-          {spacesOn ? <Suspense fallback={<p role="status">Opening Spaces…</p>}><SpacesWorkspace nav={nav} captureWindows={wm.captureSpaceWindows} restoreWindows={wm.restoreSpaceWindows} hasWindows={wm.windows.length > 0} menuSlot={menuSlot} messageSlot={messageSlot} /></Suspense>
+          {spacesOn ? <Suspense fallback={<p role="status">Opening Spaces…</p>}><SpacesWorkspace nav={nav} captureWindows={wm.captureSpaceWindows} restoreWindows={wm.restoreSpaceWindows} hasWindows={wm.windows.length > 0} windowsIn={wm.windowsIn} menuSlot={menuSlot} messageSlot={messageSlot} /></Suspense>
             : (atHome || (desktopSeen && !wm.narrow)) && <ScreenRoutes location="/" />}
         </div>
       ) : <main id="om-main" tabIndex={-1} className="dsk-desktop">{children}</main>}
       <div id={managed ? 'om-main' : undefined} role={managed ? 'main' : undefined} tabIndex={-1} className="dsk-stage wm-stage" hidden={!atHome && !managed}
         onClick={(e) => { if (managed && e.target === e.currentTarget) navigate('/'); }}>
         {[...wm.windows].reverse().map((item, index) => <WindowFrame z={wm.windows.length - index} key={item.id} item={item} active={wm.active === item.id} narrow={wm.narrow} here={item.ws === wm.workspace} tile={wm.tiles[item.id]}
-          onMakePanel={activeSpace?.kind === 'panels' && activeSpace.id !== 'overview' && item.id !== 'spaces' ? () => {
-            const next = addPanel(activeSpace, item.id);
-            if (!next) return;
-            updateSpaces(doc => editSpace(doc, next));
-            wm.dismiss(item.id);
-            navigate('/');
-          } : undefined}
-          onSend={n => wm.sendWindow(item.id, n)}
+          onMakePanel={props.menuBar ? undefined : makePanel(item.id)}
+          onSend={props.menuBar ? undefined : n => wm.sendWindow(item.id, n)}
+          onSnap={(rect, from) => wm.update(snap(wm.windows, item.id, rect, from))}
           onPosition={rect => wm.update(position(wm.windows, item.id, rect))}
           onMax={() => wm.update(toggleMax(wm.windows, item.id))}
           onMinimise={() => wm.dismiss(item.id, true)} onClose={() => closeWindow(item.id)} />)}

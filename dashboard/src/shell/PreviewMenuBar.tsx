@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The menu bar of the Spaces desktop. Left: OneMind, the Space, the app in front. Right: how the box is, the control
-// centre, STOP, the clock with the messages, the person. Everything but STOP is a button with its own panel (bar/barItem.tsx).
+// centre, STOP, the clock with the messages. The person is in the OneMind menu. Everything but STOP is a button with its own panel (bar/barItem.tsx).
 import { useContext, useState, type Ref } from 'react';
 import { Dialog } from '@onemind/ui';
 import { AppItems, useBarApps } from './bar/appItems';
@@ -9,11 +9,10 @@ import { BarItem } from './bar/barItem';
 import { ControlCentre, type ControlCentreProps } from './bar/ControlCentre';
 import { NotificationItem, type Notices } from './bar/NotificationItem';
 import { OneMindMenu, type RecentApp } from './bar/OneMindMenu';
-import { PersonItem } from './bar/PersonItem';
+import { Row } from './bar/parts';
 import { BatteryItem, HealthItem, NetworkItem, SoundItem, useNetwork } from './bar/StatusItems';
 import { href } from './routes';
 import { SpaceDisplayContext } from './spaceDisplay';
-import { MenuItem } from './spaces/SpaceMenu';
 import { routeFor } from './wm/ScreenRoutes';
 import { WORKSPACES } from './wm/store';
 import './preview-menu-bar.css';
@@ -30,6 +29,8 @@ interface PreviewMenuBarProps extends BarFacts, Omit<ControlCentreProps, 'viewCh
   recent: readonly RecentApp[];
   onShowDesktop?: () => void;
   onLock?: () => void;
+  /** Locks, and asks who comes next. */
+  onSwitchPerson?: () => void;
   onSignOut: () => void;
   demo?: boolean;
   canStop?: boolean;
@@ -39,7 +40,7 @@ interface PreviewMenuBarProps extends BarFacts, Omit<ControlCentreProps, 'viewCh
 }
 
 export function PreviewMenuBar({
-  boxName, workspace, onSwitchWorkspace, now, timeZone, person, recent, onShowDesktop, onLock, onSignOut,
+  boxName, workspace, onSwitchWorkspace, now, timeZone, person, recent, onShowDesktop, onLock, onSwitchPerson, onSignOut,
   demo, canStop, front, spaceSlot, notices, ...controls
 }: PreviewMenuBarProps) {
   const [stopping, setStopping] = useState(false);
@@ -54,7 +55,7 @@ export function PreviewMenuBar({
 
   return <>
     <div className="dsk-preview-group dsk-preview-you" role="group" aria-label="OneMind, Space and app">
-      <OneMindMenu boxName={boxName} name={person.name ?? person.id} recent={recent} front={front?.title} onShowDesktop={onShowDesktop} onClose={front?.onClose} onLock={onLock} onSignOut={onSignOut} />
+      <OneMindMenu boxName={boxName} person={person} recent={recent} front={front?.title} onShowDesktop={onShowDesktop} onClose={front?.onClose} onLock={onLock} onSwitchPerson={onSwitchPerson} onSignOut={onSignOut} />
       {/* The Space's name and its menu: the Space draws them here (spaces/SpaceMenu.tsx). */}
       {spaces ? <div className="dsk-space-slot" ref={spaceSlot} /> : <Workspaces current={workspace} onSwitch={onSwitchWorkspace} />}
       {!twice && <AppMenu front={front} barApps={barApps} />}
@@ -70,9 +71,8 @@ export function PreviewMenuBar({
     {stop
       ? <a className="dsk-preview-control dsk-preview-stop" href={stop}>STOP</a>
       : <button type="button" className="dsk-preview-control dsk-preview-stop" onClick={() => setStopping(true)} aria-haspopup="dialog">STOP</button>}
-    <div className="dsk-preview-group dsk-preview-alerts" role="group" aria-label="Time and you">
+    <div className="dsk-preview-group dsk-preview-alerts" role="group" aria-label="Time and messages">
       <NotificationItem now={now} timeZone={timeZone} notices={notices} />
-      <PersonItem {...person} onLock={onLock} onSignOut={onSignOut} />
     </div>
     <Dialog open={stopping} onClose={() => setStopping(false)} title="Stop">
       <p>The Stop panel is not connected yet.</p>
@@ -85,6 +85,6 @@ const workspaceName = (index: number) => index === 0 ? 'Home' : `Workspace ${ind
 function Workspaces({ current, onSwitch }: { current: number; onSwitch: (workspace: number) => void }) {
   return <BarItem id="space" side="left" title="Workspaces" label={`Workspaces, current: ${workspaceName(current)}`} className="dsk-space-name" content={<span className="dsk-space-text">{workspaceName(current)}</span>}>
     {({ run }) => Array.from({ length: WORKSPACES }, (_, index) =>
-      <MenuItem key={index} chosen={index === current} shortcut={`Alt+${index + 1}`} onClick={() => run(() => onSwitch(index))}>{workspaceName(index)}</MenuItem>)}
+      <Row key={index} icon="monitor" chosen={index === current} shortcut={`Alt ${index + 1}`} onClick={() => run(() => onSwitch(index))}>{workspaceName(index)}</Row>)}
   </BarItem>;
 }

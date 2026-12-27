@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // The Space's name in the menu bar, and the menu it opens. SpacesWorkspace owns what the menu does and draws this
 // into the bar (a portal), because the Space's page is inert while an app window is in front and the bar never is.
-import { useEffect, useId, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useState, type ReactNode, type RefObject } from 'react';
 import { Icon } from '@onemind/ui';
 import { useBarItem } from '../bar/barItem';
+import { Group, Row } from '../bar/parts';
 
 /** Closes the menu, gives the focus back to the Space's name, then acts: a dialog opened here returns there too. */
 export type RunFromMenu = (action: () => void) => void;
@@ -63,37 +64,12 @@ export function SpaceMenu({ name, state, retry, reload, trigger, takeFocus, chil
     <span role="status" className={slow ? 'dsk-space-saving' : 'om-visually-hidden'}>{said}</span>
     {/* The panel can take the focus itself, so a click on a line of text, or on a button in Safari, does not close it. */}
     <div className="bar-panel dsk-space-menu" data-width="menu" data-start-on-chosen="" role="group" aria-label="Space menu" {...item.panel}>
-      {open && state.error && <div className="dsk-space-section dsk-space-failed">
-        <p>Your last change was not saved. {state.error}</p>
-        <button type="button" className="dsk-menu-item" data-first="" onClick={() => run(retry)}>Try again</button>
-        <button type="button" className="dsk-menu-item" onClick={() => run(reload)}>Reload from hub</button>
-      </div>}
+      {open && state.error && <Group label="Not saved">
+        <p className="bar-text dsk-space-failed">Your last change was not saved. {state.error}</p>
+        <Row icon="restart" first onClick={() => run(retry)}>Try again</Row>
+        <Row icon="updates" onClick={() => run(reload)}>Reload from hub</Row>
+      </Group>}
       {children(open, run)}
     </div>
   </div>;
-}
-
-export function MenuSection({ title, children }: { title: string; children: ReactNode }) {
-  const id = useId();
-  return <div className="dsk-space-section" role="group" aria-labelledby={id}>
-    <p className="dsk-space-title" id={id}>{title}</p>
-    {children}
-  </div>;
-}
-
-/** One thing to choose. `hint` is what it is set to now, or its shortcut. `chosen` marks one of a set. */
-export function MenuItem({ children, hint, shortcut, chosen, disabled, onClick }: {
-  children: ReactNode;
-  hint?: string;
-  shortcut?: string;
-  chosen?: boolean;
-  disabled?: boolean;
-  onClick: () => void;
-}) {
-  return <button type="button" className="dsk-menu-item" aria-pressed={chosen} disabled={disabled} onClick={onClick}>
-    {chosen !== undefined && <span className="dsk-space-check">{chosen && <Icon name="check" size={14} />}</span>}
-    <span className="dsk-space-label">{children}</span>
-    {hint && <> <span className="dsk-space-hint">{hint}</span></>}
-    {shortcut && <> <kbd className="dsk-space-hint">{shortcut}</kbd></>}
-  </button>;
 }

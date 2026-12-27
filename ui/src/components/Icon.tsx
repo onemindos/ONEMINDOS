@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
   Activity, Battery, Bluetooth, HeartPulse, LogOut, Power, RotateCcw, NotebookPen, Store, SunDim, Volume2, BatteryCharging, BatteryFull, BatteryLow, BatteryMedium, BatteryWarning, Bell, Check, ChevronRight,
-  Clock, DatabaseBackup, EthernetPort, ExternalLink, Gauge,
+  Clock, Copy, Minus, Square, DatabaseBackup, EthernetPort, ExternalLink, Gauge,
   Globe, Grid2x2, HardDrive, House, Info, Link2, Lock, Map, Menu, Mic, Monitor, Moon,
   Network, Plus, QrCode, RefreshCw, Search, Server, ShieldCheck, SlidersHorizontal,
-  Sparkles, Sun, Trash2, TriangleAlert, UserRound, Wifi, WifiOff, X, type LucideIcon,
+  Sparkles, Sun, Trash2, TriangleAlert, UserRound, UsersRound, Wifi, WifiOff, X, type LucideIcon,
 } from 'lucide-react';
 
 const ICONS = {
@@ -19,6 +19,7 @@ const ICONS = {
   bell: Bell,
   settings: SlidersHorizontal,
   user: UserRound,
+  people: UsersRound,
   agent: Sparkles,
   check: Check,
   x: X,
@@ -60,6 +61,9 @@ const ICONS = {
   restart: RotateCcw,
   brightness: SunDim,
   sound: Volume2,
+  'window-minimise': Minus,
+  'window-full': Square,
+  'window-back': Copy,
 } as const;
 
 export type IconName = keyof typeof ICONS;

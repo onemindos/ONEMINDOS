@@ -72,21 +72,7 @@
 .dsk-space-name .om-icon { flex: none; }
 .dsk-space-name[data-unsaved] { background: var(--om-color-bad-bg); color: var(--om-color-bad-fg); }
 .dsk-space-saving { flex: none; font-size: var(--om-font-size-xs); opacity: 0.85; }
-.dsk-preview-bar .dsk-space-menu {
-  right: auto; left: 0; width: 20rem; max-width: calc(100vw - 2 * var(--om-space-2)); gap: 0;
-  max-height: calc(100dvh - var(--dsk-bar-real, 44px) - var(--om-space-6)); overflow-y: auto; overscroll-behavior: contain;
-  background: var(--om-color-surface-raised); outline: none;
-}
-.dsk-preview-bar .dsk-space-menu[hidden] { display: none; }
-.dsk-space-section + .dsk-space-section { margin-top: var(--om-space-1); padding-top: var(--om-space-1); border-top: 1px solid var(--om-color-border); }
-.dsk-space-section .dsk-space-section { border: 0; margin: 0; padding: 0; }
-.dsk-space-title, .dsk-space-facts p, .dsk-space-failed p { margin: 0; padding: var(--om-space-1) var(--om-space-2); font-size: var(--om-font-size-xs); color: var(--om-color-text-muted); overflow-wrap: anywhere; }
-.dsk-space-failed p { color: var(--om-color-bad-fg); font-size: var(--om-font-size-sm); }
-.dsk-space-check { flex: none; display: inline-flex; width: 14px; }
-.dsk-space-label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dsk-space-hint { flex: none; font: inherit; font-size: var(--om-font-size-xs); color: var(--om-color-text-muted); }
-.dsk-menu-item:is(:hover, :focus-visible) .dsk-space-hint { color: inherit; }
-.dsk-space-menu .dsk-menu-item:disabled { opacity: 0.55; cursor: default; }
+.dsk-space-failed { color: var(--om-color-bad-fg); }
 .dsk-preview-app .dsk-menu { right: auto; left: 0; background: var(--om-color-surface-raised); }
 .dsk-preview-app .dsk-menu[hidden] { display: none; }
 .dsk-preview-space-list { display: flex; flex-wrap: wrap; gap: var(--om-space-2); }
@@ -121,8 +107,6 @@
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
-  .dsk-preview-bar .dsk-space-menu { position: fixed; top: calc(var(--dsk-bar-real, 44px) + var(--om-space-1)); left: var(--om-space-2); right: var(--om-space-2); width: auto; }
-  .dsk-space-menu .dsk-menu-item { min-height: var(--om-layout-touch-target); }
 }
 
 @media (max-width: 540px) {

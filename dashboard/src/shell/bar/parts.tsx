@@ -21,19 +21,25 @@ interface RowProps {
   off?: string;
   href?: string;
   expanded?: boolean;
+  /** One of a set: marked when it is the one in use. */
+  chosen?: boolean;
+  /** The focus starts here when the panel opens. */
+  first?: boolean;
   onClick?: () => void;
 }
 /** One line of a menu: a button, or a link when it leads somewhere. */
-export function Row({ icon, children, hint, shortcut, off, href, expanded, onClick }: RowProps) {
+export function Row({ icon, children, hint, shortcut, off, href, expanded, chosen, first, onClick }: RowProps) {
   const inside = <>
     {icon && <Icon name={icon} size={16} />}
     <span className="bar-label">{children}</span>
-    {(off ?? hint) && <span className="bar-hint">{off ?? hint}</span>}
-    {shortcut && !off && <kbd className="bar-hint">{shortcut}</kbd>}
+    {/* The spaces keep the words apart for a screen reader. */}
+    {(off ?? hint) && <> <span className="bar-hint">{off ?? hint}</span></>}
+    {chosen && <Icon className="bar-chosen" name="check" size={15} />}
+    {shortcut && !off && <> <kbd className="bar-hint">{shortcut}</kbd></>}
     {expanded !== undefined && <Icon className="bar-turn" name="chevron" size={13} />}
   </>;
   if (href && !off) return <a className="bar-row" href={href} onClick={onClick}>{inside}</a>;
-  return <button type="button" className="bar-row" aria-disabled={off ? true : undefined} aria-expanded={expanded} onClick={off ? undefined : onClick}>{inside}</button>;
+  return <button type="button" className="bar-row" aria-disabled={off ? true : undefined} aria-expanded={expanded} aria-pressed={chosen} data-first={first ? '' : undefined} onClick={off ? undefined : onClick}>{inside}</button>;
 }
 
 /** A square of the control centre. `on` makes it a switch. */

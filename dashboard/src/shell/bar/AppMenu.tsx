@@ -2,6 +2,8 @@
 // The name of the app in front, with what this app can do and what can be done with its window.
 import { useShell } from '../Shell';
 import { navId } from '../routes';
+import { WORKSPACES, type Rect } from '../wm/store';
+import { SNAP_LAYOUTS } from '../wm/tiling';
 import { BAR_APPS, type BarApps } from './appItems';
 import { BarItem } from './barItem';
 import { Group, Row, SwitchRow } from './parts';
@@ -13,6 +15,12 @@ export interface FrontWindow {
   /** Empty while the app's name is not known yet. */
   title: string;
   maximised: boolean;
+  workspace: number;
+  /** To a half of the screen. */
+  onSnap?: (rect: Rect) => void;
+  onSend?: (workspace: number) => void;
+  /** Only in a Space made of panels. */
+  onMakePanel?: () => void;
   onMinimise: () => void;
   onMaximise?: () => void;
   onClose: () => void;
@@ -41,7 +49,9 @@ export function AppMenu({ front, barApps }: { front?: FrontWindow; barApps: BarA
   if (!front) return <BarItem id="app" side="left" title="Desktop" label="Desktop menu" phone="hide" className="bar-app-name" content={<span>Desktop</span>}>
     {() => <Group label="Desktop">{DESKTOP.map(row => <Row key={row.href} href={row.href} shortcut={row.key}>{row.label}</Row>)}</Group>}
   </BarItem>;
-  const { title, maximised, onMinimise, onMaximise, onClose } = front;
+  const { title, maximised, workspace, onMinimise, onMaximise, onSnap, onSend, onMakePanel, onClose } = front;
+  const [left, right] = SNAP_LAYOUTS[0]!.zones;
+  const next = (workspace + 1) % WORKSPACES;
   const id = appIdOf(front.path);
   const places = PLACES[id]?.filter(place => !place.owner || role === 'owner');
   const own = BAR_APPS.find(app => app.id === id);
@@ -53,7 +63,11 @@ export function AppMenu({ front, barApps }: { front?: FrontWindow; barApps: BarA
       </Group>}
       <Group label="Window">
         <Row onClick={() => run(onMinimise)}>Minimise</Row>
-        {onMaximise && <Row onClick={() => run(onMaximise)}>{maximised ? 'Make smaller' : 'Make big'}</Row>}
+        {onMaximise && <Row onClick={() => run(onMaximise)}>{maximised ? 'Back to its size' : 'Full size'}</Row>}
+        {onSnap && <Row shortcut="Alt Shift ←" onClick={() => run(() => onSnap(left!.rect))}>Left half</Row>}
+        {onSnap && <Row shortcut="Alt Shift →" onClick={() => run(() => onSnap(right!.rect))}>Right half</Row>}
+        {onSend && <Row shortcut={`Alt Shift ${next + 1}`} onClick={() => run(() => onSend(next))}>{`Send to workspace ${next + 1}`}</Row>}
+        {onMakePanel && <Row onClick={() => run(onMakePanel)}>Make it a panel of this Space</Row>}
         <Row shortcut="Esc" onClick={() => run(onClose)}>Close</Row>
       </Group>
     </>}

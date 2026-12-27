@@ -8,8 +8,6 @@
 .bar-button[data-tone='bad'] { background: var(--om-color-bad-bg); color: var(--om-color-bad-fg); font-weight: var(--om-font-weight-bold); }
 .bar-button[data-tone='unknown'] { opacity: 0.65; }
 .bar-count { min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--om-color-action); color: var(--om-color-action-text); font-size: 11px; line-height: 18px; font-weight: var(--om-font-weight-bold); text-align: center; }
-.bar-person { padding: 0 var(--om-space-1); }
-.bar-person > .dsk-avatar { cursor: inherit; }
 
 .bar-panel {
   position: absolute; top: calc(100% + 6px); right: 0; z-index: calc(var(--om-z-dialog) - 1);
@@ -50,6 +48,9 @@
 .bar-row[aria-disabled] > .bar-label, .bar-row[aria-disabled] > .om-icon { opacity: 0.6; }
 .bar-switch[aria-disabled] > .bar-label { opacity: 1; }
 .bar-row:focus-visible, .bar-tile:focus-visible, .bar-link:focus-visible, .bar-clear:focus-visible, .bar-message:focus-visible, .bar-look:focus-visible, .bar-seg button:focus-visible, .bar-level input:focus-visible { outline: 2px solid var(--om-color-focus); outline-offset: -2px; }
+.bar-row > .bar-chosen { color: var(--om-color-text); }
+/* The shortcuts stand in one column, also beside a check mark. */
+.bar-row > kbd.bar-hint { min-width: 3.2em; text-align: end; }
 .bar-turn { transition: transform var(--dsk-t-fast); }
 .bar-row[aria-expanded='true'] .bar-turn { transform: rotate(90deg); }
 

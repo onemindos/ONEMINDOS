@@ -7,6 +7,8 @@ export interface LockSummary {
   waiting: number;
   /** The display name of the person who locked, for "Welcome back" (never a token or an id). */
   person?: string;
+  /** "Switch person" was pressed: start at the sign-in for somebody else. Not kept over a reload. */
+  switching?: boolean;
 }
 
 const storedLock = 'onemind.locked';
@@ -16,7 +18,7 @@ export type IdleMinutes = (typeof idleOptions)[number];
 
 export function saveLock(summary: LockSummary | null) {
   try {
-    if (summary) window.sessionStorage.setItem(storedLock, JSON.stringify(summary));
+    if (summary) window.sessionStorage.setItem(storedLock, JSON.stringify({ ...summary, switching: undefined }));
     else window.sessionStorage.removeItem(storedLock);
   } catch { /* Storage is optional, even when credentials have been cleared in memory. */ }
 }

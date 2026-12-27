@@ -23,7 +23,7 @@ export function whereLine(boxName: string, loc: Pick<Location, 'protocol' | 'hos
 }
 
 export function LockScreen({ summary, mock }: { summary: LockSummary; mock: boolean }) {
-  const [view, setView] = useState<'locked' | 'unlock' | 'switch'>('locked');
+  const [view, setView] = useState<'locked' | 'unlock' | 'switch'>(summary.switching ? 'switch' : 'locked');
   const [now, setNow] = useState(() => Date.now());
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => {

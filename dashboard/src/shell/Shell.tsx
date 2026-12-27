@@ -236,6 +236,7 @@ function ShellContent({ children }: { children: ReactNode }) {
   const knownPerson = signedInAccount ?? me.data?.principal ?? principal;
   const canLock = knownPerson?.kind !== 'agent';
   const lockNow = () => lock({ boxName, waiting, ...(displayName ? { person: displayName } : {}) });
+  const switchPerson = () => lock({ boxName, waiting, ...(displayName ? { person: displayName } : {}), switching: true });
   const idle = useIdleLockPreference(knownPerson?.kind === 'person' ? knownPerson.id : undefined, role === 'owner');
   useIdleLock(canLock && knownPerson ? idle : 0, lockNow);
   const previewMenu = layout === 'desktop' && spacesOn;
@@ -346,6 +347,7 @@ function ShellContent({ children }: { children: ReactNode }) {
             onConsoleView={() => setLayout('console')}
             onSignOut={leave}
             onLock={canLock ? lockNow : undefined}
+            onSwitchPerson={canLock ? switchPerson : undefined}
           >
             {children}
           </DesktopShell>

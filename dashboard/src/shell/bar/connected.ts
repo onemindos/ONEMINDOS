@@ -11,7 +11,7 @@ import type { LevelControl, PowerControl, ToggleControl } from './controls';
 type SystemControls = components['schemas']['SystemControls'];
 const none = () => Promise.resolve(undefined);
 
-export function usePowerAction(type: 'system.restart' | 'system.shutdown'): PowerControl {
+function usePowerAction(type: 'system.restart' | 'system.shutdown'): PowerControl {
   const { token, mock } = useSignedIn();
   const sdk = useGateway(token);
   const res = usePoll(() => mock ? none() : viaSdk(() => sdk.call<SystemControls>({ method: 'GET', path: '/v1/system/controls' })), 0);
@@ -28,6 +28,9 @@ export function usePowerAction(type: 'system.restart' | 'system.shutdown'): Powe
     },
   };
 }
+
+export const useRestart = () => usePowerAction('system.restart');
+export const useShutdown = () => usePowerAction('system.shutdown');
 
 /** The box's own screen. The slider moves at once; the hub is told when it rests, with the rest of the settings as they are then. */
 export function useBrightness(): LevelControl {

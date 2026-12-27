@@ -3,7 +3,7 @@ import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { renderApp } from '../../test/helpers';
-import { openSpaceMenu } from '../../test/spacesHub';
+import { editSpace } from '../../test/spacesHub';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -32,7 +32,7 @@ it('keeps unsupported XR out of Spaces and opens diagnostics from About', async 
   const xr = /spatial|headset|\b(?:AR|XR|VR)\b/i;
   expect(dock.queryByRole('link', { name: xr })).toBeNull();
   expect(dock.queryByRole('button', { name: xr })).toBeNull();
-  await user.click((await openSpaceMenu(user)).getByRole('button', { name: 'Add a panel' }));
+  await user.click((await editSpace(user)).getByRole('button', { name: 'Add a panel' }));
   const picker = within(await screen.findByRole('dialog', { name: 'Choose a panel' }));
   expect(picker.getByRole('button', { name: 'Approvals' })).toBeVisible();
   expect(picker.queryByRole('button', { name: xr })).toBeNull();

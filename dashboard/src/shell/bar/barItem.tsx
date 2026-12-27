@@ -55,12 +55,13 @@ function useBarState(): Bar {
         if (back && document.activeElement !== back) triggerOf(itemNamed('controls'))?.focus();
         return;
       }
-      if ((event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') || ownsSideKeys(event.target)) return;
+      const way = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+      if (!way || ownsSideKeys(event.target)) return;
       const all = [...document.querySelectorAll<HTMLElement>(ITEM)].filter(item => { const trigger = triggerOf(item); return trigger && shown(trigger); });
       const at = all.findIndex(item => item.dataset.barItem === open);
       if (at < 0 || all.length < 2) return;
       event.preventDefault();
-      show(all[(at + (event.key === 'ArrowRight' ? 1 : -1) + all.length) % all.length]!.dataset.barItem!, 'move');
+      show(all[(at + way + all.length) % all.length]!.dataset.barItem!, 'move');
     };
     const outside = (event: Event) => {
       if (inModal(event.target) || itemOf(event.target)?.dataset.barItem === now.current) return;

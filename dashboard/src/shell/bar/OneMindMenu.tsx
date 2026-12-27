@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// The menu on the OneMind logo: this box, its settings, what was open last, and leaving.
+// The menu on the OneMind logo: the person, this box, its settings, what was open last, and leaving.
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { BrandMark, Button, Dialog, type IconName } from '@onemind/ui';
@@ -15,48 +15,56 @@ import { Group, Row } from './parts';
 
 export interface RecentApp { path: string; title: string }
 type Power = 'sleep' | 'restart' | 'shutdown';
-const POWER: Record<Exclude<Power, 'sleep'>, { icon: IconName; row: string; title: (box: string) => string; text: string; go: string }> = {
+const POWER: Record<Power, { icon: IconName; row: string; title: (box: string) => string; text: string; go: string }> = {
+  sleep: { icon: 'moon', row: 'Sleep…', title: box => `Put ${box} to sleep?`, go: 'Ask to sleep',
+    text: 'Apps and sharing stop until someone wakes the box at its power button. It happens only after an owner approves the request.' },
   restart: { icon: 'restart', row: 'Restart…', title: box => `Restart ${box}?`, go: 'Ask to restart',
     text: 'Everyone using the box loses the connection for a few minutes. It restarts only after an owner approves the request.' },
   shutdown: { icon: 'power', row: 'Shut down…', title: box => `Shut down ${box}?`, go: 'Ask to shut down',
     text: 'The box switches off and stays off until someone presses its power button. It happens only after an owner approves the request.' },
 };
 
-export function OneMindMenu({ boxName, name, recent, front, onShowDesktop, onClose, onLock, onSignOut }: {
+export interface Person { initial: string; id?: string; name?: string; role?: string }
+
+export function OneMindMenu({ boxName, person, recent, front, onShowDesktop, onClose, onLock, onSwitchPerson, onSignOut }: {
   boxName: string;
-  /** The person's name, for "Sign out". */
-  name?: string;
+  person: Person;
   recent: readonly RecentApp[];
   front?: string;
   onShowDesktop?: () => void;
   onClose?: () => void;
   onLock?: () => void;
+  onSwitchPerson?: () => void;
   onSignOut: () => void;
 }) {
-  const [dialog, setDialog] = useState<'about' | 'restart' | 'shutdown'>();
+  const [dialog, setDialog] = useState<'about' | Power>();
   const shut = () => setDialog(undefined);
   return <>
     <BarItem id="onemind" side="left" title="OneMind" label="OneMind menu" className="dsk-preview-brand" content={<BrandMark size={19} />}>
-      {({ run }) => <Panel {...{ recent, front, name, run }} onAbout={() => run(() => setDialog('about'))} onPower={kind => run(() => setDialog(kind))}
-        onShowDesktop={onShowDesktop && (() => run(onShowDesktop))} onClose={onClose && (() => run(onClose))} onLock={onLock && (() => run(onLock))} onSignOut={() => run(onSignOut)} />}
+      {({ run }) => <Panel {...{ recent, front, person }} onAbout={() => run(() => setDialog('about'))} onPower={kind => run(() => setDialog(kind))}
+        onShowDesktop={onShowDesktop && (() => run(onShowDesktop))} onClose={onClose && (() => run(onClose))} onLock={onLock && (() => run(onLock))} onSwitchPerson={onSwitchPerson && (() => run(onSwitchPerson))} onSignOut={() => run(onSignOut)} />}
     </BarItem>
     {dialog === 'about' && <AboutDialog boxName={boxName} close={shut} />}
-    {dialog === 'restart' && <PowerDialog kind="restart" boxName={boxName} close={shut} />}
-    {dialog === 'shutdown' && <PowerDialog kind="shutdown" boxName={boxName} close={shut} />}
+    {dialog && dialog !== 'about' && <PowerDialog kind={dialog} boxName={boxName} close={shut} />}
   </>;
 }
 
-function Panel({ recent, front, name, onAbout, onPower, onShowDesktop, onClose, onLock, onSignOut }: {
-  recent: readonly RecentApp[]; front?: string; name?: string;
-  onAbout: () => void; onPower: (kind: 'restart' | 'shutdown') => void;
-  onShowDesktop?: () => void; onClose?: () => void; onLock?: () => void; onSignOut: () => void;
+function Panel({ recent, front, person, onAbout, onPower, onShowDesktop, onClose, onLock, onSwitchPerson, onSignOut }: {
+  recent: readonly RecentApp[]; front?: string; person: Person;
+  onAbout: () => void; onPower: (kind: Power) => void;
+  onShowDesktop?: () => void; onClose?: () => void; onLock?: () => void; onSwitchPerson?: () => void; onSignOut: () => void;
 }) {
   const [more, setMore] = useState(false);
-  const sleep = useControl('sleep');
-  const restart = useControl('restart');
-  const shutdown = useControl('shutdown');
+  const power = { sleep: useControl('sleep'), restart: useControl('restart'), shutdown: useControl('shutdown') };
   const why = (control: PowerControl | undefined) => control ? control.off : NOT_CONNECTED;
+  const name = person.name ?? person.id;
+  const facts = [...new Set([person.id, person.role])].filter(word => word && word !== name).join(' · ');
   return <>
+    <Group label="You">
+      {name && <div className="bar-who"><span className="dsk-avatar dsk-avatar-lg" aria-hidden="true">{person.initial}</span>
+        <span><strong>{name}</strong>{facts && <span className="bar-hint">{facts}</span>}</span></div>}
+      <Row icon="user" href={href.setting('account')}>Your account</Row>
+    </Group>
     <Group label="This box">
       <Row icon="info" onClick={onAbout}>About this box</Row>
     </Group>
@@ -71,17 +79,17 @@ function Panel({ recent, front, name, onAbout, onPower, onShowDesktop, onClose, 
       {front && onClose && <Row icon="x" shortcut="Esc" onClick={onClose}>Close {front}</Row>}
     </Group>
     <Group label="Power">
-      <Row icon="moon" off={why(sleep)} onClick={() => void sleep?.ask()}>Sleep</Row>
-      {(['restart', 'shutdown'] as const).map(kind => <Row key={kind} icon={POWER[kind].icon} off={why({ restart, shutdown }[kind])} onClick={() => onPower(kind)}>{POWER[kind].row}</Row>)}
+      {(['sleep', 'restart', 'shutdown'] as const).map(kind => <Row key={kind} icon={POWER[kind].icon} off={why(power[kind])} onClick={() => onPower(kind)}>{POWER[kind].row}</Row>)}
     </Group>
     <Group label="Leave">
+      {onSwitchPerson && <Row icon="people" onClick={onSwitchPerson}>Switch person</Row>}
       {onLock && <Row icon="lock" onClick={onLock}>Lock screen</Row>}
       <Row icon="sign-out" onClick={onSignOut}>Sign out{name ? ` ${name}` : ''}</Row>
     </Group>
   </>;
 }
 
-function PowerDialog({ kind, boxName, close }: { kind: 'restart' | 'shutdown'; boxName: string; close: () => void }) {
+function PowerDialog({ kind, boxName, close }: { kind: Power; boxName: string; close: () => void }) {
   const control = useControl(kind);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
