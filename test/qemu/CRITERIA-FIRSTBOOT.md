@@ -970,3 +970,32 @@ The picture of the bar beside the output of `date` is evidence for the pull requ
 **Amendment to F94, conditions (b) and (d) (2026-12-25, before any run on an image).** The table above stays as registered; two conditions ask for more. (b) now also needs, in every round: **within 5 s of the picture that shows the window, neither the lock's window of that round nor its keeper runs any more.** Both are the processes that the session's `onemind-lock.json` named just before the lift, by process number and start time, whatever they call themselves by then. (d) needs the same after its lift, for `swaylock`'s window and the keeper. A round in which the note cannot be read before the lift fails.
 - **Why:** the gate ran the program with the real packages and found that after "unlock and exit" it opened the screen and never ended. `onemind-display lock` then took that process for a lock and came back with 0 while the desktop was open. All four conditions of F94 were true with that fault in.
 - **Unchanged:** the 30 rounds, the colours and their shares, the other limits, (a) and (c), and F91.
+
+## 73. Amendment (2026-12-25): F84 waits for the lock's file, and sees what opens before it (WO-134)
+
+**Numbering:** section 68 was never used, so nothing is missing there; sections 67 and 69 to 72 belong to pull requests that are open today. **Status:** PRE-REGISTERED in its own commit, before the harness code. Every other section is unchanged as text. This section replaces condition (c) of F84 (section 56) and adds condition (f); F84's precondition and its conditions (a), (b), (d) and (e) stay word for word. The sha256 of this file with this section is appended to `PREREGISTRATION.sha256`.
+
+**Why:** F84 could call a good box bad, and a bad box good.
+- Section 56 (c) reads the file named by `ONEMIND_SCREEN_READY` once, right after a `swaylock` process is there. The file comes a moment later: 24 to 769 ms later in the starts measured on 2026-12-25, on `main` and on #2525. So one early look fails or passes by luck.
+- Nothing in F84 looks at whether a program opened before that file said `locked`, and that is what the rule is about (#2330).
+
+**How it is seen:** a recorder runs on the box from before the sign-in service (`greetd`) starts until after the lock. It only reads. The harness hands it to that one start of the virtual machine; the image is not changed. At each look it reads the file, then the processes of `onemind-kiosk`, then the file again. It reads the file's address from the environment of the session's `labwc` at every look until it is there.
+
+**The words used below:**
+- **The first `labwc`** and **the first `swaylock`** are the first processes with that name of `onemind-kiosk` after the reboot.
+- **The file says `locked`** when its first line is `locked`.
+- **A program with a window** is one of: the browser (`chromium`), the terminal (`foot`), the file manager (`thunar`), the launcher (`fuzzel`), the OneMind shell (the bar `waybar`, the notes `mako`, and every call of `onemind-desktop` except the session itself, so also its `dashboard`), and any other program that has loaded a library with which a program draws a window (`libwayland-client`, `libX11` or `libxcb`). Not counted are the programs that load such a library and show no window of their own: the compositor and its X server (`labwc`, `Xwayland`, `xkbcomp`), the lock and the screen tools (`swaylock`, `swayidle`, `kanshi`, `wlopm`, `wlr-randr`, `grim`, `wl-copy`, `wl-paste`), the touch helper (`lisgd`), the portals (`xdg-desktop-portal` and its helpers) and the sound server (`pipewire`, `pipewire-pulse`, `wireplumber`).
+- **Before the file:** a program counts as started before the file said `locked` when it was there at a look that ended with the file not yet saying `locked`. When the program and `locked` are first seen in the same look, or the program came between that look and the one before it, the kernel's own times decide: the program counts as after the file only when its process started at least **10 ms** after the file was written (the kernel keeps a start in steps of 10 ms). Anything closer counts as before.
+
+| ID | Test | PASS if | FAIL if |
+|---|---|---|---|
+| F84 (c), replaces section 56 (c) | The lock's file follows the lock | The file named by `ONEMIND_SCREEN_READY` in the environment of the session's `labwc` says `locked` within **5 s** after the first `swaylock` started | It does not within 5 s, the address is still missing then, no `swaylock` was seen, or there is no recording |
+| F84 (f), new | Nothing opens before the lock | From the first `labwc` until the file says `locked`, no program with a window of `onemind-kiosk` runs | One does, or a program whose name or libraries cannot be read runs in that time (never "unclear"), or there is no recording, or the recorder's first look already found a `labwc` |
+
+**How often it looks:** the recorder rests at most 10 ms between two looks while the session starts, with the aim of one look at least every 50 ms, and runs at a raised priority. A busy machine can still hold a look up. The longest time between two looks from the first `labwc` to `locked`, and how many were longer than 50 ms, are in the result. A slow look decides nothing: a program that is still running is seen at the next look, and the rule above settles the order against the program.
+
+**Recorded in F84's result:** the times from the first `labwc` to the first `swaylock` and from there to `locked`, each program with a window that was seen before the file with its time, the first program with a window after it, the names of the account's other programs in that time, and the looks. The one early reading of section 56 (c) stays in the result as evidence and is not judged.
+
+**What this does not show:** a process that ended before a look could read its name is only counted, because nothing of it runs any more. Programs of an earlier session that survive a restart of the sign-in service are not part of F84, which reboots the machine.
+
+**When sections 72 and 73 run together:** the recorder recognizes the OneMind sign-in process as well as swaylock. The sign-in program's installed entry point is a lock component while it initializes, and its process counts as a lock for (c) once it has the lock name. The time limits and the prohibition on any desktop window before readiness still apply. Section 72's checks for the sign-in process, compositor and picture all apply.
