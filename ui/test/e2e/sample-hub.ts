@@ -132,11 +132,16 @@ const SAMPLES: Record<string, unknown> = {
   '/v1/mesh/devices': { mesh: 'off', control: 'off', devices: [], pending_keys: [] },
 };
 
+const BOOKS: Record<string, unknown> = {
+  '/v1/builtin-apps': [{ id: 'library', name: 'Library', route: '/apps/library', state: 'existing' }],
+  '/v1/native-library/library': { engine: 'Calibre-Web', state: 'ready', items: [{ id: 'sample-book', title: 'The sample book' }] },
+};
+
 /** The one place in the built main file that turns the demo on (dashboard/src/main.tsx). */
 const DEMO_SWITCH = /mock:[\w$]+,makeApi:[\w$]+=>new [\w$]+\([\w$]+,\{stepMs:\w+\}\)/g;
 
 /** Opens the dashboard as it runs on a box, with the sample answers. Call it before page.goto(). */
-export async function liveHub(page: Page, { spaces = false, wallpaper = 'dawn', desktop = false } = {}): Promise<{ switched: () => number }> {
+export async function liveHub(page: Page, { spaces = false, wallpaper = 'dawn', desktop = false, books = false } = {}): Promise<{ switched: () => number }> {
   let switched = 0;
   await page.route(/\/assets\/index-[^/]+\.js$/, async (route) => {
     const answer = await route.fetch();
@@ -147,7 +152,7 @@ export async function liveHub(page: Page, { spaces = false, wallpaper = 'dawn', 
   });
   await page.route('**/v1/**', async (route) => {
     const { pathname } = new URL(route.request().url());
-    const answer = SAMPLES[pathname];
+    const answer = books ? BOOKS[pathname] ?? SAMPLES[pathname] : SAMPLES[pathname];
     const sample = pathname === '/v1/me/spaces' ? desktop ? DESKTOP_FIRST : { ...SPACES, classic_desktop: !spaces, spaces: SPACES.spaces.map((s) => (s.id === 'overview' ? { ...s, wallpaper } : s)) } : answer;
     await route.fulfill(sample === undefined || route.request().method() !== 'GET'
       ? { status: 404, json: { error: 'not_found', message: 'The sample hub has no answer for this.' } }
