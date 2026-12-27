@@ -38,25 +38,34 @@ export function oneMindApps({ inventory, systemApps, view, role, boxTerminal, fo
   const native = new Map(inventory.filter(app => app.state !== 'unavailable')
     .map(app => [getAppIdentity(app.id)?.id ?? app.id, app]));
   const result: OneMindApp[] = [];
-  for (const identity of APP_IDENTITIES) {
-    const { id } = identity;
-    if (disabled.has(id) || (id === 'terminal' && boxTerminal) || appIdFor(id) !== id) continue;
+  function add(tile: Pick<OneMindApp, 'id' | 'name' | 'family' | 'icon'>) {
+    const { id } = tile;
+    if (disabled.has(id) || (id === 'terminal' && boxTerminal) || appIdFor(id) !== id) return;
     const screen = screens.get(id);
     const builtin = native.get(id);
     const nativePath = builtin && toRoute(builtin.route);
     const basePath = id === 'library' && nativePath === '/apps/library' ? nativePath : screen?.path ?? nativePath;
     const to = id === 'home' && routeFor('/home')?.screen.id === 'home' ? '/home' : basePath;
-    if (!to || to.includes(':') || (unavailable.has(id) && id !== 'library')) continue;
-    if (!builtin && !signedNative.has(id) && !shellApps.has(id) && (screen?.hidden || !screen)) continue;
+    if (!to || to.includes(':') || (unavailable.has(id) && id !== 'library')) return;
+    if (!builtin && !signedNative.has(id) && !shellApps.has(id) && (screen?.hidden || !screen)) return;
     const route = routeFor(to);
-    if (route?.screen.id === 'app' && (!builtin || to !== appWebPath(builtin.id))) continue;
+    if (route?.screen.id === 'app' && (!builtin || to !== appWebPath(builtin.id))) return;
     const page = route?.screen ?? (to === '/' ? screen : undefined);
-    if (!page || !accessible(page.id, view, role) || disabled.has(page.id)) continue;
-    if ((route?.owner || page.id === 'terminal') && role !== 'owner') continue;
-    if (route?.section && !SETTINGS_PAGES.has(route.section)) continue;
-    if (to === '/settings/users' && role !== 'owner') continue;
-    const panelId = windowOnly.has(id) || to.startsWith('/settings/') ? undefined : id;
-    result.push({ ...identity, to, panelId, keywords: screen ? [screen.title, ...(screen.words ?? [])] : undefined });
+    if (!page || !accessible(page.id, view, role) || disabled.has(page.id)) return;
+    if ((route?.owner || page.id === 'terminal') && role !== 'owner') return;
+    if (route?.section && !SETTINGS_PAGES.has(route.section)) return;
+    if (to === '/settings/users' && role !== 'owner') return;
+    const panelId = !windowOnly.has(id) && !to.startsWith('/settings/') &&
+      (screen || to === appWebPath(id)) ? id : undefined;
+    result.push({ ...tile, to, panelId, keywords: screen ? [screen.title, ...(screen.words ?? [])] : undefined });
+  }
+  for (const identity of APP_IDENTITIES) add(identity);
+  for (const builtin of inventory) {
+    if (getAppIdentity(builtin.id)) continue;
+    add({
+      id: builtin.id, name: builtin.name,
+      family: builtin.state === 'records' ? 'Everyday' : 'Your box',
+    });
   }
   return result;
 }

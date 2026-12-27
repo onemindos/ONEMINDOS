@@ -94,7 +94,7 @@ const STOPPED = 'KolourPaint is stopped. Start it, and it opens.';
 
 /** Where each place names an app, and the control that opens it. */
 const PLACES: [string, () => ReactElement, (name: string) => HTMLElement | Promise<HTMLElement>][] = [
-  ['the Apps page', () => <AppsSpace />, (n) => within(screen.getByRole('list', { name: 'OneMind apps' })).getByText(n).closest('li')!],
+  ['the Apps page', () => <AppsSpace />, (n) => within(screen.getByRole('list', { name: /^Self-hosted$/ })).getByText(n).closest('li')!],
   ['the simple Home', () => <SimpleHome />, (n) => within(screen.getByRole('list', { name: 'My apps' })).getByText(n).closest('li')!],
   ['the Installed list', () => <Installed />, (n) => within(screen.getByRole('list', { name: 'Installed apps' })).getByRole('link', { name: n }).closest('li')!],
   ['Ask', () => <AskBar onClose={() => {}} />, async (n) => {

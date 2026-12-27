@@ -45,7 +45,7 @@ test('twelve windows are open, Notes and Calendar are two of them, and the first
   await search.fill('garden');
   for (const app of APPS.slice(0, 10)) {
     await dock(page).getByRole('link', { name: 'Apps', exact: true }).click();
-    await page.getByRole('list', { name: 'OneMind apps' }).getByRole('link', { name: app.name, exact: true }).click();
+    await page.getByRole('region', { name: 'OneMind apps', exact: true }).getByRole('link', { name: app.name, exact: true }).click();
     await expect(page.locator(`[data-window-id="app:${app.id}"]`)).toBeVisible();
   }
   await expect(windows(page)).toHaveCount(12);
