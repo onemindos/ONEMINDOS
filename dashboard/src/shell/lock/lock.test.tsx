@@ -6,10 +6,11 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { OneMindApi } from '../../api/client';
 import { ApiError } from '../../api/types';
 import { usePoll } from '../../lib/hooks';
+import { readLastUse, writeLastUse } from '../../lib/browserSession';
 import { SessionProvider, useSession, useSignedIn } from '../../session';
 import { LockScreen } from './LockScreen';
 import { renderApp } from '../../test/helpers';
-import { inKiosk, readIdleLock, readLock, saveIdleLock, saveLock, useIdleLock } from './state';
+import { inKiosk, readIdleLock, readLock, saveIdleLock, saveLock, useIdleLock, useNativeIdle } from './state';
 
 afterEach(() => {
   sessionStorage.clear();
@@ -131,6 +132,47 @@ it('resets the idle clock on input and preserves each person’s selected timeou
   expect(lock).not.toHaveBeenCalled();
   act(() => vi.advanceTimersByTime(60_000));
   expect(lock).toHaveBeenCalledOnce();
+});
+
+it('starts one fallback idle period at the end of a validated native lease', async () => {
+  vi.useFakeTimers();
+  window.history.replaceState(null, '', '/?desktop=1');
+  const period = 5 * 60_000;
+  const lock = vi.fn();
+  let missed = 0;
+  let networkDown = false;
+  vi.stubGlobal('fetch', vi.fn(async () => {
+    if (!networkDown) return Response.json({ lease_ms: 7000, covered: false });
+    missed += 1;
+    throw new TypeError('Fixture connection unavailable');
+  }));
+  writeLastUse(Date.now());
+  const view = renderHook(() => {
+    const native = useNativeIdle(5, true);
+    useIdleLock(native ? 0 : 5, lock, true);
+    return native;
+  });
+  try {
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    await act(() => vi.advanceTimersByTimeAsync(period + 1000));
+    expect(view.result.current).toBe(true);
+    expect(lock).not.toHaveBeenCalled();
+    networkDown = true;
+    await act(() => vi.advanceTimersByTimeAsync(7500));
+    expect(missed).toBeGreaterThanOrEqual(2);
+    expect(view.result.current).toBe(false);
+    expect(lock).not.toHaveBeenCalled();
+    const rest = period - (Date.now() - (readLastUse() ?? 0));
+    expect(rest).toBeGreaterThan(0);
+    await act(() => vi.advanceTimersByTimeAsync(rest - 1));
+    expect(lock).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(lock).toHaveBeenCalledOnce();
+  } finally {
+    view.unmount();
+    window.history.replaceState(null, '', '/');
+    vi.unstubAllGlobals();
+  }
 });
 
 it('Atlas lock: welcomes the person back with their initials, shows the clock, the waiting count and where it signs in', async () => {

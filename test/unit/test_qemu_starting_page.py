@@ -4,6 +4,8 @@
 The rule under test: a browser that never leaves the "OneMind is starting" page is a FAIL in all three.
 """
 import contextlib, hashlib, importlib.util, io, os, subprocess, sys, tempfile, unittest
+from pathlib import Path
+from shlex import quote
 from unittest import mock
 from urllib.parse import unquote
 
@@ -60,6 +62,14 @@ class TheBrowserAndTheLog(unittest.TestCase):
         gone = {"pid": 704, "ppid": 1, "start": 1.0, "argv": []}
         self.assertEqual([p["pid"] for p in sb.browsers([browser(), renderer, forked, other, gone])], [700])
 
+    def test_browser_evidence_preserves_the_fixed_start_without_recording_other_addresses(self):
+        private = "--app=file:///run/onemind-session/handoff/start.html#synthetic-fragment"
+        original = browser(private)
+        public = sb.browsers([original, browser(pid=900)])
+        self.assertEqual(public[0]["argv"], [CHROMIUM])
+        self.assertEqual(public[1]["argv"], [CHROMIUM, sb.STARTING_ARG])
+        self.assertIn(private, original["argv"])
+
     def test_the_hubs_log_is_read_as_it_is_written(self):
         asked = sb.requests(LOG_MOVED)
         self.assertEqual(asked[2], [100.5, 40002, "/", 200])
@@ -95,6 +105,26 @@ class TheBrowserAndTheLog(unittest.TestCase):
 
 
 class F36AndF44(unittest.TestCase):
+    def test_f44_distinguishes_the_dashboard_bind_from_the_ordinary_handoff_block(self):
+        ordinary = '{"URLBlocklist": ["file:///run/onemind-session/handoff/start.html"]}'
+        kiosk = '{"URLBlocklist": ["*", "file://*"], "AllowFileSelectionDialogs": false}'
+        expanded = '{"URLBlocklist": ["file:///run/onemind-session/handoff/start.html", "file://*"]}'
+        script = 'ok() { echo "$1=$2"; }\nd=123\nbrowser_policy=$1\nordinary_policy=$2\nkiosk_policy=$3\n'
+        script += fb.F44_POLICY_PROBE.replace("/usr/bin/python3", quote(sys.executable), 1)
+        with tempfile.TemporaryDirectory() as directory:
+            browser_file, ordinary_file, kiosk_file = (Path(directory) / name for name in ("browser", "ordinary", "kiosk"))
+            kiosk_file.write_text(kiosk, encoding="utf-8")
+            for browser, outside, want in ((kiosk, ordinary, "locked/open"),
+                                           (ordinary, ordinary, "open/open"),
+                                           (kiosk, expanded, "locked/locked")):
+                with self.subTest(want=want):
+                    browser_file.write_text(browser, encoding="utf-8")
+                    ordinary_file.write_text(outside, encoding="utf-8")
+                    result = subprocess.run(["/bin/sh", "-c", script, "f44-policy",
+                                             str(browser_file), str(ordinary_file), str(kiosk_file)],
+                                            capture_output=True, check=True, text=True, timeout=10)
+                    self.assertEqual(result.stdout.strip(), f"G={want}")
+
     SESSION = {"GREETD": "active", "LABWC": "1", "CHROMIUM": "0", "CHOICES": "2"}
     FACTS = {"A": "ok", "B": "ok", "C": "ok", "D": "onemind-kiosk:700", "DSRC": "/data/x", "DPART": "/dev/vda5",
              "E": "HOME=/home/onemind-kiosk", "F": "ok", "G": "locked/open", "GB": "starting"}
@@ -301,7 +331,8 @@ esac
         def verdict(new, *rounds, **clock):
             """All of F96, with everything after (a) as it should be for this browser."""
             before = self.younger(*rounds, **clock)
-            self.assertEqual(before["browsers"], [new])       # the list stays in the result, late or not
+            # Keep the observed identity and fixed starting argument in evidence, late or not.
+            self.assertEqual(before["browsers"], [{**new, "argv": [CHROMIUM, sb.STARTING_ARG]}])
             log = LOG_MOVED.replace("[  100.", "[  300.")
             return before["in_time"], self.failed(held=100.0, before=before, after=self.after(log, found=[new]))
 

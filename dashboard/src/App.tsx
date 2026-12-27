@@ -3,7 +3,7 @@
 // one shared hub poll (HubProvider), the shell, and the screens of docs/design/IA.md.
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { ScreenRoutes } from './shell/wm/ScreenRoutes';
-import { Button, CustomizeProvider, ToastProvider, WallpaperLayer, clearPreferences } from '@onemind/ui';
+import { Button, CustomizeProvider, ToastProvider, WallpaperLayer, clearPreferences, nativeContextMenu } from '@onemind/ui';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { TrialBanner } from './components/TrialBanner';
 import { UpdateNeeded } from './components/UpdateNeeded';
@@ -21,8 +21,7 @@ import { BoxCodeHost } from './lib/boxcode';
 import { VerificationHost } from './lib/verification';
 import { Shell } from './shell/Shell';
 import { LockScreen } from './shell/lock/LockScreen';
-import { inKiosk } from './shell/lock/state';
-import { nativeContextMenu } from '@onemind/ui';
+import { inKiosk, useDesktopFallback, useNativeScreenCover } from './shell/lock/state';
 import { KioskKeyboard } from './shell/keyboard/KioskKeyboard';
 import { KioskScreenCode } from './shell/KioskScreenCode';
 import { DevLayerBanner } from './components/DevLayerBanner';
@@ -82,11 +81,14 @@ export function SignedInApp({ arrival, onArrivalDone }: { arrival?: Arrival; onA
 /** Shown until the hub has said who is signed in here, and over the open work while the hub says `screen_locked`. The
  *  hub also says that when nobody used the sign-in for the screen's lock time, and then no screen shows a lock and no
  *  unlock is asked for anywhere. So the page always offers a new sign-in as well. */
-function WaitingScreen({ waiting, workOpen, onSignIn }: { waiting: Waiting; workOpen: boolean; onSignIn: () => void }) {
+function WaitingScreen({ waiting, workOpen, onSignIn, hideMessage }: {
+  waiting: Waiting; workOpen: boolean; onSignIn: () => void; hideMessage: boolean;
+}) {
   useEffect(() => {
     document.body.dataset.waiting = waiting; // open dialogs sit beside the app in the page: app.css hides them too
     return () => { delete document.body.dataset.waiting; };
   }, [waiting]);
+  if (hideMessage) return null; // keep the waiting state on body so portal contents also stay hidden
   const [title, hint] = waiting === 'screen_locked' ? [t('waiting.screenLocked'), t('waiting.screenLocked.hint')]
     : waiting === 'unreachable' ? [t('waiting.unreachable'), t('waiting.unreachable.hint')]
       : [t('waiting.asking'), t('waiting.asking.hint')];
@@ -115,6 +117,8 @@ function InviteWhileSignedIn({ onStay }: { onStay: () => void }) {
 /** `invite`: the code main.tsx took out of the address before anything else read it. */
 export function App({ mock, invite: opened }: { mock: boolean; invite?: string }) {
   const { session, locked, waiting, leaveLock, leave } = useSession();
+  const nativeCover = useNativeScreenCover();
+  const desktopFallback = useDesktopFallback(!mock && !locked && (!session || waiting === 'screen_locked'));
   const [invite, setInvite] = useState(() => opened ?? takeInvite());
   const [arrival, setArrival] = useState<Arrival>();
   useEffect(() => { if (!session) setArrival(undefined); }, [session]);
@@ -135,11 +139,13 @@ export function App({ mock, invite: opened }: { mock: boolean; invite?: string }
           <KioskScreenCode />
           <DevLayerBanner />
           {locked ? <LockScreen summary={locked} mock={mock} onSignOut={leave} /> : update ? <UpdateNeeded state={update} /> : <>
-            {waiting && <WaitingScreen waiting={waiting} workOpen={!!session} onSignIn={leaveLock} />}
+            {waiting && <WaitingScreen waiting={waiting} workOpen={!!session} onSignIn={leaveLock}
+              hideMessage={desktopFallback || (waiting === 'screen_locked' && !!session && nativeCover)} />}
+            {desktopFallback && <SignIn mock={mock} desktopFallback onArrived={setArrival} />}
             {/* The open work stays as it is behind the lock; nothing of it is shown. */}
             {session ? <div style={{ display: waiting ? 'none' : 'contents' }}>{invite ? <InviteWhileSignedIn onStay={() => setInvite('')} />
               : <SignedInApp key={session.key} arrival={arrival} onArrivalDone={() => setArrival(undefined)} />}</div>
-              : !waiting && <SignIn mock={mock} invite={invite} onInviteDone={() => setInvite('')} onArrived={setArrival} />}
+              : !waiting && !desktopFallback && <SignIn mock={mock} invite={invite} onInviteDone={() => setInvite('')} onArrived={setArrival} />}
           </>}
         </ToastProvider>
       </ErrorBoundary>

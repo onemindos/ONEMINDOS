@@ -15,13 +15,14 @@ import { hubWords, toWait, unanswered } from '../lib/refusal';
 import { ownerUsername, signInUsername } from '../lib/username';
 import { getPasskey, webauthnSupported } from '../lib/webauthn';
 import { useSession } from '../session';
+import { requestNativeScreenLock } from '../shell/lock/state';
 import { PasswordRecovery } from './PasswordRecovery';
 import { RecoverLockedOut, hasOpenRecovery } from './RecoverLockedOut';
 import { SignInHelp, type HelpView } from './SignInHelp';
 import { TrustThisBox } from './TrustThisBox';
 
 /** 'code' and 'away' are the second step: the hub took the password and wants more. */
-type View = 'signin' | 'code' | 'away' | 'help' | HelpView;
+type View = 'signin' | 'code' | 'screen-code' | 'away' | 'help' | HelpView;
 /** How a person got in, when the page should offer them a passkey or an authenticator next. */
 export type Arrival = 'invite' | 'boxcode';
 
@@ -78,15 +79,20 @@ function useSetupStatus(api: WiringApi, enabled: boolean, round: number) {
 const HUB_CHECK_MS = 1_000;
 const HUB_CHECK_LONGEST_MS = 10_000;
 
-export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, invite, onInviteDone, onArrived }: {
-  mock: boolean; lockedBox?: string; onReturnToLock?: () => void; switchPerson?: boolean;
+export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, invite, onInviteDone, onArrived, desktopFallback }: {
+  mock: boolean; desktopFallback?: boolean; lockedBox?: string; onReturnToLock?: () => void; switchPerson?: boolean;
   /** The code of the invite link this page was opened with (lib/invite.ts). */
   invite?: string; onInviteDone?: () => void; onArrived?: (how: Arrival) => void;
 }) {
   const { signIn, signedIn, anon } = useSession();
   const [round, setRound] = useState(0); // the hub answers again: ask it the page's first questions once more
   const setupStatus = useSetupStatus(anon, !lockedBox, round);
-  const [view, setView] = useState<View>(() => (lockedBox ? 'signin' : invite ? 'enrol' : hasOpenRecovery() ? 'recover' : 'signin'));
+  const [view, setView] = useState<View>(() => {
+    if (!mock && !lockedBox && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
+      && new URLSearchParams(window.location.search).get('screen-factor') === '1') return 'screen-code';
+    return lockedBox ? 'signin' : invite ? 'enrol' : hasOpenRecovery() ? 'recover' : 'signin';
+  });
+  const [fallbackError, setFallbackError] = useState(false);
   const [error, setError] = useState<string>();
   const [errorFor, setErrorFor] = useState<string>();
   const [notice, setNotice] = useState<string>();
@@ -173,7 +179,7 @@ export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, invite, 
     seen.current = view;
     const title = card.current?.querySelector('h1');
     if (title) title.tabIndex = -1;
-    (view === 'code' ? card.current?.querySelector('input') : title)?.focus();
+    (view === 'code' || view === 'screen-code' ? card.current?.querySelector('input') : title)?.focus();
   }, [view]);
 
   const fail = (field: string, msg: string) => {
@@ -258,6 +264,21 @@ export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, invite, 
     e.preventDefault();
     if (!totp.trim()) return fail('totp', spare ? t('signin.code.spare.empty') : t('signin.code.empty'));
     void login(totp.trim());
+  };
+  const onScreenCode = (event: FormEvent) => {
+    event.preventDefault();
+    if (!/^[0-9]{6}$/.test(totp.trim())) return fail('totp', t('signin.code.bad'));
+    void run('totp', async () => {
+      const response = await fetch('/v1/auth/screen/handoff/factor', {
+        method: 'POST', body: new URLSearchParams({ code: totp.trim() }), credentials: 'same-origin',
+      });
+      if (response.ok && response.redirected) {
+        window.location.assign('/?kiosk=1&desktop=1');
+      } else {
+        setTotp('');
+        fail('totp', t('signin.code.bad'));
+      }
+    }, () => t('signin.code.bad'));
   };
   const onPasskey = () =>
     void run(
@@ -351,6 +372,17 @@ export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, invite, 
           <>
             <h1>{lockedBox ? (switchPerson ? t('lock.switchPerson') : t('lock.unlockTitle', { name: lockedBox })) : t('signin.title', { name: brand.shortName })}</h1>
             {box}
+            {desktopFallback && (
+              <aside aria-label={t('signin.desktopRecovery.title')}>
+                <p>{t('signin.desktopRecovery.warning')}</p>
+                <p>{t('signin.desktopRecovery.window')}</p>
+                <Button type="button" onClick={() => {
+                  setFallbackError(false);
+                  void requestNativeScreenLock().then((ok) => setFallbackError(!ok), () => setFallbackError(true));
+                }}>{t('signin.desktopRecovery.lock')}</Button>
+                {fallbackError && <p role="alert">{t('signin.desktopRecovery.refused')}</p>}
+              </aside>
+            )}
             <form onSubmit={onAccount} noValidate className="dash-signin-form">
               <Field label={t('signin.username')} name="username" autoComplete="username" value={username} onChange={setUsername} invalid={bad('username')} describedBy={describe('username')} />
               <Field label={t('signin.password')} name="password" type="password" autoComplete="current-password" value={password} onChange={setPassword} invalid={bad('username')} describedBy={describe('username')} />
@@ -376,6 +408,19 @@ export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, invite, 
             </form>
             {alert}
             {!spare && <Button variant="ghost" onClick={() => { setSpare(true); setTotp(''); quiet(); }}>{t('signin.code.lost')}</Button>}
+            {back}
+          </>
+        )}
+        {view === 'screen-code' && (
+          <>
+            <h1>{t('signin.code.title')}</h1>
+            <p id={hintId} className="om-hint">{t('signin.code.hint')}</p>
+            <form onSubmit={onScreenCode} noValidate className="dash-signin-form">
+              <Field label={t('signin.code.label')} name="totp" autoComplete="one-time-code" inputMode="numeric"
+                value={totp} onChange={setTotp} invalid={bad('totp')} describedBy={describe('totp', hintId)} />
+              <Button type="submit" variant="primary" disabled={busy}>{t('signin.code.submit')}</Button>
+            </form>
+            {alert}
             {back}
           </>
         )}

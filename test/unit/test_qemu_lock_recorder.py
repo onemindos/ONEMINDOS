@@ -3,6 +3,8 @@
 made-up /proc with a clock of its own. No VM. On Linux the recorder also watches real processes once."""
 import base64, importlib.util, inspect, json, os, subprocess, sys, tempfile, textwrap, time, unittest
 
+from test_qemu_firstboot_checks import F81F83ScreenLock
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
@@ -29,12 +31,12 @@ def program(name="chromium", started=25.0, same_look=False, kind=LR.WINDOW):
 
 class Judge(unittest.TestCase):
     def checks(self, rec):
-        return FB.f84_judge(True, {"A": "812", "B": "1", "C": "", "D": "1", "RECORD": rec}, (0.99, False))[1]
+        return FB.f84_judge(True, {"A": "812", "B": "1", "C": "", "D": "1", "RECORD": rec}, F81F83ScreenLock.SHUT)[1]
 
     def verdict(self, rec):
         c = self.checks(rec)
         self.assertTrue(all(c[k] for k in ("a_desktop_up", "b_locked_at_start", "d_still_locked_after_boot_open",
-                                           "e_locked_colour")), c)
+                                           "e_locked")), c)
         return c["c_ready_says_locked"], c["f_nothing_opens_before_it"]
 
     def test_the_file_may_come_a_moment_after_the_lock(self):
@@ -161,6 +163,22 @@ class OnAMadeUpBox(unittest.TestCase):
         rec, in_time, nothing = self.judge()
         self.assertFalse(in_time)
         self.assertEqual((rec["locked"], rec["text"]), (None, "open: the box has no role yet"))
+
+    def test_sign_in_lock_is_a_lock_component_during_initialization(self):
+        b = self.box
+
+        def start_sign_in():
+            pid = b.start("python3", (*LR.SIGN_IN_ENTRY, "9"), maps=b.WAYLAND)
+            b.at(103.5, lambda: b.write(pid, "comm", "onemind-sign-in\n"))
+
+        b.at(102, b.session)
+        b.at(103, start_sign_in)
+        b.at(103.8, b.say)
+        b.at(104.2, lambda: b.start("waybar", maps=b.WAYLAND))
+        rec, in_time, nothing = self.judge()
+        self.assertTrue(in_time and nothing, rec)
+        self.assertAlmostEqual(rec["ms_lock_to_locked"], 800, delta=20)
+        self.assertIn("onemind-sign-in", rec["others"])
 
     def test_every_kind_of_window_before_the_file_fails(self):
         desktop = "/usr/lib/onemind/onemind-desktop"

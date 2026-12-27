@@ -15,7 +15,7 @@ import {
 } from './lib/browserSession';
 import { tellHub } from './lib/tellHub';
 import { t } from './i18n';
-import { readIdleLock, readLock, saveLock } from './shell/lock/state';
+import { confirmDesktopArrival, desktopArrivalHint, readIdleLock, readLock, saveLock } from './shell/lock/state';
 
 /**
  * Can the signed-in principal approve or deny?
@@ -159,7 +159,7 @@ function start(deps: SessionDeps): { session: Session | null; locked: LockSummar
   if (mine || token) return { session: token ? build(token, deps) : null, locked: mine, waiting: null };
   const record = deps.mock ? null : readRecord();
   if (record?.state === 'locked') return { session: null, locked: record.summary, waiting: null };
-  const ask = !deps.mock && !(record?.state === 'out' && !record.told) && csrfToken() !== '';
+  const ask = !deps.mock && !(record?.state === 'out' && !record.told) && (csrfToken() !== '' || desktopArrivalHint());
   return { session: null, locked: null, waiting: ask ? 'asking' : null };
 }
 
@@ -205,6 +205,7 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
   const closedBy = useRef<Exclude<BrowserRecord, { state: 'in' }> | null>(null);
   const stopTelling = useRef(() => {});
   const screenWait = useRef<number | undefined>(undefined);
+  const freshDesktop = useRef(desktopArrivalHint());
 
   // Text that was not saved waits through the screen lock and a sign-in that ran out, for the same person. When somebody
   // else signs in, or the person presses Sign out in any tab of this browser, it leaves the tab. Effects, because the
@@ -320,6 +321,12 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
         if (epoch !== authEpoch.current) return;
         const p = principalFromMe(me.principal);
         if (unlocked) writeLastUse(Date.now()); // somebody just gave a password at the box's screen
+        if (freshDesktop.current) {
+          const fresh = await confirmDesktopArrival();
+          if (epoch !== authEpoch.current) return;
+          freshDesktop.current = false;
+          if (fresh) writeLastUse(Date.now());
+        }
         if (!usedWithin(readIdleLock(p?.kind === 'person' ? p.id : undefined, p?.role === 'owner'))) return closeUnseen(false, me.principal.display_name);
         if (sessionRef.current?.person === me.principal.id) return setWaiting(null); // the same person signed in again elsewhere
         return show(buildBrowser(api, me, deps.mock));

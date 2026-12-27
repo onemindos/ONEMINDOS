@@ -3,7 +3,7 @@
 
 Stdlib only, no GTK and no compositor: what the screen says, what it sends, the time and the battery, and each line of
 "it fails closed". The booted proof is F81-F95 (test/qemu/CRITERIA-FIRSTBOOT.md section 72)."""
-import http.server, importlib.util, inspect, json, os, re, subprocess, sys, tempfile, threading, unittest, unittest.mock
+import ast, http.server, importlib.util, inspect, json, os, re, subprocess, sys, tempfile, threading, unittest, unittest.mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 LAYERS = os.path.join(ROOT, "os", "rootfs", "layers")
@@ -12,7 +12,9 @@ LAYERS = os.path.join(ROOT, "os", "rootfs", "layers")
 def load(name, *path):
     spec = importlib.util.spec_from_file_location(name, os.path.join(LAYERS, *path))
     mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
+    # Unit discovery must not leave binary caches inside the image layer that desktop tests scan.
+    with unittest.mock.patch.object(sys, "dont_write_bytecode", True):
+        spec.loader.exec_module(mod)
     return mod
 
 
@@ -304,16 +306,38 @@ class ThePassword(WithHub):
     def test_the_program_has_no_other_way_for_it_to_leave(self):
         src = rd("os", "rootfs", "layers", *PROGRAM)
         code = re.sub(r'""".*?"""|#[^\n]*', "", src, flags=re.S)
-        for word in ("subprocess", "os.system", "popen", "print(", "syslog", "logging", "urllib", "os.environ[", "putenv", "execv"):
+        for word in ("subprocess", "os.system", "popen", "print(", "syslog", "logging", "urllib", "putenv", "execv",
+                     ".write_text(", ".write_bytes("):
             self.assertNotIn(word, code)
-        # It opens one kind of file, to read: the battery's. It writes one byte (it is locked) and the name of an error's type.
+        tree = ast.parse(src)
+        environment = [node for node in ast.walk(tree) if isinstance(node, ast.Subscript)
+                       and ast.unparse(node.value) == "os.environ"]
+        self.assertEqual([ast.unparse(node.slice) for node in environment], ["'ONEMIND_SCREEN_READY'"] * 2)
+        self.assertTrue(all(isinstance(node.ctx, ast.Load) for node in environment))
+        calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)]
+        self.assertCountEqual([ast.unparse(node) for node in calls if ast.unparse(node.func.value) == "os.environ"],
+                              ["os.environ.get('ONEMIND_HANDOFF_FD')", "os.environ.pop('TZ', None)"])
+        # Read-only battery and native markers. Output stays limited to readiness and exception type.
         self.assertEqual(re.findall(r"\bopen\(([^)]*)\)", code), ["path"])
+        self.assertCountEqual([ast.unparse(node.func.value) for node in calls if node.func.attr == "read_text"],
+                              ["ready", "ready.with_name('desktop-restart-exhausted')",
+                               "ready.with_name('desktop-end-complete')", "directory / 'desktop-end-complete'"])
         self.assertEqual(re.findall(r"\bwrite\((.*)\)", code), ['f"sign-in screen: {type(exc).__name__}\\n"', 'ready, b"\\n"'])
+        packets = [node for node in calls if node.func.attr == "sendall"]
+        self.assertEqual(len(packets), 1)
+        packet, = (node for node in ast.walk(packets[0]) if isinstance(node, ast.Dict))
+        self.assertEqual([key.value for key in packet.keys], ["grant", "profile", "switch", "prior_end", "deadline"])
+        self.assertEqual(ast.unparse(packet.values[0]), "doc['handoff']")
+        self.assertNotIn("password", ast.unparse(packets[0]))
         self.assertLess(code.index("keep_to_itself()\n    sys.exit"), code.index("sys.exit(run("))
 
     def test_the_field_is_emptied_before_the_password_is_sent(self):
         submit = inspect.getsource(si.run).split("def submit(self):")[1].split("def answered(")[0]
-        self.assertLess(submit.index('self.password.set_text("")'), submit.index("off_the_ui(lambda: sign_in("))
+        cleared = submit.index('self.password.set_text("")')
+        sent = submit.index("off_the_ui(work,")
+        for attempt in ("lambda: sign_in(password, *who)", "lambda: desktop_sign_in(password, *who, channel, confirmed)"):
+            self.assertLess(cleared, submit.index(attempt))
+            self.assertLess(submit.index(attempt), sent)
 
     @unittest.skipUnless(sys.platform == "linux", "Linux: prctl")
     def test_no_other_program_can_look_into_it_and_it_can_still_be_found(self):
@@ -408,12 +432,13 @@ class Source(unittest.TestCase):
 
     def test_the_only_ways_to_open(self):
         self.assertEqual((self.run_.count("unlock_and_destroy"), self.run_.count("os._exit(UNLOCKED)")), (1, 1))
-        opens = self.run_.split("def unlock(*_):")[1].split("return True")[0]
+        opens = self.run_.split("def unlock(*_):")[1].split("\n    def arrange(")[0]
         self.assertRegex(opens, r'^\n\s+if state\["locked"\]:\n')              # everything it does stands under this one question
-        self.assertLess(opens.index('state["locked"]'), opens.index("lock.unlock_and_destroy()"))
+        self.assertRegex(opens, r"\n            lock\.unlock_and_destroy\(\)")
+        self.assertLess(opens.index("closing_locally(directory)"), opens.index("lock.unlock_and_destroy()"))
         # Its callers: the hub's "open", and the signal.
         self.assertEqual(re.findall(r"(?<!def )\bunlock\(\)", self.run_), ["unlock()"])
-        self.assertRegex(self.run_, r"if self\.door\.answered\(answer\):\n\s+unlock\(\)")
+        self.assertRegex(self.run_, r'if self\.door\.answered\(answer\):\n\s+state\["prior_end"\] = value\n\s+unlock\(\)')
         self.assertEqual(self.run_.count("SIGUSR1, unlock)"), 1)
 
     def test_it_never_stays_behind_an_open_screen(self):
@@ -423,7 +448,7 @@ class Source(unittest.TestCase):
         self.assertEqual(signals, ["GLib.PRIORITY_DEFAULT"])
         self.assertNotIn("PRIORITY_HIGH", self.run_)
         # Should the compositor not answer for another reason, it ends all the same, and not as "open".
-        opens = self.run_.split("def unlock(*_):")[1].split("return True")[0]
+        opens = self.run_.split("def unlock(*_):")[1].split("\n    def arrange(")[0]
         order = [opens.index(x) for x in ("threading.Timer(UNLOCK_WAIT, os._exit, (BROKEN,))", "late.daemon = True", "late.start()",
                                           "lock.unlock_and_destroy()", "display.sync()", "os._exit(UNLOCKED)")]
         self.assertEqual(order, sorted(order))

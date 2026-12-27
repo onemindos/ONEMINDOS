@@ -6,6 +6,7 @@ import { MemoryRouter, Route, Routes, useNavigate, type NavigateFunction } from 
 import { ToastProvider } from '@onemind/ui';
 import { MockApi } from '../../api/mock';
 import { writeLastUse } from '../../lib/browserSession';
+import { gatewayFetch } from '../../lib/gateway';
 import { AppRoute } from '../../pages/AppRoute';
 import { SessionProvider, useSession } from '../../session';
 import { asksBeforeClose, WindowId } from '../../shell/wm/beforeClose';
@@ -310,7 +311,13 @@ describe('text that waits, and a second tab of the same browser', () => {
   let who = 'owner-demo'; // whom the hub names for this browser's cookie
   function Gate() {
     session = useSession();
-    return session.session ? <Routes key={session.session.key /* as App.tsx: another sign-in starts afresh */}><Route path="/apps/:appId/*" element={<AppRoute />} /></Routes> : <p>{session.locked ? 'Locked' : session.waiting ? 'Asking' : 'Signed out'}</p>;
+    return session.session ? (
+      <div style={{ display: session.waiting ? 'none' : 'contents' }}>
+        <Routes key={session.session.key /* as App.tsx: another sign-in starts afresh */}>
+          <Route path="/apps/:appId/*" element={<AppRoute />} />
+        </Routes>
+      </div>
+    ) : <p>{session.locked ? 'Locked' : session.waiting ? 'Asking' : 'Signed out'}</p>;
   }
   const tab = async () => {
     const view = render(<MemoryRouter initialEntries={[at(1)]}>
@@ -391,6 +398,38 @@ describe('text that waits, and a second tab of the same browser', () => {
     await heardInTabB([...written, JSON.stringify({ state: 'in', at: Date.now() })]);
     expect(await screen.findByRole('textbox', { name: 'Title' })).toHaveValue('Garden');
     expect(waiting()).toEqual([undefined, undefined]);
+  });
+
+  it('keeps the actual unsaved Notes editor mounted when this person returns from the box lock', async () => {
+    const backend = hub([note(1, 'Garden')], ({ path }) => path === '/v1/lock-probe'
+      ? json({ code: 'unauthenticated', reason: 'screen_locked', message: 'Screen locked' }, 401)
+      : undefined);
+    signedInBrowser();
+    await tab();
+    const user = userEvent.setup();
+    const draft = 'A new sentence remains unsaved.';
+    const editor = screen.getByRole('textbox', { name: 'Text' });
+    await user.type(editor, draft);
+    expect(backend.notes[0]?.body).toBe('');
+    const key = session.session?.key;
+
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await act(async () => { await gatewayFetch('/v1/lock-probe'); });
+      expect(session.waiting).toBe('screen_locked');
+      expect(editor).not.toBeVisible();
+      expect(editor).toHaveValue(draft);
+      await act(() => vi.advanceTimersByTimeAsync(3_000));
+      expect(session.waiting).toBeNull();
+      expect(session.session?.key).toBe(key);
+      expect(screen.getByRole('textbox', { name: 'Text' })).toBe(editor);
+      expect(editor).toHaveValue(draft);
+      expect(backend.notes[0]?.body).toBe('');
+    } finally {
+      vi.useRealTimers();
+    }
+    await user.click(screen.getByRole('button', { name: 'Save note' }));
+    await waitFor(() => expect(backend.notes[0]?.body).toBe(draft));
   });
 
   const ends = [

@@ -14,10 +14,13 @@ times (a process's start, the file's writing) are kept for the one look in which
 gives the verdict. Program names are written down; an address, a page or any other argument never is."""
 import json, os, pwd, sys, time
 
-ACCOUNT, COMPOSITOR, LOCK, ADDRESS = "onemind-kiosk", "labwc", "swaylock", b"ONEMIND_SCREEN_READY="
+ACCOUNT, COMPOSITOR, ADDRESS = "onemind-kiosk", "labwc", b"ONEMIND_SCREEN_READY="
+SIGN_IN = "onemind-sign-in"
+SIGN_IN_ENTRY = ["/usr/bin/python3", "-I", "/usr/lib/onemind/onemind_sign_in.py", "--ready-fd"]
+LOCKS = {"swaylock", SIGN_IN}
 # A process's name in /proc is cut to 15 characters.
 WINDOWS = {"chromium", "foot", "footclient", "thunar", "fuzzel", "waybar", "mako"}
-NO_WINDOW = {COMPOSITOR, "Xwayland", "xkbcomp", LOCK, "swayidle", "kanshi", "wlopm", "wlr-randr", "grim", "wl-copy",
+NO_WINDOW = LOCKS | {COMPOSITOR, "Xwayland", "xkbcomp", "swayidle", "kanshi", "wlopm", "wlr-randr", "grim", "wl-copy",
              "wl-paste", "lisgd", "xdg-desktop-por", "pipewire", "pipewire-pulse", "wireplumber"}
 LIBRARIES = (b"/libwayland-client.so", b"/libX11.so", b"/libxcb.so")
 LAUNCHER, SESSION_MODES = "onemind-desktop", ("", "desktop", "kiosk")
@@ -93,6 +96,9 @@ class Recorder:
             files = [os.path.basename(w) for w in words]
             if not words:   # between two programs, or ended: which part of OneMind it is cannot be read (yet)
                 return started, name, name, UNKNOWN
+            # The shipped lock uses Wayland before it signals readiness and names itself onemind-sign-in.
+            if words[:4] == SIGN_IN_ENTRY and len(words) == 5 and words[4].isdigit():
+                return started, name, SIGN_IN, NONE
             if LAUNCHER in files:
                 part = "".join(words[files.index(LAUNCHER) + 1:][:1])
                 if part in SESSION_MODES:
@@ -126,7 +132,7 @@ class Recorder:
                     for value in (read(f"{self.proc}/{pid}/environ") or b"").split(b"\0"):
                         if value.startswith(ADDRESS) and len(value) > len(ADDRESS):
                             self.path = os.fsdecode(value[len(ADDRESS):])
-            elif name == LOCK and self.lock is None:
+            elif name in LOCKS and self.lock is None:
                 locks.append(started)
             known = self.programs.get((pid, started, name))
             if known:

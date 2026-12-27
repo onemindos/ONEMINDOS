@@ -139,7 +139,12 @@ export function readRecord(raw: string | null = read(RECORD)): BrowserRecord | n
   } catch { /* Not ours. */ }
   return null;
 }
-export function writeRecord(record: BrowserRecord) { write(RECORD, JSON.stringify(record)); }
+export function writeRecord(record: BrowserRecord) {
+  const saved = record.state === 'locked'
+    ? { ...record, summary: parseSummary(record.summary) ?? { boxName: 'OneMind' } }
+    : record;
+  write(RECORD, JSON.stringify(saved));
+}
 
 /** Hear what another tab of this browser wrote. */
 export function onRecord(listener: (record: BrowserRecord) => void): () => void {

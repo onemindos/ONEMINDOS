@@ -5530,6 +5530,14 @@
             ],
             "description": "null: no battery, or its state is not known now"
           },
+          "desktop_apps": {
+            "description": "Debian apps available to an owner signed in on this screen",
+            "items": {
+              "$ref": "#/components/schemas/NativeApp"
+            },
+            "title": "Desktop Apps",
+            "type": "array"
+          },
           "network": {
             "anyOf": [
               {
@@ -5547,6 +5555,19 @@
             "description": "how the box is connected; null when it is not known now",
             "title": "Network"
           },
+          "open_program_count": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "managed program count for the live desktop session when explicitly requested and available",
+            "title": "Open Program Count"
+          },
           "programs": {
             "description": "the box's own programs this screen can open now",
             "items": {
@@ -5559,6 +5580,18 @@
             },
             "title": "Programs",
             "type": "array"
+          },
+          "recovery_gesture": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "notification of a recent denied native launcher gesture on this screen",
+            "title": "Recovery Gesture"
           }
         },
         "required": [
@@ -22317,6 +22350,40 @@
         "title": "NamedPlace",
         "type": "object"
       },
+      "NativeApp": {
+        "properties": {
+          "icon_png": {
+            "anyOf": [
+              {
+                "maxLength": 21848,
+                "pattern": "^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Png"
+          },
+          "id": {
+            "pattern": "^[a-z0-9][a-z0-9.-]{0,39}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "NativeApp",
+        "type": "object"
+      },
       "NatsKeyBody": {
         "additionalProperties": false,
         "properties": {
@@ -27438,13 +27505,21 @@
         "additionalProperties": false,
         "properties": {
           "program": {
-            "enum": [
-              "browser",
-              "terminal",
-              "files"
+            "anyOf": [
+              {
+                "enum": [
+                  "browser",
+                  "terminal",
+                  "files"
+                ],
+                "type": "string"
+              },
+              {
+                "pattern": "^desktop:[a-z0-9][a-z0-9.-]{0,39}$",
+                "type": "string"
+              }
             ],
-            "title": "Program",
-            "type": "string"
+            "title": "Program"
           }
         },
         "required": [
@@ -27461,13 +27536,21 @@
             "type": "boolean"
           },
           "program": {
-            "enum": [
-              "browser",
-              "terminal",
-              "files"
+            "anyOf": [
+              {
+                "enum": [
+                  "browser",
+                  "terminal",
+                  "files"
+                ],
+                "type": "string"
+              },
+              {
+                "pattern": "^desktop:[a-z0-9][a-z0-9.-]{0,39}$",
+                "type": "string"
+              }
             ],
-            "title": "Program",
-            "type": "string"
+            "title": "Program"
           }
         },
         "required": [
@@ -31362,6 +31445,19 @@
       },
       "ScreenUnlockBody": {
         "properties": {
+          "completed_end": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the local native helper's verified desktop cleanup receipt",
+            "title": "Completed End"
+          },
           "password": {
             "description": "the password of an owner, or of the person whose box screen session is locked",
             "maxLength": 1024,
@@ -51217,6 +51313,16 @@
             },
             "description": "The principal may not do this (permission_denied)"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
           "413": {
             "content": {
               "application/json": {
@@ -68836,6 +68942,18 @@
       "get": {
         "description": "What OneMind's page on the box's own screen shows there and nowhere else. It names no address, network or\nmachine. 404 to everyone else, so a page can also learn from it where it runs.",
         "operationId": "instance.screen.get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "count_programs",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Count Programs",
+              "type": "boolean"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -68856,6 +68974,16 @@
               }
             },
             "description": "No such resource (not_found)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
           }
         },
         "summary": "Get Screen",

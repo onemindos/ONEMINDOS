@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, F66, F68, F72-F74, FB1, FP1-FP3; F85, F36, F44, F67, F68, F90, F91, F94, F95, F81-F84, F86, F92 and F93 with --desktop; F26-F28 are powercut.py's). Criteria:
+"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, F66, F68, F72-F74, FB1, FP1-FP3; F85, F36, F44, F67, F68, F90, F91, F94, F95, F81-F84, F86, F92 F93 and F96 with --desktop; F26-F28 are powercut.py's). Criteria:
 test/qemu/CRITERIA-FIRSTBOOT.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver.
 
@@ -2636,6 +2636,16 @@ def f36(vm, work):
 
 # F44 (CRITERIA-FIRSTBOOT.md section 41): the desktop's everyday tools, a lasting home, and the kiosk lockdown
 # scoped to the dashboard's units. Runs right after F36 on the same boot; reads only.
+F44_POLICY_PROBE = r"""
+[ -n "$d" ] && cmp -s "$browser_policy" "$kiosk_policy" && in=locked || in=open
+/usr/bin/python3 -I -c 'import json, sys
+with open(sys.argv[1], encoding="utf-8") as policy:
+    sys.exit(json.load(policy) != {"URLBlocklist": ["file:///run/onemind-session/handoff/start.html"]})
+' "$ordinary_policy" 2>/dev/null && out=open || out=locked
+ok G "$in/$out"
+"""
+
+
 F44_PROBE = r"""
 ok() { echo "$1=$2"; }
 for b in /usr/bin/thunar /usr/bin/foot /usr/libexec/xdg-desktop-portal-gtk; do [ -x "$b" ] || miss="$miss $b"; done
@@ -2654,10 +2664,10 @@ grep -qxF "davs://$(hostname).local/dav/Home OneMind Files" $h/.config/gtk-3.0/b
 d=$(pgrep -u onemind-kiosk -f '[/]usr/lib/chromium/chromium.*--app=http://(localhost|127[.]0[.]0[.]1):8080/' | head -n1)
 # Section 74: none after a slow start of the hub; then the one that was started with the starting page is asked.
 [ -n "$d" ] && ok GB dashboard || { ok GB starting; d=$(pgrep -u onemind-kiosk -f '[/]usr/lib/chromium/chromium.*--app=file:///usr/share/onemind/screen/starting[.]html' | head -n1); }
-grep -q '"URLBlocklist"' /proc/$d/root/etc/chromium/policies/managed/onemind-kiosk.json 2>/dev/null && in=locked || in=open
-grep -q '"URLBlocklist"' /etc/chromium/policies/managed/onemind-kiosk.json && out=locked || out=open
-ok G "$in/$out"
-"""
+ordinary_policy=/etc/chromium/policies/managed/onemind-kiosk.json
+browser_policy=/proc/$d/root$ordinary_policy
+kiosk_policy=/usr/lib/onemind/chromium-kiosk/onemind-kiosk.json
+""" + F44_POLICY_PROBE
 
 
 def f44_judge(got, look):
@@ -4137,7 +4147,7 @@ ok HEALTH "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.
 """
 F96_EVIDENCE = SCREEN_ENV + r"""
 echo "== F96 evidence"
-ps -o pid,ppid,etimes,args -u $u | grep -E '[c]hromium/chromium|[l]abwc|[s]waylock|[s]ign-in' | grep -v -- --type= | cut -c1-300
+ps -o pid,ppid,etimes,comm -u $u | grep -E '[c]hromium|[l]abwc|[s]waylock|[s]ign-in'
 journalctl -b -u onemind-gateway.service --no-pager -o short-monotonic 2>/dev/null | grep -a 'GET /' | tail -n 15
 e=$(readlink /proc/$(pgrep -u $u -x labwc | head -n1)/fd/2)
 echo "stderr=$e"

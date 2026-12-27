@@ -27,7 +27,10 @@ def browsers(processes):
     """The main browser processes among [{pid, ppid, start, argv}]: no --type=, and not a child of another one."""
     main = {p["pid"]: p for p in processes
             if p["argv"] and p["argv"][0] == CHROMIUM and not any(a.startswith("--type=") for a in p["argv"])}
-    return [p for p in main.values() if p["ppid"] not in main]
+    # Evidence needs only the fixed starting-page argument. A private handoff
+    # app URL can carry part of a one-time value in its fragment.
+    return [{**p, "argv": [CHROMIUM] + [a for a in p["argv"] if a == STARTING_ARG]}
+            for p in main.values() if p["ppid"] not in main]
 
 
 def all_younger(found, since):

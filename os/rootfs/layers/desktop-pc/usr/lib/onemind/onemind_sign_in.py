@@ -19,10 +19,12 @@ program of this account can read this one's memory, and a crash leaves no pictur
 
 Debian's own binding draws it: python3-gi, GTK 3 and gir1.2-gtksessionlock-0.1. Everything above `run` needs none of them:
 `Door` decides what the screen says and sends, and test/unit/test_sign_in.py checks that anywhere."""
-import glob, http.client, json, os, signal, sys, threading, time
+import glob, http.client, json, os, secrets, signal, socket, sys, threading, time
+from pathlib import Path
 
 HUB = ("127.0.0.1", 8080)
 PEOPLE, UNLOCK = "/v1/auth/screen/people", "/v1/auth/screen/unlock"
+HANDOFF = "/v1/auth/screen/handoff"
 NAME = "onemind-sign-in"        # this process's name (15 characters, the kernel's limit); onemind_display.py looks for it
 UNLOCKED, DENIED, NO_DISPLAY, BROKEN = 10, 3, 4, 5   # exit codes
 MARK = "/usr/share/onemind/sign-in/mark.svg"
@@ -138,6 +140,74 @@ def sign_in(password, person=None, name=None, ask=ask):
         return "wrong", None
     if status == 403 and doc.get("reason") == "owner_only":
         return "owner", None
+    return "starting", None
+
+
+def closing_answer(ready, ask):
+    try:
+        exhausted = ready.with_name("desktop-restart-exhausted").read_text(encoding="ascii")
+    except OSError:
+        return "cleanup_failed", None
+    status, state, _ = ask("GET", f"{HANDOFF}/state")
+    if status == 200 and exhausted in (state.get("switch"), state.get("end")):
+        return "restart_required", None
+    return "cleanup_failed", None
+
+
+def closing_locally(directory):
+    for name in ("desktop-ending", "desktop-restart-in-flight"):
+        try:
+            (directory / name).lstat()
+            return True
+        except FileNotFoundError:
+            pass
+        except OSError:
+            return True
+    return False
+
+
+def desktop_sign_in(password, person, name, channel, confirmed, ask=ask):
+    """Password once, with the lock still up while the keeper accepts the transition."""
+    who = {"person_id": person} if person is not None else {"username": name}
+    profile = secrets.token_hex(16)
+    ready = Path(os.environ["ONEMIND_SCREEN_READY"]).parent / "dashboard-profile-tag"
+    try:
+        resumed = ready.read_text(encoding="ascii")
+    except OSError:
+        resumed = None
+    try:
+        complete = ready.with_name("desktop-end-complete").read_text(encoding="ascii")
+    except OSError:
+        complete = None
+    if closing_locally(ready.parent):
+        return closing_answer(ready, ask)
+    started = seconds_now()
+    status, doc, after = ask("POST", f"{HANDOFF}/unlock",
+                             {"password": password, **who, "resume_profile": resumed,
+                              "next_profile": profile, "replace_person_id": confirmed, "completed_end": complete})
+    if status == 409 and doc.get("reason") == "screen_switch_confirmation":
+        _, prior, _ = ask("GET", f"{HANDOFF}/state")
+        return "switch", (prior.get("person_id"), prior.get("person"))
+    if status == 200 and doc.get("resumed") is True:
+        return "open", None
+    if status == 200 and isinstance(doc.get("handoff"), str):
+        try:
+            channel.sendall(json.dumps({"grant": doc["handoff"], "profile": profile,
+                                        "switch": doc.get("switch"), "prior_end": doc.get("prior_end"),
+                                        "deadline": started + 30}).encode("ascii"))
+            if channel.recv(16) == b"ok":
+                return "open", doc.get("prior_end")
+        except OSError:
+            pass
+        return closing_answer(ready, ask)
+    if status == 429:
+        return refused(doc, after)
+    if status == 403 and doc.get("reason") == "owner_only":
+        return "owner", None
+    if status == 409 and doc.get("reason") == "desktop_ending":
+        return closing_answer(ready, ask)
+    if status in (401, 422):
+        return "wrong", None
     return "starting", None
 
 
@@ -320,6 +390,10 @@ def run(ready):
     display = Gdk.Display.get_default()      # None when importing Gtk could not open the display
     if display is None or not GtkSessionLock.is_supported():
         return NO_DISPLAY
+    handoff_fd = os.environ.get("ONEMIND_HANDOFF_FD")
+    channel = socket.socket(fileno=int(handoff_fd)) if handoff_fd else None
+    if channel is not None:
+        channel.set_inheritable(False)
     keymap = Gdk.Keymap.get_for_display(display)
     ENTER = (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_ISO_Enter)
 
@@ -451,6 +525,7 @@ def run(ready):
                 return                            # a tile that lets go tells it too
             if self.door.choose(ident):
                 self.password.set_text("")
+                self.confirmed_person = None
             self.name_part.set_visible(ident is None)
             self.show_message()
             if not button.has_focus():
@@ -490,13 +565,57 @@ def run(ready):
                 return
             self.password.set_text("")
             self.show_message()
-            off_the_ui(lambda: sign_in(password, *who), or_answer(self.answered))
+            confirmed = getattr(self, "confirmed_person", None)
+            work = (lambda: sign_in(password, *who)) if channel is None else (
+                lambda: desktop_sign_in(password, *who, channel, confirmed))
+            off_the_ui(work, or_answer(self.answered))
 
         def answered(self, answer):
-            if self.door.answered(answer):
+            kind, value = answer
+            if kind == "switch":
+                prior, name = value
+                self.door.checking = False
+                if prior:
+                    self.confirmed_person = None
+                    self.confirm_switch(prior, name)
+                    return
+                self.door.say(STARTING, "wait")
+            elif kind == "cleanup_failed":
+                self.door.checking = False
+                self.door.say("Closing the previous desktop. Try again in a moment.", "bad")
+            elif kind == "restart_required":
+                self.door.checking = False
+                self.door.say("Restart this computer to finish closing the previous desktop.", "bad")
+            elif self.door.answered(answer):
+                state["prior_end"] = value
                 unlock()
             self.show_message()
             self.focus(self.password)
+
+        def confirm_switch(self, prior, name):
+            self.door.say(f"{name or 'The previous person'} is still signed in. Switching closes their work. "
+                          "Unsaved text and changes will be lost.", "wait")
+            self.show_message()
+            choice = Gtk.Box(spacing=8)
+            accept = Gtk.Button(label="Switch person")
+            cancel = Gtk.Button(label="Cancel")
+            for button in (cancel, accept):
+                choice.pack_start(button, False, False, 0)
+            self.box.pack_start(choice, False, False, 0)
+            self.door.checking = True
+
+            def chose(confirmed):
+                self.confirmed_person = prior if confirmed else None
+                self.door.checking = False
+                choice.destroy()
+                self.door.say("Type your password again to switch." if confirmed else "")
+                self.show_message()
+                self.focus(self.password)
+
+            accept.connect("clicked", lambda _: chose(True))
+            cancel.connect("clicked", lambda _: chose(False))
+            choice.show_all()
+            cancel.grab_focus()
 
     def or_answer(work):
         """As or_end, for a callback that takes the hub's answer."""
@@ -544,6 +663,17 @@ def run(ready):
 
     def unlock(*_):
         if state["locked"]:
+            if channel is not None:
+                directory = Path(os.environ["ONEMIND_SCREEN_READY"]).parent
+                if closing_locally(directory):
+                    return True
+                prior_end = state.get("prior_end")
+                if prior_end:
+                    try:
+                        if (directory / "desktop-end-complete").read_text(encoding="ascii") != prior_end:
+                            return True
+                    except (OSError, ValueError):
+                        return True
             # Should the compositor not answer, this program ends as "it died" and the keeper locks again.
             late = threading.Timer(UNLOCK_WAIT, os._exit, (BROKEN,))
             late.daemon = True

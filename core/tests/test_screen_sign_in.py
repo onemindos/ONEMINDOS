@@ -5,6 +5,7 @@ GET /v1/auth/screen/people gives the tiles to a program of the box screen's own 
 POST /v1/auth/screen/unlock takes the chosen person or a typed sign-in name: then only that person's password counts."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
 import pytest
@@ -17,11 +18,14 @@ from onemind_core.app import create_app
 from onemind_core.display import DisplaySettings
 from onemind_core.guard import GuardMiddleware, LimitSettings
 from onemind_core.identity import crypto
-from onemind_core.identity.crypto import hash_password
+from onemind_core.identity.crypto import hash_password, totp_code
 from onemind_core.identity.models import UserRow
-from test_identity import LOCAL_PEER, PASSWORD, id_settings, setup_owner
+from onemind_core.identity.screenlock import FACTOR_COOKIE, ScreenLock
+from test_identity import LOCAL_PEER, PASSWORD, csrf, id_settings, setup_owner
 
 PEOPLE, UNLOCK = "/v1/auth/screen/people", "/v1/auth/screen/unlock"
+HANDOFF = "/v1/auth/screen/handoff"
+LOCAL_FORM = {"Origin": "null", "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}
 BOX, GATEWAY = ("127.0.0.1", 40000), "http://127.0.0.1:8080"
 ANA, MARIA = "ana's own password", "maria's own password"
 
@@ -96,6 +100,323 @@ def start_box(settings, clock, executor, tmp_path, monkeypatch):
         yield Box(app, clock, settings, folder, uid)
 
 
+def issue_handoff(box, **more):
+    result = box.screen.post(f"{HANDOFF}/unlock", json={"username": "zeus", "password": PASSWORD, **more})
+    assert result.status_code == 200
+    assert result.headers["cache-control"] == "no-store"
+    return result.json()
+
+
+def open_handoff(box, code):
+    assert box.screen.post(f"{HANDOFF}/open", data={"grant": code}).status_code == 204
+
+
+def redeem(client, code, headers=LOCAL_FORM):
+    return client.post(f"{HANDOFF}/redeem", data={"grant": code}, headers=headers, follow_redirects=False)
+
+
+def test_handoff_only_once_and_for_the_verified_person(box):
+    browser = box.client()
+    code = issue_handoff(box)["handoff"]
+    assert box.svc.screen.grant.digest != code
+    assert "set-cookie" not in redeem(browser, code).headers  # lock has not opened
+    open_handoff(box, code)
+    result = redeem(browser, code)
+    assert result.status_code == 303
+    assert result.headers["location"] == "/?kiosk=1&desktop=1"
+    assert code not in result.headers["set-cookie"]
+    me = browser.get("/v1/me")
+    assert me.status_code == 200
+    assert me.json()["principal"]["id"] == box.zeus
+    assert "set-cookie" not in redeem(box.client(), code).headers
+    assert code not in str(audit_events(box.settings))
+
+
+def test_handoff_concurrent_redemptions_only_create_one_session(box):
+    code = issue_handoff(box)["handoff"]
+    open_handoff(box, code)
+    browsers = [box.client(), box.client()]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda browser: redeem(browser, code), browsers))
+    assert sum("set-cookie" in result.headers for result in results) == 1
+
+
+@pytest.mark.parametrize("elapsed,accepted", [(29.99, True), (30, False)])
+def test_handoff_expiry_boundary(box, elapsed, accepted):
+    code = issue_handoff(box)["handoff"]
+    open_handoff(box, code)
+    box.clock.advance(elapsed)
+    assert ("set-cookie" in redeem(box.client(), code).headers) is accepted
+
+
+def test_handoff_rejects_network_proxy_unrelated_origin_and_wrong_uid(box):
+    code = issue_handoff(box)["handoff"]
+    open_handoff(box, code)
+    assert redeem(box.client(peer=LOCAL_PEER), code).status_code == 401
+    assert redeem(box.client(**{"X-Forwarded-For": "192.0.2.31"}), code).status_code == 401
+    ordinary = redeem(box.client(), code, LOCAL_FORM | {"Origin": "https://example.invalid"})
+    assert "set-cookie" not in ordinary.headers
+    null_origin_fetch = redeem(box.client(), code, LOCAL_FORM | {"Sec-Fetch-Mode": "cors"})
+    assert "set-cookie" not in null_origin_fetch.headers
+    box.uid["value"] = 123
+    assert redeem(box.client(), code).status_code == 401
+    box.uid["value"] = 965
+    assert "set-cookie" in redeem(box.client(), code).headers
+
+
+@pytest.mark.parametrize("invalidate", ["relock", "new_unlock", "disable", "restart"])
+def test_handoff_invalidation(box, invalidate):
+    code = issue_handoff(box)["handoff"]
+    open_handoff(box, code)
+    if invalidate == "relock":
+        assert box.screen.post("/v1/auth/screen/lock").status_code == 200
+    elif invalidate == "new_unlock":
+        assert issue_handoff(box)["handoff"] != code
+    elif invalidate == "disable":
+        box.svc.disable_user(box.svc.principal_for(box.svc.repo.get(UserRow, box.ana)), box.zeus)
+    else:
+        box.svc.screen = ScreenLock(box.svc)  # fresh process-local state; identity rows are kept
+    assert "set-cookie" not in redeem(box.client(), code).headers
+
+
+def test_handoff_redeemed_session_locks_and_same_browser_resumes(box):
+    browser = box.client()
+    profile = "a" * 32
+    code = issue_handoff(box, next_profile=profile)["handoff"]
+    open_handoff(box, code)
+    assert "set-cookie" in redeem(browser, code).headers
+    seat_session = box.svc.screen.seat_session
+    generation = box.screen.get(f"{HANDOFF}/state").json()["launch_generation"]
+    assert generation != seat_session and generation != profile
+    assert box.screen.post("/v1/auth/screen/lock").status_code == 200
+    assert "launch_generation" not in box.screen.get(f"{HANDOFF}/state").json()
+    assert browser.get("/v1/me").json()["reason"] == "screen_locked"
+    box.svc.screen = ScreenLock(box.svc)
+    resumed = issue_handoff(box, resume_profile=profile)
+    assert resumed["resumed"] is True
+    assert "handoff" not in resumed
+    assert browser.get("/v1/me").status_code == 200
+    assert box.svc.screen.seat_session == seat_session
+    assert box.screen.get(f"{HANDOFF}/state").json()["launch_generation"] == generation
+
+
+FACTOR_SEED = "JBSWY3DPEHPK3PXP"
+# TestClient derives ASGI's server endpoint from the URL. Uvicorn supplies the numeric socket endpoint.
+FACTOR_ORIGIN = "https://127.0.0.1:8080"
+
+
+def factor_browser(box, profile=None):
+    box.svc.repo.update(UserRow, [UserRow.id == box.zeus], {"totp_secret": FACTOR_SEED})
+    code = issue_handoff(box, next_profile=profile)["handoff"]
+    open_handoff(box, code)
+    browser = box.client(base_url=FACTOR_ORIGIN)
+    result = redeem(browser, code)
+    assert result.status_code == 303
+    assert result.headers["location"] == "/?screen-factor=1&kiosk=1"
+    flags = result.headers["set-cookie"].lower()
+    assert flags.startswith(FACTOR_COOKIE.lower())
+    assert all(flag in flags for flag in ("httponly", "secure", "samesite=strict", "path=/", "max-age=300"))
+    assert box.svc.cookie not in browser.cookies
+    assert result.text == ""
+    assert browser.get("/v1/me").status_code == 401
+    return browser
+
+
+def factor_code(box):
+    return totp_code(FACTOR_SEED, int(box.clock.now.timestamp()) // 30)
+
+
+def submit_factor(browser, code, origin=FACTOR_ORIGIN):
+    return browser.post(f"{HANDOFF}/factor", data={"code": code}, headers={"Origin": origin}, follow_redirects=False)
+
+
+def test_handoff_factor_success_once_and_no_other_browser(box):
+    browser = factor_browser(box)
+    same_browser = box.client(base_url=FACTOR_ORIGIN)
+    same_browser.cookies.update(browser.cookies)
+    other_browser = box.client(base_url=FACTOR_ORIGIN)
+    code = factor_code(box)
+    challenge = browser.cookies[FACTOR_COOKIE]
+    assert submit_factor(other_browser, code).status_code == 401
+    assert submit_factor(browser, code, "https://example.invalid").status_code == 401
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        answers = list(pool.map(lambda client: submit_factor(client, code), [browser, same_browser]))
+    assert sorted(answer.status_code for answer in answers) == [303, 401]
+    winner = browser if answers[0].status_code == 303 else same_browser
+    assert winner.get("/v1/me").json()["session"]["auth_method"] == "password+totp"
+    events = [event for event in audit_events(box.settings) if event["event"].startswith("auth.screen.")]
+    assert challenge not in str(events) and code not in str(events)
+
+
+@pytest.mark.parametrize("change", ["expired", "relock", "new_unlock", "disable", "password", "second_factor", "restart"])
+def test_handoff_factor_has_one_generic_refusal_after_invalidation(box, change):
+    browser = factor_browser(box)
+    if change == "expired":
+        box.clock.advance(300)
+    elif change == "relock":
+        box.screen.post("/v1/auth/screen/lock")
+    elif change == "new_unlock":
+        issue_handoff(box)
+    elif change == "disable":
+        box.svc.disable_user(box.svc.principal_for(box.svc.repo.get(UserRow, box.ana)), box.zeus)
+    elif change == "restart":
+        box.svc.screen = ScreenLock(box.svc)
+    else:
+        user = box.svc.repo.get(UserRow, box.zeus)
+        values = {"credential_revision": (user.credential_revision or 0) + 1,
+                  **({"password_hash": hash_password(ANA)} if change == "password" else {"totp_secret": None})}
+        box.svc.repo.update(UserRow, [UserRow.id == box.zeus], values)
+    result = submit_factor(browser, factor_code(box))
+    assert result.status_code == 401 and result.json()["reason"] == "screen_factor_refused"
+    assert "set-cookie" not in result.headers
+
+
+def test_handoff_factor_five_tries_per_challenge_without_screen_backoff(box):
+    wrong = "000000" if factor_code(box) != "000000" else "111111"
+    for _ in range(2):
+        browser = factor_browser(box)
+        for _ in range(5):
+            assert submit_factor(browser, wrong).json()["reason"] == "screen_factor_refused"
+        assert submit_factor(browser, factor_code(box)).json()["reason"] == "screen_factor_refused"
+    browser = factor_browser(box)
+    assert submit_factor(browser, factor_code(box)).json()["reason"] == "screen_factor_refused"
+    assert box.unlock(ANA, username="ana").status_code == 200
+
+
+def test_handoff_factor_rejects_an_authenticator_code_replayed_after_another_unlock(box):
+    code = factor_code(box)
+    assert submit_factor(factor_browser(box), code).status_code == 303
+    assert submit_factor(factor_browser(box), code).json()["reason"] == "screen_factor_refused"
+
+
+@pytest.mark.parametrize("factor", [True, False])
+def test_handoff_logout_voids_factor_and_pending_grant(box, factor):
+    remote = box.sign_in("zeus", PASSWORD)
+    csrf = {"OneMind-CSRF": remote.cookies[box.svc.csrf_cookie]}
+    if factor:
+        browser = factor_browser(box)
+    else:
+        code = issue_handoff(box)["handoff"]
+        open_handoff(box, code)
+    assert remote.post("/v1/auth/logout", headers=csrf).status_code == 204
+    if factor:
+        assert submit_factor(browser, factor_code(box)).json()["reason"] == "screen_factor_refused"
+    else:
+        assert "set-cookie" not in redeem(box.client(), code).headers
+
+
+def post_screen_unlock(box, person, password, **more):
+    return box.screen.post(f"{HANDOFF}/unlock", json={"person_id": person, "password": password, **more})
+
+
+def test_handoff_returning_member_keeps_eligibility_but_never_the_old_cookie(box):
+    ordinary = box.sign_in("maria", MARIA)
+    maria = box.client()
+    proof = post_screen_unlock(box, box.maria, MARIA).json()["handoff"]
+    open_handoff(box, proof)
+    assert "set-cookie" in redeem(maria, proof).headers
+    first_generation = box.screen.get(f"{HANDOFF}/state").json()["launch_generation"]
+    assert ordinary.post("/v1/auth/logout", headers={"OneMind-CSRF": ordinary.cookies[box.svc.csrf_cookie]}).status_code == 204
+    assert box.screen.post("/v1/auth/screen/lock").status_code == 200
+    box.svc.screen = ScreenLock(box.svc)
+    assert issue_switch(box, box.zeus, PASSWORD, box.maria).get("switch")
+    assert maria.get("/v1/me").status_code == 401
+    box.svc.screen = ScreenLock(box.svc)
+    pending = box.screen.get(f"{HANDOFF}/state").json()
+    assert pending["state"] == "switching" and "session_id" not in pending
+    assert "launch_generation" not in pending
+    retry = post_screen_unlock(box, box.zeus, PASSWORD).json()
+    assert retry["switch"] == pending["switch"]
+    proof = retry["handoff"]
+    assert box.screen.post(f"{HANDOFF}/open", data={"grant": proof}).status_code == 401
+    assert box.screen.post(f"{HANDOFF}/cleanup", data={"grant": proof}).status_code == 204
+    open_handoff(box, proof)
+    zeus = box.client()
+    assert "set-cookie" in redeem(zeus, proof).headers
+    second_generation = box.screen.get(f"{HANDOFF}/state").json()["launch_generation"]
+    assert box.screen.post("/v1/auth/screen/lock").status_code == 200
+    returning = issue_switch(box, box.maria, MARIA, box.zeus)
+    assert box.screen.post(f"{HANDOFF}/cleanup", data={"grant": returning["handoff"]}).status_code == 204
+    open_handoff(box, returning["handoff"])
+    fresh = box.client()
+    assert "set-cookie" in redeem(fresh, returning["handoff"]).headers
+    last_generation = box.screen.get(f"{HANDOFF}/state").json()["launch_generation"]
+    assert len({first_generation, second_generation, last_generation}) == 3
+    assert fresh.get("/v1/me").json()["principal"]["id"] == box.maria
+    assert maria.get("/v1/me").status_code == zeus.get("/v1/me").status_code == 401
+
+
+def issue_switch(box, person, password, former):
+    refused = post_screen_unlock(box, person, password)
+    assert refused.status_code == 409
+    assert "unsaved" in refused.json()["message"]
+    accepted = post_screen_unlock(box, person, password, replace_person_id=former)
+    assert accepted.status_code == 200
+    return accepted.json()
+
+
+def test_handoff_ended_seat_receipt_cannot_be_skipped_after_restart(box):
+    browser = box.client()
+    code = issue_handoff(box, next_profile="a" * 32)["handoff"]
+    open_handoff(box, code)
+    assert "set-cookie" in redeem(browser, code).headers
+    old_generation = box.screen.get(f"{HANDOFF}/state").json()["launch_generation"]
+    csrf = {"OneMind-CSRF": browser.cookies[box.svc.csrf_cookie]}
+    assert browser.post("/v1/auth/logout", headers=csrf).status_code == 204
+    ended = box.screen.get(f"{HANDOFF}/state").json()
+    assert "launch_generation" not in ended
+    box.svc.screen = ScreenLock(box.svc)
+    assert box.screen.get(f"{HANDOFF}/state").json() == ended
+    for fields in ({}, {"completed_end": "c" * 32}):
+        refused = post_screen_unlock(box, box.zeus, PASSWORD, **fields)
+        assert refused.status_code == 409 and refused.json()["reason"] == "desktop_ending"
+    restarted = issue_handoff(box, completed_end=ended["end"], next_profile="b" * 32)
+    assert restarted["prior_end"] == ended["end"]
+    open_handoff(box, restarted["handoff"])
+    again = box.client()
+    assert "set-cookie" in redeem(again, restarted["handoff"]).headers
+    assert box.screen.get(f"{HANDOFF}/state").json()["launch_generation"] != old_generation
+    csrf = {"OneMind-CSRF": again.cookies[box.svc.csrf_cookie]}
+    assert again.post("/v1/auth/logout", headers=csrf).status_code == 204
+    assert box.screen.get(f"{HANDOFF}/state").json()["end"] != ended["end"]
+
+
+def test_handoff_factor_refusal_off_the_screen_counts_toward_the_normal_guard(strict_box):
+    box, _ = strict_box
+    away = box.client(peer=LOCAL_PEER)
+    for _ in range(11):
+        r = away.post(f"{HANDOFF}/factor", data={"code": "234567"})
+        assert r.status_code == 401 and r.json()["reason"] == "screen_factor_refused"
+    r = away.post(f"{HANDOFF}/factor", data={"code": "234567"})
+    assert r.status_code == 429 and r.json()["reason"] == "auth_backoff"
+    assert issue_handoff(box)["handoff"]
+
+
+@pytest.mark.parametrize("end", ["idle", "owner_revoke", "disable"])
+def test_handoff_replaced_member_loses_eligibility_on_original_deadline_or_revocation(box, end):
+    ordinary = box.sign_in("maria", MARIA)
+    native = box.client()
+    proof = post_screen_unlock(box, box.maria, MARIA).json()["handoff"]
+    open_handoff(box, proof)
+    assert "set-cookie" in redeem(native, proof).headers
+    sid = box.svc.screen.seat_session
+    assert ordinary.post("/v1/auth/logout", headers={"OneMind-CSRF": ordinary.cookies[box.svc.csrf_cookie]}).status_code == 204
+    assert box.screen.post("/v1/auth/screen/lock").status_code == 200
+    switch = issue_switch(box, box.ana, ANA, box.maria)
+    assert box.screen.post(f"{HANDOFF}/cleanup", data={"grant": switch["handoff"]}).status_code == 204
+    assert "Maria" in box.names()
+    if end == "idle":
+        box.clock.advance(72 * 3600)
+    else:
+        zeus = box.svc.principal_for(box.svc.repo.get(UserRow, box.zeus))
+        if end == "owner_revoke":
+            box.svc.revoke_session(None, zeus, sid)
+        else:
+            box.svc.disable_user(zeus, box.maria)
+    box.svc.screen = ScreenLock(box.svc)
+    assert "Maria" not in box.names()
+
+
 # ---- the tiles --------------------------------------------------------------------------------------------------
 def test_the_tiles_are_only_the_people_who_could_open_the_screen_now(box):
     box.add("usr_off", "otto", "Otto", "owner", "otto's password", disabled=True)
@@ -120,7 +441,8 @@ def test_the_person_who_used_the_screen_last_comes_first(box):
     box.clock.advance(60)
     assert maria.get("/v1/me").status_code == 200    # an open dashboard keeps asking: that is not using the screen
     assert box.names() == ["Ana", "Maria", "Zeus"]
-    kept = box.folder / "last-person.json"
+    kept = box.folder / "private-seat" / "last-person.json"
+    assert kept.parent.stat().st_mode & 0o777 == 0o700
     assert kept.stat().st_mode & 0o777 == 0o600
     for broken in ("", "[]", '{"id": "usr_gone", "at": "2026-12-25T10:00:00Z"}', '{"id": "usr_ana", "at": "soon"}'):
         kept.write_text(broken)
@@ -282,3 +604,389 @@ def test_every_try_is_in_the_audit_log_and_a_mistyped_name_is_not(box):
 def test_naming_a_person_does_not_open_the_screen_from_elsewhere(box):
     r = box.client(peer=LOCAL_PEER).post(UNLOCK, json={"password": ANA, "person_id": box.ana})
     assert r.status_code == 403 and r.json()["reason"] == "screen_not_at_box"
+
+
+def test_handoff_idle_ack_requires_live_exact_local_seat_and_expires(box, monkeypatch):
+    import onemind_core.identity.screenlock as lock_module
+
+    now = [100.0]
+    monkeypatch.setattr(lock_module, "_boot_time", lambda: now[0])
+    profile = "a" * 32
+    grant = issue_handoff(box, next_profile=profile)["handoff"]
+    open_handoff(box, grant)
+    browser = box.client()
+    assert "set-cookie" in redeem(browser, grant).headers
+    preference, active = f"{HANDOFF}/idle", f"{HANDOFF}/idle-active"
+
+    def choose(client, minutes):
+        return client.post(preference, json={"minutes": minutes}, headers=csrf(client))
+
+    assert choose(browser, 5).json() == {"lease_ms": 0, "covered": False}
+    assert box.screen.get(f"{HANDOFF}/state").json()["idle_seconds"] == 300
+    assert browser.post(preference, json={"minutes": 5}).status_code == 403
+    assert choose(box.sign_in("zeus", PASSWORD), 5).status_code == 404
+    body = {"profile": profile, "seconds": 300}
+    assert box.client(peer=LOCAL_PEER).post(active, json=body).status_code == 404
+    assert box.screen.post(active, json=body, headers={"Sec-Fetch-Site": "same-origin"}).status_code == 404
+    assert box.screen.post(active, json={**body, "profile": "b" * 32}).status_code == 204
+    assert choose(browser, 5).json() == {"lease_ms": 0, "covered": False}
+    assert box.screen.post(active, json=body).status_code == 204
+    assert choose(browser, 5).json() == {"lease_ms": 7000, "covered": False}
+    now[0] += 7
+    assert choose(browser, 5).json() == {"lease_ms": 0, "covered": False}
+    assert choose(browser, 60).json() == {"lease_ms": 0, "covered": False}
+    assert box.screen.get(f"{HANDOFF}/state").json()["idle_seconds"] == 600
+    box.screen.post("/v1/auth/screen/lock")
+    assert browser.get("/v1/me").status_code == 401
+    assert box.screen.post(active, json={**body, "seconds": 600, "covered": True}).status_code == 204
+    assert choose(browser, 5).json() == {"lease_ms": 7000, "covered": True}
+    assert box.screen.get(f"{HANDOFF}/state").json()["idle_seconds"] == 600
+
+
+def test_handoff_fallback_lock_only_accepts_box_page_and_issues_no_grant(box):
+    path = f"{HANDOFF}/fallback-lock"
+    good = {"Origin": GATEWAY, "Sec-Fetch-Site": "same-origin"}
+    bad = [
+        (box.client(peer=LOCAL_PEER), good),
+        (box.client(), {"Origin": "http://unauthorized.invalid", "Sec-Fetch-Site": "cross-site"}),
+        (box.client(), {"Origin": GATEWAY}),
+        (box.client(), {**good, "X-Forwarded-For": "192.0.2.31"}),
+    ]
+    browser = box.sign_in("zeus", PASSWORD)
+    for client, headers in bad:
+        assert client.post(path, headers=headers).status_code == 404
+        assert browser.get("/v1/me").status_code == 200
+        assert not (box.folder / "lock-request").exists()
+    assert box.client().post(path, headers=good).status_code == 404  # no failed handoff or authenticated lease
+    issue_handoff(box)  # simulated delivery never opened
+    box.clock.advance(30)
+    assert box.client().get(path, headers={"Sec-Fetch-Site": "same-origin"}).status_code == 204
+    assert box.client().post(path, headers=good).status_code == 204
+    assert browser.get("/v1/me").status_code == 401
+    assert box.svc.screen.grant is None and box.svc.screen.factor is None
+
+
+def test_handoff_fallback_reports_only_current_expired_proof_and_audits_causes(box):
+    grant = issue_handoff(box)["handoff"]
+    assert "fallback" not in box.screen.get(f"{HANDOFF}/state").json()
+    redeem(box.client(), grant)
+    open_handoff(box, grant)
+    box.clock.advance(30)
+    assert box.screen.get(f"{HANDOFF}/state").json()["fallback"] is True
+    assert redeem(box.client(), grant).headers["location"] == "/?kiosk=1&desktop-fallback=1"
+    assert redeem(box.client(peer=LOCAL_PEER), grant).status_code == 401
+    newer = issue_handoff(box)["handoff"]
+    assert "fallback" not in box.screen.get(f"{HANDOFF}/state").json()
+    open_handoff(box, newer)
+    assert "set-cookie" in redeem(box.client(), newer).headers
+    assert "set-cookie" not in redeem(box.client(), newer).headers
+    events = audit_events(box.settings)
+    reasons = {event["data"]["payload"]["reason"] for event in events if event["event"] == "auth.screen.handoff_refused"}
+    assert {"not_opened", "expired", "not_box_window", "already_used"} <= reasons
+    assert grant not in str(events) and newer not in str(events)
+
+
+@pytest.mark.parametrize("profile_hint", [None, "c" * 32], ids=["missing", "different"])
+def test_handoff_missing_profile_holds_old_row_without_granting_fallback_launches(box, profile_hint):
+    first_profile, fresh_profile = "a" * 32, "b" * 32
+    original = box.client()
+    first = issue_handoff(box, next_profile=first_profile)["handoff"]
+    open_handoff(box, first)
+    assert "set-cookie" in redeem(original, first).headers
+    old_session = box.svc.screen.seat_session
+    path = f"{HANDOFF}/fallback-lock"
+    ordinary_page = {"Sec-Fetch-Site": "same-origin"}
+    assert box.screen.get(f"{HANDOFF}/state").json()["state"] == "live"
+    assert original.get("/v1/me").status_code == 200
+
+    fresh = issue_handoff(box, resume_profile=profile_hint, next_profile=fresh_profile)["handoff"]
+    assert box.screen.get(f"{HANDOFF}/state").json()["state"] == "locked"
+    assert "fallback" not in box.screen.get(f"{HANDOFF}/state").json()
+    assert original.get("/v1/me").json()["reason"] == "screen_locked"
+    assert box.client().get(path, headers=ordinary_page).status_code == 404
+    open_handoff(box, fresh)
+    box.clock.advance(30)
+
+    state = box.screen.get(f"{HANDOFF}/state").json()
+    assert state["state"] == "locked" and state["fallback"] is True and state["pending"] is False
+    assert "set-cookie" not in redeem(box.client(), fresh).headers
+    assert box.client(peer=LOCAL_PEER).get(path, headers=ordinary_page).status_code == 404
+    assert box.client().get(path, headers=ordinary_page).status_code == 204
+    ordinary = box.sign_in("ana", ANA)
+    assert ordinary.get("/v1/me").json()["principal"]["id"] == box.ana
+    assert box.svc.screen.seat_session == old_session
+    assert original.get("/v1/me").json()["reason"] == "screen_locked"
+
+    button = {**ordinary_page, "Origin": GATEWAY}
+    assert box.client().post(path, headers=button).status_code == 204
+    assert "fallback" not in box.screen.get(f"{HANDOFF}/state").json()
+    assert box.client().get(path, headers=ordinary_page).status_code == 404
+    assert original.get("/v1/me").json()["reason"] == "screen_locked"
+    replacement = box.client()
+    retry = issue_handoff(box, next_profile=fresh_profile)["handoff"]
+    open_handoff(box, retry)
+    assert "set-cookie" in redeem(replacement, retry).headers
+    assert replacement.get("/v1/me").json()["principal"]["id"] == box.zeus
+    assert original.get("/v1/me").status_code == 401
+
+
+def test_handoff_restart_loses_only_the_failed_proof_and_allows_fresh_native_reacquisition(box):
+    first_profile, next_profile = "a" * 32, "b" * 32
+    original = box.client()
+    grant = issue_handoff(box, next_profile=first_profile)["handoff"]
+    open_handoff(box, grant)
+    assert "set-cookie" in redeem(original, grant).headers
+    previous = box.svc.screen.seat_session
+    lost = issue_handoff(box, next_profile=next_profile)["handoff"]
+    box.clock.advance(30)
+    assert box.screen.get(f"{HANDOFF}/state").json()["fallback"] is True
+
+    box.svc.screen = ScreenLock(box.svc)
+    state = box.screen.get(f"{HANDOFF}/state").json()
+    assert state["state"] == "locked" and "fallback" not in state
+    assert not ({"grant", "handoff", "held_session", "session_id", "cookie"} & state.keys())
+    assert box.svc.screen.seat_session == previous
+    assert original.get("/v1/me").json()["reason"] == "screen_locked"
+    assert "set-cookie" not in redeem(box.client(), lost).headers
+
+    fresh = box.client()
+    grant = issue_handoff(box, next_profile=next_profile)["handoff"]
+    open_handoff(box, grant)
+    assert "set-cookie" in redeem(fresh, grant).headers
+    assert fresh.get("/v1/me").json()["principal"]["id"] == box.zeus
+    assert original.get("/v1/me").status_code == 401
+
+
+def test_handoff_actual_profile_resume_has_no_fallback_and_preserves_exact_cookie(box):
+    profile = "a" * 32
+    browser = box.client()
+    code = issue_handoff(box, next_profile=profile)["handoff"]
+    open_handoff(box, code)
+    assert "set-cookie" in redeem(browser, code).headers
+    assert box.screen.post("/v1/auth/screen/lock").status_code == 200
+    assert "fallback" not in box.screen.get(f"{HANDOFF}/state").json()
+    assert issue_handoff(box, resume_profile=profile)["resumed"] is True
+    box.clock.advance(30)
+    assert "fallback" not in box.screen.get(f"{HANDOFF}/state").json()
+    assert browser.get("/v1/me").json()["principal"]["id"] == box.zeus
+
+
+def test_handoff_fresh_dashboard_arrival_requires_its_current_local_cookie(box, monkeypatch):
+    import onemind_core.identity.screenlock as lock_module
+
+    clock = [120.0]
+    monkeypatch.setattr(lock_module, "_boot_time", lambda: clock[0])
+    window = box.client()
+    grant = issue_handoff(box, next_profile="a" * 32)["handoff"]
+    open_handoff(box, grant)
+    assert "set-cookie" in redeem(window, grant).headers
+    url = f"{HANDOFF}/idle"
+    params = {"minutes": 0, "arrival": True}
+    assert box.client().post(url, json=params).status_code == 401
+    ordinary = box.sign_in("zeus", PASSWORD)
+    assert ordinary.post(url, json=params, headers=csrf(ordinary)).status_code == 404
+    assert window.post(url, json=params).status_code == 403
+    assert window.get("/v1/me").status_code == 200
+    assert window.post(url, json=params, headers=csrf(window)).json() == {
+        "lease_ms": 0, "covered": False, "fresh": True,
+    }
+    clock[0] += 30
+    assert window.post(url, json=params, headers=csrf(window)).json()["fresh"] is False
+    assert box.screen.post("/v1/auth/screen/lock").status_code == 200
+    assert window.post(url, json=params, headers=csrf(window)).json()["fresh"] is False
+
+
+@pytest.mark.parametrize("hours, renew", [(73, False), (31 * 24, True)])
+def test_handoff_age_keeps_the_old_desktop_and_denies_the_cookie_until_actual_unlock(box, hours, renew):
+    profile, next_profile = "a" * 32, "b" * 32
+    old_browser = box.client()
+    grant = issue_handoff(box, next_profile=profile)["handoff"]
+    open_handoff(box, grant)
+    assert "set-cookie" in redeem(old_browser, grant).headers
+    if renew:
+        for _ in range(29):
+            box.clock.advance(24 * 3600)
+            assert box.screen.post("/v1/auth/screen/lock").status_code == 200
+            assert issue_handoff(box, resume_profile=profile)["resumed"] is True
+            assert old_browser.get("/v1/me").status_code == 200
+        box.clock.advance((hours - 29 * 24) * 3600)
+    else:
+        box.clock.advance(hours * 3600)
+    old_seat = box.svc.screen.seat_session
+    box.svc.screen = ScreenLock(box.svc)
+    before = box.screen.get(f"{HANDOFF}/state").json()
+    assert before["state"] == "locked" and before["age_locked"] is True and before["person_id"] == box.zeus
+    assert "end" not in before and "launch_generation" not in before
+    assert old_browser.get("/v1/me").json()["reason"] == "screen_locked"
+    assert box.svc.screen.seat_session == old_seat
+
+    result = issue_handoff(box, resume_profile=profile, next_profile=next_profile)
+    if renew:
+        assert "handoff" in result and "switch" not in result and "prior_end" not in result
+        assert old_browser.get("/v1/me").status_code == 401
+        open_handoff(box, result["handoff"])
+        replacement = box.client()
+        assert "set-cookie" in redeem(replacement, result["handoff"]).headers
+        active = replacement.get("/v1/me")
+        assert active.status_code == 200 and active.json()["principal"]["id"] == box.zeus
+        assert old_browser.get("/v1/me").status_code == 401
+    else:
+        assert result["resumed"] is True and "handoff" not in result
+        assert old_browser.get("/v1/me").status_code == 200
+        assert box.svc.screen.seat_session == old_seat
+    assert box.screen.get(f"{HANDOFF}/state").json()["state"] == "live"
+
+
+def test_handoff_aged_seat_still_requires_switch_confirmation(box):
+    old = box.client()
+    grant = issue_handoff(box, next_profile="a" * 32)["handoff"]
+    open_handoff(box, grant)
+    assert "set-cookie" in redeem(old, grant).headers
+    box.clock.advance(73 * 3600)
+    reply = box.screen.post(f"{HANDOFF}/unlock", json={"username": "ana", "password": ANA, "next_profile": "b" * 32})
+    assert reply.status_code == 409 and reply.json()["reason"] == "screen_switch_confirmation"
+    assert box.unlock(ANA, username="ana").json()["reason"] == "screen_switch_confirmation"
+    assert box.screen.get(f"{HANDOFF}/state").json()["person_id"] == box.zeus
+
+
+def test_handoff_aged_authenticator_seat_requires_new_code_and_keeps_the_desktop(box):
+    original = factor_browser(box, profile="a" * 32)
+    assert submit_factor(original, factor_code(box)).status_code == 303
+    box.clock.advance(73 * 3600)
+    offer = issue_handoff(box, resume_profile="a" * 32, next_profile="b" * 32)
+    assert "handoff" in offer and "switch" not in offer
+    open_handoff(box, offer["handoff"])
+    current = box.client(base_url=FACTOR_ORIGIN)
+    assert redeem(current, offer["handoff"]).headers["location"] == "/?screen-factor=1&kiosk=1"
+    assert current.get("/v1/me").status_code == 401
+    assert box.screen.get(f"{HANDOFF}/state").json()["state"] == "locked"
+    assert submit_factor(current, factor_code(box)).status_code == 303
+    assert current.get("/v1/me").status_code == 200
+    assert original.get("/v1/me").status_code == 401
+
+
+@pytest.mark.parametrize("restart", [False, True], ids=["existing-gateway", "restarted-gateway"])
+def test_handoff_plain_pam_unlock_after_sign_out_needs_matching_native_receipt(box, restart):
+    browser = box.client()
+    grant = issue_handoff(box, next_profile="a" * 32)["handoff"]
+    open_handoff(box, grant)
+    assert "set-cookie" in redeem(browser, grant).headers
+    assert browser.post("/v1/auth/logout", headers=csrf(browser)).status_code == 204
+    if restart:
+        box.svc.screen = ScreenLock(box.svc)
+    nonce = box.screen.get(f"{HANDOFF}/state").json()["end"]
+    assert box.unlock("wrong password", completed_end=nonce).status_code == 401
+    assert box.unlock(PASSWORD).status_code == 409
+    assert box.unlock(PASSWORD, completed_end="c" * 32).status_code == 409
+    assert box.client(**{"Sec-Fetch-Site": "same-origin"}).post(
+        UNLOCK, json={"password": PASSWORD, "completed_end": nonce},
+    ).status_code == 409
+    assert box.unlock(PASSWORD, completed_end=nonce).status_code == 200
+    assert browser.get("/v1/me").status_code == 401
+    box.svc.screen = ScreenLock(box.svc)
+    assert box.screen.get(f"{HANDOFF}/state").json()["state"] == "waiting"
+
+
+def test_handoff_plain_pam_unlock_does_not_treat_age_as_an_end(box):
+    browser = box.client()
+    grant = issue_handoff(box, next_profile="a" * 32)["handoff"]
+    open_handoff(box, grant)
+    assert "set-cookie" in redeem(browser, grant).headers
+    box.clock.advance(31 * 24 * 3600)
+    assert box.unlock(PASSWORD).status_code == 200
+    covered = box.screen.get(f"{HANDOFF}/state").json()
+    assert covered["state"] == "locked" and "age_locked" not in covered and "launch_generation" not in covered
+    assert browser.get("/v1/me").status_code == 401
+    assert box.screen.post("/v1/auth/screen/lock").status_code == 200
+    assert box.screen.get(f"{HANDOFF}/state").json()["age_locked"] is True
+
+
+@pytest.mark.parametrize("change", ["disabled", "credentials", "revoked"])
+def test_handoff_aged_seat_reports_real_ends_without_resurrecting_the_cookie(box, change):
+    browser = box.client()
+    grant = issue_handoff(box, next_profile="a" * 32)["handoff"]
+    open_handoff(box, grant)
+    assert "set-cookie" in redeem(browser, grant).headers
+    box.clock.advance(73 * 3600)
+    assert box.screen.get(f"{HANDOFF}/state").json()["age_locked"] is True
+    if change == "disabled":
+        box.svc.repo.update(UserRow, [UserRow.id == box.zeus], {"disabled": True})
+    elif change == "credentials":
+        user = box.svc.repo.get(UserRow, box.zeus)
+        box.svc.repo.update(UserRow, [UserRow.id == box.zeus], {"credential_revision": (user.credential_revision or 0) + 1})
+    else:
+        from onemind_core.identity.models import SessionRow
+
+        box.svc.repo.update(SessionRow, [SessionRow.id == box.svc.screen.seat_session], {"revoked_at": box.svc.now()})
+    state = box.screen.get(f"{HANDOFF}/state").json()
+    assert state["state"] == "ended" and "end" in state and "person_id" not in state
+    assert browser.get("/v1/me").status_code == 401
+
+
+@pytest.mark.parametrize("phase", ["ended", "switching"])
+def test_handoff_restart_signals_only_the_current_native_close_once(box, monkeypatch, phase):
+    directory = box.folder.parent / "kiosk"
+    directory.mkdir()
+    enabled = directory / "enabled"
+    enabled.write_text("original")
+    signal = directory / "restart"
+    monkeypatch.setenv("ONEMIND_KIOSK_FLAG", str(enabled))
+    browser = box.client()
+    grant = issue_handoff(box, next_profile="a" * 32)["handoff"]
+    open_handoff(box, grant)
+    assert "set-cookie" in redeem(browser, grant).headers
+    path = f"{HANDOFF}/restart"
+    assert box.screen.post(path, json={"nonce": "d" * 32}).status_code == 404
+    if phase == "ended":
+        assert browser.post("/v1/auth/logout", headers=csrf(browser)).status_code == 204
+    else:
+        accepted = box.screen.post(f"{HANDOFF}/unlock", json={
+            "username": "ana", "password": ANA, "next_profile": "b" * 32, "replace_person_id": box.zeus,
+        })
+        assert accepted.status_code == 200
+    state = box.screen.get(f"{HANDOFF}/state").json()
+    assert state["state"] == phase
+    nonce = state["end" if phase == "ended" else "switch"]
+    assert box.screen.post(path, json={"nonce": "d" * 32}).status_code == 404
+    assert box.client(**{"Sec-Fetch-Site": "same-origin"}).post(path, json={"nonce": nonce}).status_code == 404
+    assert not signal.exists()
+    assert box.screen.post(path, json={"nonce": nonce}).status_code == 409
+    assert not signal.exists()
+    stage = directory / ".restart-stage"
+    stage.mkdir(mode=0o700)
+    assert box.screen.post(path, json={"nonce": nonce}).status_code == 204
+    assert signal.read_text().strip() == nonce and enabled.read_text() == "original"
+    assert not list(stage.iterdir())
+    if phase == "switching":
+        delayed = accepted.json()["handoff"]
+        assert box.screen.post(f"{HANDOFF}/cleanup", data={"grant": delayed}).status_code != 204
+        assert "set-cookie" not in redeem(box.client(), delayed).headers
+        assert box.screen.get(f"{HANDOFF}/state").json()["switch"] == nonce
+    first = signal.stat().st_ino
+    box.svc.screen = ScreenLock(box.svc)
+    assert box.screen.post(path, json={"nonce": nonce}).status_code == 208
+    assert signal.stat().st_ino == first
+    assert len([e for e in audit_events(box.settings) if e["event"] == "auth.screen.restart_requested"]) == 1
+    if phase == "switching":
+        fresh = issue_handoff(box, username="ana", password=ANA, next_profile="e" * 32)
+        assert fresh["switch"] == nonce
+        assert box.screen.post(f"{HANDOFF}/cleanup", data={"grant": fresh["handoff"]}).status_code == 204
+        open_handoff(box, fresh["handoff"])
+        assert "set-cookie" in redeem(box.client(), fresh["handoff"]).headers
+        assert box.screen.post(path, json={"nonce": nonce}).status_code == 404
+        assert signal.stat().st_ino == first
+
+
+def test_handoff_completed_switch_refuses_a_stale_restart_without_a_signal(box, monkeypatch):
+    directory = box.folder.parent / "kiosk"
+    directory.mkdir()
+    monkeypatch.setenv("ONEMIND_KIOSK_FLAG", str(directory / "enabled"))
+    code = issue_handoff(box, next_profile="a" * 32)["handoff"]
+    open_handoff(box, code)
+    assert "set-cookie" in redeem(box.client(), code).headers
+    switch = issue_switch(box, box.ana, ANA, box.zeus)
+    assert box.screen.post(f"{HANDOFF}/cleanup", data={"grant": switch["handoff"]}).status_code == 204
+    assert box.screen.post(f"{HANDOFF}/restart", json={"nonce": switch["switch"]}).status_code == 404
+    assert not (directory / "restart").exists()
+    open_handoff(box, switch["handoff"])
+    assert "set-cookie" in redeem(box.client(), switch["handoff"]).headers

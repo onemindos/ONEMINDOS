@@ -74,6 +74,49 @@ async function tryPassword(...answers: Answer[]) {
 }
 const violations = async () => (await axe.run(document.querySelector('main')!, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21aa'] })).violations.map((v) => v.id);
 
+it('counts a fresh authenticated desktop arrival without a stored last-use time', async () => {
+  window.history.replaceState(null, '', '/?kiosk=1&desktop=1');
+  hub.signedIn = true; // the first same-origin API read sees the new cookie
+  hub.answers['/v1/auth/screen/handoff/idle'] = [Response.json({ fresh: true, lease_ms: 0, covered: false })];
+  open();
+  await waitFor(() => expect(of('/v1/auth/screen/handoff/idle').at(0)?.body).toEqual({ minutes: 0, arrival: true }));
+  await desktop();
+  expect(screen.queryByRole('heading', { name: 'Sign in to OneMind' })).toBeNull();
+  expect(of('/v1/auth/session/lock')).toHaveLength(0);
+});
+
+describe('a failed sign-in carry-over on the box', () => {
+  const path = '/v1/auth/screen/handoff/fallback-lock';
+  const marker = '/?kiosk=1&desktop-fallback=1';
+  const message = 'Your sign-in did not carry over. Lock the screen and sign in there once. Unsaved text will be lost.';
+
+  it('shows the warning and lock button above ordinary sign-in even when the old cookie is locked', async () => {
+    window.history.replaceState(null, '', marker);
+    document.cookie = 'onemind_csrf=csrf-1; path=/';
+    hub.answers['/v1/me'] = [no(401, 'unauthenticated', 'screen_locked')];
+    hub.answers[path] = [new Response(null, { status: 204 }), new Response(null, { status: 204 })];
+    open();
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(screen.getByText(/Unsaved text will be lost/)).toBeVisible();
+    const button = screen.getByRole('button', { name: 'Lock the screen' });
+    const form = screen.getByRole('button', { name: 'Sign in' });
+    expect(button.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByLabelText('Password')).toBeVisible();
+    fireEvent.click(button);
+    await waitFor(() => expect(of(path).map(({ method }) => method)).toEqual(['GET', 'POST']));
+  });
+
+  it('treats a stale address marker without gateway confirmation as ordinary sign-in', async () => {
+    window.history.replaceState(null, '', marker);
+    hub.answers[path] = [no(404, 'not_found')];
+    open();
+    await waitFor(() => expect(of(path)).toHaveLength(1));
+    expect(await screen.findByRole('button', { name: 'Sign in' })).toBeVisible();
+    expect(screen.queryByText(message)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Lock the screen' })).toBeNull();
+  });
+});
+
 describe('a name and a password', () => {
   it('is all the page asks for, under the box\'s name, in fields a password manager knows', async () => {
     open();

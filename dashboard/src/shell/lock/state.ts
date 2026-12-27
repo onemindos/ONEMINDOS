@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { gatewayFetch } from '../../lib/gateway';
 import { personStorage } from '../../data/prefs';
 import { inFuture, onLastUse, parseSummary, readLastUse, writeLastUse, type LockSummary } from '../../lib/browserSession';
 
@@ -40,14 +41,125 @@ export function inKiosk(): boolean {
 }
 inKiosk(); // read the marker at start, before the router rewrites the address
 
-export function readIdleLock(person: string | undefined, isOwner: boolean): IdleMinutes {
+const desktopMarker = 'onemind.desktop';
+const fallbackMarker = 'onemind.desktop-fallback';
+export const localScreenHost = () => ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
+
+function screenMarker(key: string, parameter: string) {
+  if (!localScreenHost()) return false;
+  try {
+    if (new URLSearchParams(window.location.search).get(parameter) === '1') window.sessionStorage.setItem(key, '1');
+    return window.sessionStorage.getItem(key) === '1';
+  } catch { return false; }
+}
+
+// These are launch hints. Every protected request still needs independent gateway verification.
+const desktopHint = () => screenMarker(desktopMarker, 'desktop');
+export const desktopArrivalHint = () => localScreenHost() && new URLSearchParams(window.location.search).get('desktop') === '1';
+export async function confirmDesktopArrival(): Promise<boolean> {
+  try {
+    const response = await gatewayFetch('/v1/auth/screen/handoff/idle', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ minutes: 0, arrival: true }),
+    });
+    return response.ok && (await response.json()).fresh === true;
+  } catch { return false; }
+}
+export const desktopFallbackHint = () => screenMarker(fallbackMarker, 'desktop-fallback');
+desktopHint();
+desktopFallbackHint();
+
+export function useDesktopFallback(enabled: boolean) {
+  const [verified, setVerified] = useState(false);
+  useEffect(() => {
+    if (!enabled || !desktopFallbackHint()) return;
+    const request = new AbortController();
+    void fetch('/v1/auth/screen/handoff/fallback-lock', { signal: request.signal }).then((response) => {
+      if (!request.signal.aborted) setVerified(response.status === 204);
+    }).catch(() => undefined);
+    return () => request.abort();
+  }, [enabled]);
+  return enabled && verified;
+}
+
+export async function requestNativeScreenLock() {
+  const response = await gatewayFetch('/v1/auth/screen/handoff/fallback-lock', { method: 'POST' });
+  return response.status === 204;
+}
+
+let coverUntil = 0;
+const coverListeners = new Set<() => void>();
+function publishCover(until: number) {
+  coverUntil = until;
+  coverListeners.forEach((listener) => listener());
+}
+function subscribeCover(listener: () => void) {
+  coverListeners.add(listener);
+  return () => { coverListeners.delete(listener); };
+}
+export function useNativeScreenCover() {
+  return useSyncExternalStore(subscribeCover, () => performance.now() < coverUntil);
+}
+
+export function useNativeIdle(minutes: IdleMinutes, enabled: boolean) {
+  const [verified, setVerified] = useState<{ minutes: IdleMinutes; until: number }>();
+  useEffect(() => {
+    if (!enabled || !desktopHint()) return;
+    const request = new AbortController();
+    let renew: number | undefined;
+    let expire: number | undefined;
+    let leaseEnd: { tick: number; wall: number } | undefined;
+    function retire() {
+      if (leaseEnd) {
+        const ended = Math.min(Date.now(), leaseEnd.wall);
+        const last = readLastUse();
+        if (last === null || inFuture(last) || ended > last) writeLastUse(ended);
+        leaseEnd = undefined;
+      }
+      window.clearTimeout(expire);
+      setVerified(undefined);
+      publishCover(0);
+    }
+    const check = async () => {
+      const started = performance.now();
+      const wall = Date.now();
+      try {
+        const result = await gatewayFetch('/v1/auth/screen/handoff/idle', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ minutes }),
+          signal: request.signal,
+        });
+        const data = result.ok ? await result.json() : null;
+        if (request.signal.aborted) return;
+        const ms = data?.lease_ms;
+        if (typeof ms === 'number' && ms > 0 && ms <= 7000 && performance.now() < started + ms) {
+          window.clearTimeout(expire);
+          leaseEnd = { tick: started + ms, wall: wall + ms };
+          setVerified({ minutes, until: leaseEnd.tick });
+          publishCover(data.covered === true ? leaseEnd.tick : 0);
+          expire = window.setTimeout(retire, leaseEnd.tick - performance.now());
+        } else retire();
+      } catch {
+        // A failed request cannot renew the current lease. Its existing expiry retires it once.
+      }
+      if (!request.signal.aborted) renew = window.setTimeout(check, 1500);
+    };
+    void check();
+    return () => {
+      request.abort();
+      window.clearTimeout(renew);
+      retire();
+    };
+  }, [enabled, minutes]);
+  return enabled && verified?.minutes === minutes && performance.now() < verified.until;
+}
+
+export function readIdleLock(person: string | undefined, isOwner: boolean, preserveOff = false): IdleMinutes {
   let minutes: IdleMinutes = isOwner ? 15 : 0;
   try {
     const value = person && personStorage(person)?.getItem(idlePreference);
     const stored = idleOptions.find((m) => String(m) === value);
     if (stored !== undefined) minutes = stored;
   } catch { /* Fall back to the role default. */ }
-  return minutes === 0 && inKiosk() ? KIOSK_IDLE_MINUTES : minutes;
+  return minutes === 0 && !preserveOff && inKiosk() ? KIOSK_IDLE_MINUTES : minutes;
 }
 
 export const idleChangeEvent = 'onemind:idle-lock-change';
@@ -59,7 +171,7 @@ export function saveIdleLock(person: string, minutes: IdleMinutes) {
   return true;
 }
 
-export function useIdleLockPreference(person: string | undefined, isOwner: boolean) {
+export function useIdleLockPreference(person: string | undefined, isOwner: boolean, preserveOff = false) {
   const [, setRevision] = useState(0);
   useEffect(() => {
     const update = () => setRevision((value) => value + 1);
@@ -70,7 +182,7 @@ export function useIdleLockPreference(person: string | undefined, isOwner: boole
       window.removeEventListener('storage', update);
     };
   }, []);
-  return readIdleLock(person, isOwner);
+  return readIdleLock(person, isOwner, preserveOff);
 }
 
 const NOTE_EVERY_MS = 5_000; // a moving pointer need not write to storage on every event
