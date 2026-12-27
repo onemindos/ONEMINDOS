@@ -182,8 +182,8 @@ async function rest(page: Page, what: string): Promise<void> {
 }
 
 type Look = 'light' | 'dark' | 'phone';
-/** What was read so far, and what is wrong with it. */
-interface Reading { page: string; count: number; found: string[]; forms: string[]; without: string[] }
+/** What was read so far, and what is wrong with it. `address` is where the page stood in the end, for a person who reads the report: nothing checks it. */
+interface Reading { page: string; count: number; found: string[]; forms: string[]; without: string[]; address?: string }
 
 /** Reads every field that shows, once the page stands still. */
 async function read(page: Page, look: Look, into: Reading, where = ''): Promise<void> {
@@ -256,6 +256,8 @@ async function check(page: Page, info: TestInfo, page_: string, looks: Look[], f
     // A window follows in steps: first it is a wide screen's window on a phone's screen, then the phone's sheet, which nobody can move.
     if (phone) await expect(page.locator('.wm-move')).toHaveCount(0);
     await read(page, look, into);
+    const at = new URL(page.url());
+    into.address = at.pathname + at.hash;
     if (phone && forms) await readForms(page, forms.in, forms.reopen, into);
   }
   await info.attach('fields', { body: JSON.stringify(into), contentType: 'application/json' });
@@ -286,6 +288,7 @@ async function openDash(page: Page, p: DashPage): Promise<void> {
   await page.goto(new URL(p.path, DASH_URL).href);
   await expect(page.locator(`${place(p)} > *`).first()).toBeAttached();
   await rest(page, p.name);
+  if (p.name === 'overview') await expect(page.locator(place(p)).getByRole('heading', { name: 'This is your OneMind' }), 'the Overview itself, not Home').toBeVisible();
 }
 
 /** What the hub says about an app the dashboard draws itself. */
@@ -471,7 +474,8 @@ test.describe('fields', { tag: '@fields' }, () => {
 
   // Each page twice: as the demo, and with a hub that answers, because some forms show only in one of them. Two tests, so each
   // has a browser of its own: WebKit keeps the demo's script in memory and would show the demo again.
-  for (const p of dashPages()) for (const hub of p.app || p.path.startsWith('/display/') ? [true] : [false, true]) {
+  // The Overview belongs to the Spaces desktop: without it, it sends a person on to Home, and no field of it was ever read.
+  for (const p of dashPages().map((one) => (one.name === 'overview' ? { ...one, spaces: true } : one))) for (const hub of p.app || p.path.startsWith('/display/') ? [true] : [false, true]) {
     const name = hub ? `${p.name} on a hub` : p.name;
     test(`${name} (dashboard)`, async ({ page, browserName }, info) => {
       await page.setViewportSize(DESK);
