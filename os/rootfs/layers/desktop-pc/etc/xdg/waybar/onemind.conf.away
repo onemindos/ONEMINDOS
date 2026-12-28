@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
+// The same bar, kept off every screen, also off one that is plugged in later. onemind-panel starts Waybar with this file
+// while OneMind, which has the bar inside it, is on the screen.
+{"include": ["/etc/xdg/waybar/onemind.conf"], "start_hidden": true}
