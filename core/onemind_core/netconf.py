@@ -14,7 +14,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .ca import BOX_RE, LAN_NETS, MESH_NETS, box_name_from_hostname, existing_box_name
-from .netpath import parse_networks
+from .netpath import RELAY_LINK_NETS, parse_networks
 from .sections import config_section
 
 
@@ -91,9 +91,12 @@ class NetSettings:
             if str(self.tor_port) in self.https_ports or self.tor_port == self.http_redirect_port:
                 raise ValueError("ONEMIND_NET_TOR_PORT must differ from the HTTPS and redirect ports")
         try:
-            parse_networks(self.trusted_proxies)
+            proxies = parse_networks(self.trusted_proxies)
         except ValueError:
             raise ValueError("ONEMIND_NET_TRUSTED_PROXIES must be comma-separated CIDRs") from None
+        if any(p.version == r.version and p.overlaps(r) for p in proxies for r in RELAY_LINK_NETS):
+            # The relay passes the internet on unopened: it is never an edge whose X-OneMind-Path is believed.
+            raise ValueError("ONEMIND_NET_TRUSTED_PROXIES must not include the relay link (198.18.255.252/30)")
 
     def box(self) -> str:
         try:
