@@ -19,7 +19,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from onemind_kiosk import KIOSK_URL, READY_TRIES, drm_env, keyboard_env, start_url, wait_for_gateway  # noqa: E402
 from onemind_display import LOCK_HELD, desktop_idle_covered, launch_seat  # noqa: E402
-from onemind_desktop_lifecycle import DASHBOARD_WINDOWS, managed_program_count, managed_scope, marker, pending, seat_directory, seat_operation, write_marker  # noqa: E402
+from onemind_desktop_lifecycle import DASHBOARD_TITLES, DASHBOARD_WINDOWS, managed_program_count, managed_scope, marker, pending, seat_directory, seat_operation, write_marker  # noqa: E402
 import onemind_screen_handoff as handoff  # noqa: E402
 
 
@@ -343,11 +343,14 @@ def read_program_request(path: Path, state: Path, now: float) -> tuple[str, str,
 
 def has_window(name: str, env: dict[str, str], do: str) -> bool:
     """`find` or `focus` a window of this program (wlrctl, Debian): focus also takes it out of the dock and raises it."""
+    if name == "dashboard":     # one question: any of the names with any of the titles
+        asked = [[f"app_id:{app_id}" for app_id in DASHBOARD_WINDOWS] + [f"title:{title}" for title in DASHBOARD_TITLES]]
+    else:
+        asked = [[f"app_id:{app_id}"] for app_id in (WINDOWS | NATIVE_WINDOWS)[name]]
     try:
-        ids = (WINDOWS | NATIVE_WINDOWS | {"dashboard": DASHBOARD_WINDOWS})[name]
-        return any(subprocess.run(["/usr/bin/wlrctl", "toplevel", do, f"app_id:{app_id}"],
-                                  env=env, check=False, timeout=1 / len(ids), stdout=subprocess.DEVNULL,
-                                  stderr=subprocess.DEVNULL).returncode == 0 for app_id in ids)
+        return any(subprocess.run(["/usr/bin/wlrctl", "toplevel", do, *words],
+                                  env=env, check=False, timeout=1 / len(asked), stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL).returncode == 0 for words in asked)
     except (OSError, subprocess.TimeoutExpired):
         return False
 
@@ -569,11 +572,23 @@ def stop_browsers(pids, find, kill=os.kill, sleep=time.sleep) -> None:
             sleep(0.1)
 
 
-def reopen_dashboard(request, browser, profile, env, start=subprocess.Popen, lock=bring_lock):
+TITLE_WAIT_S = 10     # a window that was just opened has its title only once its page has loaded
+
+
+def reopen_dashboard(request, browser, profile, env, start=subprocess.Popen, lock=bring_lock, opening=False):
+    """Answer a request for OneMind's window. While the browser runs, for an installed app's window too, the sign-in in it
+    goes on: an ordinary new window is right. `opening`: one was just opened, so the request waits for its title."""
     try:
         with seat_operation(env):
             generation = marker(request)
             if generation is None:
+                return browser
+            if browser.poll() is None and matches_launch(env, generation):
+                there = has_window("dashboard", env, "focus")
+                if there or not opening:
+                    request.unlink()
+                if not there and not opening:
+                    start(browser_args(profile, kiosk=False, url=KIOSK_URL))   # handed to the browser that runs
                 return browser
             request.unlink()
             if browser.poll() is None or not matches_launch(env, generation):
@@ -607,6 +622,13 @@ def dashboard(profile: Path) -> int:
         state = {}
         ready = Path(os.environ.get("ONEMIND_SCREEN_READY", "/nonexistent"))
         compositor = os.environ.get("LABWC_PID", "")
+        newest, opened = None, 0.0
+
+        def start_window(command):
+            nonlocal opened
+            opened = time.monotonic()
+            return subprocess.Popen(command)
+
         try:
             while browser.poll() is None or handoff.FORM.is_file() or ready.is_file():
                 if compositor.isdecimal() and not Path(f"/proc/{compositor}").is_dir():
@@ -636,9 +658,12 @@ def dashboard(profile: Path) -> int:
                 if switching:
                     switching = False
                     browser = subprocess.Popen(browser_args(profile, kiosk=False, url=KIOSK_URL))
+                if browser is not newest:
+                    newest, opened = browser, time.monotonic()
                 request = profile.parent / "dashboard-open-request"
                 if request.is_file():
-                    before, browser = browser, reopen_dashboard(request, browser, profile, os.environ)
+                    before, browser = browser, reopen_dashboard(request, browser, profile, os.environ, start_window,
+                                                                opening=time.monotonic() - opened < TITLE_WAIT_S)
                     if browser is not before:
                         confirmed = ""     # never the profile tag of the window that ended
                 handoff.expire_abandoned()

@@ -26,6 +26,7 @@ class Handed(Exception):
 class Browser:
     def __init__(self, pid, address):
         self.pid, self.address, self.returncode = pid, address, None
+        self.windows = ["OneMind"]       # the titles of its windows; it ends with the last one
 
     def poll(self):
         return self.returncode
@@ -48,6 +49,7 @@ class WindowAgain(unittest.TestCase):
         self.ready.touch()
         self.events, self.browsers, self.steps = [], [], []
         self.locked, self.clock = False, 0.0
+        self.title = "OneMind"           # what a window that opens now is called
         self.answer = "locks"            # what the lock command does: locks, refuses, says nothing, or lies
         self.env = {"ONEMIND_DESKTOP_MODE": "desktop", "ONEMIND_SCREEN_READY": str(self.ready),
                     "ONEMIND_DESKTOP_PROFILE": str(self.dir / "browser")}
@@ -79,6 +81,9 @@ class WindowAgain(unittest.TestCase):
         browser = Browser(100 + len(self.browsers), address)
         if self.running():
             browser.returncode = 0
+            next(b for b in self.browsers if b.returncode is None).windows.append(self.title)
+        else:
+            browser.windows = [self.title]
         self.events.append(("behind the lock" if self.locked else "in the open", address))
         self.browsers.append(browser)
         return browser
@@ -102,7 +107,12 @@ class WindowAgain(unittest.TestCase):
 
     def run_command(self, command, **_):
         if command[0] == "/usr/bin/wlrctl":
-            return Mock(returncode=0 if self.running() else 1)
+            titles = [word.removeprefix("title:") for word in command if word.startswith("title:")]
+            shown = [title for b in self.browsers if b.returncode is None for title in b.windows]
+            found = [title for title in shown if not titles or title in titles]     # every one has the same name
+            if found and command[2] == "focus":
+                self.events.append(("front", found[0]))
+            return Mock(returncode=0 if found else 1)
         self.assertEqual(command, ["/usr/lib/onemind/onemind-display", "lock"])
         self.events.append("lock")
         if self.answer == "silent":
@@ -156,7 +166,7 @@ class WindowAgain(unittest.TestCase):
 
     def test_a_running_window_is_opened_without_a_lock(self):
         got = self.story(self.wait, lambda: self.press("dashboard"), lambda: self.press("open", "sign-out"), self.wait)
-        self.assertEqual(got, [("in the open", SIGN_OUT)])            # handed to the browser that runs
+        self.assertEqual(got, [("front", "OneMind"), ("in the open", SIGN_OUT)])     # handed to the browser that runs
         self.assertEqual(self.browsers[1].returncode, 0)
 
     def test_after_the_sign_in_at_the_lock_there_is_no_second_one(self):
@@ -165,7 +175,7 @@ class WindowAgain(unittest.TestCase):
 
         got = self.story(self.close, lambda: self.press("dashboard"), self.wait, signed_in, self.wait,
                          lambda: self.press("dashboard"), lambda: self.press("open", "sign-out"), self.wait)
-        self.assertEqual(got, ["lock", ("behind the lock", PLAIN), ("in the open", SIGN_OUT)])
+        self.assertEqual(got, ["lock", ("behind the lock", PLAIN), ("front", "OneMind"), ("in the open", SIGN_OUT)])
 
     def test_without_a_lock_there_is_a_message_and_no_window_and_it_can_be_tried_again(self):
         for self.answer in ("refused", "silent", "lies"):
@@ -202,6 +212,61 @@ class WindowAgain(unittest.TestCase):
 
         got = self.story(too_late, self.wait, self.wait)
         self.assertEqual(got, [("in the open", SIGN_OUT), "stopped", "lock", ("behind the lock", PLAIN)])
+
+    # ---- an installed app's window beside it: the same browser and the same name, another title ---------------------
+    def only_the_app(self):
+        self.browsers[0].windows = ["Memos"]
+        self.clock += 60
+
+    def test_beside_an_app_onemind_opens_again_without_a_lock(self):
+        def both_are_there():
+            self.assertEqual((self.browsers[0].returncode, self.browsers[0].windows), (None, ["Memos", "OneMind"]))
+            self.press("dashboard")
+
+        got = self.story(self.only_the_app, lambda: self.press("dashboard"), self.wait, both_are_there, self.wait)
+        self.assertEqual(got, [("in the open", PLAIN), ("front", "OneMind")])
+        self.assertEqual(self.browsers[1].returncode, 0)              # handed over: the sign-in goes on in that browser
+        self.events, self.browsers = [], []
+        self.ready.touch()
+        got = self.story(self.only_the_app, lambda: self.press("open", "sign-out"), self.wait)
+        self.assertEqual(got, [("in the open", SIGN_OUT)])
+
+    def test_with_the_app_closed_too_the_lock_comes_first(self):
+        got = self.story(self.only_the_app, self.close, lambda: self.press("dashboard"), self.wait)
+        self.assertEqual(got, ["lock", ("behind the lock", PLAIN)])
+
+    def test_the_pages_before_the_dashboard_come_to_the_front_and_get_no_second_window(self):
+        for title in ("OneMind is starting", "Opening OneMind"):
+            self.events, self.browsers, self.title = [], [], title
+            self.ready.touch()
+            self.assertEqual(self.story(self.wait, lambda: self.press("dashboard"), self.wait), [("front", title)])
+
+    def test_a_window_that_is_still_loading_gets_no_second_one(self):
+        self.title = "localhost:8080/?kiosk=1"
+
+        def loaded():
+            self.browsers[0].windows = ["OneMind"]
+
+        got = self.story(self.wait, lambda: self.press("dashboard"), self.wait, loaded, self.wait, self.wait)
+        self.assertEqual(got, [("front", "OneMind")])
+
+    def test_two_presses_beside_an_app_open_one_window(self):
+        def loads():
+            self.title = "localhost:8080/?kiosk=1"
+            self.only_the_app()
+
+        def loaded():
+            self.browsers[0].windows[-1] = "OneMind"
+
+        got = self.story(loads, lambda: self.press("dashboard"), self.wait, lambda: self.press("dashboard"), self.wait, loaded,
+                         self.wait, self.wait)
+        self.assertEqual(got, [("in the open", PLAIN), ("front", "OneMind")])
+
+    def test_the_launcher_and_the_panel_know_the_same_titles(self):
+        folder = LAUNCHER.parent
+        panel = runpy.run_path(str(folder / "onemind-panel"))
+        titles = runpy.run_path(str(folder / "onemind_desktop_lifecycle.py"))["DASHBOARD_TITLES"]
+        self.assertEqual([f"title:{title}" for title in titles], [panel["DASHBOARD_TITLE"], *panel["BEFORE_TITLES"]])
 
     def test_a_locked_or_ended_seat_opens_nothing(self):
         for state in ("locked", "ended", "waiting"):
