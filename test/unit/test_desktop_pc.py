@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import runpy
+import socket
 import subprocess
 import sys
 import tempfile
@@ -1282,13 +1283,13 @@ class DesktopPanel(unittest.TestCase):
     def setUp(self):
         self.panel = runpy.run_path(str(LAYER / "usr/lib/onemind/onemind-panel"))
 
-    def test_touchpad_is_distinct_from_a_touchscreen_and_unknown_keeps_the_bar(self):
-        no_touchscreen = self.panel["no_touchscreen"]
-        self.assertTrue(no_touchscreen(self.PAD))
-        self.assertFalse(no_touchscreen(self.TOUCH))
-        self.assertFalse(no_touchscreen(self.PAD + "\n" + self.TOUCH))
-        self.assertFalse(no_touchscreen("N: input/event1\nE: ID_INPUT=1\n"))
-        self.assertFalse(no_touchscreen(""))
+    def test_only_a_device_named_a_touch_screen_keeps_the_bar(self):
+        touchscreen = self.panel["touchscreen"]
+        self.assertFalse(touchscreen(self.PAD))
+        self.assertTrue(touchscreen(self.TOUCH))
+        self.assertTrue(touchscreen(self.PAD + "\n" + self.TOUCH))
+        self.assertFalse(touchscreen("N: input/event1\nE: ID_INPUT=1\n"))
+        self.assertFalse(touchscreen(""))
 
     @staticmethod
     def unknown(ev, kind=""):
@@ -1297,15 +1298,13 @@ class DesktopPanel(unittest.TestCase):
         parent = "" if ev is None else f'P: {at}\nM: input9\nE: PRODUCT=10/1f/1/100\nE: NAME="PC Speaker"\n{ev}E: ID_INPUT=1\n\n'
         return f"{parent}P: {at}/event9\nM: event9\nN: input/event9\nE: DEVNAME=/dev/input/event9\nE: ID_INPUT=1\n{kind}\n"
 
-    def test_a_device_without_a_kind_keeps_the_bar_only_if_it_may_send_positions(self):
-        no_touchscreen = self.panel["no_touchscreen"]
-        self.assertTrue(no_touchscreen(self.unknown("E: EV=40001\n")))                       # a beeper: sound only
-        self.assertTrue(no_touchscreen(self.unknown("E: EV=40001\n") + self.PAD))
-        for ev in ("E: EV=b\n", "E: EV=1b\n", "E: EV=8\n", "", "E: EV=\n", "E: EV=what\n", None):
-            self.assertFalse(no_touchscreen(self.unknown(ev) + self.PAD), ev)
+    def test_a_device_without_a_kind_never_brings_the_bar_back(self):
+        touchscreen = self.panel["touchscreen"]
+        for ev in ("E: EV=40001\n", "E: EV=b\n", "E: EV=1b\n", "E: EV=8\n", "", "E: EV=\n", "E: EV=what\n", None):
+            self.assertFalse(touchscreen(self.unknown(ev) + self.PAD), ev)
         # A touch screen always keeps it, whatever its parent says.
-        self.assertFalse(no_touchscreen(self.unknown("E: EV=40001\n", "E: ID_INPUT_TOUCHSCREEN=1\n")))
-        self.assertFalse(no_touchscreen(self.unknown("E: EV=40001\n") + self.TOUCH))
+        self.assertTrue(touchscreen(self.unknown("E: EV=40001\n", "E: ID_INPUT_TOUCHSCREEN=1\n")))
+        self.assertTrue(touchscreen(self.unknown("E: EV=40001\n") + self.TOUCH))
 
     @staticmethod
     def matches(command, app_id, title, active, minimized=False):
@@ -1341,62 +1340,87 @@ class DesktopPanel(unittest.TestCase):
         for other in ("chrome-localhost__app-Default", "chrome-example.org__-Default", "chromium"):    # an installed web app
             self.assertFalse(any(self.matches(c, other, board, True) for c in (shown, *hidden)), other)
 
+    def follow(self, find, change, touch=lambda: False, popen=None):
+        """follow_desktop() itself with stand-ins for its helpers; the session ends when change() returns None. What
+        happened, in order: "shown" and "away" for each start of Waybar, and each pause in seconds."""
+        happened, over, listening = [], [False], self.panel["follow_desktop"]
+        shown, away = self.panel["BAR_SHOWN"], self.panel["BAR_AWAY"]
+        self.children = []
+
+        def start(argv, **_):
+            if popen:
+                popen(argv)
+            if argv in (shown, away):
+                happened.append("shown" if argv == shown else "away")
+            child = Mock(argv=argv)
+            child.poll.return_value = None
+            self.children.append(child)
+            return child
+
+        def watch(_session, bar, monitor, commands, longest=None):
+            result = change(bar, monitor, commands, longest)
+            over[0] = result is None
+            return result or "fault"
+
+        def rest(_session, wait=0):
+            if wait and not over[0]:
+                happened.append(wait)
+            return over[0]
+
+        with (patch.dict(listening.__globals__, {"watch_change": watch, "has_touchscreen": touch, "session_over": rest}),
+              patch("subprocess.Popen", side_effect=start), patch("subprocess.run", side_effect=find)):
+            listening(Mock())
+        return happened
+
+    @staticmethod
+    def answer(found):
+        return Mock(returncode=0 if found else 1, stderr=b"")
+
     def test_the_bar_hides_and_comes_back_for_each_name(self):
         """follow_desktop() itself, with every wlrctl command answered as the real program would answer it."""
-        follow = self.panel["follow_desktop"]
         for name in self.launcher_names():
-            # There, then minimized, then there again; then the source of events is lost.
-            steps, sent, asked = [False, True, False], [], []
+            steps, asked = [False, True, False], []     # there, then minimized, then there again; then the session ends
 
             def find(argv, **_):
                 asked.append(argv)
-                return Mock(returncode=0 if self.matches(argv, name, "OneMind", not steps[0], steps[0]) else 1)
+                return self.answer(self.matches(argv, name, "OneMind", not steps[0], steps[0]))
 
-            def change(_monitor, _bar, commands):
+            def change(_bar, _monitor, commands, _longest):
                 asked.extend(commands)
                 self.assertFalse(any(self.matches(c, name, "OneMind", not steps[0], steps[0]) for c in commands if c[2] == "waitfor"))
                 steps.pop(0)
-                return bool(steps) and any(self.matches(c, name, "OneMind", not steps[0], steps[0]) for c in commands if c[2] == "waitfor")
+                if not steps:
+                    return None
+                self.assertTrue(any(self.matches(c, name, "OneMind", not steps[0], steps[0]) for c in commands if c[2] == "waitfor"))
+                return "windows"
 
-            bar = Mock()
-            bar.poll.return_value = None
-            bar.send_signal.side_effect = lambda signal: sent.append(signal.name)
-            with (patch.dict(follow.__globals__, {"watch_change": change, "can_hide_bar": lambda: True}),
-                  patch("subprocess.run", side_effect=find)):
-                follow(bar, Mock())
-            self.assertEqual((sent, steps), (["SIGUSR1", "SIGUSR1", "SIGUSR1", "SIGUSR2"], []), name)
+            self.assertEqual(self.follow(find, change), ["away", "shown", "away"], name)
+            self.assertEqual(steps, [])
             self.assertFalse([word for argv in asked for word in argv if "maximized" in word])
 
     def test_two_dashboard_windows_cost_one_look_a_second(self):
-        follow, name = self.panel["follow_desktop"], self.launcher_names()[0]
-        windows, looks, order = [False, True], 5, []     # one there, one minimized; only the first look changes the bar
+        name, order = self.launcher_names()[0], []
+        windows, looks = [False, True], 5     # one there, one minimized; only the first look changes the bar
 
         def find(argv, **_):
             if "title:OneMind" in argv:     # a look may ask a second question: is a page before the dashboard in front?
                 order.append("look")
-            return Mock(returncode=0 if any(self.matches(argv, name, "OneMind", not down, down) for down in windows) else 1)
+            return self.answer(any(self.matches(argv, name, "OneMind", not down, down) for down in windows))
 
-        def change(_monitor, _bar, commands):
+        def change(_bar, _monitor, commands, _longest):
             # The minimized window matches a command of the hidden bar as soon as it starts.
             self.assertTrue(any(self.matches(c, name, "OneMind", not down, down) for down in windows for c in commands[:2]))
             order.append("watch")
-            return order.count("look") < looks
+            return "windows" if order.count("look") < looks else None
 
-        bar = Mock()
-        bar.poll.return_value = 0
-        with (patch.dict(follow.__globals__, {"watch_change": change, "can_hide_bar": lambda: True}),
-              patch("subprocess.run", side_effect=find), patch("time.sleep", side_effect=lambda s: order.append(s))):
-            follow(bar, Mock())
-        self.assertEqual([call.args[0].name for call in bar.send_signal.call_args_list], ["SIGUSR1"])
-        self.assertEqual(order, ["look", "watch"] + ["look", 1, "watch"] * (looks - 1))
+        self.assertEqual(self.follow(find, change), ["away"] + [1] * (looks - 1))
+        self.assertEqual(order, ["look", "watch"] * looks)
 
     def bar_after(self, *looks, still=True):
         """follow_desktop() through one picture of the desktop after another, windows as (name, title, active, minimized).
-        Every command is answered as wlrctl 0.2.2 does. The signals sent after each picture; None: no watch ended, so
-        the panel did not even look. still=False: a second window makes it look once a second."""
-        follow, signals, bar, at = self.panel["follow_desktop"], [[]], Mock(), [0]
-        bar.poll.return_value = 0
-        bar.send_signal.side_effect = lambda signal: signals[-1].append(signal.name)
+        Every command is answered as wlrctl 0.2.2 does. How Waybar was started after each picture; None: no watch ended,
+        so the panel did not even look. still=False: a second window makes it look once a second."""
+        starts, at = [[]], [0]
 
         def match(argv):
             return [window[0] for window in looks[at[0]] if self.matches(argv, *window)]
@@ -1404,21 +1428,23 @@ class DesktopPanel(unittest.TestCase):
         def ends(command):
             return bool(match(command)) if command[2] == "waitfor" else not match(command)
 
-        def change(_monitor, _bar, commands):
+        def popen(argv):
+            if argv[0] == "/usr/bin/waybar":
+                starts[-1].append("shown" if argv == self.panel["BAR_SHOWN"] else "away")
+
+        def change(_bar, _monitor, commands, _longest):
             if still:
                 self.assertFalse(any(ends(command) for command in commands), (looks[at[0]], commands))     # no spin
             while at[0] + 1 < len(looks):
                 at[0] += 1
-                signals.append([])
+                starts.append([])
                 if any(ends(command) for command in commands):
-                    return True
-                signals[-1] = None
-            return False
+                    return "windows"
+                starts[-1] = None
+            return None
 
-        with (patch.dict(follow.__globals__, {"watch_change": change, "can_hide_bar": lambda: True}), patch("time.sleep"),
-              patch("subprocess.run", side_effect=lambda argv, **_: Mock(returncode=0 if match(argv) else 1))):
-            follow(bar, Mock())
-        return signals
+        self.follow(lambda argv, **_: self.answer(match(argv)), change, popen=popen)
+        return starts
 
     def test_a_program_in_front_leaves_the_bar_away_without_a_signal(self):
         for name in self.launcher_names():
@@ -1426,51 +1452,47 @@ class DesktopPanel(unittest.TestCase):
             for title in ("foot", "OneMind", "Opening OneMind"):      # also a program that gives itself our title
                 terminal = ("foot", title, True, False)
                 self.assertEqual(self.bar_after([alone], [behind, terminal], [alone], [behind, terminal], [alone]),
-                                 [["SIGUSR1"], None, None, None, None])
+                                 [["away"], None, None, None, None])
             # The page finished loading behind a program: the bar goes then too.
             self.assertEqual(self.bar_after([(name, "OneMind is starting", False, False), terminal], [behind, terminal]),
-                             [[], ["SIGUSR1"]])
+                             [["shown"], ["away"]])
 
     def test_the_bar_is_back_when_the_dashboard_is_minimized_or_closed(self):
         for name in self.launcher_names():
             there, terminal = (name, "OneMind", False, False), ("foot", "foot", True, False)
             for gone in ([(name, "OneMind", False, True)], [(name, "OneMind", False, True), terminal], [], [terminal]):
-                self.assertEqual(self.bar_after([there, terminal], gone, [there]), [["SIGUSR1"], ["SIGUSR1"], ["SIGUSR1"]], gone)
+                self.assertEqual(self.bar_after([there, terminal], gone, [there]), [["away"], ["shown"], ["away"]], gone)
 
     def test_the_pages_before_the_dashboard_keep_the_bar(self):
         for title in ("OneMind is starting", "Opening OneMind"):
             for name in self.launcher_names():
                 for active in (True, False):
-                    self.assertEqual(self.bar_after([(name, title, active, False)]), [[]])
+                    self.assertEqual(self.bar_after([(name, title, active, False)]), [["shown"]])
                     self.assertEqual(self.bar_after([(name, "OneMind", active, False)], [(name, title, active, False)],
-                                                    [(name, "OneMind", active, False)]), [["SIGUSR1"]] * 3)
+                                                    [(name, "OneMind", active, False)]), [["away"], ["shown"], ["away"]])
 
     def test_with_two_dashboard_windows_one_that_is_there_is_enough(self):
         one, two, _ = self.launcher_names()
         there, down = (one, "OneMind", True, False), (two, "OneMind", False, True)
         self.assertEqual(self.bar_after([there, (two, "OneMind", False, False)], [(two, "OneMind", True, False)]),
-                         [["SIGUSR1"], None])                     # two there, one closes
-        self.assertEqual(self.bar_after([down], [there]), [[], ["SIGUSR1"]])
+                         [["away"], None])                     # two there, one closes
+        self.assertEqual(self.bar_after([down], [there]), [["shown"], ["away"]])
         for title in ("OneMind is starting", "Opening OneMind"):   # a page before it, in front of a dashboard
             behind, before = (one, "OneMind", False, False), (two, title, True, False)
             for after in ([behind], [behind, (two, "OneMind", True, False)]):
-                self.assertEqual(self.bar_after([behind, before], after), [[], ["SIGUSR1"]], after)
-            self.assertEqual(self.bar_after([behind, before], [there, (two, title, False, False)], still=False), [[], ["SIGUSR1"]])
-            self.assertEqual(self.bar_after([there], [behind, before]), [["SIGUSR1"], ["SIGUSR1"]])
+                self.assertEqual(self.bar_after([behind, before], after), [["shown"], ["away"]], after)
+            self.assertEqual(self.bar_after([behind, before], [there, (two, title, False, False)], still=False), [["shown"], ["away"]])
+            self.assertEqual(self.bar_after([there], [behind, before]), [["away"], ["shown"]])
 
     @staticmethod
     def launcher_names():
         return runpy.run_path(str(LAYER / "usr/lib/onemind/onemind_desktop_lifecycle.py"))["DASHBOARD_WINDOWS"]
 
     def test_the_find_that_hides_the_bar_asks_for_the_dashboards_title(self):
-        follow = self.panel["follow_desktop"]
-        with (patch.dict(follow.__globals__, {"watch_change": Mock(return_value=False), "can_hide_bar": lambda: True}),
-              patch("subprocess.run", return_value=Mock(returncode=1)) as run):
-            bar = Mock()
-            follow(bar, Mock())
-        bar.send_signal.assert_not_called()
+        asked = []
+        self.assertEqual(self.follow(lambda argv, **_: asked.append(argv) or self.answer(False), lambda *_: None), ["shown"])
         [shown] = self.panel["watch_commands"](self.panel["dashboard_window"](), False)
-        self.assertEqual(run.call_args.args[0], [*shown[:2], "find", *shown[3:]])
+        self.assertEqual(asked, [[*shown[:2], "find", *shown[3:]]])
 
     def test_labwc_has_one_rule_for_each_name_of_the_dashboards_window(self):
         lists = self.launcher_names()
@@ -1481,22 +1503,125 @@ class DesktopPanel(unittest.TestCase):
         self.assertEqual([[action.attrib for action in rule] for rule in ours], [[{"name": "Maximize"}]] * len(lists))
         self.assertFalse([name for name in lists if set(name) & set("*?[\\")])    # labwc reads the name as a shell pattern
 
-    def test_hotplug_or_loss_of_input_detection_restores_native_waybar(self):
-        follow = self.panel["follow_desktop"]
-        output = b'eDP-1 "Test Panel" (1920x1080 60.000Hz)\n'
-        for after_hotplug in (self.PAD + "\n" + self.TOUCH, ""):
-            with (self.subTest(database=after_hotplug),
-                  patch.dict(follow.__globals__, {"watch_change": Mock(return_value=True)}),
-                  patch("subprocess.check_output", side_effect=[output, self.PAD, output, after_hotplug]) as probe,
-                  patch("subprocess.run", side_effect=lambda argv, **_: Mock(
-                      returncode=0 if self.matches(argv, self.launcher_names()[0], "OneMind", True) else 1))):
-                bar = Mock()
-                bar.poll.return_value = None
-                follow(bar, Mock())
-                self.assertEqual([call.args[0].name for call in bar.send_signal.call_args_list],
-                                 ["SIGUSR1", "SIGUSR2"])
-                self.assertEqual([call.args[0] for call in probe.call_args_list[1::2]],
-                                 [["/usr/bin/udevadm", "info", "--export-db"]] * 2)
+    def in_front(self, argv, **_):
+        return self.answer(self.matches(argv, self.launcher_names()[0], "OneMind", True))
+
+    def rounds(self, *ends):
+        """The watch ends with each of these in turn, then the session is over. Keeps how long each may last at most."""
+        left, self.longest = list(ends), []
+
+        def change(_bar, _monitor, _commands, longest):
+            self.longest.append(longest)
+            return left.pop(0) if left else None
+        return change
+
+    def test_a_real_touch_screen_keeps_the_bar_as_long_as_it_is_plugged_in(self):
+        answers = [self.PAD, self.PAD + "\n" + self.TOUCH, self.PAD]
+        self.assertEqual(self.follow(self.in_front, self.rounds("devices", "devices"),
+                                     touch=lambda: self.panel["touchscreen"](answers.pop(0))), ["away", "shown", "away"])
+        self.assertEqual(answers, [])
+
+    def test_a_composite_device_plugged_in_and_out_leaves_the_bar_away(self):
+        nodes = "\n".join(f"P: /devices/usb/input/input{n}/event{n}\nN: input/event{n}\nE: ID_INPUT=1\n" for n in (20, 21, 22))
+        parents = "\n".join(f"P: /devices/usb/input/input{n}\nE: EV=1f\n" for n in (20, 21, 22))
+        named = nodes.replace("ID_INPUT=1", "ID_INPUT=1\nE: ID_INPUT_MOUSE=1")
+        answers = [self.PAD, self.PAD + "\n" + parents, self.PAD + "\n" + nodes, self.PAD + "\n" + parents + "\n" + nodes,
+                   self.PAD + "\n" + named, self.PAD]
+        self.assertEqual(self.follow(self.in_front, self.rounds(*["devices"] * 5),
+                                     touch=lambda: self.panel["touchscreen"](answers.pop(0))), ["away"])
+        self.assertEqual(answers, [])
+
+    def test_a_question_without_an_answer_keeps_the_bar_and_is_asked_again(self):
+        late = subprocess.TimeoutExpired("wlrctl", 2)
+        for failure in (late, OSError(), Mock(returncode=-9, stderr=b""), Mock(returncode=1, stderr=b"no interface")):
+            for times in (1, 10):
+                with self.subTest(failure=failure, times=times):
+                    looks = [None, *[failure] * times, None, "gone"]
+
+                    def find(argv, **_):
+                        if "title:OneMind" not in argv:
+                            return self.answer(False)
+                        now = looks.pop(0)
+                        if isinstance(now, Exception):
+                            raise now
+                        return now or self.in_front(argv) if now != "gone" else self.answer(False)
+
+                    # The bar follows the window again after it, and nothing in between touches it.
+                    self.assertEqual(self.follow(find, self.rounds("windows", *["time"] * times, "windows")), ["away", 1, "shown"])
+                    pauses = [1, 2, 4, 8, 10, 10, 10, 10, 10, 10][:times]
+                    self.assertEqual(self.longest, [None, *pauses, None, None])
+
+    def test_udev_without_an_answer_keeps_the_bar_and_is_asked_again(self):
+        for times in (1, 10):
+            answers = [False, *[subprocess.TimeoutExpired("udevadm", 2)] * times, True]
+            self.assertEqual(self.follow(self.in_front, self.rounds("devices", *["time"] * times),
+                                         touch=Mock(side_effect=answers)), ["away", "shown"])
+        # Never an answer: the window alone decides.
+        self.assertEqual(self.follow(self.in_front, self.rounds("time", "time"), touch=Mock(side_effect=OSError)), ["away"])
+
+    def test_a_lost_helper_is_started_again_with_a_growing_pause(self):
+        self.assertEqual(self.follow(self.in_front, self.rounds(*["fault"] * 6, "devices", "fault")),
+                         ["away", 1, 2, 4, 8, 10, 10, 1])     # a good round begins the pauses anew
+        # udevadm monitor ended: a new one, and the devices are asked for again. The bar is not touched.
+        touch = Mock(return_value=False)
+
+        def change(_bar, monitor, _commands, _longest):
+            if monitor.poll() is not None or len([c for c in self.children if c.argv[0] == "/usr/bin/udevadm"]) == 2:
+                return None
+            monitor.poll.return_value = 1
+            return "fault"
+        self.assertEqual(self.follow(self.in_front, change, touch=touch), ["away", 1])
+        self.assertEqual(touch.call_count, 2)
+
+        def no_udevadm(argv):
+            if argv[0] == "/usr/bin/udevadm":
+                raise FileNotFoundError
+        self.assertEqual(self.follow(self.in_front, self.rounds("time", "windows"), popen=no_udevadm), ["away", 1])
+        self.assertEqual(self.longest, [1, 2, 4])
+
+    def test_waybar_that_ends_is_started_again_in_the_same_state(self):
+        for find, state in ((self.in_front, "away"), (lambda *_, **__: self.answer(False), "shown")):
+            left = [1, 2, 3]
+
+            def change(bar, _monitor, _commands, _longest):
+                if not left:
+                    return None
+                left.pop()
+                bar.poll.return_value = 139
+                return "fault"
+            self.assertEqual(self.follow(find, change), [state, 1, state, 2, state, 4, state])
+
+    def test_screens_are_not_asked_for_and_the_bar_that_is_away_is_away_on_each(self):
+        asked = []
+        self.assertEqual(self.follow(lambda argv, **_: asked.append(argv) or self.in_front(argv), self.rounds("devices"),
+                                     popen=asked.append), ["away"])
+        self.assertFalse([argv for argv in asked if "output" in argv or any("drm" in word for word in argv)])
+        away = (LAYER / "etc/xdg/waybar/onemind.conf.away").read_text()
+        self.assertEqual(json.loads("\n".join(line for line in away.splitlines() if not line.startswith("//"))),
+                         {"include": [self.panel["BAR_SHOWN"][2]], "start_hidden": True})
+        self.assertEqual(self.panel["BAR_AWAY"][2], "/etc/xdg/waybar/onemind.conf.away")
+
+    @unittest.skipUnless(hasattr(os, "pidfd_open"), "Linux only")
+    def test_the_watch_itself(self):
+        """watch_change() and session_over() with real processes, pipes and a real socket."""
+        watch, over = self.panel["watch_change"], self.panel["session_over"]
+        ours, theirs = socket.socketpair()
+        quiet, bar = ["/usr/bin/env", "sleep", "30"], subprocess.Popen(["/bin/sleep", "30"])
+        monitor = subprocess.Popen(["/bin/cat"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.addCleanup(lambda: [(c.kill(), c.wait()) for c in (bar, monitor)] + [ours.close(), theirs.close(), monitor.stdout.close()])
+        self.assertEqual(watch(ours, bar, monitor, [quiet], 0.05), "time")
+        self.assertEqual(watch(ours, bar, None, [quiet, ["/bin/sh", "-c", "exit 0"]]), "windows")
+        self.assertEqual(watch(ours, bar, None, [["/usr/bin/env", "false", "waitfor"]]), "fault")
+        os.write(monitor.stdin.fileno(), b"UDEV add")
+        self.assertEqual(watch(ours, bar, monitor, [quiet]), "devices")
+        monitor.stdin.close()
+        self.assertEqual(watch(ours, bar, monitor, [quiet]), "fault")
+        bar.kill()
+        self.assertEqual(watch(ours, bar, None, [quiet]), "fault")
+        self.assertFalse(over(ours))
+        theirs.close()
+        self.assertTrue(over(ours))
+        self.assertEqual(watch(ours, None, None, [quiet]), "fault")
 
 
 if __name__ == "__main__":

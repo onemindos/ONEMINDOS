@@ -1,59 +1,51 @@
 #!/usr/bin/python3 -I
 # SPDX-License-Identifier: Apache-2.0
-"""Keep Waybar away while the dashboard, which has the bar inside it, is on the screen; show it in every other case."""
+"""Keep Waybar away while a OneMind window, which has the bar inside it, is there; show it in every other case.
+
+This program ends with the desktop session and never before. When a question is not answered or a helper is lost, the bar
+stays as it is and the question is asked again."""
 
 import os
 from pathlib import Path
 import re
+import select
 from selectors import DefaultSelector, EVENT_READ
-import signal
+import socket
 import subprocess
 import sys
-import time
 
 
-WAYBAR = ["/usr/bin/waybar", "-c", "/etc/xdg/waybar/onemind.conf", "-s", "/etc/xdg/waybar/onemind.css"]
+# Each state is a start of Waybar, never a signal to a running one. SIGUSR1 only turns the bar round: one that comes while
+# Waybar starts ends it or is lost, and a screen plugged in later gets a bar of its own that is the wrong way round.
+STYLE = ["-s", "/etc/xdg/waybar/onemind.css"]
+BAR_SHOWN = ["/usr/bin/waybar", "-c", "/etc/xdg/waybar/onemind.conf", *STYLE]
+BAR_AWAY = ["/usr/bin/waybar", "-c", "/etc/xdg/waybar/onemind.conf.away", *STYLE]
 UDEV = "/usr/bin/udevadm"
 WLRCTL = ["/usr/bin/wlrctl", "toplevel"]
 # The dashboard has the bar inside it. The pages before it, in the same window, have none: there the box's bar must stay.
 DASHBOARD_TITLE = "title:OneMind"
 BEFORE_TITLES = ["title:OneMind is starting", "title:Opening OneMind"]
-EV_ABS = 0x8   # bit 3 of a device's EV: it sends positions, as every touch screen does (linux/input-event-codes.h)
-KNOWN_INPUT = {f"E: ID_INPUT_{kind}=1" for kind in
-               ("KEY", "KEYBOARD", "MOUSE", "TOUCHPAD", "TABLET", "TABLET_PAD", "JOYSTICK", "SWITCH", "ACCELEROMETER", "POINTINGSTICK")}
+ANSWER_WITHIN = 2      # seconds for one question
+LONGEST_PAUSE = 10     # seconds between two tries while something does not work; the first pause is one second
+FAULTS = (OSError, ValueError, subprocess.SubprocessError)
 
 
 def value(props, key):
     return next((line.removeprefix(key) for line in props if line.startswith(key)), "")
 
 
-def no_touchscreen(database):
-    """True only after udev listed at least one event device and none is or may be touch. A device udev gave no kind
-    (a sound card's beeper) may be, unless its parent input record says that it sends no positions."""
+def touchscreen(database):
+    """Without a keyboard the box's bar is the only way back from a program that fills the screen, so a touch screen keeps
+    it. Only a device that udev names a touch screen counts: every mouse is without a kind for a moment when it is
+    plugged in, and some devices never get one."""
     records = [record.splitlines() for record in database.split("\n\n")]
-    inputs = [props for props in records if re.fullmatch(r"input/event[0-9]+", value(props, "N: "))]
-    events = {value(props, "P: "): value(props, "E: EV=") for props in records}
-
-    def may_be_touch(props):
-        if "E: ID_INPUT_TOUCHSCREEN=1" in props:
-            return True
-        if KNOWN_INPUT.intersection(props):
-            return False
-        sends = events.get(value(props, "P: ").rpartition("/")[0], "")
-        return not re.fullmatch(r"[0-9a-f]+", sends) or bool(int(sends, 16) & EV_ABS)
-
-    return bool(inputs) and not any(may_be_touch(props) for props in inputs)
+    return any(re.fullmatch(r"input/event[0-9]+", value(props, "N: ")) and "E: ID_INPUT_TOUCHSCREEN=1" in props
+               for props in records)
 
 
-def can_hide_bar():
-    try:
-        # More than one output needs a panel controlled per output. Keep the return
-        # path on every output until that layout can be verified.
-        outputs = subprocess.check_output(["/usr/bin/wlrctl", "output", "list"], timeout=1).splitlines()
-        database = subprocess.check_output([UDEV, "info", "--export-db"], text=True, timeout=1)
-        return len(outputs) == 1 and no_touchscreen(database)
-    except (OSError, UnicodeError, subprocess.SubprocessError):
-        return False
+def has_touchscreen():
+    return touchscreen(subprocess.check_output([UDEV, "info", "--export-db"], text=True, errors="replace",
+                                               timeout=ANSWER_WITHIN))
 
 
 def dashboard_window():
@@ -64,8 +56,18 @@ def dashboard_window():
 
 
 def window_is(names, *asked):
-    return subprocess.run([*WLRCTL, "find", *names, *asked], check=False, timeout=1,
-                          stdout=subprocess.DEVNULL).returncode == 0
+    """wlrctl ends with 1 when no window matches, and also when it could not ask; only then it says why."""
+    found = subprocess.run([*WLRCTL, "find", *names, *asked], check=False, timeout=ANSWER_WITHIN,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    if found.returncode not in (0, 1) or (found.returncode and found.stderr):
+        raise subprocess.SubprocessError("wlrctl could not ask")
+    return found.returncode == 0
+
+
+def look(names):
+    """Is the dashboard there, and is a page before it in front of it?"""
+    there = window_is(names, DASHBOARD_TITLE, "state:unminimized")
+    return there, there and window_is(names, *BEFORE_TITLES, "state:active")
 
 
 def watch_commands(names, hidden, starting=False):
@@ -88,74 +90,116 @@ def watch_commands(names, hidden, starting=False):
             [*WLRCTL, "wait", *names, DASHBOARD_TITLE]]
 
 
-def watch_change(monitor, bar, commands):
-    """Block on Debian's device and window events. Return false on loss of either source."""
+def watch_change(session, bar, monitor, commands, longest=None):
+    """Block until something may have changed. What it was: "windows", "devices", "time" (nothing within `longest`
+    seconds), or "fault" when the bar, a helper or the session itself has ended."""
     children = []
     descriptors = []
     try:
         with DefaultSelector() as events:
-            events.register(monitor.stdout, EVENT_READ, "devices")
+            events.register(session, EVENT_READ, "fault")
+            if monitor:
+                events.register(monitor.stdout, EVENT_READ, "devices")
             for command in commands:
                 children.append(subprocess.Popen(command, stdout=subprocess.DEVNULL))
-            for child, reason in [(bar, "bar"), *zip(children, (command[2] for command in commands), strict=True)]:
+            for child in ([bar] if bar else []) + children:
                 fd = os.pidfd_open(child.pid)
                 descriptors.append(fd)
-                events.register(fd, EVENT_READ, (child, reason))
-            for key, _ in events.select():
-                if key.data == "devices":
-                    if not os.read(key.fd, 8192):
-                        return False
-                else:
-                    child, reason = key.data
-                    if reason == "bar" or (child.wait() != 0 and reason == "waitfor"):
-                        return False
-        return True
+                events.register(fd, EVENT_READ, child)
+            seen = {key.data for key, _ in events.select(longest)}
+        ended = [(child, command[2]) for child, command in zip(children, commands, strict=True) if child in seen]
+        if "devices" in seen and not os.read(monitor.stdout.fileno(), 8192):
+            monitor.kill()     # its output has ended: a new one is started
+            return "fault"
+        if "fault" in seen or bar in seen or any(child.wait() != 0 and name == "waitfor" for child, name in ended):
+            return "fault"
+        return "devices" if "devices" in seen else "windows" if ended else "time"
     finally:
         for fd in descriptors:
             os.close(fd)
         for child in children:
-            if child.poll() is None:
-                child.terminate()
+            child.kill()
             child.wait()
 
 
-def follow_desktop(bar, monitor):
-    hidden, looked = False, False
-    names = dashboard_window()
+def attempt(question, *args):
+    """The answer, or None when there is none now."""
     try:
-        while can_hide_bar():
-            there = window_is(names, DASHBOARD_TITLE, "state:unminimized")
-            starting = there and window_is(names, *BEFORE_TITLES, "state:active")
-            hide = there and not starting
-            if hidden != hide:
-                bar.send_signal(signal.SIGUSR1)
-                hidden = hide
-            elif looked:
+        return question(*args)
+    except FAULTS:
+        return None
+
+
+def listen():
+    """udevadm prints two lines as soon as it listens, so the devices are asked for once more then and none is missed."""
+    return subprocess.Popen([UDEV, "monitor", "--udev", "--subsystem-match=input"], stdout=subprocess.PIPE)
+
+
+def stop(child):
+    if child and child.poll() is None:
+        child.terminate()
+        try:
+            child.wait(timeout=ANSWER_WITHIN)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait()
+
+
+def session_over(session, wait=0):
+    """The compositor sends nothing to a connection that asks for nothing; it only closes it, when the session ends."""
+    if not select.select([session], [], [], wait)[0]:
+        return False
+    try:
+        return not session.recv(4096)
+    except OSError:
+        return True
+
+
+def follow_desktop(session):
+    names = dashboard_window()
+    bar = monitor = bar_away = ended = None
+    there = starting = touch = False     # the last answers: they stand until there is a new one
+    ask_devices, pause = True, 0
+    try:
+        while not session_over(session):
+            if monitor is None or monitor.poll() is not None:
+                monitor, ask_devices = attempt(listen), True
+            if ask_devices:
+                answer = attempt(has_touchscreen)
+                ask_devices = answer is None
+                touch = touch if answer is None else answer
+            before, seen = (there, starting), attempt(look, names)
+            there, starting = seen or before
+            away = there and not starting and not touch
+            if bar is None or bar.poll() is not None or away != bar_away:
+                stop(bar)
+                bar, bar_away = attempt(subprocess.Popen, BAR_AWAY if away else BAR_SHOWN), away
+            elif ended == "windows" and (there, starting) == before:
                 # Beside one OneMind window, a second one that is minimized, or that still shows a page before the
                 # dashboard, ends the watch at once, every time: look once a second then.
-                time.sleep(1)
-            looked = True
-            if not watch_change(monitor, bar, watch_commands(names, hidden, starting)):
-                break
+                session_over(session, 1)
+            well = bar is not None and monitor is not None and seen is not None and not ask_devices
+            if not well:
+                pause = min(max(1, 2 * pause), LONGEST_PAUSE)
+            commands = watch_commands(names, there and not starting, starting)
+            ended = attempt(watch_change, session, bar, monitor, commands, None if well else pause) or "fault"
+            if ended == "fault":
+                if well:
+                    pause = min(max(1, 2 * pause), LONGEST_PAUSE)
+                session_over(session, pause)
+            elif well:
+                pause = 0
+            ask_devices = ask_devices or ended == "devices"
     finally:
-        if hidden and bar.poll() is None:
-            bar.send_signal(signal.SIGUSR2)  # Native Waybar reload restores its original visible configuration.
+        for child in (bar, monitor):
+            stop(child)
 
 
 def main():
-    with subprocess.Popen(WAYBAR) as bar:
-        try:
-            with subprocess.Popen([UDEV, "monitor", "--udev", "--subsystem-match=input", "--subsystem-match=drm"],
-                                  stdout=subprocess.PIPE) as monitor:
-                try:
-                    follow_desktop(bar, monitor)
-                finally:
-                    if monitor.poll() is None:
-                        monitor.terminate()
-        except (OSError, subprocess.SubprocessError):
-            pass  # Keep the native bar when capability cannot be established.
-        return bar.wait()
+    with socket.socket(socket.AF_UNIX) as session:
+        session.connect(str(Path(os.environ["XDG_RUNTIME_DIR"], os.environ["WAYLAND_DISPLAY"])))
+        follow_desktop(session)
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()
