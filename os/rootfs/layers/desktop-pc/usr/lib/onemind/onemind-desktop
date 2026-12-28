@@ -148,6 +148,11 @@ def app_command(app: str, extra: list[str], home: Path) -> list[str]:
     raise SystemExit("Usage: onemind-desktop browser [URL...] | terminal | files [FOLDER...]")
 
 
+LAUNCHER = "/usr/bin/fuzzel"
+NATIVE_APPS = "/usr/lib/onemind/onemind-native-apps"
+HANDS_OVER = (LAUNCHER, NATIVE_APPS)
+
+
 def user_unit(command: list[str], env: dict[str, str], unit: str = "", scope: str = "", guard: str = "") -> list[str]:
     """Start the app from the session's systemd user manager: outside greetd's mount namespace, where Chromium's
     kiosk lockdown is bound (greetd.service) and no-new-privileges is set, so the browser is not locked to the
@@ -163,8 +168,8 @@ def user_unit(command: list[str], env: dict[str, str], unit: str = "", scope: st
     if guard:
         named.extend(["--service-type=exec", f"--property=ExecCondition={guard}"])
         pass_env.append(f"--setenv=ONEMIND_SCREEN_READY={env['ONEMIND_SCREEN_READY']}")
-    if command[0] == NATIVE_APPS:
-        # GIO may exit after spawning the desktop entry. Let systemd track its children.
+    if command[0] in HANDS_OVER:
+        # They end as soon as they have started the program. Let systemd wait for their children too.
         named.append("--property=ExitType=cgroup")
     wait = [] if guard else ["--no-block"]
     return ["/usr/bin/systemd-run", "--user", "--collect", "--quiet", *wait, *named, "--property=UMask=0027",
@@ -208,7 +213,7 @@ def read_launch_request(path: Path, state: Path, now: float) -> tuple[str, str, 
 
 
 def start_in_scope(command: list[str], env: dict[str, str], unit: str, directory: Path, generation: str, owner: bool) -> int:
-    helper = command[0] in ("/usr/bin/fuzzel", "/usr/lib/onemind/onemind-desktop")
+    helper = command[0] in (LAUNCHER, "/usr/lib/onemind/onemind-desktop")
     kind = "helper" if helper else "program"
     unit = unit or f"onemind-{kind}-{os.urandom(8).hex()}.service"
     attempt = os.urandom(16).hex()
@@ -262,7 +267,6 @@ PROGRAM_MAX_BYTES = 116
 HUB_ACCOUNT = "onemind"
 PROGRAMS_OFFERED = "/run/onemind-session/programs"
 NATIVE_OFFERED = "/run/onemind-session/native-apps"
-NATIVE_APPS = "/usr/lib/onemind/onemind-native-apps"
 NATIVE_MAX_BYTES = 65_536
 PROGRAM_ANSWER = "/run/onemind-session/program-answer"
 RECOVERY_GESTURE = "/run/onemind-session/program-recovery-gesture"
@@ -886,7 +890,7 @@ def main() -> int:
     if mode[0] in ("browser", "terminal", "files", "launcher", "app"):
         generation = require_live(dict(os.environ), owner=mode[0] == "terminal", recovery=True)
     if mode == ["launcher"]:
-        return run_unit(["/usr/bin/fuzzel"], dict(os.environ), generation=generation)
+        return run_unit([LAUNCHER], dict(os.environ), generation=generation)
     if mode[0] in ("browser", "terminal", "files"):
         return launch(mode[0], mode[1:], dict(os.environ), generation)
     if mode[0] == "run" and len(mode) > 1:
