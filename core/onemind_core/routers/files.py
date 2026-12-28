@@ -23,11 +23,11 @@ from ..context import Gateway
 from ..errors import error_responses
 from ..guard import reads_body
 from ..identity.scopes import ALL, register_route_scope
-from ..files import errors as ferrors, paths
+from ..files import errors as ferrors, paths, recent
 from ..files.access import parse_root
 from ..files.errors import FilesError
-from ..files.media import MediaRefused, MediaUnavailable, can_thumbnail, refusal
-from ..files.preview import INLINE_SAFE, guess_mime
+from ..files.media import THUMB_MAX, MediaRefused, MediaUnavailable, can_thumbnail, refusal
+from ..files.preview import INLINE_SAFE, MIME_HEADER_BYTES, Preview, guess_mime
 from ..files.service import FilesService
 from ..files.store import aware
 from ..files.uploads import TUS_EXTENSIONS, TUS_VERSION, Uploads, parse_metadata, parse_repr_digest
@@ -142,6 +142,20 @@ class FileVersions(BaseModel):
     enabled: bool
     exists: bool
     versions: list[FileVersion]
+
+
+class FileListEntry(BaseModel):
+    id: str | None
+    name: str
+    path: str
+    type: Literal["file", "dir", "symlink", "other"]
+    size: int | None
+    mtime: str
+    changed_at: str
+    mime: str | None = None
+    hash: str | None
+    revision: int | None
+    hidden: bool = Field(description="A dot-prefixed name or an OS or office artifact. Hidden entries remain readable.")
 
 
 # One variant per op, each with the fields that op needs: the schema cannot offer a body the server refuses.
@@ -264,7 +278,7 @@ def file_response(request: Request, cm, inline: bool, cache: str = "private, no-
         if_range = request.headers.get("if-range")
         if rng is not None and if_range is not None and if_range.strip() != etag:
             rng = None  # the file changed since the client's partial copy: send it whole
-        mime = guess_mime(name)
+        mime = guess_mime(name, os.pread(fd, MIME_HEADER_BYTES, 0)) if inline else None
         show_inline = inline and mime in INLINE_SAFE
         headers = {
             "Accept-Ranges": "bytes", "ETag": etag, "Cache-Control": cache,
@@ -323,7 +337,7 @@ def http_date(dt: datetime | None) -> str:
 # #1232: every person role reaches Files for their own data. The scope only opens the route: the handlers
 # (files/access.py) give a person their own Home, the household folder by role, and never another Home.
 # Owner-only routes (quota set, approve, deny) stay unregistered, so they ask for every scope.
-register_route_scope("GET,HEAD", r"/v1/files/(roots|list|stat|preview|thumbnail|details|download|versions|trash|requests|grants)", ("files:use",))
+register_route_scope("GET,HEAD", r"/v1/files/(roots|list|recent|stat|preview|thumbnail|details|download|versions|trash|requests|grants)", ("files:use",))
 register_route_scope("GET,HEAD", r"/v1/files/requests/[^/]+", ("files:use",))
 register_route_scope("POST", r"/v1/files/(ops|grants|requests/[^/]+/cancel)", ("files:use",))
 # Keep filing owner-scoped until owner passkey approval works for Files requests.
@@ -337,6 +351,7 @@ ORDER = 300
 
 def register(app: FastAPI, gw: Gateway) -> None:
     svc = FilesService(gw)
+    recent.ensure_index(svc.index)
     # shared with search/providers.py (its index and grants) and routers/downloads.py
     # (one lock over every write into a space)
     app.state.files_service = svc
@@ -388,7 +403,25 @@ def register(app: FastAPI, gw: Gateway) -> None:
     def roots(p: Principal = Depends(principal)):
         return svc.roots(p)
 
-    @app.get("/v1/files/list", operation_id="files.list", tags=TAG, responses=errs(401, 403, 404, 409, 422, 503))
+    @app.get("/v1/files/recent", operation_id="files.recent", tags=TAG, response_model=list[recent.File],
+             responses={200: {"headers": {"Link": {"schema": {"type": "string"},
+                                                  "description": 'When more results remain, contains rel="next"'}}},
+                        **error_responses(401, 403, 422, 503)},
+             openapi_extra={"security": [{"bearer": ["files:use"]}]})
+    def recent_files(request: Request, response: Response, limit: int = Query(50, ge=1, le=100),
+                     cursor: str | None = Query(None, max_length=256, pattern=r"^[A-Za-z0-9_-]+$"),
+                     p: Principal = Depends(principal)):
+        """Newest added or changed files from the caller's readable roots."""
+        files, next_cursor = recent.page(svc.index, p, svc.readable_roots(p), limit, cursor)
+        if p.kind != "person":
+            svc.event("read", p, {"op": "recent", "count": len(files)})
+        if next_cursor is not None:
+            next_query = urllib.parse.urlencode({"limit": limit, "cursor": next_cursor})
+            response.headers["Link"] = f'<{request.url.path}?{next_query}>; rel="next"'
+        return files
+
+    @app.get("/v1/files/list", operation_id="files.list", tags=TAG, response_model=list[FileListEntry],
+             responses=errs(401, 403, 404, 409, 422, 503))
     def list_folder(request: Request, root: RootQ, path: str = Query("/", max_length=4096),
                     limit: int = Query(100, ge=1, le=500), cursor: str | None = Query(None, max_length=64, json_schema_extra={"pattern": CURSOR_RE}),
                     p: Principal = Depends(principal)):
@@ -398,17 +431,18 @@ def register(app: FastAPI, gw: Gateway) -> None:
     def stat(root: RootQ, path: str = Query("/", max_length=4096), p: Principal = Depends(principal)):
         return svc.stat(p, root, path)
 
-    @app.get("/v1/files/preview", operation_id="files.preview", tags=TAG, responses=errs(401, 403, 404, 409, 422, 503))
+    @app.get("/v1/files/preview", operation_id="files.preview", tags=TAG, response_model=Preview,
+             response_model_exclude_unset=True, responses=errs(401, 403, 404, 409, 422, 503))
     def preview(root: RootQ, path: str = Query(max_length=4096), p: Principal = Depends(principal)):
         return svc.preview(p, root, path)
 
     @app.get("/v1/files/thumbnail", operation_id="files.thumbnail", tags=TAG,
              responses={200: {"description": "A JPEG thumbnail", "content": {"image/jpeg": {}}}, **error_responses(401, 403, 404, 409, 415, 422, 503)})
-    def thumbnail(root: RootQ, path: str = Query(max_length=4096), size: int = Query(256, ge=64, le=1024),
+    def thumbnail(root: RootQ, path: str = Query(max_length=4096), size: int = Query(256, ge=64, le=THUMB_MAX),
                   p: Principal = Depends(principal)):
         """A small JPEG of a photo, made in a sandbox (libvips, no network, no access to other files)."""
         with svc.open_file(p, root, path, "thumbnail") as (fd, st, name):
-            if not can_thumbnail(name):
+            if not can_thumbnail(name) and guess_mime(name, os.pread(fd, MIME_HEADER_BYTES, 0)) != "image/heic":
                 raise FilesError(415, "conflict", "there is no thumbnail for this kind of file", reason="no_thumbnail")
             try:
                 jpeg = svc.media.thumbnail(fd, st.st_size, size)

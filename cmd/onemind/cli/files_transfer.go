@@ -333,6 +333,31 @@ func filesDownloadsCmd(a *App) *cobra.Command {
 			})
 		},
 	})
+	show := &cobra.Command{
+		Use:   "show DOWNLOAD_ID",
+		Short: "Where a download is now: held, in Files, or gone (GET /v1/files/downloads/ID); known for a day after it left",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			return a.read("/v1/files/downloads/"+pathID(args[0]), func(w io.Writer, v any) error {
+				m := obj(v)
+				name, note := str(m["name"]), ""
+				if str(m["verdict"]) == "unscanned" {
+					note = " Not checked for viruses."
+				}
+				switch str(m["state"]) {
+				case "in_files":
+					fmt.Fprintf(w, "%s is in Files: %s%s.%s\n", name, str(m["root"]), str(m["path"]), note)
+				case "gone":
+					fmt.Fprintf(w, "%s is no longer there: it was moved, renamed or deleted.\n", name)
+				case "waiting_for_space":
+					fmt.Fprintf(w, "%s waits until there is room in Files.%s\n", name, note)
+				default:
+					fmt.Fprintf(w, "%s is held. %s\n", name, str(m["reason"]))
+				}
+				return nil
+			})
+		},
+	}
 	release := &cobra.Command{
 		Use:   "release DOWNLOAD_ID",
 		Short: "Ask to move a held download into Files (POST /v1/files/downloads/ID/release); owners only, an owner approves",
@@ -362,7 +387,7 @@ func filesDownloadsCmd(a *App) *cobra.Command {
 		},
 	}
 	discard.Flags().BoolVar(&yes, "yes", false, "confirm")
-	g.AddCommand(release, discard)
+	g.AddCommand(show, release, discard)
 	return g
 }
 

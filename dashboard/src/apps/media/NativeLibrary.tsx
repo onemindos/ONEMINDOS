@@ -11,13 +11,13 @@ type Catalogue = components['schemas']['CatalogueView'];
 type Kind = 'media' | 'news' | 'library';
 const TITLES: Record<Kind, string> = { media: 'Media', news: 'News', library: 'Library' };
 
-export function NativeLibrary({ kind }: { kind: Kind }) {
+export function NativeLibrary({ kind, showTitle = true }: { kind: Kind; showTitle?: boolean }) {
   const sdk = useGateway(useSignedIn().token);
   const view = usePoll(() => viaSdk(() => sdk.call<Catalogue>({
     method: 'GET', path: `/v1/native-library/${kind}`,
   })), 0);
   return <>
-    <PageHeader title={TITLES[kind]} />
+    {showTitle && <PageHeader title={TITLES[kind]} />}
     <Load res={view} what={TITLES[kind]}>{(result) => <Card title={TITLES[kind] === 'News' ? 'Articles' : 'Recently added'}>
       {result.state === 'blocked' ? <p>{result.engine} is blocked by the Market scan.</p>
         : result.state === 'not_installed' ? <p>Install and start {result.engine} from <Link to="/market">Market</Link>.</p>

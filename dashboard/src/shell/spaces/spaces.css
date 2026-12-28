@@ -4,20 +4,7 @@
 /* As tall as the room the desktop leaves above the dock (and above a waiting job, on a phone).
    A flex column keeps the panels' margin inside, or the page would scroll by it. */
 .spaces-workspace { display: flex; flex-direction: column; min-height: 100%; }
-/* The Space's own wallpaper covers the whole screen, also behind the bar and the dock. It is drawn into the body:
-   inside the desktop it would end above the dock, and the wallpaper from Settings would show under it. */
-.spaces-wallpaper {
-  position: fixed; inset: 0; z-index: -1; pointer-events: none;
-  --space-wallpaper: var(--space-light-wallpaper); --space-dim: var(--space-light-dim);
-  --space-veil: color-mix(in srgb, var(--om-color-bg) calc(var(--space-dim) * 100%), transparent);
-  background: linear-gradient(var(--space-veil), var(--space-veil)), var(--space-wallpaper);
-}
-body:has(> .spaces-wallpaper) > .om-cz-wallpaper { display: none; }
-:root[data-theme='dark'] .spaces-wallpaper { --space-wallpaper: var(--space-dark-wallpaper); --space-dim: var(--space-dark-dim); }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) .spaces-wallpaper { --space-wallpaper: var(--space-dark-wallpaper); --space-dim: var(--space-dark-dim); }
-}
-/* The page stands free of the edge. */
+/* The page stands free of the edge; the wallpaper reaches it. */
 .spaces-page { padding: var(--om-space-4) var(--dsk-gap) var(--om-space-6); }
 /* A long page scrolls inside itself, over a wallpaper that stays where it is. A phone scrolls the Space as one. */
 @media (min-width: 641px) {

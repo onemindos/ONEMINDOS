@@ -32,6 +32,7 @@ DELETE /v1/auth/approver-keys/{key_id}  # revoking twice is the same as once: a 
 POST /v1/sites  # The caller supplies a unique site ID. A retry with that ID returns 409 before writing a site or a second creation audit record.
 PUT /v1/assets/{id}/position  # The observation carries its own time: a retry stores the same row, and an older one than the stored position is 409 before anything is written or published.
 PUT /v1/me/spaces  # a required If-Match is consumed by the first save, so a replay cannot write a second revision
+PUT /v1/me/home/pages  # replaces all of this person's Home pages; a required If-Match is consumed by the first save, so a replay gets 412 and writes nothing
 PUT /v1/me/continuity  # replaces this device's one pointer; a replay writes the same pointer and only moves its 12 h clock
 DELETE /v1/me/continuity  # deleting an absent pointer is a no-op (204 again)
 PUT /v1/me/dashboard-card  # replaces the caller's single card; identical saves leave state and audit unchanged

@@ -18,9 +18,14 @@ export function fileLocation(query: URLSearchParams): FileLocation | undefined {
   return { root, path };
 }
 
-export function fileLocationPath({ root, path }: FileLocation): string {
-  return `/files?${new URLSearchParams({ root, path })}`;
+/** select=1 reveals a file in its folder instead of opening its viewer. Existing links keep opening it. */
+export function fileLocationPath({ root, path }: FileLocation, select = false): string {
+  return `/files?${new URLSearchParams({ root, path, ...(select ? { select: '1' } : {}) })}`;
 }
+
+/** A held download's card on Files > Held downloads. */
+export const downloadCardPath = (id: string) => `/files?${new URLSearchParams({ download: id })}`;
+export const NO_LONGER_THERE = 'This file is no longer there.';
 
 export function fileLocationRoot(target: FileLocation, roots: FileRoot[]): FileRoot | undefined {
   return roots.filter(root => root.root === target.root

@@ -33,7 +33,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 it('shows the running version, slots, the offer and the rollback history from the gateway', async () => {
   mount((_, path) => response(path === '/v1/os/updates' ? status : history));
-  expect(await screen.findByRole('heading', { level: 1, name: 'OS updates' })).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { level: 1, name: 'Updates' })).toBeInTheDocument();
   expect(await screen.findByText('0.1.1')).toBeInTheDocument();
   expect(screen.getByText(/Slot A · booted · good · version 0.1.1/)).toBeInTheDocument();
   expect(screen.getByRole('note')).toHaveTextContent('not available yet');

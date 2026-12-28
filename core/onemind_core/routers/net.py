@@ -29,7 +29,7 @@ import uuid
 from dataclasses import replace
 from datetime import timedelta
 from typing import Literal
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from fastapi import Body, Depends, FastAPI, Header, Request, Response
 from fastapi.responses import JSONResponse
@@ -40,6 +40,8 @@ from ..agent_callout import CalloutService
 from ..appsession import (
     COOKIE, COOKIE_WITHOUT_TLS, AppSessions, SealedSession, load_key as load_app_session_key,
 )
+from ..screenapps import APP_HOST, ScreenAppHandoffs, dashboard_request
+from ..screenpeer import from_box_screen
 from ..auth import Principal
 from ..ca import MESH_NETS, BoxCA, box_name_from_hostname
 from ..context import Gateway
@@ -66,7 +68,7 @@ from ..phonepair import PhoneDisplay
 from ..reach import ReachBody, ReachParams, ReachService
 from ..netpath import PathClassifier, parse_networks
 from ..proxy import (
-    AppProxy, AppProxyMiddleware, KubectlServiceResolver, gateway_session_resolver, sharing_check, sign_in_watch,
+    AppProxy, AppProxyMiddleware, Decision, KubectlServiceResolver, gateway_session_resolver, sharing_check, sign_in_watch,
 )
 
 
@@ -361,7 +363,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
         browsers=getattr(app.state, "browsers", None),  # routers/browsers.py (#692)
     )
     app.state.app_proxy = proxy
-    app.add_middleware(AppProxyMiddleware, proxy=proxy)
+    screen_handoffs = ScreenAppHandoffs(gw.clock)
+    app.add_middleware(AppProxyMiddleware, proxy=proxy, screen_handoffs=screen_handoffs, app_sessions=app_sessions)
 
     # ---- background work ----------------------------------------------------------------------------
     tasks: list[asyncio.Task] = []
@@ -846,6 +849,25 @@ def register(app: FastAPI, gw: Gateway) -> None:
             raise ApiError(403, "permission_denied", "only people open apps")
         ctx = ctx_of(request)
         browser = ctx.session if ctx is not None and ctx.session is not None and ctx.session.transport == "cookie" else None
+        screen_host = request.headers.get("X-OneMind-Screen-App")
+        if screen_host is not None:
+            if (not dashboard_request(request) or not from_box_screen(request)
+                    or browser is None or not browser.screen or not browser.screen_app_epoch
+                    or request.headers.get("authorization")
+                    or not APP_HOST.fullmatch(screen_host)):
+                raise ApiError(404, "not_found", "no such resource")
+            sealed = SealedSession(browser.id, screen_epoch=browser.screen_app_epoch)
+            cookie, _ = app_sessions.mint(sealed, None, screen_host=screen_host)
+            status, _, route = proxy.decide_session(
+                {"host": screen_host, "cookie": f"{app_cookie}={cookie}"}, screen_host.split(".", 1)[0], "lan")
+            if status != Decision.ALLOW or route is None:
+                raise ApiError(404, "not_found", "no such resource")
+            code = screen_handoffs.issue(screen_host, sealed)
+            if code is None:
+                raise ApiError(503, "unavailable", "could not open the app")
+            return Response(status_code=204, headers={"X-OneMind-App-Handoff": code,
+                                                      "X-OneMind-App-Name": quote(route.name or route.app_id),
+                                                      "Cache-Control": "no-store"})
         token = request.headers.get("authorization", "").partition(" ")[2].strip()
         if browser is None and not token:
             raise ApiError(401, "unauthenticated", "sign in first")  # nothing an app credential could stand for

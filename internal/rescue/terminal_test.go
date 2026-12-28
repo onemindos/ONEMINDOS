@@ -399,14 +399,18 @@ func terminalInAPI(b []byte) ([]string, error) {
 		schemas + "ProgramOpened/properties/program/anyOf/0/enum/1": "terminal",
 		open + "requestBody" + asJSON:                               "#" + schemas + "ProgramOpen",
 		open + "responses/200" + asJSON:                             "#" + schemas + "ProgramOpened",
+		schemas + "ProgramOpen/properties/program (key)":            "program",
 		schemas + "ProgramOpened/properties/program (key)":          "program",
 		schemas + "ProgramOpened/properties/came_forward (key)":     "came_forward",
 	}
 	var wrong []string
 	seen := map[string]bool{}
 	walkJSON(doc, "", func(place, text string) {
-		field, isField := strings.CutPrefix(place, schemas+"ProgramOpened/properties/")
-		isField = isField && strings.HasSuffix(field, " (key)") && !strings.Contains(field, "/")
+		isField := false // of the request or of the answer
+		for _, form := range []string{"ProgramOpen", "ProgramOpened"} {
+			field, in := strings.CutPrefix(place, schemas+form+"/properties/")
+			isField = isField || in && strings.HasSuffix(field, " (key)") && !strings.Contains(field, "/")
+		}
 		if !isField && !strings.Contains(strings.ToLower(text), "terminal") && !strings.Contains(text, schemas+"ProgramOpen") {
 			return
 		}
@@ -467,6 +471,9 @@ func TestNoTerminalInTheGatewaySurface(t *testing.T) {
 		},
 		"a second answer": func(d map[string]any) {
 			object(d, "paths", "/v1/instance/screen/open", "post", "responses")["201"] = map[string]any{"$ref": "#/components/schemas/ProgramOpened"}
+		},
+		"input going in": func(d map[string]any) {
+			object(d, "components", "schemas", "ProgramOpen", "properties")["input"] = map[string]any{"type": "string"}
 		},
 		"output coming back": func(d map[string]any) {
 			object(d, "components", "schemas", "ProgramOpened", "properties")["output"] = map[string]any{"type": "string"}

@@ -7,21 +7,22 @@ import { App } from '../App';
 import { DEMO_TOKENS } from '../api/fixtures';
 import { MockApi } from '../api/mock';
 import { SessionProvider } from '../session';
-import { spacesResponse } from '../test/spacesHub';
+import { newSpacesDocument, spacesResponse } from '../test/spacesHub';
 
 const people = [{ person_id: 'owner', role: 'owner', home: true }, { person_id: 'guest', role: 'guest', home: false }];
 const off = { service: { available: false, reason: 'smb_unavailable', message: 'This box has no file-sharing service yet.', reach: ['lan', 'mesh'] }, people, shares: [] };
 const on = { service: { available: true, reason: null, message: null, reach: ['lan', 'mesh'] }, people, shares: [] };
 const shared = { ...on, shares: [{ id: 'shr_1', kind: 'home', person_id: 'owner', name: 'owner', root: 'home:owner', state: 'active', quota_bytes: null }] };
+const sharingDesktop = newSpacesDocument({ spaces: newSpacesDocument().spaces.map(space => ({ ...space, kind: 'desktop' })) });
 function response(value: unknown, code = 200) { return new Response(JSON.stringify(value), { status: code, headers: { 'content-type': 'application/json' } }); }
 
 function mount(route: (method: string, path: string, body: unknown) => Response, token = 'owner-demo') {
   const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(url)).pathname;
     const method = init?.method ?? 'GET';
-    if (method === 'GET' && path === '/v1/me/spaces') return spacesResponse();
+    if (method === 'GET' && path === '/v1/me/spaces') return spacesResponse(sharingDesktop);
     if (method === 'GET' && path === '/v1/builtin-apps') return response([]);
-    if (path === '/v1/shares/smb' || path.startsWith('/v1/shares/smb/') || (method === 'POST' && path === '/v1/actions')) {
+    if (path === '/v1/shares/smb' || path.startsWith('/v1/shares/smb/') || path === '/v1/actions') {
       return route(method, path, init?.body ? JSON.parse(String(init.body)) : undefined);
     }
     return response({ error: 'not_found', message: 'No fixture for this route' }, 404);

@@ -238,6 +238,23 @@ describe('CommandPalette', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
+  it('opens Apps by keyboard with its canonical name and shared icon', async () => {
+    const onRun = vi.fn();
+    const user = userEvent.setup();
+    const data = { now: 0, apps: [], nodes: [], pending: [], canApprove: false };
+    const commands = buildCommands({ ...data, appsHref: '/spaces-apps' });
+    render(<CommandPalette open onClose={() => {}} commands={commands} onRun={onRun} />);
+    const search = screen.getByRole('combobox');
+    await user.type(search, 'apps');
+    const apps = screen.getByRole('option', { name: 'Apps' });
+    expect(apps.querySelector('[data-hue="apps"] svg')).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Market' }).querySelector('[data-hue="market"] svg')).toBeInTheDocument();
+    expect(search).toHaveAttribute('aria-activedescendant', apps.id);
+    await user.keyboard('{Enter}');
+    expect(onRun).toHaveBeenCalledWith(expect.objectContaining({ title: 'Apps', href: '/spaces-apps' }));
+    expect(buildCommands({ ...data, appsHref: null }).map(command => command.id)).not.toContain('go:apps');
+  });
+
   it('does not run a blocked option; it reads the reason instead', async () => {
     const onRun = vi.fn();
     const user = userEvent.setup();

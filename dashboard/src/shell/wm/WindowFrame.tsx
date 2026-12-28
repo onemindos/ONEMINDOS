@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { AppIcon, Icon } from '@onemind/ui';
+import { Unseen } from '../../lib/hooks';
 import { COMPACT_WINDOWS, parentPath } from '../DesktopShell';
 import { WindowId } from './beforeClose';
 import { ScreenRoutes } from './ScreenRoutes';
@@ -9,9 +10,14 @@ import { useWindowNames } from '../windowIdentity';
 import { useKeymap } from '../keys/useKeymap';
 import { SnapFlyout } from './SnapFlyout';
 import { adjust, beginDrag, EDGES, smallest, smallestPercent, type Handle } from './geometry';
-import { WORKSPACES, type DesktopWindow, type Rect } from './store';
+import { HOME_COLUMN, WORKSPACES, type DesktopWindow, type Rect } from './store';
 import { SNAP_LAYOUTS, snapRect, step } from './tiling';
 import './snap.css';
+
+const INITIAL_WINDOW_SIZE: Readonly<Partial<Record<string, { width: number; height: number }>>> = {
+  home: { width: 1040, height: 680 },
+  files: { width: 960, height: 640 },
+};
 
 const HOVER_OPEN_MS = 350;
 const HOVER_CLOSE_MS = 250;
@@ -31,11 +37,14 @@ interface Props {
   narrow: boolean;
   /** False when the window lives on another workspace. */
   here: boolean;
+  /** Nobody can see it now. */
+  unseen: boolean;
   /** Where tiling puts this window, when tiling is on. */
   tile?: Rect;
   /** Absent where the window's menu in the bar has it. */
   onSend?(workspace: number): void;
-  onPosition(rect: Rect): void;
+  /** `byItself`: the first size of a new window, not a person's choice. */
+  onPosition(rect: Rect, byItself?: boolean): void;
   /** A half, a quarter or, for all of the stage, full size. `from` is where a drag began. */
   onSnap(rect: Rect, from?: Rect): void;
   onMax(): void;
@@ -43,7 +52,7 @@ interface Props {
   onMinimise(): void;
   onMakePanel?(): void;
 }
-export function WindowFrame({ item, z, active, narrow, here, tile, onSend, onPosition, onSnap, onMax, onClose, onMinimise, onMakePanel }: Props) {
+export function WindowFrame({ item, z, active, narrow, here, unseen, tile, onSend, onPosition, onSnap, onMax, onClose, onMinimise, onMakePanel }: Props) {
   const navigate = useNavigate();
   const label = useId();
   const frame = useRef<HTMLElement>(null);
@@ -51,7 +60,8 @@ export function WindowFrame({ item, z, active, narrow, here, tile, onSend, onPos
   const { id, path, rect, maximised, ws } = item;
   /** Where the window would go if it were let go now. */
   const [landing, setLanding] = useState<Rect | null>(null);
-  const { title, icon, app } = useWindowNames().identify(path);
+  const { title, icon, app, screenApp, source } = useWindowNames().identify(path);
+  const tileApp = app ?? screenApp;
   // Buttons still say what they do while the title is empty.
   const called = title || 'window';
   // Snap layouts (Atlas 01b): only for a free window on a wide screen (tiling and phones place windows themselves).
@@ -94,6 +104,20 @@ export function WindowFrame({ item, z, active, narrow, here, tile, onSend, onPos
     'snap-down': () => (active && here && canSnap ? place('down') : false),
   });
   const up = parentPath(path.split(/[?#]/)[0]!);
+  const sizedWindow = useRef(false);
+  useLayoutEffect(() => {
+    const initial = INITIAL_WINDOW_SIZE[id];
+    if (!initial || narrow || maximised || tile || sizedWindow.current) return;
+    const stage = frame.current?.parentElement?.getBoundingClientRect();
+    if (!stage?.width || !stage.height) return;
+    sizedWindow.current = true;
+    // Files can tell a fresh window from a saved rectangle, even when the rectangles match.
+    if (id === 'files' && !item.needsInitialSize) return;
+    if (id === 'home' && (rect.x < HOME_COLUMN || rect.width !== 100 - HOME_COLUMN - 10 || rect.height !== 84)) return;
+    const width = Math.min(100, initial.width * 100 / stage.width);
+    const height = Math.min(100, initial.height * 100 / stage.height);
+    onPosition({ x: (100 - width) / 2, y: (100 - height) / 2, width, height }, true);
+  }, [id, item.needsInitialSize, maximised, narrow, onPosition, rect, tile]);
   const stageOf = () => frame.current?.parentElement?.getBoundingClientRect();
   function pointerDown(e: PointerEvent<HTMLButtonElement>, handle: Handle) {
     if (e.button !== 0 || narrow || tile || (maximised && handle !== 'move')) return;
@@ -151,13 +175,13 @@ export function WindowFrame({ item, z, active, narrow, here, tile, onSend, onPos
   const activate = () => { if (!active) navigate(path); };
   return <>
   {landing && <div className="wm-landing" aria-hidden="true" style={{ zIndex: z, left: `${landing.x}%`, top: `${landing.y}%`, width: `${landing.width}%`, height: `${landing.height}%` }} />}
-  <section ref={frame} data-window-id={id} className="dsk-window wm-frame" hidden={item.minimised || !here} data-tiled={!full && tile ? '' : undefined} data-full={full || undefined} style={style} aria-labelledby={label}
+  <section ref={frame} data-window-id={id} className="dsk-window wm-frame" hidden={item.minimised || !here} data-tiled={!full && tile ? '' : undefined} data-full={full || undefined} data-unseen={unseen || undefined} style={style} aria-labelledby={label}
     data-size={COMPACT_WINDOWS.has(id) ? 'compact' : undefined} onPointerDownCapture={activate} onFocusCapture={activate}>
     <span id={label} className="om-visually-hidden">{title}</span>
     <div className="dsk-window-bar wm-titlebar">
       {up && <button className="dsk-wbtn" aria-label="Back" onClick={() => navigate(up)}><Icon name="chevron" className="dsk-flip" size={18} /></button>}
       {/* The title bar names the window for the eye; assistive tech hears the name once, from the region's label. */}
-      <span className="wm-title" aria-hidden="true">{app ? <AppIcon app={app} size={18} /> : <Icon name={icon} size={16} />}<span className="wm-title-text">{title}</span></span>
+      <span className="wm-title" aria-hidden="true">{tileApp ? <AppIcon app={tileApp} source={source ?? "onemind"} size={18} /> : <Icon name={icon} size={16} />}<span className="wm-title-text">{title}</span></span>
       {!narrow && <button className="wm-move" aria-label={`Move ${called}`} title="Drag or use arrow keys to move. Double-click for full size and back." {...interaction('move')} onDoubleClick={onMax} />}
             {!narrow && onSend && <button className="dsk-wbtn wm-send" aria-label={`Workspace ${ws + 1}: Send ${called} to workspace ${(ws + 1) % WORKSPACES + 1}`} title={`On workspace ${ws + 1}. Send to the next one (Alt Shift 1 to 4 picks directly)`} onClick={() => onSend((ws + 1) % WORKSPACES)}>{ws + 1}</button>}
       {onMakePanel && <button type="button" className="om-btn om-btn-sm om-btn-secondary" onClick={onMakePanel}>Make panel</button>}
@@ -176,7 +200,7 @@ export function WindowFrame({ item, z, active, narrow, here, tile, onSend, onPos
       <button className="dsk-wbtn dsk-close" aria-label={`Close ${called}`} onClick={onClose}><Icon name="x" size={18} /></button>
     </div>
     <div inert={!active} aria-hidden={!active || undefined} tabIndex={0} className="dsk-window-body">
-      <WindowId.Provider value={id}><ScreenRoutes location={path} /></WindowId.Provider>
+      <WindowId.Provider value={id}><Unseen.Provider value={unseen}><ScreenRoutes location={path} /></Unseen.Provider></WindowId.Provider>
     </div>
     {!full && !tile && EDGES.map(edge => <button key={edge} className="wm-edge" data-edge={edge} aria-label={`Resize ${called} (${edge.toUpperCase()})`} {...interaction(edge)} />)}
   </section>

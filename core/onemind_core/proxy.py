@@ -77,7 +77,9 @@ from urllib.parse import quote, urlsplit
 
 import h11
 from websockets.asyncio.client import connect as ws_connect
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
+from starlette.responses import HTMLResponse
 from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidStatus
 
 from .appsession import COOKIE, SealedSession
@@ -86,8 +88,10 @@ from .browsers import BrowserProfiles, BrowserSpec, browser_spec, split_host_lab
 from .catalog import APP_ID_RE, Catalog
 from .domain_tls import SCOPE_DOMAIN_KEY
 from .domains import DomainService, public_hostname
-from .errors import ApiError
+from .errors import ApiError, error_response
+from .screenapps import APP_HOST, CODE, DASHBOARD_ORIGIN, OPEN_PREFIX, REDEEM_PATH, opening_page
 from .netpath import EDGE_PATHS, SCOPE_PATH_KEY, NetPath, PathClassifier, tier_admits
+from .screenpeer import from_box_screen
 
 log = logging.getLogger("onemind.proxy")
 
@@ -187,7 +191,7 @@ def _bearer_or_cookie(headers: dict[str, str], cookies: dict[str, str], cookie: 
     value = cookies.get(cookie, "").strip()
     if app_sessions is None or not value:
         return value
-    return app_sessions.credential(value) or ""
+    return app_sessions.credential(value, host=headers.get("host")) or ""
 
 
 def _browser_cookie(headers: dict[str, str], cookie: str, app_sessions) -> str | None:
@@ -297,7 +301,7 @@ def sign_in_watch(filters: list, app_sessions, open_session: OpenSession, cookie
             return None  # a credential that ended a moment ago is not this: it is watched, and the first look says no
 
         def still_open() -> bool:
-            sealed = app_sessions.credential(value, past_hour=True)
+            sealed = app_sessions.credential(value, past_hour=True, host=headers.get("host"))
             if not isinstance(sealed, SealedSession):
                 return False  # its credential was cleared
             request, now = _probe(sealed, [], path, open_session)
@@ -741,6 +745,34 @@ def _same_origin(origin: str | None, scope: Scope) -> bool:
     return origin is None or (urlsplit(origin).hostname or "") == _host(scope)
 
 
+# What a page on another address may ask of the box's own address, besides loading a page of ours (below). Both are for
+# our own pages on file://, which a browser calls foreign: the starting page asks whether the gateway answers, and the
+# hand-off after a sign-in at the lock posts its one-time code to a route that checks the page and the code itself.
+FOREIGN_PAGES_MAY = frozenset({("GET", "/healthz"), ("POST", "/v1/auth/screen/handoff/redeem")})
+OWN_PATHS = ("/v1", "/.onemind")
+
+
+def _own_address_admits(scope: Scope, headers: dict[str, str]) -> bool:
+    """Whether a request to localhost, 127.0.0.1 or [::1] may go on. A page of an installed app must never act as the
+    dashboard or as one of OneMind's programs there, so a request that names a foreign page is refused, except
+    FOREIGN_PAGES_MAY and a plain top-level page load, which changes nothing and which the other page cannot read.
+
+    The whole origin counts here, not only the host name (_same_origin): another port is another program's page."""
+    own = ("https" if scope.get("scheme") in ("https", "wss") else "http") + "://" + headers.get("host", "")
+    origin, referrer = headers.get("origin"), headers.get("referer", "")
+    if (headers.get("sec-fetch-site") in (None, "none", "same-origin") and origin in (None, own)
+            and (referrer in ("", own) or referrer.startswith(own + "/"))):
+        return True
+    if scope["type"] != "http":
+        return False
+    method, path = scope.get("method"), scope.get("path", "")
+    if (method, path) in FOREIGN_PAGES_MAY:
+        return True
+    return (method == "GET" and origin in (None, "null") and headers.get("sec-fetch-mode") == "navigate"
+            and headers.get("sec-fetch-dest") == "document"
+            and not any(path == p or path.startswith(p + "/") for p in OWN_PATHS))
+
+
 def _sets_session_cookie(name: bytes, value: bytes) -> bool:
     if name.lower() != b"set-cookie":
         return False
@@ -821,15 +853,62 @@ def unavailable_text(name: str, status: str) -> tuple[str, bool]:
 class AppProxyMiddleware:
     """ASGI middleware: app requests are proxied, everything else goes to the gateway app."""
 
-    def __init__(self, app: Callable, proxy: AppProxy):
+    def __init__(self, app: Callable, proxy: AppProxy, screen_handoffs=None, app_sessions=None):
         self.app = app
         self.proxy = proxy
+        self.screen_handoffs = screen_handoffs
+        self.app_sessions = app_sessions
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] not in ("http", "websocket"):
             return await self.app(scope, receive, send)
         matched = self.proxy.match(scope)
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
+        host = _host(scope).rstrip(".")
+        screen_app = self.screen_handoffs is not None and host.endswith(".localhost") and host.count(".") == 1
+        if (self.screen_handoffs is not None and host in ("localhost", "127.0.0.1", "[::1]")
+                and not _own_address_admits(scope, headers)):
+            if scope["type"] == "websocket":
+                return await self._screen_denied(scope, send)
+            # In the gateway's own words, so the other page cannot tell this refusal from a route's.
+            return await error_response(404, "not_found", "not found")(scope, receive, send)
+        if (self.screen_handoffs is not None and headers.get("host") == "localhost:8080"
+                and scope.get("path", "").startswith(OPEN_PREFIX)):
+            return await self._open_screen(scope, receive, send, headers)
+        window_authorization = None
+        if screen_app:
+            address = headers.get("host", "")
+            if (not APP_HOST.fullmatch(address) or scope.get("scheme") not in ("http", "ws")
+                    or not from_box_screen(Request({**scope, "type": "http"}))):
+                return await self._screen_denied(scope, send)
+            app_id = address.split(".", 1)[0]
+            if scope.get("path") == REDEEM_PATH:
+                return await self._redeem_screen(scope, receive, send, headers, address, app_id)
+            origin = headers.get("origin")
+            if (headers.get("sec-fetch-site") not in (None, "none", "same-origin")
+                    or (origin is not None and origin != "http://" + address)
+                    or headers.get("sec-fetch-dest") == "serviceworker" or "service-worker" in headers):
+                return await self._screen_denied(scope, send)
+            cookie = parse_cookies(headers.get("cookie", "")).get(self.app_sessions.cookie, "")
+            if not self.app_sessions.credential(cookie, host=address, screen_only=True):
+                if scope["type"] == "websocket":
+                    return await self._screen_denied(scope, send)
+                return await _plain(send, 401, DENY_TEXT[401])
+            # The per-window cookie is the only sign-in at this origin, so the header is taken out before anyone is
+            # signed in. The app's own one goes on to the app below, as on its named address (#824).
+            window_authorization = headers.pop("authorization", None)
+            matched = (app_id, "")
+            if scope["type"] == "http":
+                original_send = send
+
+                async def no_store(message: dict) -> None:
+                    if message["type"] == "http.response.start":
+                        outgoing = [(key, value) for key, value in message.get("headers", [])
+                                    if key.lower() != b"cache-control"]
+                        message = {**message, "headers": [*outgoing, (b"cache-control", b"no-store")]}
+                    await original_send(message)
+
+                send = no_store
         domains = self.proxy.public_domains
         outside_gateway = (matched is None and domains is not None and self.proxy.path_of(scope, headers) == "public"
                            and public_hostname(_host(scope)) not in domains.gateway_names)
@@ -847,12 +926,14 @@ class AppProxyMiddleware:
                 if not _same_origin(headers.get("origin"), scope):
                     return await _plain(send, 403, DENY_TEXT[Decision.FORBIDDEN])
                 return await self.app(scope, receive, send)
-        path = self.proxy.path_of(scope, headers)
+        path = "lan" if screen_app else self.proxy.path_of(scope, headers)
         status, session, route = self.proxy.decide_session(headers, app_id, path)
         principal = session.principal
+        if window_authorization and principal is not None and not self.proxy.onemind_credential(window_authorization):
+            session = replace(session, app_authorization=window_authorization)
         if scope["type"] == "websocket":
             return await self._websocket(scope, receive, send, app_id, status, session, route, prefix, headers, path)
-        if principal is None:
+        if principal is None and not screen_app:
             own = self.proxy.own_auth_route(app_id, headers.get("host", ""), scope.get("method", "GET"),
                                             scope.get("path", "")[len(prefix):], path)
             if own is not None:
@@ -879,6 +960,62 @@ class AppProxyMiddleware:
         assert principal is not None and route is not None
         await self._http(scope, receive, send, principal, route, prefix, page, session.app_authorization,
                          self.proxy.watched(session, route.app_id, path))
+
+    async def _screen_denied(self, scope: Scope, send: Send) -> None:
+        if scope["type"] == "websocket":
+            return await send({"type": "websocket.close", "code": 1008})
+        await _plain(send, 404, DENY_TEXT[Decision.NOT_FOUND])
+
+    async def _open_screen(self, scope: Scope, receive: Receive, send: Send, headers: dict[str, str]) -> None:
+        app_id = scope["path"][len(OPEN_PREFIX):]
+        host = f"{app_id}.localhost:8080"
+        if (scope["type"] != "http" or scope.get("method") != "GET" or scope.get("scheme") != "http"
+                or scope.get("query_string") or not APP_HOST.fullmatch(host)
+                or headers.get("sec-fetch-site") != "same-origin"
+                or headers.get("sec-fetch-mode") != "navigate" or headers.get("sec-fetch-dest") != "document"
+                or not from_box_screen(Request(scope))):
+            return await self._screen_denied(scope, send)
+
+        # This document alone can send a form to this one app. The dashboard's
+        # own CSP still confines all its forms to its own origin.
+        await opening_page(host)(scope, receive, send)
+
+    async def _redeem_screen(self, scope: Scope, receive: Receive, send: Send, headers: dict[str, str],
+                             host: str, app_id: str) -> None:
+        if (scope["type"] != "http" or scope.get("method") != "POST" or scope.get("query_string")
+                or headers.get("origin") != DASHBOARD_ORIGIN
+                or headers.get("sec-fetch-mode") != "navigate"
+                or headers.get("sec-fetch-dest") != "document"
+                or headers.get("content-type", "").partition(";")[0] != "application/x-www-form-urlencoded"):
+            return await self._screen_denied(scope, send)
+        body = bytearray()
+        while True:
+            message = await receive()
+            if message["type"] != "http.request":
+                return
+            chunk = message.get("body", b"")
+            if len(body) + len(chunk) > 48:
+                return await self._screen_denied(scope, send)
+            body.extend(chunk)
+            if not message.get("more_body", False):
+                break
+        match = CODE.fullmatch(body)
+        sealed = self.screen_handoffs.redeem(host, match[1].decode("ascii")) if match else None
+        if sealed is None:
+            return await self._screen_denied(scope, send)
+        cookie, lifetime = self.app_sessions.mint(sealed, None, screen_host=host)
+        status, _, route = await run_in_threadpool(
+            self.proxy.decide_session, {"host": host, "cookie": f"{self.app_sessions.cookie}={cookie}"}, app_id, "lan")
+        if status != Decision.ALLOW or route is None:
+            return await self._screen_denied(scope, send)
+        # Establish an app-origin document before navigating. A redirect from
+        # the dashboard's POST can otherwise withhold a Strict cookie.
+        response = HTMLResponse(f'<!doctype html><meta charset="utf-8"><title>{html.escape(route.name or app_id)}</title>'
+                                '<meta http-equiv="refresh" content="0;url=/"><a href="/">Open app</a>',
+                                headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+                                         "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"})
+        response.set_cookie(self.app_sessions.cookie, cookie, max_age=lifetime, httponly=True, samesite="strict")
+        await response(scope, receive, send)
 
     # ---- HTTP --------------------------------------------------------------------------------------
     async def _http(self, scope: Scope, receive: Receive, send: Send, principal: Principal | None,

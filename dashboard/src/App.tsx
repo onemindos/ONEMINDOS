@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Route table. Signed out: the sign-in screen. Signed in: per-person appearance (CustomizeProvider),
 // one shared hub poll (HubProvider), the shell, and the screens of docs/design/IA.md.
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ScreenRoutes } from './shell/wm/ScreenRoutes';
 import { Button, CustomizeProvider, ToastProvider, WallpaperLayer, clearPreferences, nativeContextMenu } from '@onemind/ui';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -21,7 +21,7 @@ import { BoxCodeHost } from './lib/boxcode';
 import { VerificationHost } from './lib/verification';
 import { Shell } from './shell/Shell';
 import { LockScreen } from './shell/lock/LockScreen';
-import { inKiosk, useDesktopFallback, useNativeScreenCover } from './shell/lock/state';
+import { inKiosk, useDesktopFallback, useNativeScreenCover, useSigningOut } from './shell/lock/state';
 import { KioskKeyboard } from './shell/keyboard/KioskKeyboard';
 import { KioskScreenCode } from './shell/KioskScreenCode';
 import { DevLayerBanner } from './components/DevLayerBanner';
@@ -119,6 +119,7 @@ export function App({ mock, invite: opened }: { mock: boolean; invite?: string }
   const { session, locked, waiting, leaveLock, leave } = useSession();
   const nativeCover = useNativeScreenCover();
   const desktopFallback = useDesktopFallback(!mock && !locked && (!session || waiting === 'screen_locked'));
+  const signingOut = useSigningOut(!!session);
   const [invite, setInvite] = useState(() => opened ?? takeInvite());
   const [arrival, setArrival] = useState<Arrival>();
   useEffect(() => { if (!session) setArrival(undefined); }, [session]);
@@ -130,6 +131,12 @@ export function App({ mock, invite: opened }: { mock: boolean; invite?: string }
     return () => window.removeEventListener('contextmenu', onContextMenu);
   }, []);
   const update = useUpdateNeeded();
+  const last = useRef(session?.person);
+  useLayoutEffect(() => {
+    if (locked) return; // Still the same person's page.
+    if (!session || session.person !== last.current) document.documentElement.removeAttribute('data-theme');
+    last.current = session?.person;
+  }, [locked, session]);
   return (
     <LocaleProvider person={session?.person ?? null}>
       <ErrorBoundary>
@@ -145,7 +152,8 @@ export function App({ mock, invite: opened }: { mock: boolean; invite?: string }
             {/* The open work stays as it is behind the lock; nothing of it is shown. */}
             {session ? <div style={{ display: waiting ? 'none' : 'contents' }}>{invite ? <InviteWhileSignedIn onStay={() => setInvite('')} />
               : <SignedInApp key={session.key} arrival={arrival} onArrivalDone={() => setArrival(undefined)} />}</div>
-              : !waiting && !desktopFallback && <SignIn mock={mock} invite={invite} onInviteDone={() => setInvite('')} onArrived={setArrival} />}
+              : !waiting && !desktopFallback && (signingOut ? <SignInCard><h1>{t('signingOut')}</h1><p role="status" className="om-hint">{t('waiting.asking.hint')}</p></SignInCard>
+                : <SignIn mock={mock} invite={invite} onInviteDone={() => setInvite('')} onArrived={setArrival} />)}
           </>}
         </ToastProvider>
       </ErrorBoundary>

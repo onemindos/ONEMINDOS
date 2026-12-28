@@ -2,7 +2,7 @@
 // WO-75, points 5 and 6 in the whole app: what the dock and the Apps list have at the box's own screen, and only there.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/types';
 import { renderApp } from '../test/helpers';
 import { ASK_ELSEWHERE_MS, ASK_MS, OPEN_TIMEOUT_MS, failureSentence } from './boxScreen';
@@ -16,6 +16,9 @@ type Hub = {
   count?: number;
   recoveryLocks: number;
   opened: { program: string; auth: string | null }[];
+  /** The question whether the box's lock takes over after a sign-out: what was sent, and the answer. */
+  seatAsked: unknown[];
+  seat: () => Response | Promise<Response>;
 };
 let hub: Hub;
 let store: Storage;
@@ -32,7 +35,7 @@ function memory(): Storage {
 beforeEach(() => {
   store = memory(); // Node 25 shadows jsdom's localStorage (see test/setup.ts)
   Object.defineProperty(window, 'localStorage', { value: store, configurable: true });
-  hub = { screen: AT_THE_BOX, asked: 0, countReads: 0, recoveryLocks: 0, opened: [], open: (program) => Response.json({ program, came_forward: false }) };
+  hub = { screen: AT_THE_BOX, asked: 0, countReads: 0, recoveryLocks: 0, opened: [], seatAsked: [], seat: () => Response.json({ error: 'not_found' }, { status: 404 }), open: (program) => Response.json({ program, came_forward: false }) };
   vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
     const { pathname: path, searchParams } = new URL(input, window.location.origin);
     if (path === '/v1/instance/screen') {
@@ -48,6 +51,10 @@ beforeEach(() => {
       const { program } = JSON.parse(String(init?.body)) as { program: string };
       hub.opened.push({ program, auth: new Headers(init?.headers).get('Authorization') });
       return hub.open(program, init?.signal);
+    }
+    if (path === '/v1/auth/screen/handoff/idle') {
+      hub.seatAsked.push(JSON.parse(String(init?.body)));
+      return hub.seat();
     }
     if (path === '/v1/auth/screen/handoff/fallback-lock') {
       expect(init?.method).toBe('POST');
@@ -141,7 +148,106 @@ it('signs out on another device without requesting the box program count', async
   await userEvent.click(leave.getByRole('button', { name: /^Sign out/ }));
   await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull());
   expect(hub.countReads).toBe(0);
+  expect(hub.seatAsked).toEqual([]);
   expect(screen.queryByRole('dialog', { name: 'Sign out of this screen?' })).toBeNull();
+});
+
+describe('the window that the box\'s own bar opens to sign out', () => {
+  const address = '/?kiosk=1&open=sign-out'; // without desktop=1, so nothing has asked about the lock before
+  const watched = () => Response.json({ lease_ms: 0, covered: false, fresh: false });
+  const never = () => new Promise<Response>(() => undefined);
+  const formTitle = () => screen.findByRole('heading', { level: 1, name: 'Sign in to OneMind' });
+  let watch: MutationObserver | undefined;
+  beforeEach(() => window.history.replaceState(null, '', address));
+  afterEach(() => {
+    watch?.disconnect();
+    window.history.replaceState(null, '', '/');
+    sessionStorage.removeItem('onemind.kiosk');
+  });
+
+  /** Opens the window and keeps every field and title of the sign-in page that was drawn at any moment. */
+  function openWindow() {
+    const seen = { fields: 0, titles: new Set<string>() };
+    watch = new MutationObserver(() => {
+      seen.fields += document.querySelectorAll('.dash-signin input, .dash-signin form').length;
+      const title = document.querySelector('.dash-signin h1')?.textContent;
+      if (title) seen.titles.add(title);
+    });
+    watch.observe(document.body, { childList: true, subtree: true });
+    return { seen, app: renderApp({ token: 'owner-demo', mock: false, route: address }) };
+  }
+  const question = () => screen.findByRole('dialog', { name: 'Sign out of this screen?' }, { timeout: 4_000 });
+  const confirm = async () => fireEvent.click(within(await question()).getByRole('button', { name: 'Sign out' }));
+
+  it.each([0, 1])('shows "Signing out…" and never the form, with %i open programs', async (count) => {
+    hub.count = count;
+    hub.seat = watched;
+    const { seen } = openWindow();
+    if (count) await confirm();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Signing out…' }, { timeout: 4_000 })).toBeVisible();
+    expect(seen).toEqual({ fields: 0, titles: new Set(['Signing out…']) });
+    // With a dialog the lock is asked about again when the button is pressed, however long the dialog was open.
+    expect(hub.seatAsked).toEqual(Array.from({ length: count + 1 }, () => ({ minutes: 0, arrival: true })));
+  });
+
+  it('shows no form after a dialog that was open for longer than an answer is good for', async () => {
+    hub.count = 1;
+    hub.seat = watched;
+    const { seen } = openWindow();
+    await question();
+    const now = performance.now();
+    vi.spyOn(performance, 'now').mockImplementation(() => now + 60_000);
+    await confirm();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Signing out…' })).toBeVisible();
+    expect(seen.fields).toBe(0);
+    vi.mocked(performance.now).mockRestore();
+  });
+
+  it.each([0, 1])('shows the form at once on a box without that lock, with %i open programs', async (count) => {
+    hub.count = count;
+    const { seen } = openWindow();
+    if (count) await confirm();
+    expect(await formTitle()).toBeVisible();
+    expect(seen.titles).not.toContain('Signing out…');
+    expect(hub.seatAsked).toHaveLength(count + 1);
+  });
+
+  it.each([
+    ['fails', 0, () => Promise.reject(new TypeError('Failed to fetch')), 0],
+    ['fails', 1, () => Promise.reject(new TypeError('Failed to fetch')), 0],
+    ['is refused as too many', 0, () => Response.json({ error: 'rate_limited' }, { status: 429 }), 0],
+    ['meets an error of the hub', 1, () => Response.json({ error: 'x' }, { status: 503 }), 0],
+    ['hangs', 0, never, 900],
+    ['hangs', 1, never, 900],
+  ] as const)('signs out all the same, without a form, when the question %s, with %i open programs', async (_, count, seat, least) => {
+    hub.count = count;
+    hub.seat = seat;
+    const { seen } = openWindow();
+    if (count) await question();
+    await waitFor(() => expect(hub.seatAsked).toHaveLength(1), { timeout: 4_000 });
+    const from = performance.now();
+    if (count) await confirm();
+    await waitFor(() => expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull(), { timeout: 2_000 });
+    expect(await screen.findByRole('heading', { level: 1, name: 'Signing out…' })).toBeVisible();
+    expect(seen).toEqual({ fields: 0, titles: new Set(['Signing out…']) });
+    expect(performance.now() - from).toBeGreaterThanOrEqual(least);
+    expect(hub.seatAsked).toHaveLength(count + 1);
+  });
+
+  it('signs out once when Sign out is pressed again while it waits, also when the page goes away meanwhile', async () => {
+    hub.count = 1;
+    hub.seat = never;
+    const { app } = openWindow();
+    const logout = vi.spyOn(app.getApi(), 'logout');
+    await confirm();
+    fireEvent.click(screen.getByRole('button', { name: 'OneMind menu' }));
+    fireEvent.click(within(screen.getByRole('group', { name: 'Leave' })).getByRole('button', { name: /^Sign out/ }));
+    expect(logout).not.toHaveBeenCalled();
+    app.unmount();
+    await waitFor(() => expect(logout).toHaveBeenCalledOnce(), { timeout: 2_000 });
+    expect(hub.countReads).toBe(1);
+    expect(hub.seatAsked).toHaveLength(2);
+  });
 });
 
 it('asks the person to lock manually after the gateway confirms a lost handoff', async () => {
@@ -194,10 +300,10 @@ it('puts the Browser into a dock that was arranged before, and keeps it out once
   store.setItem(DOCK, JSON.stringify({ pinned: ['files', 'home'], recent: [] }));
   const nav = await dock();
   const browser = await within(nav).findByRole('button', { name: 'Browser' });
-  expect(labels(nav, 'Pinned screens')).toEqual(['Files', 'Home', 'Browser']);
+  expect(labels(nav, 'Pinned screens')).toEqual(['Legacy', 'Apps', 'Files', 'Home', 'Browser']);
   fireEvent.contextMenu(browser);
   fireEvent.click(await screen.findByRole('menuitem', { name: 'Remove from dock' }));
-  expect(labels(nav, 'Pinned screens')).toEqual(['Files', 'Home']);
+  expect(labels(nav, 'Pinned screens')).toEqual(['Legacy', 'Apps', 'Files', 'Home']);
   expect(saved()).toMatchObject({ pinned: ['files', 'home'], removed: ['box-browser'] });
   expect(within(nav).queryByText('Browser')).toBeNull();
 });
@@ -224,8 +330,8 @@ it('calls that page simply Terminal on another device', async () => {
   expect(within(nav).queryByText('Terminal page')).toBeNull();
 });
 
-it('leaves the terminal to owners', async () => {
-  const nav = await dock({ token: 'adult-demo' });
+it('leaves the terminal to owners even when someone visits its address directly', async () => {
+  const nav = await dock({ token: 'adult-demo', route: '/terminal' });
   expect(await within(nav).findByRole('button', { name: 'Browser' })).toBeInTheDocument();
   expect(within(nav).queryByText('Terminal')).toBeNull();
 });
@@ -238,10 +344,10 @@ it('lists the three programs under "On this computer", and a removed Browser com
   expect(within(group).getAllByRole('button').map((b) => b.querySelector('strong')!.textContent)).toEqual(['Browser', 'Terminal', 'Files on this computer']);
   // The page "Terminal" would be a second entry with the same name. It is in the hub's list, so wait for that.
   await waitFor(() => expect(screen.queryByText('Checking available apps…')).toBeNull());
-  expect(within(screen.getByRole('list', { name: 'OneMind apps' })).queryByText('Terminal')).toBeNull();
+  expect(within(screen.getByRole('region', { name: 'OneMind apps' })).queryByText('Terminal')).toBeNull();
   await user.click(within(group).getByRole('button', { name: /^Files on this computer/ }));
   await user.click(within(group).getByRole('button', { name: 'Browser' }));
-  await waitFor(() => expect(labels(nav, 'Running and recent')).toContain('Browser'));
+  await waitFor(() => expect(labels(nav, 'Open apps')).toContain('Browser'));
   expect(hub.opened.map((o) => o.program)).toEqual(['files', 'browser']);
   fireEvent.contextMenu(within(nav).getByRole('button', { name: 'Browser' }));
   await user.click(await screen.findByRole('menuitem', { name: 'Keep in dock' }));
@@ -251,9 +357,9 @@ it('lists the three programs under "On this computer", and a removed Browser com
 it('has no such group in the Apps list on another device', async () => {
   hub.screen = 404;
   await dock({ route: '/spaces-apps' });
-  const apps = await screen.findByRole('list', { name: 'OneMind apps' }, { timeout: 4000 });
+  const apps = await screen.findByRole('region', { name: 'OneMind apps' }, { timeout: 4000 });
   expect(await within(apps).findByRole('link', { name: 'Terminal' })).toHaveAttribute('href', '/terminal');
-  expect(screen.queryByText('On this computer')).toBeNull();
+  expect(screen.queryByRole('list', { name: 'On this computer' })).toBeNull();
 });
 
 it('opens an installed Debian entry with its theme icon from the same Apps group', async () => {

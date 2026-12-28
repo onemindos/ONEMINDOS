@@ -11,7 +11,7 @@
 | `color.ts` | Hex parsing, WCAG 2.2 contrast, sRGB blending, OKLCH (OKLab, Ottosson 2020) lightness changes. Written for OneMind from the public formulas. |
 | `accents.ts` | 8 curated accents and `deriveAccent()`: any colour → accent, hover, text-on-accent and soft background that pass AA in a theme. |
 | `wallpapers.ts` | 12 wallpapers generated as CSS gradients and seeded inline SVG. Each declares its colours per theme and its accent. `minDim()` is the contrast guard. |
-| `preferences.ts` | The `AppearancePreferences` document, `normalizePreferences()`, theme schedule, `customizeCss()` and `applyPreferences()`. |
+| `preferences.ts` | The `AppearancePreferences` document, `normalizePreferences()`, theme schedule, `applyPreferences()` and `clearPreferences()`. |
 | `store.ts` | `PreferencesStore` interface; `LocalPreferencesStore` (works today); `ApiPreferencesStore` (pending §12, below). |
 | `upload.ts` | "Upload your own": type/size check, resize to 2560 px in the browser, colour sampling for the contrast guard. |
 | `CustomizeProvider.tsx` | Loads (hub → local copy → defaults), applies, saves with a debounce, re-applies at the next scheduled switch. |
@@ -26,13 +26,15 @@
 ## Tokens added (all in `customize.css`)
 | Token | Default | Set by |
 |---|---|---|
-| `--om-wallpaper-dim` | `0` | `customizeCss()` per theme (effective dim) |
-| `--om-wallpaper-blur` | `0px` | `customizeCss()` |
+| `--om-wallpaper-dim` | `0` | `customize.css` selects each theme's effective dim |
+| `--om-wallpaper-blur` | `0px` | `applyPreferences()` |
 | `--om-cz-glass-opacity` | `82%` | surface share of frosted surfaces |
 | `--om-cz-glass-blur` | `18px` | backdrop blur of frosted surfaces |
 | `--om-cz-ring` | 2 px surface + 2 px accent | selected wallpaper tile |
 
 Overrides of existing tokens: `--om-color-accent`, `-accent-hover`, `-accent-text`, `-accent-soft` (per theme); `--om-radius-*` (corners); `--om-space-3…16` and `--om-layout-touch-target` (compact density; 36 px on fine pointers only, 44 px on touch); `--om-motion-duration-*` (reduced motion). Root attributes: `data-theme`, `data-om-density`, `data-om-corners`, `data-om-motion`, `data-om-wallpaper`, `data-om-glass`. Text size sets the root `font-size` (all sizes are `rem`).
+
+`applyPreferences()` sets light and dark values separately on the root element through its style object. The same-origin `customize.css` follows `tokens.css` to choose the active values, including when the device theme changes. The gateway can keep its strict style policy. The dashboard keeps the person's theme on the lock screen and clears it when the session ends or the person changes. Other root overrides clear when the signed-in desktop is removed.
 
 ## Proposed contract §12: per-person preferences (PENDING)
 Not in `sdk/contracts/poc-v0.md` yet; `ApiPreferencesStore` implements this proposal and treats 404/405/501 as `pending_contract`.

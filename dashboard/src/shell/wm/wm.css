@@ -78,3 +78,5 @@
   flex: 1 1 auto; min-height: 0; overflow-y: hidden;
   margin-bottom: calc(var(--dsk-dock-h) + var(--om-space-3) + var(--om-space-3) + var(--dsk-jobs-reserve, 0px) + env(safe-area-inset-bottom, 0px));
 }
+/* Wholly behind another window: its shadow would only add up with the others, to a black edge around the front one. */
+.wm-frame[data-unseen] { box-shadow: none; }

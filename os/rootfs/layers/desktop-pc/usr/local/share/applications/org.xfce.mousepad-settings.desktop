@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Hidden: the editor's own window has its settings (Edit, Preferences); the program list shows one Text Editor.
+[Desktop Entry]
+Type=Application
+Name=Text Editor Settings
+Exec=/usr/bin/true
+NoDisplay=true
+Hidden=true

@@ -6794,6 +6794,44 @@
         "title": "CaptureBody",
         "type": "object"
       },
+      "CardContent": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "heading",
+              "text",
+              "website"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "kind",
+          "title"
+        ],
+        "title": "CardContent",
+        "type": "object"
+      },
       "CareCheck": {
         "properties": {
           "detail": {
@@ -12235,6 +12273,111 @@
         "title": "DomainBody",
         "type": "object"
       },
+      "DownloadPlace": {
+        "properties": {
+          "display_name": {
+            "description": "The name to show: marks that turn the reading direction as \"[mark]\", and a long name shortened in the middle, so its ending always shows",
+            "title": "Display Name",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "message": {
+            "description": "In plain words: why it is held, what it waits for, or where it is",
+            "title": "Message",
+            "type": "string"
+          },
+          "name": {
+            "description": "The file name it gets in Files (a name Files refuses was replaced)",
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its path in that space (in_files only)",
+            "title": "Path"
+          },
+          "person_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who downloaded it (owners only)",
+            "title": "Person Id"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "received_at": {
+            "title": "Received At",
+            "type": "string"
+          },
+          "root": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The space it is in (in_files only)",
+            "title": "Root"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "state": {
+            "description": "gone = it was discarded, or the file was moved, renamed or deleted since",
+            "enum": [
+              "held",
+              "waiting_for_space",
+              "in_files",
+              "gone"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "verdict": {
+            "description": "Why it is held: infected | name | executable | archive | unscanned | no_home (its person has no Files of their own, so an owner decides); clean = it passed and waits for room in Files. unscanned with the state waiting_for_space = nobody checked it for viruses (this box has no scanner) and it waits for room",
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "size",
+          "sha256",
+          "verdict",
+          "reason",
+          "received_at",
+          "state",
+          "display_name",
+          "message"
+        ],
+        "title": "DownloadPlace",
+        "type": "object"
+      },
       "DryRunBody": {
         "additionalProperties": false,
         "properties": {
@@ -13701,6 +13844,86 @@
         "title": "FeatureActionRequest",
         "type": "object"
       },
+      "File": {
+        "properties": {
+          "changed_at": {
+            "title": "Changed At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "mtime": {
+            "title": "Mtime",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "root": {
+            "title": "Root",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "type": {
+            "const": "file",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "parent_id",
+          "root",
+          "path",
+          "name",
+          "type",
+          "size",
+          "mtime",
+          "changed_at"
+        ],
+        "title": "File",
+        "type": "object"
+      },
+      "FileCardRef": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "file",
+            "title": "Kind",
+            "type": "string"
+          },
+          "location": {
+            "$ref": "#/components/schemas/FileLocation"
+          }
+        },
+        "required": [
+          "kind",
+          "location"
+        ],
+        "title": "FileCardRef",
+        "type": "object"
+      },
       "FileIn": {
         "additionalProperties": false,
         "properties": {
@@ -13743,6 +13966,131 @@
           "text"
         ],
         "title": "FileIn",
+        "type": "object"
+      },
+      "FileListEntry": {
+        "properties": {
+          "changed_at": {
+            "title": "Changed At",
+            "type": "string"
+          },
+          "hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hash"
+          },
+          "hidden": {
+            "description": "A dot-prefixed name or an OS or office artifact. Hidden entries remain readable.",
+            "title": "Hidden",
+            "type": "boolean"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "mime": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mime"
+          },
+          "mtime": {
+            "title": "Mtime",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size"
+          },
+          "type": {
+            "enum": [
+              "file",
+              "dir",
+              "symlink",
+              "other"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "path",
+          "type",
+          "size",
+          "mtime",
+          "changed_at",
+          "hash",
+          "revision",
+          "hidden"
+        ],
+        "title": "FileListEntry",
+        "type": "object"
+      },
+      "FileLocation": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "maxLength": 4096,
+            "title": "Path",
+            "type": "string"
+          },
+          "root": {
+            "maxLength": 205,
+            "title": "Root",
+            "type": "string"
+          }
+        },
+        "required": [
+          "root",
+          "path"
+        ],
+        "title": "FileLocation",
         "type": "object"
       },
       "FileVersion": {
@@ -16034,8 +16382,18 @@
       },
       "HeldDownload": {
         "properties": {
+          "display_name": {
+            "description": "The name to show: marks that turn the reading direction as \"[mark]\", and a long name shortened in the middle, so its ending always shows",
+            "title": "Display Name",
+            "type": "string"
+          },
           "id": {
             "title": "Id",
+            "type": "string"
+          },
+          "message": {
+            "description": "In plain words: why it is held, what it waits for, or where it is",
+            "title": "Message",
             "type": "string"
           },
           "name": {
@@ -16080,7 +16438,7 @@
             "type": "string"
           },
           "verdict": {
-            "description": "Why it is held: infected | name | executable | archive | unscanned; clean = it passed and waits for room in Files",
+            "description": "Why it is held: infected | name | executable | archive | unscanned | no_home (its person has no Files of their own, so an owner decides); clean = it passed and waits for room in Files. unscanned with the state waiting_for_space = nobody checked it for viruses (this box has no scanner) and it waits for room",
             "title": "Verdict",
             "type": "string"
           }
@@ -16093,7 +16451,9 @@
           "verdict",
           "reason",
           "received_at",
-          "state"
+          "state",
+          "display_name",
+          "message"
         ],
         "title": "HeldDownload",
         "type": "object"
@@ -16260,6 +16620,170 @@
           }
         },
         "title": "HomeBody",
+        "type": "object"
+      },
+      "HomePage": {
+        "additionalProperties": false,
+        "properties": {
+          "cards": {
+            "items": {
+              "$ref": "#/components/schemas/HomePageCard"
+            },
+            "maxItems": 24,
+            "title": "Cards",
+            "type": "array"
+          },
+          "id": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,49}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 50,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "cards"
+        ],
+        "title": "HomePage",
+        "type": "object"
+      },
+      "HomePageCard": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CardContent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "height": {
+            "maximum": 12.0,
+            "minimum": 2.0,
+            "title": "Height",
+            "type": "integer"
+          },
+          "id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "app": "#/components/schemas/SurfaceCardRef",
+                    "builtin": "#/components/schemas/SurfaceCardRef",
+                    "file": "#/components/schemas/FileCardRef",
+                    "machine": "#/components/schemas/MachineCardRef",
+                    "note": "#/components/schemas/NoteCardRef",
+                    "screen": "#/components/schemas/SurfaceCardRef",
+                    "settings": "#/components/schemas/SurfaceCardRef"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/FileCardRef"
+                  },
+                  {
+                    "$ref": "#/components/schemas/NoteCardRef"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MachineCardRef"
+                  },
+                  {
+                    "$ref": "#/components/schemas/SurfaceCardRef"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          },
+          "size": {
+            "enum": [
+              "regular",
+              "large"
+            ],
+            "title": "Size",
+            "type": "string"
+          },
+          "unavailable": {
+            "default": false,
+            "title": "Unavailable",
+            "type": "boolean"
+          },
+          "width": {
+            "maximum": 12.0,
+            "minimum": 3.0,
+            "title": "Width",
+            "type": "integer"
+          },
+          "x": {
+            "exclusiveMaximum": 12.0,
+            "minimum": 0.0,
+            "title": "X",
+            "type": "integer"
+          },
+          "y": {
+            "maximum": 512.0,
+            "minimum": 0.0,
+            "title": "Y",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "size",
+          "x",
+          "y",
+          "width",
+          "height"
+        ],
+        "title": "HomePageCard",
+        "type": "object"
+      },
+      "HomePagesView": {
+        "additionalProperties": false,
+        "properties": {
+          "initialised": {
+            "default": false,
+            "title": "Initialised",
+            "type": "boolean"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/HomePage"
+            },
+            "maxItems": 21,
+            "minItems": 1,
+            "title": "Pages",
+            "type": "array"
+          },
+          "version": {
+            "const": 1,
+            "default": 1,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pages"
+        ],
+        "title": "HomePagesView",
         "type": "object"
       },
       "HomeView": {
@@ -16707,6 +17231,24 @@
           "available"
         ],
         "title": "Housekeeping",
+        "type": "object"
+      },
+      "ImageDimensions": {
+        "properties": {
+          "height": {
+            "title": "Height",
+            "type": "integer"
+          },
+          "width": {
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "width",
+          "height"
+        ],
+        "title": "ImageDimensions",
         "type": "object"
       },
       "ImagePlanBody": {
@@ -19748,6 +20290,27 @@
           "image_catalogue"
         ],
         "title": "MachineCapabilities",
+        "type": "object"
+      },
+      "MachineCardRef": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "pattern": "^(node|hub|vm):[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "machine",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "title": "MachineCardRef",
         "type": "object"
       },
       "MachineDevice": {
@@ -24082,6 +24645,27 @@
         "title": "NoteAttachmentData",
         "type": "object"
       },
+      "NoteCardRef": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "maxLength": 80,
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "note",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "title": "NoteCardRef",
+        "type": "object"
+      },
       "NoteUpload": {
         "properties": {
           "content_b64": {
@@ -27466,6 +28050,83 @@
           "agents"
         ],
         "title": "PolicyStop",
+        "type": "object"
+      },
+      "Preview": {
+        "properties": {
+          "image": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageDimensions"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inline_safe": {
+            "title": "Inline Safe",
+            "type": "boolean"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "mime": {
+            "title": "Mime",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "open_mode": {
+            "enum": [
+              "picture",
+              "video",
+              "sound",
+              "pdf",
+              "markdown",
+              "text",
+              "none"
+            ],
+            "title": "Open Mode",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "root": {
+            "title": "Root",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TextExcerpt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "root",
+          "path",
+          "name",
+          "mime",
+          "kind",
+          "size",
+          "inline_safe",
+          "open_mode"
+        ],
+        "title": "Preview",
         "type": "object"
       },
       "PrincipalRef": {
@@ -31571,13 +32232,46 @@
             "title": "Id",
             "type": "string"
           },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
           "link": {
             "title": "Link",
             "type": "string"
           },
+          "modified_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified At"
+          },
           "provider": {
             "title": "Provider",
             "type": "string"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size"
           },
           "subtitle": {
             "anyOf": [
@@ -34820,7 +35514,9 @@
               "category",
               "place",
               "node",
-              "started_by"
+              "started_by",
+              "app",
+              "machine"
             ],
             "title": "Kind",
             "type": "string"
@@ -35985,6 +36681,32 @@
           "source"
         ],
         "title": "SurfaceCard",
+        "type": "object"
+      },
+      "SurfaceCardRef": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "screen",
+              "app",
+              "builtin",
+              "settings"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "title": "SurfaceCardRef",
         "type": "object"
       },
       "SurfaceRefusal": {
@@ -38265,6 +38987,24 @@
           }
         },
         "title": "Telemetry",
+        "type": "object"
+      },
+      "TextExcerpt": {
+        "properties": {
+          "excerpt": {
+            "title": "Excerpt",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "excerpt",
+          "truncated"
+        ],
+        "title": "TextExcerpt",
         "type": "object"
       },
       "TicketRequest": {
@@ -64966,11 +65706,99 @@
         "tags": [
           "files"
         ]
+      },
+      "get": {
+        "description": "Where a download is now. A person asks about their own, an owner about any. The hub remembers a\ndownload that left quarantine for one day; after that, and for an unknown id, it answers 404.",
+        "operationId": "files.downloads.show",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "download_id",
+            "required": true,
+            "schema": {
+              "title": "Download Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadPlace"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "files:use"
+            ]
+          }
+        ],
+        "summary": "Show Download",
+        "tags": [
+          "files"
+        ]
       }
     },
     "/v1/files/downloads/{download_id}/release": {
       "post": {
-        "description": "Ask to move a held download into its person's Files. Nothing moves until an owner approves it.",
+        "description": "Ask to move a held download into its person's Files. Nothing moves until an owner approves it. Refused (409)\nwhile that person has no Files of their own.",
         "operationId": "files.downloads.release",
         "parameters": [
           {
@@ -65300,7 +66128,13 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FileListEntry"
+                  },
+                  "title": "Response Files.List",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"
@@ -65447,7 +66281,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/Preview"
+                }
               }
             },
             "description": "Successful Response"
@@ -65562,6 +66398,119 @@
           }
         },
         "summary": "Set Quota",
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/v1/files/recent": {
+      "get": {
+        "description": "Newest added or changed files from the caller's readable roots.",
+        "operationId": "files.recent",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "pattern": "^[A-Za-z0-9_-]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/File"
+                  },
+                  "title": "Response Files.Recent",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "Link": {
+                "description": "When more results remain, contains rel=\"next\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "files:use"
+            ]
+          }
+        ],
+        "summary": "Recent Files",
         "tags": [
           "files"
         ]
@@ -66214,7 +67163,7 @@
             "required": false,
             "schema": {
               "default": 256,
-              "maximum": 1024,
+              "maximum": 2048,
               "minimum": 64,
               "title": "Size",
               "type": "integer"
@@ -74386,6 +75335,176 @@
             "description": "A precondition header is required (conflict)"
           }
         },
+        "summary": "Save",
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/v1/me/home/pages": {
+      "get": {
+        "operationId": "me.home.pages.get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomePagesView"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "Personal page version",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Read",
+        "tags": [
+          "me"
+        ]
+      },
+      "put": {
+        "operationId": "me.home.pages.save",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HomePagesView"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomePagesView"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "Personal page version",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "A precondition failed: If-Match does not match (stale_precondition)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "A precondition header is required (conflict)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
         "summary": "Save",
         "tags": [
           "me"
@@ -87802,6 +88921,16 @@
               }
             },
             "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
           },
           "409": {
             "content": {

@@ -110,7 +110,7 @@ export function Launchpad({ nav, apps, machines = [], commands = [], onRun, onOp
     if (i.command) return null;
     const tileProps = { className: 'dsk-launchpad-item', 'data-best': index === undefined ? undefined : String(index) };
     const contents = <>
-          {i.app ? <AppIcon app={i.app} size={i.kind === 'apps' && index === undefined ? 84 : 56} /> : i.nav ? <ScreenTile id={i.nav.id} icon={i.nav.icon} size={44} /> : <span className="dsk-tile" aria-hidden="true"><Icon name="nodes" size={22} /></span>}
+          {i.app ? <AppIcon app={i.app} source="self-hosted" size={i.kind === 'apps' && index === undefined ? 84 : 56} /> : i.nav ? <ScreenTile id={i.nav.id} icon={i.nav.icon} size={44} /> : <span className="dsk-tile" aria-hidden="true"><Icon name="nodes" size={22} /></span>}
           <span className="dsk-launchpad-label">{i.title}</span>
           {i.machine && <small className={`dsk-launchpad-state dsk-fleet-${MACHINE_WORD[i.machine.status]}`}><span className="dsk-state-dot" aria-hidden="true" />{MACHINE_WORD[i.machine.status]}</small>}
           {i.nav && <Badge item={i.nav} />}

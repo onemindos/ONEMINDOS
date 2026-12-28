@@ -20,6 +20,9 @@ export { VerificationBadge, LEVEL_NAME, LEVEL_MEANING, levelRank } from './compo
 export type { VerificationLevel, VerificationBadgeProps } from './components/VerificationBadge';
 export { AppIcon, TILE_HUES, TILE_TEXT, monogram as appMonogram, tileHue as appTileHue } from './components/AppIcon';
 export type { AppIconProps } from './components/AppIcon';
+export { APP_FAMILIES, APP_IDENTITIES, getAppIdentity } from './components/appIdentity';
+export type { AppFamily, AppIdentity } from './components/appIdentity';
+export type { AppGlyphName } from './components/appGlyphNames';
 export { LegacyMark } from './components/LegacyMark';
 export { BrandMark, BRAND } from './components/BrandMark';
 export type { BrandMarkProps } from './components/BrandMark';
@@ -50,7 +53,7 @@ export { Table, TableScroll } from './components/Table';
 export type { Column, TableProps } from './components/Table';
 export { ThemeSwitch } from './components/ThemeSwitch';
 export { ToastProvider, useToast, TOAST_MS } from './components/Toast';
-export type { ToastInput } from './components/Toast';
+export type { ToastAction, ToastInput } from './components/Toast';
 export { TrustCard } from './components/TrustCard';
 export type { AppTrust, Placement } from './components/TrustCard';
 

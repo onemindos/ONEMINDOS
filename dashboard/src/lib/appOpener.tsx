@@ -5,11 +5,13 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { Button, Dialog, useToast } from '@onemind/ui';
+import type { components } from '@onemind/sdk';
 import { appOpening, boxAddress, type AppOpening, type BoxAddress, type OpenableApp } from '../data/adapters';
 import { useSignedIn } from '../session';
 import { href } from '../shell/routes';
+import { useGateway, viaSdk } from './gateway';
 import { usePoll } from './hooks';
-import { openApp } from './openApp';
+import { openApp, openScreenApp } from './openApp';
 
 export const REACH_BOX_PATH = '/help/box-name';
 
@@ -31,7 +33,8 @@ const Ctx = createContext<OpenApp>({
 export const useOpenApp = () => useContext(Ctx);
 
 export function OpenAppProvider({ children }: { children: ReactNode }) {
-  const { api } = useSignedIn();
+  const { api, token, mock } = useSignedIn();
+  const gateway = useGateway(token);
   const navigate = useNavigate();
   const toast = useToast();
   const host = window.location.hostname.toLowerCase();
@@ -41,22 +44,32 @@ export function OpenAppProvider({ children }: { children: ReactNode }) {
   const box = useMemo(() => boxAddress(address.data), [address.data]);
   const [asked, setAsked] = useState<OpenableApp>();
 
-  const opening = useCallback((app: OpenableApp) => appOpening(app, box), [box]);
+  // On the box's own screen an app gets a window of its own, so it needs a desktop that can bring OneMind back to the
+  // front. A wall screen (kiosk) has no window manager. The address does not tell the two apart (both carry kiosk=1);
+  // the hub does: only a running desktop offers programs. Until it has said so, the answer stays "not on this screen".
+  const local = !token && !mock && window.location.origin === 'http://localhost:8080';
+  const desktop = usePoll(async () => local && ((await viaSdk(() => gateway.call<components['schemas']['BoxScreen'] | undefined>(
+    { method: 'GET', path: '/v1/instance/screen' })))?.programs?.length ?? 0) > 0, local ? 15_000 : 0);
+  const onScreen = local && desktop.data === true;
+  const opening = useCallback((app: OpenableApp): AppOpening => {
+    const result = appOpening(app, box);
+    return onScreen && result.kind === 'own-screen' ? { kind: 'here', url: `http://${app.id}.localhost:8080/` } : result;
+  }, [box, onScreen]);
   const open = useCallback((app: OpenableApp) => {
-    const o = appOpening(app, box);
+    const o = opening(app);
     if (o.kind === 'here') {
-      openApp(api, o.url).catch((e: unknown) => toast.show({
+      (onScreen ? openScreenApp(app.id, app.name || app.id) : openApp(api, o.url)).catch((e: unknown) => toast.show({
         tone: 'bad', title: `OneMind could not open ${app.name || app.id}`, body: e instanceof Error ? e.message : 'The sign-in for this app failed.',
       }));
     } else if (o.kind === 'window') navigate(o.path);
     else if (o.kind === 'elsewhere' || o.kind === 'own-screen') setAsked(app);
     else navigate(href.manage(app.id));
-  }, [api, box, navigate, toast]);
+  }, [api, opening, onScreen, navigate, toast]);
 
   const value = useMemo(() => ({ opening, open, box }), [opening, open, box]);
   return <Ctx.Provider value={value}>
     {children}
-    {asked && <NotFromHere app={asked} opening={appOpening(asked, box)} onClose={() => setAsked(undefined)} />}
+    {asked && <NotFromHere app={asked} opening={opening(asked)} onClose={() => setAsked(undefined)} />}
   </Ctx.Provider>;
 }
 

@@ -106,6 +106,23 @@ func TestFilesDownloadsCommands(t *testing.T) {
 	g.neverApproved(t)
 }
 
+func TestFilesDownloadsShow(t *testing.T) {
+	at := func(state, verdict string) func(map[string]any) (int, any) {
+		return ok(map[string]any{"id": "dl_1", "name": "report.pdf", "state": state, "verdict": verdict, "reason": "It is held for a test.",
+			"root": "home:ana", "path": "/Downloads/report.pdf"})
+	}
+	newRouteGW(t, map[string]func(map[string]any) (int, any){
+		"GET /v1/files/downloads/dl_1": at("in_files", "unscanned"),
+		"GET /v1/files/downloads/dl_2": at("gone", "clean"),
+		"GET /v1/files/downloads/dl_3": at("waiting_for_space", "unscanned"),
+		"GET /v1/files/downloads/dl_4": at("held", "executable"),
+	})
+	outHas(t, run(t, "", false, "files", "downloads", "show", "dl_1").out, "in Files: home:ana/Downloads/report.pdf", "Not checked for viruses.")
+	outHas(t, run(t, "", false, "files", "downloads", "show", "dl_2").out, "report.pdf is no longer there")
+	outHas(t, run(t, "", false, "files", "downloads", "show", "dl_3").out, "waits until there is room in Files", "Not checked for viruses.")
+	outHas(t, run(t, "", false, "files", "downloads", "show", "dl_4").out, "report.pdf is held. It is held for a test.")
+}
+
 func TestFilesDownloadsListEmpty(t *testing.T) {
 	newRouteGW(t, map[string]func(map[string]any) (int, any){"GET /v1/files/downloads": ok(map[string]any{"items": []any{}})})
 	outHas(t, run(t, "", false, "files", "downloads", "list").out, "No downloads are held.")

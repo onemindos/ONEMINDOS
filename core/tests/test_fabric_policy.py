@@ -311,11 +311,17 @@ def test_physical_held_counts_stop_everything_and_a_running_physical_stop():
     svc = StopService.__new__(StopService)
     svc.gw = SimpleNamespace(clock=lambda: NOW)
 
-    def row(kind, ident, minutes):
-        return SimpleNamespace(request={"scope": {"kind": kind, "id": ident}},
+    def row(kind, ident, minutes, targets=()):
+        return SimpleNamespace(request={"scope": {"kind": kind, "id": ident}}, targets=list(targets),
                                expires_at=None if minutes is None else NOW + timedelta(minutes=minutes))
 
-    for rows, held in (([], False), ([row("category", "agents", None)], False),
+    # A Stop of one app is saved as a Stop of all apps, with the app itself in a private marker.
+    # This app has the id "physical", which must not be taken for the physical things.
+    saved, marker = StopService._stored_request({"scope": {"kind": "app", "id": "physical"}})
+    one_app = row(saved["scope"]["kind"], saved["scope"]["id"], 15, marker)
+    assert svc._effective_scope(one_app) == {"kind": "app", "id": "physical"}
+
+    for rows, held in (([], False), ([row("category", "agents", None)], False), ([one_app], False),
                        ([row("category", "physical", 15)], True), ([row("category", "physical", -1)], False),
                        ([row("everything", "all", -1)], True)):
         svc.live = lambda rows=rows: rows

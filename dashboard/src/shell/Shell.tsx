@@ -25,8 +25,9 @@ import {
 import { ALERT_PREFIX, answered, isServerId, mergeNotifications, SERVER_PREFIX } from '../data/notificationFeed';
 import { useNotificationFeed } from '../data/useNotificationFeed';
 import { useDownloadToasts } from '../data/useDownloadToasts';
+import { FilesApi } from '../files/api';
 import { useTipSearch } from '../data/useTipSearch';
-import { activityFrom, notificationsFrom, onBox, toActionSummary, toPaletteApp } from '../data/adapters';
+import { activityFrom, categorySlug, notificationsFrom, onBox, toActionSummary, toPaletteApp } from '../data/adapters';
 import { ActionJobs, jobsStackStyle } from './ActionJobs';
 import { useHub } from '../data/hub';
 import { useAppRequest } from './useAppRequest';
@@ -109,7 +110,7 @@ function ShellContent({ children }: { children: ReactNode }) {
   const openPalette = () => { if (!display) setPaletteOpen(true); };
   const spacesOn = spacesEnabled && layout === 'desktop';
   useEffect(() => {
-    if (!spacesOn && routeFor(location.pathname)?.screen.spacesOnly) navigate('/', { replace: true });
+    if (!spacesOn && routeFor(location.pathname)?.spacesOnly) navigate('/', { replace: true });
   }, [location.pathname, navigate, spacesOn]);
 
   // A wall display (the display screen) takes no shell shortcuts.
@@ -161,8 +162,13 @@ function ShellContent({ children }: { children: ReactNode }) {
   const pending = hub.actionList.filter((a) => a.state === 'awaiting_approval');
   const feed = useNotificationFeed();
   const toast = useToast();
-  // #693: a browser download that passed quarantine and reached Files shows once as a toast.
-  useDownloadToasts(feed.notifications, (t) => toast.show({ tone: 'ok', ...t }), () => navigate('/files'));
+  // #693, WO-98: a download that reached Files, is held or waits for room shows once as a message with its buttons.
+  const filesApi = useMemo(() => new FilesApi(token), [token]);
+  useDownloadToasts(mock ? undefined : feed.notifications, {
+    me: signedInAccount?.id ?? principal?.id, place: (id) => filesApi.downloadPlace(id), show: toast.show, dismiss: toast.dismiss,
+    // The same address again (a second "Show" while somebody browsed on) has to start again, so it is made different.
+    go: (to) => navigate(to === location.pathname + location.search ? `${to}&again=${Date.now()}` : to),
+  });
   const notifications = useMemo(
     () => answered(mergeNotifications(feed.notifications, feed.alerts, notificationsFrom(hub.actionList, nodes.map((n) => ({ ...n, status: hub.nodeStatus(n) })), hub.appName, read), read), hub.actions.data, hub.actions.fetchedAt),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -195,9 +201,10 @@ function ShellContent({ children }: { children: ReactNode }) {
         nodes: nodes.map((n) => ({ ...n, status: hub.nodeStatus(n) })),
         pending: pending.map((a) => toActionSummary(a, hub.appName)),
         canApprove: decideState(role, hub.canDecide) !== 'no',
+        appsHref: spacesOn ? '/spaces-apps' : null,
       }).filter((c) => paletteShows(c, view, role)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [hub.apps.data, hub.nodes.data, hub.actionList, hub.canDecide, view, role],
+    [hub.apps.data, hub.nodes.data, hub.actionList, hub.canDecide, view, role, spacesOn],
   );
   const runCommand = (c: PaletteCommand, heard?: string) => {
     setPaletteOpen(false);
@@ -260,9 +267,10 @@ function ShellContent({ children }: { children: ReactNode }) {
     markRead([n.id], true);
     go(n.href);
   };
+  const alertsHref = showsNav('alerts', view, role) ? href.alerts : undefined;
   const menuBar: BarFacts | undefined = previewMenu ? {
     viewChoice, onViewChoice: setViewChoice,
-    notices: { items: notifications, covered: mock ? new Set() : covered, state: reportState, ageSeconds: hub.ageS, onRetry: hub.reloadAll, onOpen: openNotice, onSetRead: markRead },
+    notices: { items: notifications, covered: mock ? new Set() : covered, state: reportState, ageSeconds: hub.ageS, alertsHref, onRetry: hub.reloadAll, onOpen: openNotice, onSetRead: markRead },
   } : undefined;
   const controlCentre = <QuickSettings role={role} view={view} viewChoice={viewChoice} onViewChoice={setViewChoice} />;
   const bell = (
@@ -276,6 +284,7 @@ function ShellContent({ children }: { children: ReactNode }) {
       onSetRead={markRead}
       onReadAll={readAll}
       allHref={href.activity}
+      alertsHref={alertsHref}
       settingsHref={href.setting('notifications')}
     />
   );
@@ -309,7 +318,7 @@ function ShellContent({ children }: { children: ReactNode }) {
 
   // Apps pinned on Home go in the dock (Home hides its own dock on the desktop).
   const pinnedIds = layout === 'desktop' ? (homeLayoutStore().load(person)?.pinned ?? []) : [];
-  const dockApp = (a: (typeof apps)[number]): DockApp => ({ id: a.id, name: a.name ?? a.id, icon: a.icon, href: onBox(a) ? href.manage(a.id) : href.app(a.id) });
+  const dockApp = (a: (typeof apps)[number]): DockApp => ({ id: a.id, name: a.name ?? a.id, icon: a.icon, category: categorySlug(a.category), href: onBox(a) ? href.manage(a.id) : href.app(a.id) });
   const pinned: DockApp[] = pinnedIds.flatMap((id) => {
     const a = apps.find((x) => x.id === id);
     return a ? [dockApp(a)] : [];

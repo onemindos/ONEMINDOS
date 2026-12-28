@@ -9,6 +9,7 @@ import { App } from '../App';
 import { DEMO_TOKENS } from '../api/fixtures';
 import { MockApi } from '../api/mock';
 import { SETTINGS_PAGES, SCREENS } from '../screens/registry';
+import { SETTINGS_DESTINATIONS } from '../screens/settingsDestinations';
 import { SETTINGS_ALIAS, toRoute } from '../shell/routes';
 import { SessionProvider } from '../session';
 
@@ -31,6 +32,67 @@ function mount(path: string, token = 'owner-demo') {
   );
 }
 afterEach(() => vi.unstubAllGlobals());
+
+it.each([
+  ['Installed', '/installed'],
+  ['Desktop apps', '/desktop-apps'],
+  ['Plugins', '/plugins'],
+  ['Add a machine', '/fabric/add'],
+  ['Move from a cluster', '/migrate'],
+  ['Live usage', '/usage'],
+  ['Troubleshoot', '/troubleshoot'],
+  ['Alerts', '/alerts'],
+  ['Map sources', '/world'],
+  ['OneRadio', '/oneradio'],
+  ['Offline library', '/library'],
+])('finds %s in Settings, opens %s and returns to Settings', async (label, path) => {
+  mount('/settings');
+  const user = userEvent.setup();
+  const search = await screen.findByRole('searchbox', { name: 'Search settings' });
+  await user.click(search);
+  await user.paste(label);
+  const nav = within(screen.getByRole('navigation', { name: 'Settings sections' }));
+  const found = nav.getByRole('link', { name: label });
+  expect(found).toHaveAttribute('href', path);
+  expect(found).toHaveAccessibleDescription(SETTINGS_DESTINATIONS.find(link => link.href === path)!.description);
+  expect(found.querySelector('.om-set-nav-icon svg')).toBeInTheDocument();
+  expect(found.querySelector('.om-set-nav-chev svg')).toBeInTheDocument();
+  await user.keyboard('{Enter}');
+  expect(screen.getByTestId('where').textContent).toBe(path);
+  await user.click(await screen.findByRole('link', { name: 'Back to Settings' }));
+  expect(screen.getByTestId('where').textContent).toBe('/settings');
+});
+
+it.each(Object.keys(DEMO_TOKENS))(
+  'offers each permitted Settings destination once for %s', async (token) => {
+    mount('/settings', token);
+    const nav = await screen.findByRole('navigation', { name: 'Settings sections' });
+    const redirects = new Map(SCREENS.flatMap(item => (item.redirects ?? []).map(({ from, to }) => [from, to] as const)));
+    const links = [...nav.querySelectorAll('a[href]')].map(link => link.getAttribute('href')!);
+    const canonical = links.map(path => redirects.get(path) ?? path);
+    expect(canonical).toHaveLength(new Set(canonical).size);
+    const allowed = token === 'owner-demo' || token === 'adult-demo'
+      ? SETTINGS_DESTINATIONS.filter(item => token === 'owner-demo' || item.id !== 'troubleshoot').map(item => item.href)
+      : ['/installed'];
+    expect(SETTINGS_DESTINATIONS.map(item => item.href).filter(path => links.includes(path))).toEqual(allowed);
+  },
+);
+
+it('keeps Troubleshoot beside About & diagnostics and finds it by its former Recovery listing', async () => {
+  mount('/settings/about');
+  const user = userEvent.setup();
+  const nav = within(await screen.findByRole('navigation', { name: 'Settings sections' }));
+  const about = nav.getByRole('link', { name: 'About & diagnostics' });
+  const troubleshoot = nav.getByRole('link', { name: 'Troubleshoot' });
+  expect(about).toHaveAttribute('aria-current', 'page');
+  expect(troubleshoot.closest('li')).toBe(about.closest('li')?.nextElementSibling);
+  expect(troubleshoot.className).toBe(about.className);
+  await user.click(nav.getByRole('searchbox', { name: 'Search settings' }));
+  await user.paste('Recovery and reset');
+  expect(nav.getByRole('link', { name: 'Recovery and reset' })).toBeVisible();
+  await user.click(nav.getByRole('link', { name: 'Troubleshoot' }));
+  expect(screen.getByTestId('where')).toHaveTextContent('/troubleshoot');
+});
 
 it('places every section exactly once, in a known non-empty group, in the declared group order', () => {
   const ids = SETTINGS_SECTIONS.map((s) => s.id);

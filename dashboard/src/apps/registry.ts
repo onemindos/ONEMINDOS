@@ -26,12 +26,12 @@ export function useBuiltinClient() {
 export function useBuiltinApps(wanted = true): Polled<BuiltinApp[]> {
   const { mock } = useSignedIn();
   const client = useBuiltinClient();
-  const { data, error, loading, fetchedAt, reload } = usePoll<BuiltinApp[] | undefined>(
+  const { data, error, loading, fetchedAt, asked, reload } = usePoll<BuiltinApp[] | undefined>(
     () => mock ? Promise.resolve([]) : !wanted ? Promise.resolve(undefined)
       : viaSdk(() => client.call<BuiltinApp[]>({ method: 'GET', path: '/v1/builtin-apps' })),
     mock || !wanted ? 0 : 30_000,
   );
-  return { data, error, loading, fetchedAt, reload };
+  return { data, error, loading, fetchedAt, asked, reload };
 }
 
 export interface RecordFilters { place?: string; tag?: string; order?: RecordOrder; sharedWithMe?: boolean }

@@ -15,7 +15,7 @@ import {
 } from './lib/browserSession';
 import { tellHub } from './lib/tellHub';
 import { t } from './i18n';
-import { confirmDesktopArrival, desktopArrivalHint, readIdleLock, readLock, saveLock } from './shell/lock/state';
+import { confirmDesktopArrival, desktopArrivalHint, heardLockTakesOver, lockTakesOver, readIdleLock, readLock, saveLock } from './shell/lock/state';
 
 /**
  * Can the signed-in principal approve or deny?
@@ -280,7 +280,7 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
   /** Lock or end it here at once, in every tab, and tell the hub until it has heard (point 5 and 7 of WO-79). */
   const close = useCallback((record: Exclude<BrowserRecord, { state: 'in' }>, fromHere = true) => {
     stopTelling.current();
-    if (fromHere) writeRecord(record);
+    if (fromHere) writeRecord(record.state === 'out' && lockTakesOver() ? { ...record, lockComing: true } : record);
     if (record.state === 'out') writeAppSession(null);
     if (record.state === 'out' && record.left) forgetAll();
     tabLock.current = false;
@@ -388,7 +388,10 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
         return;
       }
       const mine = closedBy.current;
-      if (mine?.state !== record.state || mine.at !== record.at) return close(record, false);
+      if (mine?.state !== record.state || mine.at !== record.at) {
+        if (record.state === 'out' && record.lockComing) heardLockTakesOver();
+        return close(record, false);
+      }
       // Another tab only added to the lock this one shows already: the hub has heard it, or the box's name. That is no
       // new lock, so a sign-in on its way goes on.
       closedBy.current = record;

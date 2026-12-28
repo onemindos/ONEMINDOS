@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Where /apps/<id>/<route> leads. The app page (pages/AppRoute.tsx) and the name of its window
 // (shell/windowIdentity.tsx) both ask here, so a window is always called after the page inside it.
-import { SCREENS } from '../screens/registry';
+import { SCREEN_PATHS } from '../screens/registry';
 import { builtInScreenPath } from './appLinks';
-
-const SCREEN_PATHS: ReadonlyMap<string, string> = new Map(SCREENS.filter((s) => !s.path.includes(':')).map((s) => [s.id, s.path]));
 
 /** What the app page says about an app this box does not have, or that this person may not see. */
 export const APP_NOT_FOUND = 'App not found';

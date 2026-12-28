@@ -5,8 +5,9 @@
 // All sections (the tree in @onemind/ui SETTINGS_SECTIONS, each placed once) have a page or a screen of their own; a missing one gets a plain not-found state.
 import { lazy, Suspense, useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router';
-import { EmptyState, SETTINGS_SECTIONS, SettingsLayout, StateView, type SettingsSectionId } from '@onemind/ui';
+import { EmptyState, SETTINGS_SECTIONS, SettingsLayout, StateView, type SettingsLink, type SettingsSectionId } from '@onemind/ui';
 import { SETTINGS_PAGES } from '../screens/registry';
+import { settingsDestinationsFor } from '../screens/settingsDestinations';
 import { href, SETTINGS_ALIAS } from '../shell/routes';
 import { ProOnly } from '../shell/ProOnly';
 import { useShell } from '../shell/Shell';
@@ -61,10 +62,15 @@ export function Settings() {
       </li>)}</ul>
     </div>
   );
+  const relatedLinks: Partial<Record<SettingsSectionId, SettingsLink[]>> = {};
+  for (const link of settingsDestinationsFor(view, role)) {
+    (relatedLinks[link.section] ??= []).push(link);
+  }
   return (
     <>
       <SettingsLayout current={current} explicit={explicit} hrefFor={(id) => href.setting(id)} indexHref={href.settings} hidden={view !== 'pro' ? PRO_SETTINGS : role === 'owner' ? undefined : new Set<SettingsSectionId>(['care'])}
-        onSearch={setQuery} onOpen={(id) => navigate(href.setting(id))} extraSearchResults={tipResults}>
+        onSearch={setQuery} onOpen={(id) => navigate(href.setting(id))} relatedLinks={relatedLinks}
+        onOpenLink={(path) => navigate(path)} extraSearchResults={tipResults}>
         {body}
       </SettingsLayout>
       <p className="om-visually-hidden" role="status" aria-label="Tips search">

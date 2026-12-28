@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // One note as a page: a quiet row of tools, the date, the title and the text, all written in place.
+import { AddToHomeButton } from '../../screens/home/AddToHome';
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type MouseEvent, type RefObject } from 'react';
 import type { components } from '@onemind/sdk';
 import { Button, Icon, useToast } from '@onemind/ui';
@@ -194,6 +195,7 @@ export function NotePage({ app, record, canEdit, sites, tagNames, handle, onSave
           <span className="notes-toolset notes-toolset-end">
             {record && !onBringBack && <Tool label="Earlier versions" icon={History} aria-expanded={open === 'history'} onClick={() => setOpen(open === 'history' ? undefined : 'history')} />}
             {canEdit && <Tool label="Sharing and device" icon={Users} aria-expanded={open === 'sharing'} onClick={() => setOpen(open === 'sharing' ? undefined : 'sharing')} />}
+            {record && !onBringBack && <AddToHomeButton target={{ kind: 'note', id: record.id }} />}
             {record && <Tool label="Copy as text" icon={Copy} onClick={copy} />}
             {record && <Tool label="Download" title="Download as a Markdown file" icon={Download}
               onClick={() => download(`${fields.title.replace(/[\\/:*?"<>|\p{Cc}]+/gu, ' ').trim() || 'Note'}.md`, plain, 'text/markdown')} />}

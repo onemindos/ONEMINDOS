@@ -16,7 +16,7 @@ export function DockApps({ apps, runBar, onMore }: { apps: DockApp[]; runBar: bo
         {shown.map((a) => (
           <li key={a.id}>
             <a href={a.href} className="dsk-dock-item dsk-dock-app">
-              <AppIcon app={a} size={44} />
+              <AppIcon app={a} source="self-hosted" size={44} />
               <span className="dsk-dock-label">{a.name}</span>
             </a>
           </li>

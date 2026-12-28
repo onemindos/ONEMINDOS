@@ -30,7 +30,7 @@ func agentsCommands(a *App) []*cobra.Command {
 			return nil
 		}
 		if on {
-			fmt.Fprintln(a.Stdout, "Agents: STOPPED. The gateway refuses every AI agent until an owner runs `onemind agents resume`.")
+			fmt.Fprintln(a.Stdout, "Agents: STOPPED. An owner can confirm their identity and resume them in the dashboard.")
 		} else {
 			fmt.Fprintln(a.Stdout, "Agents: running. An owner can stop them all with `onemind agents stop`.")
 		}
@@ -64,7 +64,12 @@ func agentsCommands(a *App) []*cobra.Command {
 				if reason != "" {
 					body["reason"] = reason
 				}
-				return call(http.MethodPut, body)
+				err := call(http.MethodPut, body)
+				var gatewayErr *onemind.Error
+				if !on && errors.As(err, &gatewayErr) && gatewayErr.Reason == "step_up_required" {
+					return exitWith(ExitUsage, "usage", "Resume AI agents in the dashboard to confirm your identity.")
+				}
+				return err
 			}}
 		cmd.Flags().StringVar(&reason, "reason", "", "why, for the audit record")
 		return cmd

@@ -115,4 +115,10 @@ describe('request history line', () => {
     render(<ActionStatus action={a} now={now} />);
     expect(screen.getByRole('status')).toHaveTextContent('Installed by owner \u00b7 approved by owner \u00b7 1d ago');
   });
+
+  it('a request that carries no role names who asked by kind, never "undefined"', () => {
+    const a = { id: 'a', type: 'app.install', params: { app_id: 'x' }, state: 'succeeded', idempotency_key: 'k', expires_at: '2030-01-01T00:00:00Z', requested_by: { id: 'hermes', kind: 'agent' }, decided_by: { id: 'u', kind: 'person', role: 'owner' } };
+    render(<ActionStatus action={a as unknown as Parameters<typeof ActionStatus>[0]['action']} />);
+    expect(screen.getByRole('status')).toHaveTextContent('Installed by an agent \u00b7 approved by owner');
+  });
 });

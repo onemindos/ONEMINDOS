@@ -100,6 +100,58 @@ export function useNativeScreenCover() {
   return useSyncExternalStore(subscribeCover, () => performance.now() < coverUntil);
 }
 
+// The gateway answers the idle question only for the session that the box's own sign-in screen opened and still watches,
+// and only on the box's screen: when that session ends, that screen's lock takes over.
+const SEAT_ANSWER_MS = 7_000;
+export const SIGN_OUT_LIMIT_MS = 10_000;
+let seatUntil = 0;
+export const SEAT_QUESTION_MS = 1_000;
+/** Ask once, just before a sign-out, whether the lock takes over: for the windows without the desktop mark, which do not
+ *  go on asking (useNativeIdle). Only for a page that the hub has already said is on the box's own screen: there only a
+ *  clear 404 means no, and a busy hub that says nothing in time means yes. `arrival` leaves the person's idle time in the
+ *  hub as it is. It ends after a second at the latest and never fails, so a sign-out can wait for it. */
+export async function askSeatBeforeSignOut(): Promise<void> {
+  if (!localScreenHost()) return;
+  const request = new AbortController();
+  const asked = performance.now();
+  let timer: number | undefined;
+  const limit = new Promise<undefined>((resolve) => { timer = window.setTimeout(() => resolve(undefined), SEAT_QUESTION_MS); });
+  try {
+    const result = await Promise.race([gatewayFetch('/v1/auth/screen/handoff/idle', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ minutes: 0, arrival: true }),
+      signal: request.signal,
+    }), limit]);
+    seatUntil = result?.status === 404 ? 0 : asked + SEAT_ANSWER_MS;
+    if (!result) request.abort();
+  } catch {
+    seatUntil = asked + SEAT_ANSWER_MS;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+/** This window knows that the box's lock takes over when the sign-in ends now. */
+export const lockTakesOver = () => localScreenHost() && performance.now() < seatUntil;
+/** Another window of this browser has just said so in the record of its sign-out (lib/browserSession.ts). */
+export function heardLockTakesOver() {
+  if (localScreenHost()) seatUntil = performance.now() + SEAT_ANSWER_MS;
+}
+
+/** True from the end of a sign-in on the box's own screen until its lock has had time to cover the page. It only hides
+ *  the sign-in form: the end of the session itself does not wait for it, and after the limit the form comes anyway. */
+export function useSigningOut(signedIn: boolean): boolean {
+  const [phase, setPhase] = useState({ signedIn, waiting: false });
+  // Settled while drawing, so the form is not drawn even once.
+  if (phase.signedIn !== signedIn) setPhase({ signedIn, waiting: !signedIn && performance.now() < seatUntil });
+  useEffect(() => {
+    if (!phase.waiting) return;
+    seatUntil = 0;
+    const timer = window.setTimeout(() => setPhase((now) => ({ ...now, waiting: false })), SIGN_OUT_LIMIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [phase.waiting]);
+  return !signedIn && phase.waiting;
+}
+
 export function useNativeIdle(minutes: IdleMinutes, enabled: boolean) {
   const [verified, setVerified] = useState<{ minutes: IdleMinutes; until: number }>();
   useEffect(() => {
@@ -129,6 +181,10 @@ export function useNativeIdle(minutes: IdleMinutes, enabled: boolean) {
         });
         const data = result.ok ? await result.json() : null;
         if (request.signal.aborted) return;
+        // 404: this box has no such lock, or this is not its screen. Any other refusal, such as 401 for a session that is
+        // over, says nothing about the lock, so the last good answer stands for the rest of its time.
+        if (result.ok) seatUntil = started + SEAT_ANSWER_MS;
+        else if (result.status === 404) seatUntil = 0;
         const ms = data?.lease_ms;
         if (typeof ms === 'number' && ms > 0 && ms <= 7000 && performance.now() < started + ms) {
           window.clearTimeout(expire);

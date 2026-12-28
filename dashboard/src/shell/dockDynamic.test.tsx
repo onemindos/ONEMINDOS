@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-// The dynamic dock (pin, unpin, reorder, running and recent, remembered per person) and the decluttered menu bar.
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+// The dynamic dock (pin, unpin, reorder and restore, remembered per person) and the menu bar.
+import { act, cleanup, fireEvent, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { renderApp } from '../test/helpers';
+import { appDockId, useDockPins } from './useDockPins';
 
 function memory(): Storage {
   const m = new Map<string, string>();
@@ -27,10 +28,28 @@ async function spacesDesktop(user: ReturnType<typeof userEvent.setup>, options =
   await user.click(await screen.findByRole('button', { name: 'Close Settings' }));
   return screen.findByRole('navigation', { name: 'Main' });
 }
-const pinned = (nav: HTMLElement) => Array.from(within(nav).getByRole('list', { name: 'Pinned screens' }).querySelectorAll('.dsk-dock-label'), (l) => l.textContent);
-const dynamic = (nav: HTMLElement) => Array.from(within(nav).queryByRole('list', { name: 'Running and recent' })?.querySelectorAll('.dsk-dock-label') ?? [], (l) => l.textContent);
+const pinned = (nav: HTMLElement) => Array.from(within(nav).getByRole('list', { name: 'Pinned screens' }).querySelectorAll('.dsk-dock-label'), (l) => l.textContent).slice(2);
+const dynamic = (nav: HTMLElement) => Array.from(within(nav).getByRole('list', { name: 'Open apps' }).querySelectorAll('.dsk-dock-label'), (l) => l.textContent);
 
-function notesGateway() {
+it('shares pin changes between mounted consumers for the same person', () => {
+  const { result } = renderHook(() => ({
+    dock: useDockPins('owner'), apps: useDockPins('owner'), otherPerson: useDockPins('other'),
+  }));
+  const app = appDockId('jellyfin');
+  expect(appDockId(app)).toBe(app);
+  expect(appDockId('app:notes')).toBe('notes');
+  act(() => {
+    result.current.apps.setPinned(app, true);
+    result.current.dock.setPinned('files', false);
+  });
+  expect(result.current.dock.isPinned(app)).toBe(true);
+  expect(result.current.apps.isPinned('files')).toBe(false);
+  expect(result.current.otherPerson.isPinned(app)).toBe(false);
+  expect(result.current.otherPerson.isPinned('files')).toBe(true);
+  expect(JSON.parse(store.getItem('onemind.person.owner:dock.v1')!).pinned).toContain(app);
+});
+
+function notesGateway({ withLibrary = false, withLegacy = false, withCalendar = false } = {}) {
   const note = { id: '00000000-0000-4000-8000-000000000001', kind: 'note', title: 'Garden plan', body: 'Plant beans',
     deleted: false, author: 'owner', version: 1, tags: [], shared_roles: [], shared_agents: [],
     created_at: '2026-12-01T16:00:00Z', updated_at: '2026-12-01T16:00:00Z' };
@@ -43,13 +62,71 @@ function notesGateway() {
     }, { headers: { etag: '"s1"' } });
     if (path === '/v1/builtin-apps') return Response.json([
       { id: 'notes', name: 'Notes', state: 'records', route: '/apps/notes' },
+      ...(withLibrary ? [{ id: 'library', name: 'Library', state: 'records', route: '/apps/library' }] : []),
+      ...(withLegacy ? [{ id: 'legacy', name: 'Legacy', state: 'records', route: '/apps/legacy' }] : []),
+      ...(withCalendar ? [{ id: 'calendar', name: 'Calendar', state: 'records', route: '/apps/calendar' }] : []),
     ]);
     if (path === records) return Response.json([note]);
     if (path === `${records}/${note.id}`) return Response.json(note);
+    if (withCalendar && path === '/v1/builtin-apps/calendar/records') return Response.json([]);
     return Response.json({ error: 'not_found' }, { status: 404 });
   }));
   return note;
 }
+
+it('focuses and restores Notes and Calendar independently from the dock', async () => {
+  const user = userEvent.setup();
+  notesGateway({ withCalendar: true });
+  store.setItem('onemind.person.owner:dock.v1', JSON.stringify({ pinned: ['notes', 'app:calendar'], recent: [] }));
+  const nav = within(await spacesDesktop(user, { token: 'owner-demo', mock: false }));
+  const notes = await nav.findByRole('link', { name: 'Notes' });
+  const calendar = await nav.findByRole('link', { name: 'Calendar' });
+  await user.click(notes);
+  expect(notes).toHaveAttribute('aria-current', 'page');
+  await user.click(calendar);
+  expect(calendar).toHaveAttribute('aria-current', 'page');
+  expect(notes).toHaveAttribute('data-open', 'true');
+  expect(notes).not.toHaveAttribute('aria-current');
+  await user.click(screen.getByRole('button', { name: 'Minimise Calendar' }));
+  expect(notes).toHaveAttribute('aria-current', 'page');
+  await user.click(screen.getByRole('button', { name: 'Minimise Notes' }));
+  await user.click(calendar);
+  expect(calendar).toHaveAttribute('aria-current', 'page');
+  await user.click(notes);
+  expect(notes).toHaveAttribute('aria-current', 'page');
+  expect(calendar).toHaveAttribute('data-open', 'true');
+  expect(calendar).not.toHaveAttribute('aria-current');
+});
+
+it('uses the fixed Legacy tile for its running records window', async () => {
+  notesGateway({ withLegacy: true });
+  const path = '/apps/legacy/records/example';
+  renderApp({ token: 'owner-demo', mock: false, route: path });
+  const links = within(await screen.findByRole('navigation', { name: 'Main' }));
+  await waitFor(() => expect(links.getByRole('link', { name: 'Legacy' })).toHaveAttribute('href', path));
+  expect(links.getByRole('link', { name: 'Legacy' })).toHaveAttribute('data-open', 'true');
+});
+
+it.each([
+  { withLibrary: true, path: '/apps/library' },
+  { withLibrary: false, path: '/library' },
+])('keeps the first saved Library pin and restores one window from $path', async ({ withLibrary, path }) => {
+  const user = userEvent.setup();
+  notesGateway({ withLibrary });
+  store.setItem('onemind.person.owner:dock.v1', JSON.stringify({
+    pinned: ['files', 'app:library', 'home', 'library'], recent: [],
+  }));
+  const nav = await spacesDesktop(user, { token: 'owner-demo', mock: false });
+  const links = within(nav);
+  await waitFor(() => expect(links.getByRole('link', { name: 'Library' })).toHaveAttribute('href', path));
+  expect(pinned(nav)).toEqual(['Files', 'Library', 'Home']);
+  await user.click(links.getByRole('link', { name: 'Library' }));
+  await user.click(await screen.findByRole('button', { name: 'Minimise Library' }));
+  expect(links.getByRole('link', { name: 'Library' })).toHaveAttribute('data-open', 'true');
+  await user.click(links.getByRole('link', { name: 'Library' }));
+  expect(await screen.findByRole('button', { name: 'Minimise Library' })).toBeVisible();
+  expect(links.getAllByRole('link', { name: 'Library' })).toHaveLength(1);
+});
 
 it('opens real Notes, restores the same note from the pin, and opens the owner Terminal screen', async () => {
   const user = userEvent.setup();
@@ -61,6 +138,11 @@ it('opens real Notes, restores the same note from the pin, and opens the owner T
   await user.click(await screen.findByRole('link', { name: note.title }));
   expect(await screen.findByRole('textbox', { name: 'Title' })).toHaveValue(note.title);
   expect(notes).toHaveAttribute('aria-current', 'page');
+  await user.click(nav.getByRole('link', { name: 'Files' }));
+  expect(notes).toHaveAttribute('data-open', 'true');
+  expect(notes).not.toHaveAttribute('aria-current');
+  await user.click(notes);
+  expect(await screen.findByRole('textbox', { name: 'Title' })).toHaveValue(note.title);
   await user.click(screen.getByRole('button', { name: 'Minimise Notes' }));
   expect(notes).toHaveAttribute('href', `/apps/notes/records/${note.id}`);
   await user.click(notes);
@@ -120,25 +202,29 @@ it('moves a pinned place earlier or later, and the ends cannot move past the edg
   const nav = await spacesDesktop(user);
   const before = pinned(nav);
   expect(before.slice(0, 2)).toEqual(['Home', 'OneMap']);
-  fireEvent.contextMenu(within(nav).getByRole('link', { name: 'Files' }));
+  within(nav).getByRole('link', { name: 'Files' }).focus();
+  await user.keyboard('{Shift>}{F10}{/Shift}');
   await user.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Move earlier' }));
   const after = pinned(nav);
   expect(after.indexOf('Files')).toBe(before.indexOf('Files') - 1);
   fireEvent.contextMenu(within(nav).getByRole('link', { name: 'Home' }));
-  expect(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Move earlier' })).toBeDisabled();
+  const end = within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Move earlier' });
+  expect(end).toHaveAttribute('aria-disabled', 'true');
+  await user.click(end);
+  expect(pinned(nav)).toEqual(after);
 });
 
-it('shows what is running or was opened last after the pins, and a click on keep pins it', async () => {
+it('shows running windows after the pins and keeps a pinned window after it closes', async () => {
   const user = userEvent.setup();
   renderApp({ token: 'owner-demo', route: '/settings/desktop' });
   await user.click(await screen.findByRole('checkbox', { name: 'Spaces desktop' }));
   const nav = await screen.findByRole('navigation', { name: 'Main' });
   expect(dynamic(nav)).toEqual(['Settings']);
-  await user.click(await screen.findByRole('button', { name: 'Close Settings' }));
-  expect(dynamic(nav)).toEqual(['Settings']); // closed, still recent
   fireEvent.contextMenu(within(nav).getByRole('link', { name: 'Settings' }));
   await user.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Keep in dock' }));
   expect(dynamic(nav)).toEqual([]);
+  expect(pinned(nav).at(-1)).toBe('Settings');
+  await user.click(await screen.findByRole('button', { name: 'Close Settings' }));
   expect(pinned(nav).at(-1)).toBe('Settings');
 });
 

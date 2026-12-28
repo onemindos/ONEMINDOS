@@ -441,6 +441,7 @@ HUMAN_ONLY: dict[str, str] = {
     # ---- person: the signed-in person's own record
     # #693: the signed-in person's own quarantined browser downloads (an owner sees everyone's).
     "GET /v1/files/downloads": PERSON,
+    "GET /v1/files/downloads/{download_id}": PERSON,
     "GET /v1/files/versions": PERSON,
     "GET /v1/files/details": PERSON,                     # a photo's camera and GPS, or a video's codecs, read in the media sandbox
     "GET /v1/photos/assets/{asset_id}/details": PERSON,  # the same, for the person's own photo (shares strip the location)
@@ -453,6 +454,8 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/me/home": PERSON,
     "GET /v1/appearance": PERSON,
     "PUT /v1/me/home": PERSON,
+    "GET /v1/me/home/pages": PERSON,
+    "PUT /v1/me/home/pages": PERSON,
     "GET /v1/me/spaces": PERSON,
     "PUT /v1/me/spaces": PERSON,
     "GET /v1/me/map-scenes": PERSON,
@@ -494,6 +497,7 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/events": BYTES,
     "GET /v1/files/download": BYTES,
     "GET /v1/files/preview": BYTES,
+    "GET /v1/files/recent": DOOR,
     "GET /v1/files/thumbnail": BYTES,
     "GET /v1/share/{token}/items/{index}": BYTES,
     "POST /v1/files/uploads": BYTES,

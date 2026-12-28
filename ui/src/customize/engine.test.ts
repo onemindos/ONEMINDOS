@@ -1,17 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Logic of the customization engine: colour maths, the AA fix, wallpaper contrast guard,
-// preferences validation, schedule, CSS output, DOM application and both store adapters.
+// preferences validation, schedule, DOM application and both store adapters.
 import { describe, expect, it, vi } from 'vitest';
 import { dark, light } from '../tokens/tokens';
 import { AA, ACCENTS, ACCENT_IDS, DEFAULT_ACCENT, accentWorstRatio, customAccent, deriveAccent, presetAccent } from './accents';
 import { contrast, hexToOklch, mix, normalizeHex, oklchToHex } from './color';
 import {
   DEFAULT_PREFERENCES,
-  STYLE_ID,
   accentSeed,
   applyPreferences,
   clearPreferences,
-  customizeCss,
   effectiveDim,
   msUntilNextSwitch,
   normalizePreferences,
@@ -208,23 +206,36 @@ describe('preferences', () => {
   it('keeps a red highlight only when the person picked the OneMind red preset; buttons and the logo stay fixed', () => {
     const old = normalizePreferences({ version: 1, accentPreset: 'onemind', accentSource: 'preset', wallpaper: 'onemind' });
     expect(old).toMatchObject({ accentPreset: 'onemind', wallpaper: 'onemind', commandBar: false });
-    const css = customizeCss(old);
-    expect(css).toContain(`--om-wallpaper-tint: ${ACCENTS.onemind.light};`);
-    expect(css).toMatch(/--om-color-accent:/);
-    expect(css).not.toMatch(/--om-color-(action|logo)/);
+    const root = document.createElement('div');
+    applyPreferences(old, { root });
+    expect(root.style.getPropertyValue('--om-look-accent-light')).toBe(ACCENTS.onemind.light);
+    expect(root.hasAttribute('data-om-custom-accent')).toBe(true);
+    expect(root.hasAttribute('data-om-accent-actions')).toBe(false);
+    expect(root.style.cssText).not.toMatch(/--om-color-(action|logo)/);
   });
-  it('writes CSS that mirrors the token theme selectors', () => {
-    const css = customizeCss({ ...DEFAULT_PREFERENCES, accentSource: 'preset', accentPreset: 'rose', corners: 'round' });
-    expect(css).toContain(`--om-wallpaper-tint: ${ACCENTS.rose.light};`);
-    expect(css).toContain(`--om-wallpaper-tint: ${ACCENTS.rose.dark};`);
-    expect(css).toContain(`--om-color-accent: ${ACCENTS.rose.light};`);
-    expect(css).not.toMatch(/--om-color-(action|logo)/);
-    expect(customizeCss(DEFAULT_PREFERENCES)).not.toMatch(/--om-color-(accent|action|focus|logo)/);
-    expect(customizeCss({ ...DEFAULT_PREFERENCES, buttonsRed: false })).toMatch(/--om-color-action:/);
-    expect(css).toContain(":root:root[data-theme='dark']");
-    expect(css).toContain('@media (prefers-color-scheme: dark)');
-    expect(css).toContain('--om-radius-lg: 20px;');
-    expect(customizeCss(DEFAULT_PREFERENCES)).not.toContain('--om-radius');
+  it('sets both theme palettes and removes accent and radius overrides when the person resets', () => {
+    const root = document.createElement('div');
+    const prefs = { ...DEFAULT_PREFERENCES, accentPreset: 'rose', corners: 'round', wallpaperDim: 0, wallpaperBlur: 16 } as const;
+    applyPreferences(prefs, { root });
+    for (const theme of THEMES) {
+      const { set } = presetAccent('rose')[theme];
+      expect(root.style.getPropertyValue(`--om-look-accent-${theme}`)).toBe(ACCENTS.rose[theme]);
+      expect(root.style.getPropertyValue(`--om-look-hover-${theme}`)).toBe(set.hover);
+      expect(root.style.getPropertyValue(`--om-look-text-${theme}`)).toBe(set.text);
+      expect(root.style.getPropertyValue(`--om-look-soft-${theme}`)).toBe(set.soft);
+      expect(root.style.getPropertyValue(`--om-look-dim-${theme}`)).toBe(String(effectiveDim(prefs, theme, set.accent).dim));
+    }
+    expect(root.hasAttribute('data-om-custom-accent')).toBe(true);
+    expect(root.hasAttribute('data-om-accent-actions')).toBe(false);
+    expect(root.style.cssText).not.toMatch(/--om-color-(action|logo)/);
+    expect(root.style.getPropertyValue('--om-wallpaper-blur')).toBe('16px');
+    expect(root.style.getPropertyValue('--om-radius-lg')).toBe('20px');
+    applyPreferences({ ...DEFAULT_PREFERENCES, buttonsRed: false }, { root });
+    expect(root.hasAttribute('data-om-accent-actions')).toBe(true);
+    applyPreferences(DEFAULT_PREFERENCES, { root });
+    expect(root.hasAttribute('data-om-custom-accent')).toBe(false);
+    expect(root.hasAttribute('data-om-accent-actions')).toBe(false);
+    expect(root.style.cssText).not.toMatch(/--om-color-(accent|action|focus|logo)|--om-radius/);
   });
   it('applies to and clears from the root', () => {
     const root = document.documentElement;
@@ -233,14 +244,22 @@ describe('preferences', () => {
     expect(root.getAttribute('data-om-density')).toBe('compact');
     expect(root.getAttribute('data-om-glass')).toBe('off');
     expect(root.style.fontSize).toBe('125%');
-    expect(document.getElementById(STYLE_ID)?.textContent).toContain('--om-wallpaper-tint');
+    expect(root.style.getPropertyValue('--om-wallpaper-tint-opacity')).toBe('0.08');
+    expect(document.getElementById('om-customize')).toBeNull();
     applyPreferences({ ...DEFAULT_PREFERENCES, transparency: 'on' });
     expect(root.hasAttribute('data-theme')).toBe(false);
     expect(root.getAttribute('data-om-glass')).toBe('on');
     expect(root.style.fontSize).toBe('');
+    applyPreferences({ ...DEFAULT_PREFERENCES, theme: 'dark', accentPreset: 'rose', buttonsRed: false, corners: 'round', fontScale: 1.25 });
+    root.style.setProperty('--test-unrelated', 'keep');
     clearPreferences();
     expect(root.hasAttribute('data-om-density')).toBe(false);
-    expect(document.getElementById(STYLE_ID)).toBeNull();
+    expect(root.getAttribute('data-theme')).toBe('dark');
+    expect(root.hasAttribute('data-om-custom-accent')).toBe(false);
+    expect(root.hasAttribute('data-om-accent-actions')).toBe(false);
+    expect(Array.from(root.style)).toEqual(['--test-unrelated']);
+    root.style.removeProperty('--test-unrelated');
+    root.removeAttribute('data-theme');
   });
 });
 

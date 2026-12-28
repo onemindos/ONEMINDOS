@@ -7,6 +7,7 @@ import { useGateway, viaSdk } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
 import { useStopControls, type Agent } from '../stop/StopControls';
+import { NAMED_GROUPS, namedScope, useNamedStopTargets } from '../stop/namedStops';
 import { agentOf, judge, nameOf, SHOWN, STAYS_OFF, useStops, type Duration, type Status, type Stops, type TargetId } from '../stop/useStops';
 import { BarItem } from './barItem';
 import { Choice, Group, Row } from './parts';
@@ -33,7 +34,7 @@ function Item({ controls }: { controls: NonNullable<ReturnType<typeof useStopCon
   const stops = useStops(controls);
   const [ask, setAsk] = useState<Ask>();
   const root = useRef<HTMLSpanElement>(null);
-  const all = [...SHOWN.map(part => part.id as TargetId), ...stops.agentIds].map(id => ({ id, ...stops.status(id) }));
+  const all = [...SHOWN.map(part => part.id as TargetId), ...stops.agentIds, ...stops.namedIds].map(id => ({ id, ...stops.status(id) }));
   const on = [...all.filter(item => (item.state === 'stopped' || item.state === 'part') && item.resume).map(item => nameOf(item.id)), ...stops.elsewhere.map(elsewhereName)];
   const open = all.some(item => item.state === 'failed' || item.state === 'part') || !!(controls.kill.error && controls.kill.data?.on);
   const said = [on.length ? `${on.length} stopped` : '', open ? 'not confirmed' : ''].filter(Boolean).join(', ');
@@ -66,17 +67,21 @@ function elsewhereName(stop: StopView) {
 
 function Panel({ stops, onAsk }: { stops: Stops; onAsk: (ask: Ask) => void }) {
   const { status, owner } = stops;
+  const named = useNamedStopTargets(owner);
   const free = (id: TargetId) => !['stopped', 'part', 'waiting'].includes(status(id).state);
   const [picks, setPicks] = useState<Picks>(() => new Set<TargetId>(free('agents') ? ['agents'] : []));
   const [duration, setDuration] = useState<Duration>('until_resumed');
-  const [names, setNames] = useState(false);
+  const [names, setNames] = useState<ReadonlySet<TargetId>>(new Set());
   const [pressed, setPressed] = useState<readonly TargetId[]>([]);
   const agents = status('agents'), moving = status('physical');
   // What was stopped meanwhile, here or elsewhere, is no longer picked.
-  const chosen = [...picks].filter(id => free(id) && !(agentOf(id) && !free('agents')));
+  const chosen = [...picks].filter(id => {
+    const scope = namedScope(id);
+    return free(id) && !(agentOf(id) && !free('agents')) && (!scope || named[scope.kind].ids.some(one => one === id));
+  });
   const parts = SHOWN.map(part => part.id as TargetId);
   const left = parts.filter(free);
-  const resumable = [...parts, ...stops.agentIds].filter(id => status(id).resume);
+  const resumable = [...parts, ...stops.agentIds, ...stops.namedIds].filter(id => status(id).resume);
   const everything = stops.elsewhere.filter(one => one.scope.kind === 'everything' || one.scope.kind === 'node' || one.scope.kind === 'place');
 
   if (!owner) return <>
@@ -88,7 +93,11 @@ function Panel({ stops, onAsk }: { stops: Stops; onAsk: (ask: Ask) => void }) {
 
   const toggle = (id: TargetId) => setPicks(previous => {
     const next = new Set(previous);
-    if (id === 'agents') for (const one of previous) if (agentOf(one)) next.delete(one);
+    if (id === 'agents' || id === 'apps' || id === 'machines') for (const one of previous) {
+      const scope = namedScope(one);
+      if ((id === 'agents' && agentOf(one)) || (id === 'apps' && scope?.kind === 'app')
+        || (id === 'machines' && scope?.kind === 'machine')) next.delete(one);
+    }
     if (!next.delete(id)) next.add(id);
     return next;
   });
@@ -96,9 +105,10 @@ function Panel({ stops, onAsk }: { stops: Stops; onAsk: (ask: Ask) => void }) {
   const label = !chosen.length ? 'Stop' : allPicked && left.length === parts.length ? 'Stop everything above' : `Stop ${words([
     ...SHOWN.filter(part => chosen.includes(part.id)).map(part => part.name),
     ...(count => count.length > 2 ? [`${count.length} AI agents`] : count.map(nameOf))(chosen.filter(id => agentOf(id))),
+    ...chosen.filter(id => namedScope(id)).map(nameOf),
   ])}`;
   const go = () => { if (!chosen.length) return; setPressed(chosen); setPicks(new Set()); stops.stop(chosen, duration); };
-  const staying = SHOWN.filter(part => STAYS_OFF.includes(part.id) && chosen.includes(part.id)).map(part => part.name);
+  const staying = chosen.filter(id => STAYS_OFF.includes(id) || namedScope(id)).map(nameOf);
 
   return <>
     <Group title="Right now">
@@ -118,13 +128,36 @@ function Panel({ stops, onAsk }: { stops: Stops; onAsk: (ask: Ask) => void }) {
       {left.length > 0 && <Check name="Everything below" on={allPicked ? true : chosen.length ? 'mixed' : false} onToggle={() => setPicks(new Set(allPicked ? [] : left))} />}
       {SHOWN.map(part => {
         const id: TargetId = part.id;
-        const single = chosen.some(one => agentOf(one));
+        const kind = id === 'apps' ? 'app' : id === 'machines' ? 'machine' : undefined;
+        const inventory = kind && named[kind];
+        const matching = kind ? stops.namedIds.filter(one => namedScope(one)?.kind === kind) : [];
+        const expanded = names.has(id);
+        const live = inventory ? inventory.ids : [];
+        const single = chosen.some(one => kind ? namedScope(one)?.kind === kind : id === 'agents' && agentOf(one));
+        const namedIds = [...new Set<TargetId>([...(expanded ? live : []), ...matching])];
+        const toggleName = (one: TargetId) => setPicks(previous => {
+          const next = new Set(previous);
+          if (next.delete(id)) live.filter(free).forEach(target => next.add(target));
+          if (!next.delete(one)) next.add(one);
+          return next;
+        });
         return <div className="bar-stop-part" key={id}>
-          <Line id={id} what={part.what} stops={stops} on={chosen.includes(id) ? true : id === 'agents' && single ? 'mixed' : false} onToggle={() => toggle(id)} onAsk={onAsk}>
-            {id === 'agents' && <button type="button" className="bar-clear" aria-expanded={names} aria-label="Names of the AI agents" onClick={() => setNames(!names)}><Icon className="bar-turn" name="chevron" size={14} /></button>}
+          <Line id={id} what={part.what} stops={stops} on={chosen.includes(id) ? true : single ? 'mixed' : false} onToggle={() => toggle(id)} onAsk={onAsk}>
+            {(id === 'agents' || (inventory && inventory.supported)) && <button type="button" className="bar-clear" aria-expanded={expanded}
+              aria-label={`Names of the ${part.name}`} onClick={() => setNames(previous => {
+                const next = new Set(previous);
+                if (!next.delete(id)) next.add(id);
+                return next;
+              })}><Icon className="bar-turn" name="chevron" size={14} /></button>}
           </Line>
-          {id === 'agents' && (names ? <Names stops={stops} picks={picks} onPick={setPicks} onAsk={onAsk} />
+          {id === 'agents' && (expanded ? <Names stops={stops} picks={picks} onPick={setPicks} onAsk={onAsk} />
             : stops.agentIds.length > 0 && <div className="bar-stop-names">{stops.agentIds.map(one => <Line key={one} id={one} stops={stops} on={picks.has(one)} onToggle={() => toggle(one)} onAsk={onAsk} />)}</div>)}
+          {kind && (namedIds.length > 0 || (expanded && inventory && inventory.supported)) && <div className="bar-stop-names" role="group" aria-label={`${NAMED_GROUPS[kind]} by name`}>
+            {expanded && inventory && inventory.supported && (inventory.error ? <p className="bar-text bar-hint">The hub could not confirm the names.</p>
+              : !namedIds.length && <p className="bar-text bar-hint">{inventory.loading ? 'Reading the names…' : 'There are no names to show.'}</p>)}
+            {namedIds.map(one => <Line key={one} id={one} stops={stops} on={picks.has(id) || picks.has(one)}
+              canStop={live.some(target => target === one)} onToggle={() => toggleName(one)} onAsk={onAsk} />)}
+          </div>}
         </div>;
       })}
     </Group>
@@ -169,13 +202,13 @@ function Check({ name, hint, on, onToggle }: { name: string; hint?: string; on: 
 }
 
 /** One thing that can be stopped: a box to tick, or what became of it and the way back. */
-function Line({ id, what, stops, on, onToggle, onAsk, children }: { id: TargetId; what?: string; stops: Stops; on: boolean | 'mixed'; onToggle: () => void; onAsk: (ask: Ask) => void; children?: ReactNode }) {
+function Line({ id, what, stops, on, onToggle, onAsk, canStop = true, children }: { id: TargetId; what?: string; stops: Stops; on: boolean | 'mixed'; onToggle: () => void; onAsk: (ask: Ask) => void; canStop?: boolean; children?: ReactNode }) {
   const now = stops.status(id), name = nameOf(id);
   const pickable = ['free', 'unknown', 'failed'].includes(now.state);
   return <div className="bar-stop-line" data-state={now.state}>
-    {pickable ? <Check name={name} hint={now.state === 'failed' ? now.text : what} on={on} onToggle={onToggle} />
+    {pickable && canStop ? <Check name={name} hint={now.state === 'failed' ? now.text : what} on={on} onToggle={onToggle} />
       : <div className="bar-row bar-stop-said" data-state={now.state}><Icon name={MARK[now.state]} size={16} /><span className="bar-label">{name}<span className="bar-hint">{now.text}</span>{now.problem && <span className="bar-hint" role="alert">{now.problem}</span>}</span></div>}
-    {now.again && <Button size="sm" aria-label={`Try again: ${name}`} onClick={() => stops.again(id)}>Try again</Button>}
+    {now.again && canStop && <Button size="sm" aria-label={`Try again: ${name}`} onClick={() => stops.again(id)}>Try again</Button>}
     {now.resume && <Button size="sm" aria-label={`Resume ${name}`} onClick={() => onAsk({ ids: [id], others: [], name })}>Resume</Button>}
     {children}
   </div>;

@@ -21,7 +21,7 @@ import { useKeymap } from './keys/useKeymap';
 import { ShortcutSheet } from './keys/ShortcutSheet';
 import { routeFor, ScreenRoutes } from './wm/ScreenRoutes';
 import './wm/wm.css';
-import { AppIcon, BrandMark, Button, Dialog, Icon, useOptionalCustomize, type NavItem, type PaletteCommand } from '@onemind/ui';
+import { APPEARANCE_WALLPAPERS, APPEARANCE_WALLPAPER_IDS, AppIcon, BrandMark, Button, Dialog, Icon, WallpaperSurface, useOptionalCustomize, wallpaperBackground, wallpaperMinDim, type NavItem, type PaletteCommand } from '@onemind/ui';
 import { Launchpad } from './Launchpad';
 import { EdgeSwipes } from './keys/EdgeSwipes';
 import { GESTURE_TARGETS, type GestureCommand } from './keys/gestures';
@@ -34,7 +34,7 @@ import { useSpacesDesktop } from './spacesDesktop';
 import { DiscProvider } from './disc/DiscProvider';
 import { Ambient } from './ambient/Ambient';
 import { ambientEnabled } from './ambient/ambientRules';
-import { inKiosk } from './lock/state';
+import { askSeatBeforeSignOut, inKiosk } from './lock/state';
 import { RunBar, type WaitingRequest } from './RunBar';
 import { FleetCountsView, NeedsYouChip, type FleetCounts } from './StatusStrip';
 import { overlayOpen } from './overlay';
@@ -47,7 +47,7 @@ import './space-panel-style.css';
 import { useWindowNames, WindowNamesProvider } from './windowIdentity';
 import { trackBarHeight } from './trackBarHeight';
 import { SpacesController, useSpacesController } from './spaces/SpacesController';
-import { addPanel, editSpace } from './spaces/model';
+import { addPanel, editSpace, standalonePanelScreen } from './spaces/model';
 import { ModeChip, ModeEffects } from './modes/ModeControls';
 import { NeedsYouProvider } from './NeedsYou';
 import { PreviewMenuBar, type BarFacts } from './PreviewMenuBar';
@@ -63,6 +63,7 @@ export interface DockApp {
   id: string;
   name: string;
   icon?: string | null;
+  category?: string | null;
   href: string;
 }
 
@@ -151,7 +152,7 @@ export function avatarInitial(displayName?: string, id?: string): string {
 }
 
 /** `usageHref`: on a phone the Live usage icon leaves the menu bar (it no longer fits) and lives here instead. */
-function PersonMenu({ person, displayName, demo, onConsoleView, onSignOut, onLock, usageHref }: Pick<DesktopShellProps, 'person' | 'displayName' | 'demo' | 'onConsoleView' | 'onSignOut' | 'onLock'> & { usageHref?: string }) {
+function PersonMenu({ person, displayName, demo, onConsoleView, onSignOut, onLock, usageHref }: Pick<DesktopShellProps, 'person' | 'displayName' | 'demo' | 'onSignOut' | 'onLock'> & { onConsoleView?: () => void; usageHref?: string }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const menuId = useId();
@@ -199,7 +200,7 @@ function PersonMenu({ person, displayName, demo, onConsoleView, onSignOut, onLoc
               <Icon name="gauge" size={16} /> Live usage
             </a>
           )}
-          <button
+          {onConsoleView && <button
             type="button"
             className="dsk-menu-item"
             onClick={() => {
@@ -208,7 +209,7 @@ function PersonMenu({ person, displayName, demo, onConsoleView, onSignOut, onLoc
             }}
           >
             <Icon name="menu" size={16} /> Console view
-          </button>
+          </button>}
           {onLock && <button type="button" className="dsk-menu-item" onClick={onLock}>Lock now</button>}
           <button type="button" className="dsk-menu-item dsk-menu-danger" onClick={onSignOut}>
             <Icon name="lock" size={16} /> Sign out
@@ -228,8 +229,22 @@ export function DesktopShell(props: DesktopShellProps) {
   </BarProvider></WindowNamesProvider></SpacesController>;
 }
 
+function SpaceWallpaper({ choice }: { choice: string | undefined }) {
+  const wallpaper = APPEARANCE_WALLPAPER_IDS.find(id => id === choice);
+  if (!wallpaper) return null;
+  const background = (theme: 'light' | 'dark') => {
+    const dim = wallpaperMinDim(APPEARANCE_WALLPAPERS[wallpaper].colors[theme], theme);
+    const veil = `color-mix(in srgb, var(--om-color-bg) ${dim * 100}%, transparent)`;
+    return `linear-gradient(${veil}, ${veil}), ${wallpaperBackground(wallpaper, theme)}`;
+  };
+  return <WallpaperSurface className="dsk-space-wallpaper" layers={[background('light'), background('dark')]} />;
+}
+
 function DesktopShellContent(props: DesktopShellProps) {
-  const { boxName, status, bell, nav, current, now, timeZone, person, displayName, demo, onSearch, onConsoleView, onSignOut, onLock, children } = props;
+  const { boxName, status, bell, nav: screens, current, now, timeZone, person, displayName, demo, onSearch, onConsoleView, onSignOut, onLock, children } = props;
+  // By its name Home is a window, from the dock and the launcher as from the Apps window and the menu; "/" is the desktop
+  // behind it. The demo has no box that keeps a person's Home, so there Home stays the desktop.
+  const nav = useMemo(() => demo ? screens : screens.map(item => item.id === 'home' ? { ...item, href: '/home' } : item), [demo, screens]);
   const box = useBoxScreen();
   const atBox = Boolean(box);
   const readProgramCount = useScreenProgramCount();
@@ -247,11 +262,21 @@ function DesktopShellContent(props: DesktopShellProps) {
       onSignOut();
       return;
     }
+    // Asked together, so the sign-out that needs no question is not later for it.
+    const seat = askSeatBeforeSignOut();
     const count = await readProgramCount();
-    if (!active.current) return;
     // Only a clear 0 leaves without a question: no answer may be a program with unsaved work.
-    if (count === 0) onSignOut();
-    else setSignOutCount(count ?? 'unknown');
+    if (count === 0) {
+      await seat;
+      onSignOut(); // also when this page has gone meanwhile: the person asked for it
+    } else if (active.current) setSignOutCount(count ?? 'unknown');
+  };
+  /** The dialog's own button. It asks the hub now: the answer from when the dialog opened may be too old. The dialog is
+   *  gone and `askingToSignOut` stays set, so a second press while this waits does nothing. */
+  const confirmSignOut = async () => {
+    setSignOutCount(null);
+    await askSeatBeforeSignOut();
+    onSignOut();
   };
   const cancelSignOut = () => {
     askingToSignOut.current = false;
@@ -261,7 +286,7 @@ function DesktopShellContent(props: DesktopShellProps) {
   const location = useLocation();
   const navigate = useNavigate();
   const { enabled: spacesOn } = useSpacesDesktop();
-  const atHome = current === 'home' || (spacesOn && current === 'spaces');
+  const atHome = location.pathname === '/' || (spacesOn && current === 'spaces');
   const { doc: spacesDoc, update: updateSpaces } = useSpacesController();
   const activeSpace = spacesOn ? spacesDoc?.spaces.find(space => space.id === spacesDoc?.active_space_id) : undefined;
   // On a plain desktop no page is open, so the dock does not mark Home.
@@ -269,14 +294,18 @@ function DesktopShellContent(props: DesktopShellProps) {
   const { identify, marketRefused } = useWindowNames();
   const { pinned = [], apps = [] } = marketRefused ? {} : props;
   const wm = useWindows();
-  const managed = current !== 'spaces' && !!routeFor(location.pathname);
+  const place = current === 'spaces' ? undefined : routeFor(location.pathname);
+  const managed = !!place;
+  /** Its window, for the dock: two apps that share a page are two tiles. */
+  const currentWindow = place?.window ?? current;
   // Home loads once the person has been on the desktop: a deep link opens just its window over the
   // wallpaper, and a phone (every window full screen) never pays for a Home nobody can see.
   const [desktopSeen, setDesktopSeen] = useState(atHome);
   if (atHome && !desktopSeen) setDesktopSeen(true);
   function closeWindow(id: string) {
     if (asksBeforeClose(id, () => closeWindow(id))) return;
-    const frame = rootRef.current?.querySelector<HTMLElement>(`[data-window-id="${id}"]`);
+    // Compared, not put into a selector: the id holds what the address says, a quote too.
+    const frame = [...rootRef.current?.querySelectorAll<HTMLElement>('[data-window-id]') ?? []].find(node => node.dataset.windowId === id);
     if (document.startViewTransition && frame && window.matchMedia?.('(prefers-reduced-motion: no-preference)').matches) {
       frame.style.viewTransitionName = 'wm-dismiss';
       document.startViewTransition(() => flushSync(() => wm.dismiss(id)));
@@ -289,18 +318,24 @@ function DesktopShellContent(props: DesktopShellProps) {
   const [launchpad, setLaunchpad] = useState(false);
   const dockPreference = useOptionalCustomize()?.prefs.dockOrder;
   const { dock, more } = useMemo(() => dockSplit(nav, spacesOn ? SPACES_DOCK_ORDER : orderDock(dockOrder(), dockPreference)), [nav, dockPreference, spacesOn]);
-  const openExtras = onWorkspace(wm.windows, wm.workspace).filter(w => !dock.some(item => item.id === w.id)).map(w => {
+  const workspaceWindows = onWorkspace(wm.windows, wm.workspace);
+  const openExtras = workspaceWindows.filter(w => !dock.some(item => item.id === w.id)).map(w => {
     const { title, icon, app } = identify(w.path);
     return { id: w.id, label: title, icon, href: w.path, app };
   });
   const moreBadge = more.reduce((s, n) => s + (n.badge ?? 0), 0);
+  const isTrash = (path: string) => path.split(/[?#]/, 1)[0] === '/files/trash';
+  function withDockWindow(item: NavItem) {
+    const win = workspaceWindows.find(w => w.id === item.id && !isTrash(w.path));
+    return { ...item, open: !!win, href: win?.path ?? item.href };
+  }
   const runBarOn = !spacesOn && runBar && !!onRunCommand;
   const runRef = useRef<HTMLInputElement>(null);
   const front = wm.windows.find(item => item.id === wm.active);
   const recent = useRecentApps(front?.path, identify);
   const showing = onWorkspace(wm.windows, wm.workspace).filter(item => !item.minimised);
   /** A window becomes a panel of the Space it stands in, where that Space is made of panels. */
-  const makePanel = (id: string) => activeSpace?.kind === 'panels' && activeSpace.id !== 'overview' && id !== 'spaces' ? () => {
+  const makePanel = (id: string) => activeSpace?.kind === 'panels' && activeSpace.id !== 'overview' && standalonePanelScreen(id) && id !== 'spaces' ? () => {
     const next = addPanel(activeSpace, id);
     if (!next) return;
     updateSpaces(doc => editSpace(doc, next));
@@ -311,7 +346,8 @@ function DesktopShellContent(props: DesktopShellProps) {
     wm.update(wm.windows.map(item => showing.includes(item) ? { ...item, minimised: true } : item));
     void navigate('/');
   }
-  const account = <PersonMenu person={person} displayName={displayName} demo={demo} onConsoleView={onConsoleView} onSignOut={askToSignOut} onLock={onLock} usageHref={nav.some((n) => n.id === 'usage') ? '/usage' : undefined} />;
+  const consoleView = wm.narrow ? onConsoleView : undefined;
+  const account = <PersonMenu person={person} displayName={displayName} demo={demo} onConsoleView={consoleView} onSignOut={askToSignOut} onLock={onLock} usageHref={nav.some((n) => n.id === 'usage') ? '/usage' : undefined} />;
 
   // The window starts under the menu bar, which can wrap on phones: track its height.
   useEffect(() => {
@@ -373,11 +409,12 @@ function DesktopShellContent(props: DesktopShellProps) {
       <Dialog open={signOutCount !== null} title="Sign out of this screen?"
         onClose={cancelSignOut}
         actions={<><Button variant="secondary" onClick={cancelSignOut}>Cancel</Button>
-          <Button variant="danger" onClick={() => { setSignOutCount(null); onSignOut(); }}>Sign out</Button></>}>
+          <Button variant="danger" onClick={() => void confirmSignOut()}>Sign out</Button></>}>
         <p>{signOutCount === 'unknown' ? 'This closes every program that is open on this screen.'
           : `This closes ${signOutCount} open ${signOutCount === 1 ? 'program' : 'programs'} on this screen.`}</p>
         <p>Unsaved changes may be lost.</p>
       </Dialog>
+      <SpaceWallpaper choice={activeSpace?.wallpaper} />
       <a href="#om-main" className="om-skip">
         Skip to content
       </a>
@@ -395,7 +432,7 @@ function DesktopShellContent(props: DesktopShellProps) {
             person={{ initial: avatarInitial(displayName, person?.id), id: person?.id, name: displayName, role: person?.role }}
             recent={recent}
             onShowDesktop={showing.length ? showDesktop : undefined}
-            onConsoleView={onConsoleView}
+            onConsoleView={consoleView}
             onLock={onLock}
             onSwitchPerson={props.onSwitchPerson}
             onSignOut={askToSignOut}
@@ -476,37 +513,31 @@ function DesktopShellContent(props: DesktopShellProps) {
           the bare wallpaper comes back to it. One element in both cases, so Home never remounts. */}
       {atHome || managed ? (
         <div id={managed ? undefined : 'om-main'} role={managed ? undefined : 'main'} tabIndex={-1} className={`dsk-desktop${spacesOn ? ' dsk-spaces-desktop' : ''}`} inert={managed} aria-hidden={managed || undefined}>
-          {spacesOn ? <Suspense fallback={<p role="status">Opening Spaces…</p>}><SpacesWorkspace nav={nav} captureWindows={wm.captureSpaceWindows} restoreWindows={wm.restoreSpaceWindows} hasWindows={wm.windows.length > 0} windowsIn={wm.windowsIn} menuSlot={menuSlot} messageSlot={messageSlot} /></Suspense>
+          {spacesOn ? <Suspense fallback={<p role="status">Opening Spaces…</p>}><SpacesWorkspace captureWindows={wm.captureSpaceWindows} restoreWindows={wm.restoreSpaceWindows} hasWindows={wm.windows.length > 0} windowsIn={wm.windowsIn} menuSlot={menuSlot} messageSlot={messageSlot} /></Suspense>
             : (atHome || (desktopSeen && !wm.narrow)) && <ScreenRoutes location="/" />}
         </div>
       ) : <main id="om-main" tabIndex={-1} className="dsk-desktop">{children}</main>}
       <div id={managed ? 'om-main' : undefined} role={managed ? 'main' : undefined} tabIndex={-1} className="dsk-stage wm-stage" hidden={!atHome && !managed}
         onClick={(e) => { if (managed && e.target === e.currentTarget) navigate('/'); }}>
-        {[...wm.windows].reverse().map((item, index) => <WindowFrame z={wm.windows.length - index} key={item.id} item={item} active={wm.active === item.id} narrow={wm.narrow} here={item.ws === wm.workspace} tile={wm.tiles[item.id]}
+        {[...wm.windows].reverse().map((item, index) => <WindowFrame z={wm.windows.length - index} key={item.id} item={item} active={wm.active === item.id} narrow={wm.narrow} here={item.ws === wm.workspace} unseen={wm.hidden.has(item.id)} tile={wm.tiles[item.id]}
           onMakePanel={props.menuBar ? undefined : makePanel(item.id)}
           onSend={props.menuBar ? undefined : n => wm.sendWindow(item.id, n)}
           onSnap={(rect, from) => wm.update(snap(wm.windows, item.id, rect, from))}
-          onPosition={rect => wm.update(position(wm.windows, item.id, rect))}
+          onPosition={(rect, byItself) => wm.update(position(wm.windows, item.id, rect), byItself)}
           onMax={() => wm.update(toggleMax(wm.windows, item.id))}
           onMinimise={() => wm.dismiss(item.id, true)} onClose={() => closeWindow(item.id)} />)}
       </div>
 
       {spacesOn ? <SpacesDock
-        current={location.pathname === '/files/trash' ? 'trash' : plainDesktop ? 'desktop' : current}
-        waiting={waiting}
+        current={location.pathname === '/files/trash' ? 'trash' : plainDesktop ? 'desktop' : currentWindow}
         canUseTrash={props.canUseTrash ?? false}
-        dock={dock.map(item => {
-          const win = wm.windows.find(w => w.id === item.id && w.ws === wm.workspace);
-          return { ...item, open: !!win, href: win?.minimised ? win.path : item.href };
-        })}
-        running={openExtras.map(item => {
+        trashOpen={!!props.canUseTrash && workspaceWindows.some(w => isTrash(w.path))}
+        dock={dock.map(withDockWindow)}
+        running={openExtras.filter(item => !isTrash(item.href)).map(item => {
           const app = item.app ?? apps.find(entry => entry.href === item.href);
           return { ...item, label: app?.name ?? item.label, open: true, app };
         })}
-        more={more.map(item => {
-          const win = wm.windows.find(w => w.id === item.id && w.ws === wm.workspace);
-          return { ...item, open: !!win, href: win?.minimised ? win.path : item.href };
-        })}
+        more={more.map(withDockWindow)}
         apps={apps}
         personId={person?.id}
       /> : <nav className="dsk-dock" aria-label="Main">
@@ -527,8 +558,8 @@ function DesktopShellContent(props: DesktopShellProps) {
         <ul className="dsk-dock-group">
           {[...dock, ...openExtras].map((item: DockLink) => (
             <li key={item.id}>
-              <a href={wm.windows.find(w => w.id === item.id && w.minimised)?.path ?? item.href} className="dsk-dock-item" data-open={wm.windows.some(w => w.id === item.id) || undefined} aria-current={item.id === current ? 'page' : undefined} aria-label={item.label ? undefined : 'Open window'}>
-                {item.app ? <AppIcon app={item.app} size={44} /> : <ScreenTile id={item.id} icon={item.icon} />}
+              <a href={wm.windows.find(w => w.id === item.id && w.minimised)?.path ?? item.href} className="dsk-dock-item" data-open={wm.windows.some(w => w.id === item.id) || undefined} aria-current={item.id === currentWindow ? 'page' : undefined} aria-label={item.label ? undefined : 'Open window'}>
+                {item.app ? <AppIcon app={item.app} source="self-hosted" size={44} /> : <ScreenTile id={item.id} icon={item.icon} />}
                 <span className="dsk-dock-label">{item.label}</span>
                 <Badge item={item} />
               </a>

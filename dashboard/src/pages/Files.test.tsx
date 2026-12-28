@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -9,6 +9,7 @@ import * as webauthn from '../lib/webauthn';
 import { SessionProvider } from '../session';
 import { seriousViolations } from '../test/helpers';
 import { newSpacesDocument, spacesResponse } from '../test/spacesHub';
+import { fileDay, fileWhen } from './files/FileRow';
 import { postDocument } from '../files/office';
 
 const roots = [{ root: 'home:owner', kind: 'home', name: 'My files', path: '/', access: 'read-write', writable: true, used_bytes: 2000, quota_bytes: null, free_bytes: 5_000_000 }];
@@ -16,6 +17,13 @@ const entries = [
   { name: 'Docs', path: '/Docs', type: 'dir', size: null, mtime: '2026-11-20T10:00:00Z' },
   { name: 'notes.txt', path: '/notes.txt', type: 'file', size: 12, mtime: '2026-11-20T10:00:00Z', mime: 'text/plain' },
 ];
+const shellReads = [
+  '/v1/agents', '/v1/agents/kill-switch', '/v1/alerts', '/v1/audit/verify', '/v1/builtin-apps', '/v1/events',
+  '/v1/instance/mode', '/v1/instance/screen', '/v1/integration-devices', '/v1/legacy/briefing', '/v1/map/packs',
+  '/v1/map/twin', '/v1/me', '/v1/me/home', '/v1/me/spaces', '/v1/sites', '/v1/status',
+];
+const ownerShellReads = [...shellReads, '/v1/find', '/v1/network', '/v1/physical/lockout', '/v1/stop', '/v1/system/display'];
+const filesDesktop = newSpacesDocument({ spaces: newSpacesDocument().spaces.map(space => ({ ...space, kind: 'desktop' })) });
 const request = { id: 'frq_1', type: 'files.grant.create', plan: { summary: 'app photos gets read-only access to shared:/' }, risk: 'write', state: 'awaiting_approval', reason: null, requested_by: { id: 'agent-1', kind: 'agent' }, expires_at: '2026-11-22T10:00:00Z', plan_sha256: 'sha256:abc', deny_reason: null };
 type Call = { method: string; path: string; search: URLSearchParams; headers: Headers; body: string };
 const json = (v: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(v), { status, headers: { 'content-type': 'application/json', ...headers } });
@@ -23,25 +31,6 @@ const createdShare = {
   ...request, id: 'frq_share', type: 'files.shares.create',
   one_time: { token: 'oms_x', path: '/v1/share/oms_x', url: 'https://hub.test/v1/share/oms_x' },
 };
-
-const classicSpaces = (call: Call) => call.method === 'GET' && call.path === '/v1/me/spaces'
-  ? spacesResponse(newSpacesDocument({ classic_desktop: true })) : undefined;
-
-// The shell can start these reads before the valid classic preference is known.
-const startupReads = [
-  '/v1/agents/kill-switch', '/v1/alerts', '/v1/builtin-apps', '/v1/instance/mode', '/v1/instance/screen',
-  '/v1/me', '/v1/me/spaces', '/v1/sites', '/v1/status',
-];
-
-async function waitForClassicDesktop() {
-  await screen.findByRole('button', { name: /screens and apps/ });
-}
-
-function expectOnlyFileReads(calls: Call[], additionalReads: string[]) {
-  const unexpected = calls.filter(call => call.method !== 'GET'
-    || (!call.path.startsWith('/v1/files/') && ![...startupReads, ...additionalReads].includes(call.path)));
-  expect(unexpected.map(({ method, path }) => [method, path])).toEqual([]);
-}
 
 function mount(handler: (c: Call) => Response | Promise<Response> | undefined = () => undefined, who = 'owner-demo', meReady?: Promise<void>, route = '/files') {
   const calls: Call[] = [];
@@ -51,7 +40,7 @@ function mount(handler: (c: Call) => Response | Promise<Response> | undefined = 
     calls.push(c);
     const custom = handler(c);
     if (custom) return custom;
-    if (c.method === 'GET' && c.path === '/v1/me/spaces') return spacesResponse();
+    if (c.method === 'GET' && c.path === '/v1/me/spaces') return spacesResponse(filesDesktop);
     if (c.method === 'GET' && c.path === '/v1/builtin-apps') return json([]);
     const one = c.method === 'GET' ? /^\/v1\/files\/requests\/([^/]+)$/.exec(c.path) : null;
     if (one) { // GET /v1/files/requests/{id}: the request as the list this test serves holds it
@@ -83,27 +72,35 @@ function mount(handler: (c: Call) => Response | Promise<Response> | undefined = 
 }
 afterEach(() => {
   window.sessionStorage.removeItem('onemind.kiosk');
+  window.localStorage.removeItem('onemind.files.view');
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 it.each(['owner-demo', 'adult-demo', 'child-demo', 'guest-demo'])('offers ordered and permitted Files actions to %s', async who => {
-  if (who === 'guest-demo') mount(c => c.path === '/v1/files/roots' ? json([{ ...roots[0], root: 'shared', writable: false }]) : undefined, who);
+  if (who === 'guest-demo') mount(c => c.path === '/v1/files/roots' ? json([{ ...roots[0], root: 'shared', kind: 'shared', name: 'Shared', writable: false }]) : undefined, who);
   else mount(() => undefined, who);
-  const file = await screen.findByRole('button', { name: 'Preview notes.txt' });
+  const file = await screen.findByRole('button', { name: 'Open notes.txt' });
   fireEvent.contextMenu(file);
   const menu = screen.getByRole('menu', { name: 'notes.txt' });
   const names = () => within(menu).getAllByRole('menuitem').map(item => item.getAttribute('aria-label'));
   expect(names()).toEqual(['Open', 'Download', ...(['owner-demo', 'adult-demo'].includes(who) ? ['Send to…', 'Share link'] : []),
-    ...(who === 'guest-demo' ? [] : ['Rename']), 'History', ...(who === 'guest-demo' ? [] : ['Move to trash'])]);
-  fireEvent.click(within(menu).getByRole('menuitem', { name: 'Open' }));
+    ...(who === 'guest-demo' ? [] : ['Rename']), 'History', ...(who === 'guest-demo' ? [] : ['Move to…', 'Move to trash']), ...(who === 'owner-demo' ? ['Add to Home'] : []), 'Select']);
+  if (who === 'owner-demo') {
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Add to Home' }));
+    const picker = await screen.findByRole('dialog', { name: 'Add to Home' });
+    fireEvent.click(within(picker).getByRole('button', { name: 'Cancel' }));
+    fireEvent.contextMenu(file);
+  }
+  fireEvent.click(within(screen.getByRole('menu', { name: 'notes.txt' })).getByRole('menuitem', { name: 'Open' }));
   expect(await screen.findByText('hello notes')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Close preview' }));
 
-  const docs = screen.getByRole('button', { name: 'Open folder Docs' });
+  const docs = await screen.findByRole('button', { name: 'Open Docs' });
   fireEvent.contextMenu(docs);
   const folder = screen.getByRole('menu', { name: 'Docs' });
   expect(within(folder).getAllByRole('menuitem').map(item => item.getAttribute('aria-label')))
-    .toEqual(who === 'guest-demo' ? ['Open'] : ['Open', 'Rename', 'Move to trash']);
+    .toEqual(who === 'guest-demo' ? ['Open', 'Select'] : ['Open', 'Rename', 'Move to…', 'Move to trash', 'Select']);
   fireEvent.click(within(folder).getByRole('menuitem', { name: 'Open' }));
   expect(await screen.findByText('This folder is empty.')).toBeVisible();
   fireEvent.contextMenu(screen.getByRole('region', { name: 'Folder contents' }));
@@ -111,30 +108,60 @@ it.each(['owner-demo', 'adult-demo', 'child-demo', 'guest-demo'])('offers ordere
     .toEqual([...(who === 'guest-demo' ? [] : ['New folder', 'Upload files']), 'Refresh files', 'Up one folder']);
 });
 
-it('greys the same transfer actions on the box and leaves the browser menu on an input', async () => {
+it('hides transfer actions on the box and leaves the browser menu on an input', async () => {
   window.sessionStorage.setItem('onemind.kiosk', '1');
   mount();
-  const file = await screen.findByRole('button', { name: 'Preview notes.txt' });
-  expect(screen.getByRole('button', { name: 'Download notes.txt' })).toBeDisabled();
-  expect(screen.getByRole('button', { name: 'Upload files' })).toBeDisabled();
-  const heading = screen.getByRole('heading', { name: 'Files', level: 1 });
-  expect(fireEvent.contextMenu(heading, { shiftKey: true })).toBe(false);
-  window.sessionStorage.removeItem('onemind.kiosk');
-  expect(fireEvent.contextMenu(heading)).toBe(true);
-  window.sessionStorage.setItem('onemind.kiosk', '1');
+  const file = await screen.findByRole('button', { name: 'Open notes.txt' });
+  expect(screen.queryByRole('button', { name: 'Upload files' })).toBeNull();
   fireEvent.contextMenu(file, { shiftKey: true });
-  const download = screen.getByRole('menuitem', { name: 'Download' });
-  expect(download).toHaveAccessibleDescription("Not at the box's own screen.");
-  expect(download).toHaveAttribute('aria-disabled', 'true');
-  fireEvent.keyDown(download, { key: 'Escape' });
-  fireEvent.click(screen.getByRole('button', { name: 'New folder' }));
+  const menu = within(screen.getByRole('menu', { name: 'notes.txt' }));
+  expect(menu.queryByRole('menuitem', { name: 'Download' })).toBeNull();
+  expect(menu.queryByRole('menuitem', { name: 'Add to Home' })).toBeNull();
+  fireEvent.keyDown(menu.getByRole('menuitem', { name: 'Open' }), { key: 'Escape' });
+  fireEvent.contextMenu(screen.getByRole('region', { name: 'Folder contents' }));
+  const folder = within(screen.getByRole('menu', { name: 'Folder actions' }));
+  expect(folder.queryByRole('menuitem', { name: 'Upload files' })).toBeNull();
+  fireEvent.click(folder.getByRole('menuitem', { name: 'New folder' }));
   expect(fireEvent.contextMenu(await screen.findByRole('textbox', { name: 'Folder name' }))).toBe(true);
 });
 
+async function selectFile(entry: string) {
+  const target = await screen.findByRole('button', { name: `Open ${entry}` });
+  fireEvent.click(target, { detail: 1 });
+  expect(target).toHaveAttribute('aria-pressed', 'true');
+}
+
+async function openFile(entry: string) {
+  const target = await screen.findByRole('button', { name: `Open ${entry}` });
+  fireEvent.keyDown(target, { key: 'Enter' });
+}
+
+async function filesMenu(u: ReturnType<typeof userEvent.setup>) {
+  const frame = within(await screen.findByRole('region', { name: 'Browse files' }));
+  await u.click(await frame.findByRole('button', { name: 'Files menu' }));
+  return within(await screen.findByRole('menu', { name: 'Files menu' }));
+}
+
+const filesPlaces = () => within(screen.getByRole('navigation', { name: 'Places' }));
+const findFilesPlaces = async () => within(await screen.findByRole('navigation', { name: 'Places' }));
+
+async function selectionMenu(u: ReturnType<typeof userEvent.setup>) {
+  await u.click(await screen.findByRole('button', { name: 'More selection actions' }));
+  return within(await screen.findByRole('menu', { name: 'More selection actions' }));
+}
+
+async function pickSelection(u: ReturnType<typeof userEvent.setup>, name: string) {
+  await u.click((await selectionMenu(u)).getByRole('menuitem', { name }));
+}
+
 async function fileAction(u: ReturnType<typeof userEvent.setup>, entry: string, via: string, label: string, button: string) {
-  if (via === 'button') await u.click(await screen.findByRole('button', { name: button }));
+  if (via === 'button') {
+    await selectFile(entry);
+    if (['Send to…', 'History', 'Rename'].includes(label)) await pickSelection(u, label);
+    else await u.click(await screen.findByRole('button', { name: button }));
+  }
   else {
-    const target = await screen.findByRole('button', { name: `Preview ${entry}` });
+    const target = await screen.findByRole('button', { name: `Open ${entry}` });
     fireEvent.contextMenu(target);
     await u.click(within(screen.getByRole('menu', { name: entry })).getByRole('menuitem', { name: label }));
   }
@@ -142,16 +169,34 @@ async function fileAction(u: ReturnType<typeof userEvent.setup>, entry: string, 
 
 it('keeps Shift+F10 in an existing file menu', async () => {
   mount();
-  fireEvent.contextMenu(await screen.findByRole('button', { name: 'Preview notes.txt' }));
+  fireEvent.contextMenu(await screen.findByRole('button', { name: 'Open notes.txt' }));
   const menu = screen.getByRole('menu', { name: 'notes.txt' });
   const send = within(menu).getByRole('menuitem', { name: 'Send to…' });
   fireEvent.keyDown(send, { key: 'F10', shiftKey: true });
   expect(screen.getAllByRole('menu')).toEqual([menu]);
 });
 
+it('waits for a separate press before running a held menu item', async () => {
+  mount();
+  const file = await screen.findByRole('button', { name: 'Open notes.txt' });
+  fireEvent.contextMenu(file);
+  const row = file.closest('[data-file-path]');
+  expect(row).not.toBeNull();
+  row?.setAttribute('data-context-held', '');
+  const menu = screen.getByRole('menu', { name: 'notes.txt' });
+  const open = within(menu).getByRole('menuitem', { name: 'Open' });
+  fireEvent.click(open, { detail: 1 });
+  expect(menu).toBeVisible();
+  expect(screen.queryByRole('dialog', { name: 'Preview: notes.txt' })).toBeNull();
+  fireEvent.pointerDown(open);
+  fireEvent.click(open, { detail: 1 });
+  expect(await screen.findByRole('dialog', { name: 'Preview: notes.txt' })).toBeVisible();
+});
+
 it.each(['right-click', 'Shift+F10'])('keeps %s in the Send to dialog', async gesture => {
   mount(c => c.path === '/v1/share/targets' ? json({ type: 'file', targets: [] }) : undefined);
-  fireEvent.click(await screen.findByRole('button', { name: 'Send notes.txt to an app' }));
+  await selectFile('notes.txt');
+  await pickSelection(userEvent.setup(), 'Send to…');
   const dialog = await screen.findByRole('dialog', { name: /send notes.txt/i });
   if (gesture === 'right-click') fireEvent.contextMenu(dialog);
   else fireEvent.keyDown(dialog, { key: 'F10', shiftKey: true });
@@ -161,7 +206,7 @@ it.each(['right-click', 'Shift+F10'])('keeps %s in the Send to dialog', async ge
 
 it.each(['button', 'menu'])('restores the same Trash entry via %s', async via => {
   const calls = mount(c => c.path === '/v1/files/ops' ? json({}) : undefined);
-  fireEvent.click(await screen.findByRole('button', { name: 'Trash' }));
+  fireEvent.click(await (await findFilesPlaces()).findByRole('button', { name: 'Trash' }));
   const restore = await screen.findByRole('button', { name: 'Restore old.txt' });
   if (via === 'menu') fireEvent.contextMenu(restore);
   fireEvent.click(via === 'menu' ? screen.getByRole('menuitem', { name: 'Restore' }) : restore);
@@ -170,21 +215,38 @@ it.each(['button', 'menu'])('restores the same Trash entry via %s', async via =>
 });
 
 it('browses real folders from the routes, previews a text file and passes axe', async () => {
-  const calls = mount(classicSpaces);
-  await waitForClassicDesktop();
+  const calls = mount();
   const u = userEvent.setup();
-  expect(await screen.findByRole('heading', { level: 1, name: 'Files' })).toBeInTheDocument();
-  await u.click(await screen.findByRole('button', { name: 'Preview notes.txt' }));
+  expect(await screen.findByRole('region', { name: 'Browse files' })).toBeInTheDocument();
+  await openFile('notes.txt');
   expect(await screen.findByText('hello notes')).toBeInTheDocument();
-  await u.click(screen.getByRole('button', { name: 'Open folder Docs' }));
+  await u.click(screen.getByRole('button', { name: 'Close preview' }));
+  await openFile('Docs');
   expect(await screen.findByText('This folder is empty.')).toBeInTheDocument();
   expect(calls.find((c) => c.path === '/v1/files/list' && c.search.get('path') === '/Docs')?.search.get('root')).toBe('home:owner');
-  // Atlas 07: the sidebar and Copies column also read the backup status and (owners) disk health; nothing else, and only reads.
-  expectOnlyFileReads(calls, [
-    '/v1/backups/status', '/v1/backups/runs', '/v1/storage/devices', '/v1/system/display',
-    '/v1/stop', '/v1/physical/lockout', '/v1/network', // Owner-only shell status reads.
-  ]);
+  // Browsing makes no writes. The modern shell also reads the bar and Home status alongside Files.
+  expect(calls.filter(c => c.method !== 'GET'
+    || (!c.path.startsWith('/v1/files/') && ![...ownerShellReads, '/v1/backups/status', '/v1/backups/runs'].includes(c.path)))
+    .map(({ method, path }) => [method, path])).toEqual([]);
   expect(await seriousViolations(screen.getByRole('main'))).toEqual([]);
+});
+
+it('opens Files and the Stop menu in the real Spaces shell without sending a Stop request', async () => {
+  const calls = mount();
+  const u = userEvent.setup();
+  expect(await screen.findByRole('button', { name: /^Space menu, current Space: / })).toBeVisible();
+  expect(await screen.findByRole('region', { name: 'Browse files' })).toBeVisible();
+  await u.click(await screen.findByRole('button', { name: 'STOP' }));
+  expect(await screen.findByRole('link', { name: 'Open the Stop page' })).toHaveAttribute('href', '/stop');
+  expect(calls.some(c => c.method !== 'GET')).toBe(false);
+});
+
+it('opens Files when the hub explicitly selects the classic desktop', async () => {
+  mount(c => c.path === '/v1/me/spaces' ? spacesResponse(newSpacesDocument({ classic_desktop: true })) : undefined);
+  expect(await screen.findByRole('region', { name: 'Browse files' })).toBeVisible();
+  await waitFor(() => expect(screen.getByRole('navigation', { name: 'Main' })).not.toHaveClass('dsk-dock-spaces'));
+  expect(screen.queryByRole('button', { name: /^Space menu, current Space: / })).toBeNull();
+  expect(await screen.findByRole('button', { name: 'Open notes.txt' })).toBeVisible();
 });
 
 it.each(['button', 'menu'])('uploads via %s over tus: create, then PATCH from the returned offset', async via => {
@@ -196,7 +258,8 @@ it.each(['button', 'menu'])('uploads via %s over tus: create, then PATCH from th
   const input = await screen.findByLabelText('Choose files to upload');
   const picker = vi.spyOn(input, 'click');
   if (via === 'menu') fireEvent.contextMenu(screen.getByRole('region', { name: 'Folder contents' }));
-  await u.click(screen.getByRole(via === 'menu' ? 'menuitem' : 'button', { name: 'Upload files' }));
+  else await filesMenu(u);
+  await u.click(screen.getByRole('menuitem', { name: 'Upload files' }));
   expect(picker).toHaveBeenCalledOnce();
   await u.upload(input, new File(['abc'], 'a b.txt', { type: 'text/plain' }));
   await waitFor(() => expect(calls.some((c) => c.method === 'PATCH')).toBe(true));
@@ -230,7 +293,7 @@ it.each(['button', 'menu'])('moves to the trash via %s only after a confirmation
 it('files a trash-empty request, never an approval, with one idempotency key', async () => {
   const calls = mount((c) => c.path === '/v1/files/trash/empty' ? json({ ...request, id: 'frq_2' }, 202) : undefined);
   const u = userEvent.setup();
-  await u.click(await screen.findByRole('button', { name: 'Trash' }));
+  await u.click(await (await findFilesPlaces()).findByRole('button', { name: 'Trash' }));
   expect(await screen.findByText('old.txt')).toBeInTheDocument();
   await u.click(screen.getByRole('button', { name: 'Ask to empty this trash' }));
   await u.click(screen.getByRole('button', { name: 'File the request' }));
@@ -289,21 +352,22 @@ it('files a grant request with approve=false', async () => {
 it('waits for /v1/me before showing the owner Files controls', async () => {
   let resolveMe!: () => void;
   const meReady = new Promise<void>((resolve) => { resolveMe = resolve; });
-  const calls = mount(classicSpaces, 'owner-demo', meReady);
-  await waitForClassicDesktop();
+  const calls = mount(undefined, 'owner-demo', meReady);
   const u = userEvent.setup();
   await u.click(await screen.findByRole('button', { name: 'Sharing' }));
   expect(await screen.findByText(/app photos gets read-only access/)).toBeInTheDocument();
+  const frame = within(screen.getByRole('region', { name: 'Browse files' }));
   for (const name of ['Trash', 'Storage limits', 'Request folder access', 'Review request frq_1']) {
-    expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+    expect(frame.queryByRole('button', { name })).not.toBeInTheDocument();
   }
   expect(calls.some((c) => c.path === '/v1/files/trash')).toBe(false);
 
   resolveMe();
   expect(await screen.findByRole('button', { name: 'Request folder access' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Review request frq_1' })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Storage limits' })).toBeInTheDocument();
-  await u.click(screen.getByRole('button', { name: 'Trash' }));
+  expect((await filesMenu(u)).getByRole('menuitem', { name: 'Storage limits' })).toBeInTheDocument();
+  await u.keyboard('{Escape}');
+  await u.click(filesPlaces().getByRole('button', { name: 'Trash' }));
   expect(screen.getByRole('button', { name: 'Shared trash' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Ask to empty this trash' })).toBeInTheDocument();
 });
@@ -347,7 +411,8 @@ it.each(['button', 'menu'])('sends a file via %s to an app that accepts files: a
 
 it('says plainly when no app accepts files', async () => {
   mount((c) => (c.path === '/v1/share/targets' ? json({ type: 'file', targets: [] }) : undefined));
-  await userEvent.setup().click(await screen.findByRole('button', { name: 'Send notes.txt to an app' }));
+  await selectFile('notes.txt');
+  await pickSelection(userEvent.setup(), 'Send to…');
   expect(await screen.findByText(/No app on this box accepts files yet/)).toBeInTheDocument();
 });
 
@@ -359,7 +424,8 @@ it('shows a retry as the same share: the second press reuses the key', async () 
     return undefined;
   });
   const u = userEvent.setup();
-  await u.click(await screen.findByRole('button', { name: 'Send notes.txt to an app' }));
+  await selectFile('notes.txt');
+  await pickSelection(u, 'Send to…');
   const dialog = within(await screen.findByRole('dialog'));
   await u.click(dialog.getByRole('button', { name: 'Open in Photos' }));
   expect(await dialog.findByText(/retries this one share/)).toBeInTheDocument();
@@ -372,14 +438,16 @@ it('shows a retry as the same share: the second press reuses the key', async () 
 
 it.each(['child-demo', 'guest-demo'])('does not offer Send to as %s: only an owner or an adult sends', async (token) => {
   const calls = mount(() => undefined, token);
+  await selectFile('notes.txt');
   expect(await screen.findByRole('button', { name: 'Download notes.txt' })).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: /^Send .* to an app$/ })).not.toBeInTheDocument();
+  expect((await selectionMenu(userEvent.setup())).queryByRole('menuitem', { name: 'Send to…' })).not.toBeInTheDocument();
   expect(calls.some((c) => c.path.startsWith('/v1/share'))).toBe(false);
 });
 
 it('offers Send to as an adult', async () => {
   mount(() => undefined, 'adult-demo');
-  expect(await screen.findByRole('button', { name: 'Send notes.txt to an app' })).toBeInTheDocument();
+  await selectFile('notes.txt');
+  expect((await selectionMenu(userEvent.setup())).getByRole('menuitem', { name: 'Send to…' })).toBeInTheDocument();
 });
 
 it('uses the reviewed Files plan for passkey approval', async () => {
@@ -425,7 +493,7 @@ it('lets an owner see storage per person and save one limit, in bytes, with no l
     return undefined;
   });
   const u = userEvent.setup();
-  await u.click(await screen.findByRole('button', { name: 'Storage limits' }));
+  await u.click((await filesMenu(u)).getByRole('menuitem', { name: 'Storage limits' }));
   const list = within(await screen.findByRole('list', { name: 'Storage per person' }));
   expect(list.getByText(/uses 1.5 MB of 5.0 GB/)).toBeInTheDocument();
   expect(list.getByText(/Shared space/)).toBeInTheDocument();
@@ -443,7 +511,7 @@ it('lets an owner see storage per person and save one limit, in bytes, with no l
 it('refuses a negative or non-numeric limit before sending it', async () => {
   const calls = mount((c) => (c.path === '/v1/files/quotas' ? json([{ person_id: 'kid', root: 'home:kid', limit_bytes: null, used_bytes: 1 }]) : undefined));
   const u = userEvent.setup();
-  await u.click(await screen.findByRole('button', { name: 'Storage limits' }));
+  await u.click((await filesMenu(u)).getByRole('menuitem', { name: 'Storage limits' }));
   await u.type(await screen.findByLabelText('Limit for kid in GB (empty for none)'), '-3');
   expect(screen.getByRole('button', { name: 'Save limit' })).toBeDisabled();
   expect(calls.some((c) => c.method === 'PUT')).toBe(false);
@@ -456,7 +524,7 @@ it('reads and writes limits in decimal GB, the unit the row and the CLI use', as
     return undefined;
   });
   const u = userEvent.setup();
-  await u.click(await screen.findByRole('button', { name: 'Storage limits' }));
+  await u.click((await filesMenu(u)).getByRole('menuitem', { name: 'Storage limits' }));
   const field = await screen.findByLabelText('Limit for kid in GB (empty for none)');
   expect(field).toHaveValue('5');
   expect(screen.getByText(/of 5.0 GB/)).toBeInTheDocument();
@@ -469,7 +537,7 @@ it('reads and writes limits in decimal GB, the unit the row and the CLI use', as
 it('refuses a limit of 0, which would block every write, and says why', async () => {
   const calls = mount((c) => (c.path === '/v1/files/quotas' ? json([{ person_id: 'kid', root: 'home:kid', limit_bytes: null, used_bytes: 1 }]) : undefined));
   const u = userEvent.setup();
-  await u.click(await screen.findByRole('button', { name: 'Storage limits' }));
+  await u.click((await filesMenu(u)).getByRole('menuitem', { name: 'Storage limits' }));
   await u.type(await screen.findByLabelText('Limit for kid in GB (empty for none)'), '0');
   expect(screen.getByRole('button', { name: 'Save limit' })).toBeDisabled();
   expect(screen.getByRole('alert')).toHaveTextContent(/above 0/);
@@ -480,7 +548,7 @@ it('refuses a limit of 0, which would block every write, and says why', async ()
 it('explains an empty list instead of showing nothing', async () => {
   mount((c) => (c.path === '/v1/files/quotas' ? json([]) : undefined));
   const u = userEvent.setup();
-  await u.click(await screen.findByRole('button', { name: 'Storage limits' }));
+  await u.click((await filesMenu(u)).getByRole('menuitem', { name: 'Storage limits' }));
   expect(await screen.findByText(/No person has a home space yet/)).toBeInTheDocument();
 });
 
@@ -502,7 +570,7 @@ it.each(['button', 'menu'])('requests a rename via %s with the new name only, th
   const op = calls.find((c) => c.path === '/v1/files/ops')!;
   expect(op.method).toBe('POST');
   expect(JSON.parse(op.body)).toEqual({ op: 'rename', root: 'home:owner', path: '/notes.txt', name: 'plan.txt' });
-  expect(await screen.findByText(/Rename request frq_rename is waiting for owner approval/)).toBeInTheDocument();
+  expect(await screen.findByText(/Asked. An owner decides. Find request frq_rename in Sharing/)).toBeInTheDocument();
   expect(calls.some((c) => c.path.endsWith('/approve'))).toBe(false);
   await waitFor(() => expect(lists()).toBeGreaterThan(listsBefore));
 });
@@ -546,6 +614,7 @@ it('shares a file whose name exceeds the gateway label limit', async () => {
     }
   });
   const u = userEvent.setup();
+  await selectFile(name);
   await u.click(await screen.findByRole('button', { name: `Share link for ${name}` }));
   await u.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Request link' }));
   const post = calls.find((c) => c.path === '/v1/files/shares' && c.method === 'POST')!;
@@ -560,6 +629,7 @@ it.each(['Escape', 'Close', 'backdrop'])('keeps the pending share open on %s unt
   const slow = new Promise<Response>((res) => { release = res; });
   mount((c) => c.path === '/v1/files/shares' && c.method === 'POST' ? slow : undefined);
   const u = userEvent.setup();
+  await selectFile('notes.txt');
   await u.click(await screen.findByRole('button', { name: 'Share link for notes.txt' }));
   const dlg = screen.getByRole('dialog');
   await u.click(within(dlg).getByRole('button', { name: 'Request link' }));
@@ -578,6 +648,7 @@ it('sends one POST when Request link is clicked twice while the first is in flig
   const slow = new Promise<Response>((res) => { release = res; });
   const calls = mount((c) => c.path === '/v1/files/shares' && c.method === 'POST' ? slow : undefined);
   const u = userEvent.setup();
+  await selectFile('notes.txt');
   await u.click(await screen.findByRole('button', { name: 'Share link for notes.txt' }));
   const btn = within(screen.getByRole('dialog')).getByRole('button', { name: 'Request link' });
   await u.click(btn);
@@ -592,6 +663,7 @@ it('sends one POST when Request link is clicked twice while the first is in flig
 it('counts password characters, not UTF-16 units: 4 emoji are too short', async () => {
   mount();
   const u = userEvent.setup();
+  await selectFile('notes.txt');
   await u.click(await screen.findByRole('button', { name: 'Share link for notes.txt' }));
   const dlg = within(screen.getByRole('dialog'));
   await u.type(dlg.getByLabelText(/Password/), '😀😀😀😀');
@@ -601,6 +673,7 @@ it('counts password characters, not UTF-16 units: 4 emoji are too short', async 
 it('does not retry a share link create that failed with a server error', async () => {
   const calls = mount((c) => c.path === '/v1/files/shares' && c.method === 'POST' ? json({ error: 'unavailable', message: 'busy' }, 502) : undefined);
   const u = userEvent.setup();
+  await selectFile('notes.txt');
   await u.click(await screen.findByRole('button', { name: 'Share link for notes.txt' }));
   await u.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Request link' }));
   await screen.findByRole('alert');
@@ -609,7 +682,8 @@ it('does not retry a share link create that failed with a server error', async (
 
 it('offers share links only to an owner or an adult', async () => {
   mount(undefined, 'teen-demo');
-  await screen.findByRole('button', { name: 'Preview notes.txt' });
+  await screen.findByRole('button', { name: 'Open notes.txt' });
+  await selectFile('notes.txt');
   expect(screen.queryByRole('button', { name: /Share link for/ })).toBeNull();
   const u = userEvent.setup();
   await u.click(screen.getByRole('button', { name: 'Sharing' }));
@@ -637,55 +711,57 @@ it('lists share links without secrets and requests to end one after a confirmati
 it('offers a share link for regular files but not symlinks', async () => {
   mount((c) => c.path === '/v1/files/list'
     ? json([...entries, { ...entries[1], name: 'shortcut', path: '/shortcut', type: 'symlink' }]) : undefined);
-  expect(await screen.findByRole('button', { name: 'Preview shortcut' })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: 'Select shortcut' })).toBeInTheDocument();
+  await selectFile('notes.txt');
   expect(screen.getByRole('button', { name: 'Share link for notes.txt' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Select shortcut' }), { detail: 1 });
   expect(screen.queryByRole('button', { name: 'Share link for shortcut' })).toBeNull();
 });
 
 // #1232: every household role opens Files and sees only what the hub lists for it; only the owner has the owner tabs.
 it.each([['adult-demo', 'alex'], ['teen-demo', 'tess'], ['child-demo', 'kai']])('lets %s browse and upload in their own Files, without the owner tabs or a Review button', async (who, id) => {
   const home = { ...roots[0]!, root: `home:${id}` };
-  const calls = mount((c) => c.path === '/v1/files/roots' ? json([home]) : classicSpaces(c), who);
-  await waitForClassicDesktop();
+  const calls = mount((c) => c.path === '/v1/files/roots' ? json([home]) : undefined, who);
   const u = userEvent.setup();
-  expect(await screen.findByRole('button', { name: 'Preview notes.txt' })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: 'Open notes.txt' })).toBeInTheDocument();
   expect(screen.queryByText(/not allowed/i)).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Upload files' })).toBeInTheDocument();
+  expect((await filesMenu(u)).getByRole('menuitem', { name: 'Upload files' })).toBeInTheDocument();
+  await u.keyboard('{Escape}');
   expect(calls.find((c) => c.path === '/v1/files/list')?.search.get('root')).toBe(`home:${id}`);
-  expect(screen.getByRole('button', { name: 'Trash' })).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Storage limits' })).not.toBeInTheDocument();
+  expect(filesPlaces().getByRole('button', { name: 'Trash' })).toBeInTheDocument();
+  expect((await filesMenu(u)).queryByRole('menuitem', { name: 'Storage limits' })).toBeNull();
+  await u.keyboard('{Escape}');
   await u.click(screen.getByRole('button', { name: 'Sharing' }));
   expect(await screen.findByText(/app photos gets read-only access/)).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Review request frq_1' })).not.toBeInTheDocument();
   // Atlas Files (#1350) shows backup facts to the roles the gateway lets read them: an adult's two GETs, nobody else's.
-  const backupReads = who === 'adult-demo' ? ['/v1/backups/status', '/v1/backups/runs'] : [];
-  expectOnlyFileReads(calls, backupReads);
+  const backupReads = who === 'adult-demo' ? [...shellReads, '/v1/backups/status', '/v1/backups/runs'] : shellReads;
+  expect(calls.filter(c => !c.path.startsWith('/v1/files/') && (c.method !== 'GET' || !backupReads.includes(c.path)))
+    .map(({ method, path }) => [method, path])).toEqual([]);
   expect(calls.some((c) => c.path === '/v1/files/quotas')).toBe(false);
 });
 
 it('shows a guest only the shared folder, read-only, with no trash of their own', async () => {
-  mount((c) => c.path === '/v1/files/roots' ? json([{ root: 'shared', kind: 'shared', name: 'Shared', path: '/', access: 'read', writable: false, used_bytes: 0, quota_bytes: null, free_bytes: null }]) : classicSpaces(c), 'guest-demo');
-  await waitForClassicDesktop();
-  expect(await screen.findByRole('button', { name: 'Preview notes.txt' })).toBeInTheDocument();
+  mount((c) => c.path === '/v1/files/roots' ? json([{ root: 'shared', kind: 'shared', name: 'Shared', path: '/', access: 'read', writable: false, used_bytes: 0, quota_bytes: null, free_bytes: null }]) : undefined, 'guest-demo');
+  expect(await screen.findByRole('button', { name: 'Open notes.txt' })).toBeInTheDocument();
   expect(screen.getByText('Read-only here.')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Upload files' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Trash' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Storage limits' })).not.toBeInTheDocument();
+  expect(filesPlaces().queryByRole('button', { name: 'Trash' })).not.toBeInTheDocument();
+  expect((await filesMenu(userEvent.setup())).queryByRole('menuitem', { name: 'Storage limits' })).toBeNull();
 });
 
 
 it.each(['adult-demo', 'teen-demo', 'child-demo', 'guest-demo'])('shows only the Files controls allowed for %s', async (who) => {
-  mount(who === 'guest-demo' ? classicSpaces : undefined, who);
-  if (who === 'guest-demo') await waitForClassicDesktop();
+  mount(undefined, who);
   const u = userEvent.setup();
   await u.click(await screen.findByRole('button', { name: 'Sharing' }));
   expect(await screen.findByText(/app photos gets read-only access/)).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Request folder access' })).not.toBeInTheDocument();
   if (who === 'guest-demo') {
-    expect(screen.queryByRole('button', { name: 'Trash' })).not.toBeInTheDocument();
+    expect(filesPlaces().queryByRole('button', { name: 'Trash' })).not.toBeInTheDocument();
     return;
   }
-  await u.click(screen.getByRole('button', { name: 'Trash' }));
+  await u.click(filesPlaces().getByRole('button', { name: 'Trash' }));
   expect(screen.getByRole('button', { name: 'My trash' })).toBeInTheDocument();
   expect(await screen.findByRole('button', { name: 'Restore old.txt' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Ask to empty this trash' })).not.toBeInTheDocument();
@@ -716,8 +792,8 @@ it('offers Documents only for the configured engine and launches through a POST 
     }
   });
   const u = userEvent.setup();
-  await u.click(await screen.findByRole('button', { name: 'Documents' }));
-  await u.click(await screen.findByRole('button', { name: 'Open document Budget.DOCX' }));
+  await u.click((await filesMenu(u)).getByRole('menuitem', { name: 'Documents' }));
+  await openFile('Budget.DOCX');
   const frame = await screen.findByTitle('Office editor: Budget.DOCX') as HTMLIFrameElement;
   expect(frame).toBeVisible();
   expect(screen.queryByText('notes.txt')).not.toBeInTheDocument();
@@ -736,9 +812,9 @@ it('offers Documents only for the configured engine and launches through a POST 
 
 it('hides Documents when the office engine is off', async () => {
   const calls = mount((c) => c.path === '/v1/files/wopi/editor' ? json({ origin: null, extensions: [] }) : undefined);
-  await screen.findByRole('button', { name: 'Preview notes.txt' });
+  await screen.findByRole('button', { name: 'Open notes.txt' });
   await waitFor(() => expect(calls.some(({ path }) => path === '/v1/files/wopi/editor')).toBe(true));
-  expect(screen.queryByRole('button', { name: 'Documents' })).not.toBeInTheDocument();
+  expect((await filesMenu(userEvent.setup())).queryByRole('menuitem', { name: 'Documents' })).not.toBeInTheDocument();
 });
 
 it('refuses to submit a WOPI token to an unconfigured launch origin', () => {
@@ -780,18 +856,20 @@ it('says plainly when a file has no earlier copies or the box keeps none', async
   let reply: unknown = history([]);
   mount((c) => c.path === '/v1/files/versions' ? json(reply) : undefined);
   const u = userEvent.setup();
-  await u.click(await screen.findByRole('button', { name: 'History of notes.txt' }));
+  await selectFile('notes.txt');
+  await pickSelection(u, 'History');
   expect(await screen.findByText('No earlier copies of this file yet.')).toBeInTheDocument();
   await u.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Done' }));
   reply = history([], { enabled: false });
-  await u.click(screen.getByRole('button', { name: 'History of notes.txt' }));
+  await pickSelection(u, 'History');
   expect(await screen.findByText('This box does not keep earlier copies of files yet.')).toBeInTheDocument();
 });
 
 it('shows the hub error when the history cannot be read', async () => {
   mount((c) => c.path === '/v1/files/versions' ? json({ error: 'unavailable', message: 'history is busy' }, 503) : undefined);
   const u = userEvent.setup();
-  await u.click(await screen.findByRole('button', { name: 'History of notes.txt' }));
+  await selectFile('notes.txt');
+  await pickSelection(u, 'History');
   expect(await screen.findByRole('alert')).toHaveTextContent(/history is busy/);
 });
 
@@ -812,8 +890,9 @@ it('does not look up a linked path outside the roots or prefixes the hub granted
 
 it('lists held downloads, asks release through Approvals and discards after confirming', async () => {
   const held = [
-    { id: 'dl_aaaaaaaaaaaaaaaaaaaaaaaa', name: 'setup.exe', size: 2048, sha256: 'x', verdict: 'executable', reason: 'Programs are held until an owner looks at them', received_at: '2026-11-20T10:00:00Z', state: 'held', person_id: 'kid' },
-    { id: 'dl_bbbbbbbbbbbbbbbbbbbbbbbb', name: 'photo.png', size: 10, sha256: 'y', verdict: 'clean', reason: 'No room in Files', received_at: '2026-11-20T11:00:00Z', state: 'waiting_for_space', person_id: 'owner' },
+    { id: 'dl_aaaaaaaaaaaaaaaaaaaaaaaa', name: 'setup.exe', display_name: 'setup.exe', message: 'setup.exe is a program from the web. OneMind does not run it. It is held.', size: 2048, sha256: 'x', verdict: 'executable', reason: 'Programs are held until an owner looks at them', received_at: '2026-11-20T10:00:00Z', state: 'held', person_id: 'kid' },
+    { id: 'dl_bbbbbbbbbbbbbbbbbbbbbbbb', name: 'photo.png', display_name: 'photo.png', message: 'Files is full. photo.png waits until there is room.', size: 10, sha256: 'y', verdict: 'clean', reason: 'No room in Files', received_at: '2026-11-20T11:00:00Z', state: 'waiting_for_space', person_id: 'owner' },
+    { id: 'dl_dddddddddddddddddddddddd', name: 'report.pdf', display_name: 'report.pdf', message: 'Files is full. report.pdf waits until there is room.', size: 10, sha256: 'w', verdict: 'unscanned', reason: 'No room in Files', received_at: '2026-11-20T12:00:00Z', state: 'waiting_for_space', person_id: 'owner' },
   ];
   let rows = held;
   const calls = mount((c) => {
@@ -823,19 +902,20 @@ it('lists held downloads, asks release through Approvals and discards after conf
     return undefined;
   });
   const u = userEvent.setup();
-  await u.click(await screen.findByRole('button', { name: 'Held downloads' }));
+  await u.click(await screen.findByRole('button', { name: 'Downloads' }));
   const list = within(await screen.findByRole('list', { name: 'Held downloads' }));
   expect(list.getByText('setup.exe')).toBeInTheDocument();
-  expect(list.getByText(/waiting for room in Files/)).toBeInTheDocument();
+  expect(list.getByText(/Checked and clean; waiting for room in Files/)).toHaveTextContent('photo.png');
+  expect(list.getByText(/Not checked for viruses; waiting for room in Files/)).toHaveTextContent('report.pdf'); // never called clean
   await u.click(list.getByRole('button', { name: 'Ask to release setup.exe' }));
   const link = await screen.findByRole('link', { name: 'Decide it in Approvals' });
   expect(link).toHaveAttribute('href', '/approvals?highlight=act_1');
   const post = calls.find((c) => c.method === 'POST' && c.path.endsWith('/release'))!;
   expect(post.path).toBe('/v1/files/downloads/dl_aaaaaaaaaaaaaaaaaaaaaaaa/release');
   expect(post.headers.get('Idempotency-Key')).toBeTruthy();
-  await u.click(list.getByRole('button', { name: 'Discard setup.exe' }));
+  await u.click(list.getByRole('button', { name: 'Delete it: setup.exe' }));
   expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
-  await u.click(await screen.findByRole('button', { name: 'Discard for good' }));
+  await u.click(await screen.findByRole('button', { name: 'Delete for good' }));
   await waitFor(() => expect(calls.filter((c) => c.method === 'DELETE').map((c) => c.path)).toEqual(['/v1/files/downloads/dl_aaaaaaaaaaaaaaaaaaaaaaaa']));
   await waitFor(() => expect(screen.queryByText('setup.exe')).not.toBeInTheDocument());
 });
@@ -843,17 +923,17 @@ it('lists held downloads, asks release through Approvals and discards after conf
 it('says nothing is held when the list is empty', async () => {
   mount((c) => (c.path === '/v1/files/downloads' ? json({ items: [] }) : undefined));
   const u = userEvent.setup();
-  await u.click(await screen.findByRole('button', { name: 'Held downloads' }));
+  await u.click(await screen.findByRole('button', { name: 'Downloads' }));
   expect(await screen.findByText('No downloads are being held.')).toBeInTheDocument();
 });
 
 it('offers a non-owner no release button, only discard', async () => {
-  mount((c) => (c.path === '/v1/files/downloads' ? json({ items: [{ id: 'dl_cccccccccccccccccccccccc', name: 'a.zip', size: 1, sha256: 'z', verdict: 'archive', reason: 'Archives are held', received_at: '2026-11-20T10:00:00Z', state: 'held' }] }) : undefined), 'adult-demo');
+  mount((c) => (c.path === '/v1/files/downloads' ? json({ items: [{ id: 'dl_cccccccccccccccccccccccc', name: 'a.zip', display_name: 'a.zip', message: 'a.zip is a packed file. OneMind cannot see whether a program is in it. It is held.', size: 1, sha256: 'z', verdict: 'archive', reason: 'Archives are held', received_at: '2026-11-20T10:00:00Z', state: 'held' }] }) : undefined), 'adult-demo');
   const u = userEvent.setup();
   await u.click(await screen.findByRole('button', { name: 'Held downloads' }));
-  expect(await screen.findByText('An owner can release this.')).toBeInTheDocument();
+  expect(await screen.findByText('An owner can move it to your Files.')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /Ask to release/ })).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Discard a.zip' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Delete it: a.zip' })).toBeInTheDocument();
 });
 
 it("shows the box's reading of a photo in the Files preview, and reads details only for photos and videos", async () => {
@@ -863,7 +943,7 @@ it("shows the box's reading of a photo in the Files preview, and reads details o
     if (c.path === '/v1/files/details') return json({ root: 'home:owner', path: '/a.jpg', name: 'a.jpg', kind: 'image', media: null, exif: { taken_at: null, camera: { make: 'Acme', model: 'One' }, width: 640, height: 480, gps: null } });
     return undefined;
   });
-  await userEvent.setup().click(await screen.findByRole('button', { name: 'Preview a.jpg' }));
+  await openFile('a.jpg');
   expect(await screen.findByText('Acme One')).toBeInTheDocument();
   expect(screen.getByText('640 × 480')).toBeInTheDocument();
   expect(calls.find((c) => c.path === '/v1/files/details')?.search.get('path')).toBe('/a.jpg');
@@ -871,7 +951,7 @@ it("shows the box's reading of a photo in the Files preview, and reads details o
 
 it('does not ask for photo details when previewing a text file', async () => {
   const calls = mount();
-  await userEvent.setup().click(await screen.findByRole('button', { name: 'Preview notes.txt' }));
+  await openFile('notes.txt');
   expect(await screen.findByText('hello notes')).toBeInTheDocument();
   expect(calls.some((c) => c.path === '/v1/files/details')).toBe(false);
 });
@@ -952,4 +1032,351 @@ it('shows a person the details of their own request, in plain words, and lets th
   await u.click(dialog.getByRole('button', { name: 'Withdraw request' }));
   await waitFor(() => expect(calls.find((c) => c.path === '/v1/files/requests/frq_1/cancel')).toBeDefined());
   expect(calls.some((c) => c.path.endsWith('/approve'))).toBe(false);
+});
+
+it('keeps a newer Files search when the older hub reply arrives last', async () => {
+  let finish!: (response: Response) => void;
+  const older = new Promise<Response>(resolve => { finish = resolve; });
+  const hit = (title: string) => ({
+    id: title, provider: 'files', app_id: 'files', type: 'file', title, subtitle: 'My files /',
+    link: 'onemind://app/files/open?root=home%3Aowner&path=%2Fnotes.txt',
+  });
+  const calls = mount(c => c.path === '/v1/search'
+    ? c.search.get('q') === 'old' ? older : json([hit('New match')]) : undefined);
+  const u = userEvent.setup();
+  await u.click(await screen.findByRole('button', { name: 'Search files' }));
+  const input = screen.getByRole('textbox', { name: 'Search every place' });
+  await u.type(input, 'old{Enter}');
+  await waitFor(() => expect(calls.some(c => c.path === '/v1/search' && c.search.get('q') === 'old')).toBe(true));
+  await u.clear(input);
+  await u.type(input, 'new');
+  expect(await screen.findByRole('link', { name: 'New match' })).toHaveAttribute('href', '/files?root=home%3Aowner&path=%2Fnotes.txt&select=1');
+  await act(async () => { finish(json([hit('Old match')])); await older; });
+  expect(screen.queryByRole('link', { name: 'Old match' })).toBeNull();
+  expect(screen.getByRole('link', { name: 'New match' })).toBeVisible();
+  expect(calls.filter(c => c.path === '/v1/search').every(c => c.headers.get('Authorization') === 'Bearer owner-demo')).toBe(true);
+});
+
+it('selects by a date, names the selected file in Trash, and clears only on a plain empty-space click', async () => {
+  const other = { ...entries[1], name: 'garden.txt', path: '/garden.txt' };
+  const calls = mount(c => c.path === '/v1/files/list' ? json([...entries, other]) : undefined);
+  const u = userEvent.setup();
+  await u.click(await screen.findByRole('button', { name: 'Show list' }));
+  await u.click(await screen.findByRole('button', { name: 'Open notes.txt' }));
+  const garden = screen.getByRole('button', { name: 'Open garden.txt' });
+  const date = garden.closest('tr')!.querySelector('time')!;
+  await u.click(date);
+  expect(garden).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('button', { name: 'Open notes.txt' })).toHaveAttribute('aria-pressed', 'false');
+  await u.click(screen.getByRole('button', { name: 'Move garden.txt to trash' }));
+  expect(await screen.findByRole('alertdialog', { name: 'Move garden.txt to the trash?' })).toBeVisible();
+  await u.keyboard('{Escape}');
+
+  const empty = screen.getByRole('region', { name: 'Files contents' });
+  await u.keyboard('{Shift>}');
+  await u.click(empty);
+  await u.keyboard('{/Shift}');
+  expect(garden).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.contextMenu(empty, { button: 2 });
+  expect(garden).toHaveAttribute('aria-pressed', 'true');
+  await u.click(empty);
+  expect(garden).toHaveAttribute('aria-pressed', 'false');
+  expect(screen.queryByRole('button', { name: 'Move garden.txt to trash' })).toBeNull();
+  expect(calls.some(call => call.path === '/v1/files/ops')).toBe(false);
+});
+
+it('clears the selection on opening live Files search and keeps the file sign consistent', async () => {
+  const calls = mount(c => c.path === '/v1/search' ? json([{
+    id: 'live-match', provider: 'files', app_id: 'files', type: 'file', title: 'notes.txt',
+    link: 'onemind://app/files/open?root=home%3Aowner&path=%2Fnotes.txt',
+  }]) : undefined);
+  const u = userEvent.setup();
+  const file = await screen.findByRole('button', { name: 'Open notes.txt' });
+  await u.click(file);
+  const sign = file.querySelector('[data-kind]')?.getAttribute('data-kind');
+  expect(sign).toBe('text');
+  expect(file).toHaveAttribute('aria-pressed', 'true');
+  await u.click(screen.getByRole('button', { name: 'Search files' }));
+  expect(screen.queryByRole('group', { name: 'Selection actions' })).toBeNull();
+  expect(file).toHaveAttribute('aria-pressed', 'false');
+  expect(screen.queryByRole('button', { name: 'Search' })).toBeNull();
+  const input = screen.getByRole('textbox', { name: 'Search every place' });
+  await u.type(input, 'note');
+  const hit = await screen.findByRole('link', { name: 'notes.txt' });
+  expect(hit.querySelector('[data-kind]')).toHaveAttribute('data-kind', sign!);
+  expect(calls.filter(call => call.path === '/v1/search').map(call => call.search.get('q'))).toEqual(['note']);
+  await u.clear(input);
+  expect(screen.queryByRole('link', { name: 'notes.txt' })).toBeNull();
+  expect(file).toBeVisible();
+  await u.click(screen.getByRole('button', { name: 'Close search' }));
+  expect(screen.getByRole('group', { name: 'Selection actions' })).toHaveTextContent('No selection');
+});
+
+it('selects with the keyboard and uses Space to preview and return focus', async () => {
+  mount();
+  const folder = await screen.findByRole('button', { name: 'Open Docs' });
+  folder.focus();
+  const u = userEvent.setup();
+  await u.keyboard('{ArrowRight}');
+  const file = screen.getByRole('button', { name: 'Open notes.txt' });
+  expect(file).toHaveFocus();
+  expect(file).toHaveAttribute('aria-pressed', 'true');
+  await u.keyboard(' ');
+  const dialog = await screen.findByRole('dialog', { name: 'Preview: notes.txt' });
+  expect(within(dialog).getByRole('button', { name: 'Close preview' })).toHaveFocus();
+  expect(await within(dialog).findByText('hello notes')).toBeVisible();
+  await u.keyboard(' ');
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  await waitFor(() => expect(file).toHaveFocus());
+});
+
+it('scrolls to and marks a top-bar deep link without opening the viewer', async () => {
+  const calls = mount(c => c.path === '/v1/files/stat' && c.search.get('path') === '/notes.txt'
+    ? json({ ...entries[1], root: roots[0]!.root }) : undefined,
+  'owner-demo', undefined, '/files?root=home%3Aowner&path=%2Fnotes.txt&select=1');
+  const file = await screen.findByRole('button', { name: 'Open notes.txt' });
+  expect(file).toHaveAttribute('aria-pressed', 'true');
+  await waitFor(() => expect(file).toHaveFocus());
+  expect(screen.queryByRole('dialog', { name: 'Preview: notes.txt' })).toBeNull();
+  expect(calls.some(c => c.path === '/v1/files/preview')).toBe(false);
+});
+
+it('moves a selected file through the folder picker and undoes the confirmed move', async () => {
+  const original = { ...entries[1]!, root: roots[0]!.root };
+  const moved = { ...original, path: '/Docs/notes.txt' };
+  let current = original;
+  const calls = mount(c => {
+    if (c.path === '/v1/files/list') {
+      return json(c.search.get('path') === '/Docs' ? (current.path === moved.path ? [current] : [])
+        : [entries[0], ...(current.path === original.path ? [current] : [])]);
+    }
+    if (c.path === '/v1/files/stat' && c.search.get('path') === current.path) return json(current);
+    if (c.path === '/v1/files/ops' && c.method === 'POST') {
+      current = JSON.parse(c.body).to_path === moved.path ? moved : original;
+      return json(current);
+    }
+  });
+  const u = userEvent.setup();
+  await selectFile('notes.txt');
+  await pickSelection(u, 'Move to…');
+  const picker = within(await screen.findByRole('dialog', { name: 'Move notes.txt to…' }));
+  await u.click(await picker.findByRole('button', { name: 'Docs' }));
+  await u.click(picker.getByRole('button', { name: 'Move here' }));
+  expect(await screen.findByText('Moved 1 item.')).toBeVisible();
+  await u.click(screen.getByRole('button', { name: 'Undo' }));
+  expect(await screen.findByText('Undid changes to 1 item.')).toBeVisible();
+  expect(await screen.findByRole('button', { name: 'Open notes.txt' })).toBeVisible();
+  expect(calls.filter(c => c.path === '/v1/files/ops').map(c => JSON.parse(c.body))).toEqual([
+    { op: 'move', root: original.root, path: original.path, to_root: original.root, to_path: moved.path },
+    { op: 'move', root: original.root, path: moved.path, to_root: original.root, to_path: original.path },
+  ]);
+});
+
+it('presents Recent in the hub order after the last Link page and refreshes from the head', async () => {
+  const intervals = vi.spyOn(window, 'setInterval');
+  let finish!: (response: Response) => void;
+  const end = new Promise<Response>(resolve => { finish = resolve; });
+  const root = roots[0]!.root;
+  const file = (id: string, name: string, changed_at: string) =>
+    ({ id, root, name, path: '/' + name, type: 'file', size: 1, mtime: '2026-11-01T10:00:00Z', changed_at, parent_id: null });
+  let round = 0;
+  const calls = mount(c => {
+    if (c.path !== '/v1/files/recent') return undefined;
+    if (c.search.has('cursor')) return end;
+    if (++round > 1) return json([file('new', 'Replacement.txt', '2026-12-27T10:00:00Z')]);
+    return new Response(JSON.stringify([file('new', 'New.txt', '2026-12-26T10:00:00Z')]), {
+      headers: { 'Content-Type': 'application/json', Link: '</v1/files/recent?limit=100&cursor=next>; rel="next"' },
+    });
+  });
+  const u = userEvent.setup();
+  await u.click(await screen.findByRole('button', { name: 'Recent' }));
+  await waitFor(() => expect(calls.some(c => c.path === '/v1/files/recent' && c.search.get('cursor') === 'next')).toBe(true));
+  expect(screen.queryByRole('link', { name: 'New.txt' })).toBeNull();
+  finish(json([file('old', 'Old.txt', '2026-12-24T10:00:00Z'), file('new', 'New.txt', '2026-12-26T10:00:00Z')]));
+  expect(await screen.findByRole('link', { name: 'New.txt' })).toBeVisible();
+  const paths = screen.getAllByRole('link', { name: /^(?:Old|New)\.txt$/ }).map(link => link.getAttribute('aria-label'));
+  expect(paths).toEqual(['New.txt', 'Old.txt']);
+  const row = screen.getByRole('row', { name: /New.txt/ });
+  expect(within(row).getByText('My files')).toBeVisible();
+  expect(within(row).getByText('1 B')).toBeVisible();
+  expect(row.querySelector('time')).toHaveAttribute('datetime', '2026-12-26T10:00:00Z');
+  expect(screen.queryByRole('button', { name: 'Refresh recent files' })).toBeNull();
+  const refresh = intervals.mock.calls.filter(([, delay]) => delay === 15_000).at(-1)?.[0];
+  expect(refresh).toBeTypeOf('function');
+  await act(async () => { if (typeof refresh === 'function') refresh(); });
+  expect(await screen.findByRole('link', { name: 'Replacement.txt' })).toBeVisible();
+  expect(screen.queryByRole('link', { name: 'Old.txt' })).toBeNull();
+  expect(calls.filter(c => c.path === '/v1/files/recent').map(c => c.search.get('cursor'))).toEqual([null, 'next', null]);
+});
+
+it('opens Recent on an earlier hub without a recent route or a fallback request', async () => {
+  const calls = mount(c => c.path === '/v1/files/recent' ? json({ error: 'not_found', message: 'Not Found' }, 404) : undefined);
+  const u = userEvent.setup();
+  await u.click(await screen.findByRole('button', { name: 'Recent' }));
+  await waitFor(() => expect(calls.filter(c => c.path === '/v1/files/recent')).toHaveLength(1));
+  await waitFor(() => expect(screen.queryByText('Reading recent files…')).toBeNull());
+  expect(screen.getByRole('button', { name: 'Recent' })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.queryByRole('group', { name: 'Recent files' })).toBeNull();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(calls.some(c => c.path === '/v1/sync/changes')).toBe(false);
+});
+
+it('shows a real Recent denial and removes rows from an earlier read', async () => {
+  const intervals = vi.spyOn(window, 'setInterval');
+  let denied = false;
+  mount(c => {
+    if (c.path !== '/v1/files/recent') return undefined;
+    if (denied) return json({ error: 'permission_denied', message: 'The hub declined this request' }, 403);
+    return json([{ ...entries[1], root: roots[0]!.root, id: 'previously-visible', parent_id: null, changed_at: entries[1]!.mtime }]);
+  });
+  const u = userEvent.setup();
+  await u.click(await screen.findByRole('button', { name: 'Recent' }));
+  expect(await screen.findByRole('link', { name: 'notes.txt' })).toBeVisible();
+  denied = true;
+  const refresh = intervals.mock.calls.filter(([, delay]) => delay === 15_000).at(-1)?.[0];
+  expect(refresh).toBeTypeOf('function');
+  await act(async () => { if (typeof refresh === 'function') refresh(); });
+  expect(await screen.findByText('Could not read recent files. The hub declined this request')).toBeVisible();
+  expect(screen.queryByRole('group', { name: 'Recent files' })).toBeNull();
+});
+
+it('reveals a search result even when its selection address already matches the current URL', async () => {
+  mount(c => {
+    if (c.path === '/v1/files/stat' && c.search.get('path') === '/notes.txt') return json({ ...entries[1], root: 'home:owner' });
+    if (c.path === '/v1/search') return json([{ id: 'fixture', provider: 'files', app_id: 'files', type: 'file', title: 'notes.txt',
+      link: 'onemind://app/files/open?root=home%3Aowner&path=%2Fnotes.txt' }]);
+  }, 'owner-demo', undefined, '/files?root=home%3Aowner&path=%2Fnotes.txt&select=1');
+  const u = userEvent.setup();
+  expect(await screen.findByRole('button', { name: 'Open notes.txt' })).toHaveAttribute('aria-pressed', 'true');
+  await pickSelection(u, 'Clear selection');
+  await u.click(screen.getByRole('button', { name: 'Search files' }));
+  await u.type(screen.getByRole('textbox', { name: 'Search every place' }), 'notes{Enter}');
+  await u.click(await screen.findByRole('link', { name: 'notes.txt' }));
+  const result = await screen.findByRole('button', { name: 'Open notes.txt' });
+  expect(result).toHaveAttribute('aria-pressed', 'true');
+  await waitFor(() => expect(result).toHaveFocus());
+  expect(screen.queryByRole('textbox', { name: 'Search every place' })).toBeNull();
+});
+
+it('uses Enter to activate the file context menu without also opening the first folder', async () => {
+  const calls = mount();
+  const entry = await screen.findByRole('button', { name: 'Open notes.txt' });
+  entry.focus();
+  const u = userEvent.setup();
+  await u.keyboard('{Shift>}{F10}{/Shift}');
+  const menu = within(await screen.findByRole('menu', { name: 'notes.txt' }));
+  menu.getByRole('menuitem', { name: 'Move to…' }).focus();
+  await u.keyboard('{Enter}');
+  expect(await screen.findByRole('dialog', { name: 'Move notes.txt to…' })).toBeVisible();
+  expect(calls.some(c => c.path === '/v1/files/preview')).toBe(false);
+  expect(calls.some(c => c.path === '/v1/files/list' && c.search.get('path') === '/Docs')).toBe(false);
+});
+
+it('formats list times relative to local calendar days without seconds', () => {
+  const now = new Date(2026, 11, 27, 12).getTime();
+  const stamp = (day: number) => new Date(2026, 11, day, 23, 53, 28).toISOString();
+  const time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+  expect(fileWhen(new Date(2026, 11, 27, 11, 53, 28).toISOString(), now)).toBe(
+    `Today, ${time.format(new Date(2026, 11, 27, 11, 53))}`,
+  );
+  expect(fileWhen(stamp(26), now)).toBe(`Yesterday, ${time.format(new Date(2026, 11, 26, 23, 53))}`);
+  expect(fileDay(stamp(22), now)).toBe('Earlier');
+  expect(fileWhen(stamp(22), now)).toBe(new Intl.DateTimeFormat(undefined,
+    { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(2026, 11, 22, 23, 53)));
+});
+
+it('shows an absent Downloads folder without probing its missing path on return', async () => {
+  const calls = mount(c => c.path === '/v1/files/downloads' ? json({ items: [] }) : undefined);
+  const u = userEvent.setup();
+  await u.click(await screen.findByRole('button', { name: 'Downloads' }));
+  expect(await screen.findByText('Nothing downloaded yet.')).toBeVisible();
+  await u.click(screen.getByRole('button', { name: 'Sharing' }));
+  await u.click(screen.getByRole('button', { name: 'Downloads' }));
+  expect(await screen.findByText('Nothing downloaded yet.')).toBeVisible();
+  expect(calls.filter(c => c.search.get('path') === '/Downloads')).toHaveLength(0);
+});
+
+it.each([false, true])('uses the Files visibility rules with gateway marks %s', async marked => {
+  const names = [
+    { name: 'visible-note.txt', path: '/visible-note.txt', hidden: false },
+    { name: '.personal-note.txt', path: '/.personal-note.txt', hidden: true },
+    { name: 'hidden-descendant.txt', path: '/.hidden/hidden-descendant.txt', hidden: false },
+    { name: 'thumbs.DB', path: '/thumbs.DB', hidden: true },
+    { name: '~$Draft.docx', path: '/~$Draft.docx', hidden: true },
+    { name: 'artifact-descendant.txt', path: '/.Trash-1000/artifact-descendant.txt', hidden: true },
+  ];
+  const listedNames = marked ? [...names, { name: 'marked-by-hub.txt', path: '/marked-by-hub.txt', hidden: true }] : names;
+  const root = roots[0]!.root;
+  const stamp = '2026-12-27T10:00:00Z';
+  const listed = listedNames.map(({ hidden, ...file }) => ({
+    ...file, size: 1, mtime: stamp, type: 'file', ...(marked && { hidden }),
+  }));
+  const changes = names.map((file, index) => ({
+    id: String(index), name: file.name, path: file.path, type: 'file', size: 1, mtime: stamp, deleted: false, revision: 1, hash: null, parent_id: null,
+  }));
+  const hits = names.map((file, index) => ({
+    id: String(index), provider: 'files', app_id: 'files', type: 'file', title: file.name,
+    link: 'onemind://app/files/open?' + new URLSearchParams({ root, path: file.path }),
+  }));
+  mount(c => {
+    if (c.path === '/v1/files/list') return json(listed);
+    if (c.path === '/v1/files/recent') return json(changes.map(file => ({ ...file, root, changed_at: stamp })));
+    if (c.path === '/v1/search') return json(hits);
+    return undefined;
+  });
+
+  const u = userEvent.setup();
+  const expectNames = (role: 'button' | 'link', visible: string[], hidden: string[]) => {
+    const label = (name: string) => role === 'button' ? 'Open ' + name : name;
+    for (const name of visible) expect(screen.getByRole(role, { name: label(name) })).toBeVisible();
+    for (const name of hidden) expect(screen.queryByRole(role, { name: label(name) })).toBeNull();
+  };
+  await screen.findByRole('button', { name: 'Open visible-note.txt' });
+  await u.click(screen.getByRole('button', { name: 'Show list' }));
+  expectNames('button', [listedNames[0]!.name], listedNames.slice(1).map(file => file.name));
+  await u.click((await filesMenu(u)).getByRole('menuitem', { name: 'Show hidden files' }));
+  expectNames('button', listedNames.map(file => file.name), []);
+  await u.click(screen.getByRole('button', { name: 'Show icons' }));
+  expectNames('button', listedNames.map(file => file.name), []);
+  await u.click((await filesMenu(u)).getByRole('menuitem', { name: 'Hide hidden files' }));
+  expectNames('button', [listedNames[0]!.name], listedNames.slice(1).map(file => file.name));
+
+  await u.click(screen.getByRole('button', { name: 'Recent' }));
+  await screen.findByRole('link', { name: 'visible-note.txt' });
+  expectNames('link', [names[0]!.name], names.slice(1).map(file => file.name));
+  await u.click((await filesMenu(u)).getByRole('menuitem', { name: 'Show hidden files' }));
+  expectNames('link', names.slice(0, 3).map(file => file.name), names.slice(3).map(file => file.name));
+
+  await u.click(screen.getByRole('button', { name: 'Search files' }));
+  await u.type(screen.getByRole('textbox', { name: 'Search every place' }), 'note{Enter}');
+  await screen.findByRole('group', { name: 'File search results' });
+  expectNames('link', names.slice(0, 3).map(file => file.name), names.slice(3).map(file => file.name));
+  await u.click((await filesMenu(u)).getByRole('menuitem', { name: 'Hide hidden files' }));
+  expectNames('link', [names[0]!.name], names.slice(1).map(file => file.name));
+});
+
+it('uses the old preview size when an older gateway rejects 2048', async () => {
+  const path = '/Fixture preview.heic';
+  const calls = mount(c => {
+    if (c.path === '/v1/files/list') return json([{ ...entries[1], name: path.slice(1), path, mime: 'image/heic' }]);
+    if (c.path === '/v1/files/preview') return json({ mime: 'image/heic', kind: 'image', size: 128, inline_safe: false });
+    if (c.path !== '/v1/files/thumbnail') return undefined;
+    if (c.search.get('size') === '2048') return json({ error: 'invalid', message: 'size exceeds 1024' }, 422);
+    const bytes = new Uint8Array([255, 216, 255, 217]);
+    const type = 'image/jpeg';
+    const response = new Response(bytes, { headers: { 'Content-Type': type } });
+    const clone = response.clone.bind(response);
+    vi.spyOn(response, 'clone').mockImplementation(() => {
+      const copy = clone();
+      // The shared transport clones reads and JSDOM's FileReader needs a browser Blob.
+      vi.spyOn(copy, 'blob').mockResolvedValue(new Blob([bytes], { type }));
+      return copy;
+    });
+    return response;
+  });
+  await openFile(path.slice(1));
+  const dialog = await screen.findByRole('dialog', { name: 'Preview: ' + path.slice(1) });
+  await waitFor(() => expect(calls.filter(c => c.path === '/v1/files/thumbnail' && c.search.get('size') !== '128').map(c => c.search.get('size')))
+    .toEqual(['2048', '1024']));
+  expect(await within(dialog).findByRole('img', { name: path.slice(1) })).toHaveAttribute('src', 'data:image/jpeg;base64,/9j/2Q==');
 });

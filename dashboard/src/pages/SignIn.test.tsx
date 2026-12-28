@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import * as webauthn from '../lib/webauthn';
 import { takeInvite } from '../lib/invite';
-import { writeLastUse, writeRecord } from '../lib/browserSession';
+import { readRecord, writeLastUse, writeRecord } from '../lib/browserSession';
 import { SessionProvider } from '../session';
 
 interface Sent { method: string; path: string; body: Record<string, unknown> }
@@ -83,6 +83,206 @@ it('counts a fresh authenticated desktop arrival without a stored last-use time'
   await desktop();
   expect(screen.queryByRole('heading', { name: 'Sign in to OneMind' })).toBeNull();
   expect(of('/v1/auth/session/lock')).toHaveLength(0);
+});
+
+describe('after a sign-out', () => {
+  const idle = '/v1/auth/screen/handoff/idle';
+  /** The box's own sign-in screen opened this session and watches it; `lease_ms` is 0 for a person who chose never to lock. */
+  const watched = () => Response.json({ lease_ms: 0, covered: false });
+  /** Signs out and keeps every title and every form field that was on the page at any moment since. */
+  async function signOut(address: string, answer: Answer) {
+    window.history.replaceState(null, '', address);
+    hub.signedIn = true;
+    document.cookie = 'onemind_csrf=csrf-1; path=/';
+    writeLastUse(Date.now());
+    hub.answers[idle] = Array.from({ length: 20 }, () => answer);
+    open();
+    await desktop();
+    if (address === box) await waitFor(() => expect(of(idle)).not.toHaveLength(0));
+    fireEvent.click(screen.getAllByRole('button', { name: /^(Account|OneMind menu)/ })[0]!);
+    const leave = await screen.findByRole('button', { name: /^Sign out/ });
+    const seen = { fields: 0, titles: new Set<string>() };
+    const look = () => {
+      seen.fields += document.querySelectorAll('.dash-signin input, .dash-signin form').length;
+      const now = document.querySelector('.dash-signin h1')?.textContent;
+      if (now) seen.titles.add(now);
+    };
+    const watch = new MutationObserver(look);
+    watch.observe(document.body, { childList: true, subtree: true });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date'] });
+    fireEvent.click(leave);
+    look();
+    return { seen, pass: (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms)), stop: () => watch.disconnect() };
+  }
+  const box = '/?kiosk=1&desktop=1';
+
+  it('shows no form on the box\'s own screen while its lock takes over, and the form when the lock has not come', async () => {
+    const { seen, pass, stop } = await signOut(box, watched);
+    expect(screen.getByRole('heading', { level: 1, name: 'Signing out…' })).toBeVisible();
+    await pass(9_900);
+    expect(seen).toEqual({ fields: 0, titles: new Set(['Signing out…']) });
+    await pass(200);
+    expect(screen.getByRole('heading', { level: 1, name: 'Sign in to OneMind' })).toBeVisible();
+    expect(screen.getByLabelText('Password')).toBeVisible();
+    stop();
+  });
+
+  it.each([
+    ['a box whose own screen has no such lock', box, () => no(404, 'not_found')],
+    ['a plain kiosk', '/?kiosk=1', watched],
+    ['a browser on another computer', '/', watched],
+  ] as const)('shows the form at once on %s', async (_, address, answer) => {
+    const { seen, stop } = await signOut(address, answer);
+    expect(screen.getByRole('heading', { level: 1, name: 'Sign in to OneMind' })).toBeVisible();
+    expect(screen.getByLabelText('Password')).toBeVisible();
+    expect(seen.titles).not.toContain('Signing out…');
+    stop();
+  });
+
+  // The hub answers 401 when the session itself is over, and 404 on a box without the lock or away from its screen.
+  const over = () => no(401, 'unauthenticated');
+  /** Opens the box's own screen with a lock that answers, and keeps what shows of the sign-in page from `from()` on. */
+  async function atTheBox() {
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance', 'Date'] });
+    window.history.replaceState(null, '', box);
+    hub.signedIn = true;
+    document.cookie = 'onemind_csrf=csrf-1; path=/';
+    writeLastUse(Date.now());
+    hub.answers[idle] = [watched(), watched()]; // the first says that the desktop has just arrived
+    open();
+    await desktop();
+    await waitFor(() => expect(of(idle)).toHaveLength(2));
+    const seen = { fields: 0, titles: new Set<string>() };
+    const watch = new MutationObserver(() => {
+      seen.fields += document.querySelectorAll('.dash-signin input, .dash-signin form').length;
+      const now = document.querySelector('.dash-signin h1')?.textContent;
+      if (now) seen.titles.add(now);
+    });
+    watch.observe(document.body, { childList: true, subtree: true });
+    const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    return { seen, pass, stop: () => watch.disconnect(), refused: async (answer: () => Response) => {
+      const before = of(idle).length;
+      hub.answers[idle] = Array.from({ length: 20 }, () => answer);
+      await pass(1_600);
+      expect(of(idle).length).toBeGreaterThan(before);
+    } };
+  }
+  const leaveHere = async () => {
+    fireEvent.click(screen.getAllByRole('button', { name: /^(Account|OneMind menu)/ })[0]!);
+    fireEvent.click(await screen.findByRole('button', { name: /^Sign out/ }));
+  };
+  const leaveInAnotherWindow = () => act(() => {
+    window.dispatchEvent(new StorageEvent('storage', { key: 'onemind.sign-in', newValue: JSON.stringify({ state: 'out', at: Date.now(), told: true, left: true }) }));
+  });
+
+  it.each([
+    ['here', leaveHere],
+    ['in another window', leaveInAnotherWindow],
+  ] as const)('shows no form when the idle question is refused just before the sign-out %s is known', async (_, leave) => {
+    const { seen, pass, stop, refused } = await atTheBox();
+    await refused(over);
+    await leave();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Signing out…' })).toBeVisible();
+    await pass(9_000);
+    expect(seen).toEqual({ fields: 0, titles: new Set(['Signing out…']) });
+    await pass(1_100);
+    expect(screen.getByLabelText('Password')).toBeVisible();
+    stop();
+  });
+
+  it('shows no form until the limit when the session was ended from another device', async () => {
+    const { seen, pass, stop, refused } = await atTheBox();
+    hub.signedIn = false;
+    await refused(over);
+    act(() => { window.dispatchEvent(new Event('focus')); });
+    await screen.findByRole('heading', { level: 1, name: 'Signing out…' }, { timeout: 8_000 });
+    await pass(9_000);
+    expect(seen).toEqual({ fields: 0, titles: new Set(['Signing out…']) });
+    await pass(1_100);
+    expect(screen.getByLabelText('Password')).toBeVisible();
+    stop();
+  });
+
+  it('shows the form at once when the box has said since that it has no such lock', async () => {
+    const { seen, stop, refused } = await atTheBox();
+    await refused(() => no(404, 'not_found'));
+    await leaveHere();
+    expect(await screen.findByLabelText('Password')).toBeVisible();
+    expect(seen.titles).not.toContain('Signing out…');
+    stop();
+  });
+
+  it('does not lengthen the last good answer while the refusals go on', async () => {
+    const { seen, pass, stop, refused } = await atTheBox();
+    await refused(over);
+    await pass(6_000);
+    await leaveHere();
+    expect(await screen.findByLabelText('Password')).toBeVisible();
+    expect(seen.titles).not.toContain('Signing out…');
+    stop();
+  });
+
+  /** A window without the desktop mark, open beside the one that signs out: it asks nothing and only hears the record. */
+  async function otherWindow(lockComing: object) {
+    window.history.replaceState(null, '', '/?kiosk=1');
+    hub.signedIn = true;
+    document.cookie = 'onemind_csrf=csrf-1; path=/';
+    writeLastUse(Date.now());
+    open();
+    await desktop();
+    let fields = 0;
+    const watch = new MutationObserver(() => { fields += document.querySelectorAll('.dash-signin input, .dash-signin form').length; });
+    watch.observe(document.body, { childList: true, subtree: true });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    // An hour later on the page's clock, so nothing that a test before this one heard about the lock still counts.
+    const now = performance.now.bind(performance);
+    vi.spyOn(performance, 'now').mockImplementation(() => now() + 3_600_000);
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: 'onemind.sign-in',
+        newValue: JSON.stringify({ state: 'out', at: Date.now(), told: true, left: true, ...lockComing }) }));
+    });
+    expect(of(idle)).toHaveLength(0);
+    return { fields: () => fields, stop: () => watch.disconnect() };
+  }
+
+  it('shows no form in another window that only hears that the box\'s lock is coming', async () => {
+    const { fields, stop } = await otherWindow({ lockComing: true });
+    expect(screen.getByRole('heading', { level: 1, name: 'Signing out…' })).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(9_900));
+    expect(screen.getByRole('heading', { level: 1, name: 'Signing out…' })).toBeVisible();
+    expect(fields()).toBe(0);
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(screen.getByLabelText('Password')).toBeVisible();
+    stop();
+  });
+
+  it.each([[{}], [{ lockComing: 'true' }], [{ lockComing: 1 }], [{ lockComing: false }]])('shows the form at once in another window when the record says %j', async (field) => {
+    const { stop } = await otherWindow(field);
+    expect(screen.getByLabelText('Password')).toBeVisible();
+    expect(screen.queryByRole('heading', { level: 1, name: 'Signing out…' })).toBeNull();
+    stop();
+  });
+
+  it.each([
+    ['a box whose lock takes over', watched, true],
+    ['a box without that lock', () => no(404, 'not_found'), undefined],
+  ] as const)('tells the other windows about the lock on %s only', async (_, answer, said) => {
+    const { stop } = await signOut(box, answer);
+    await act(() => vi.advanceTimersByTimeAsync(100)); // the hub has heard the sign-out too, and the word is still there
+    expect(readRecord()).toMatchObject({ state: 'out', told: true, left: true });
+    expect((readRecord() as { lockComing?: true }).lockComing).toBe(said);
+    stop();
+  });
+
+  it('keeps the work behind the lock, without a form, when the session has only run out of time', async () => {
+    const { seen, pass, stop, refused } = await atTheBox();
+    hub.answers['/v1/me'] = Array.from({ length: 20 }, () => () => no(401, 'unauthenticated', 'screen_locked'));
+    await refused(() => no(401, 'unauthenticated', 'screen_locked'));
+    await pass(12_000);
+    expect(seen.fields).toBe(0);
+    expect(seen.titles).not.toContain('Sign in to OneMind');
+    stop();
+  });
 });
 
 describe('a failed sign-in carry-over on the box', () => {

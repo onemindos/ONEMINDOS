@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { getAppIdentity } from '@onemind/ui';
 import { useContext, type ReactNode } from 'react';
 import { SpacesStoreContext, useSpacesDesktop } from '../spacesDesktop';
 import { SpaceDisplayContext } from '../spaceDisplay';
@@ -25,7 +26,7 @@ export function SpacesController({ children }: { children: ReactNode }) {
     name: space.name,
     panels: space.slots.map(slot => {
       const id = slot.tabs[slot.active_tab];
-      return id ? panelScreen(id)?.title ?? id : 'Unknown panel';
+      return id ? getAppIdentity(id)?.name ?? panelScreen(id)?.title ?? id : 'Unknown panel';
     }),
     spaces: doc.spaces.map(({ id, name }) => ({ id, name })),
   } : null;

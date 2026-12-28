@@ -71,15 +71,29 @@ const all: Controls = {
   sleep: { ...CONTROLS.sleep, connect: () => power }, restart: { ...CONTROLS.restart, connect: () => power }, shutdown: { ...CONTROLS.shutdown, connect: () => power },
 };
 const none = Object.fromEntries((Object.keys(CONTROLS) as ControlId[]).map(id => [id, { debian: CONTROLS[id].debian }])) as Controls;
-const bar = (controls: Controls) => {
+const bar = (controls: Controls, onConsoleView?: () => void) => {
   set.mockClear();
   const network = { link: 'wifi' as const, ports: [] };
-  render(<MemoryRouter><ControlsContext.Provider value={controls}><BarProvider>
+  return render(<MemoryRouter><ControlsContext.Provider value={controls}><BarProvider>
     <OneMindMenu person={{ initial: 'N', id: 'nia', name: 'Nia', role: 'owner' }} boxName="Shed box" recent={[]} onSignOut={vi.fn()} />
     <NetworkItem boxName="Shed box" network={network} /><SoundItem boxName="Shed box" /><BatteryItem boxName="Shed box" />
-    <ControlCentre boxName="Shed box" network={network} viewChoice="auto" onViewChoice={vi.fn()} onSearch={vi.fn()} onAsk={vi.fn()} onConsoleView={vi.fn()} />
+    <ControlCentre boxName="Shed box" network={network} viewChoice="auto" onViewChoice={vi.fn()} onSearch={vi.fn()} onAsk={vi.fn()} onConsoleView={onConsoleView} />
   </BarProvider></ControlsContext.Provider></MemoryRouter>);
 };
+
+it('exposes Console view only when the shell offers it', async () => {
+  const user = userEvent.setup();
+  const desktop = bar(none);
+  await user.click(screen.getByRole('button', { name: 'Control centre' }));
+  expect(screen.queryByRole('button', { name: 'Console view' })).toBeNull();
+  desktop.unmount();
+
+  const onConsoleView = vi.fn();
+  bar(none, onConsoleView);
+  await user.click(screen.getByRole('button', { name: 'Control centre' }));
+  await user.click(screen.getByRole('button', { name: 'Console view' }));
+  expect(onConsoleView).toHaveBeenCalledOnce();
+});
 /** Where each control stands: the item that opens its panel, the panel, and what the control is there. */
 const PLACES: [string, RegExp, string, 'switch' | 'button' | 'slider', string][] = [
   ['wifi', /^Network/, 'Network', 'switch', 'Wi-Fi'], ['sound', /^Sound/, 'Sound', 'slider', 'Volume'], ['mute', /^Sound/, 'Sound', 'switch', 'Mute'],

@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // D-016: the Desktop frame is the default. "/" is the wallpaper desktop with a dock; every other
-// screen opens as a window over it (close button, Esc); the Console (sidebar) stays one click away
-// and is remembered per person.
+// screen opens as a window over it (close button, Esc). The Console remains available on phones
+// and the layout is remembered per person.
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { NavItem } from '@onemind/ui';
 import { avatarInitial, dockSplit, parentPath } from './shell/DesktopShell';
 import { dockOrder } from './shell/dock';
@@ -149,18 +149,33 @@ describe('desktop frame', () => {
     expect(lp.querySelector('.dsk-launchpad-small')).not.toBeNull();
   });
 
-  it.skipIf(!hasLocalStorage)('switches to the Console sidebar and back, and remembers the choice', async () => {
-    const u = userEvent.setup();
-    const { container, unmount } = renderApp({ token: 'owner-demo' });
-    await u.click(await screen.findByRole('button', { name: /Account/ }, T));
-    await u.click(screen.getByRole('button', { name: 'Console view' }));
-    await waitFor(() => expect(container.querySelector('.om-shell')).not.toBeNull());
-    expect(container.querySelector('.dsk')).toBeNull();
-    unmount();
+  it('omits Console view from the desktop account menu', async () => {
+    renderApp({ token: 'owner-demo' });
+    await userEvent.click(await screen.findByRole('button', { name: /Account/ }, T));
+    const account = within(screen.getByRole('group', { name: 'Account' }));
+    expect(account.getByRole('link', { name: 'Settings' })).toBeInTheDocument();
+    expect(account.queryByRole('button', { name: 'Console view' })).toBeNull();
+  });
 
-    const again = renderApp({ token: 'owner-demo' });
-    await screen.findByRole('button', { name: 'Desktop view' }, T);
-    expect(again.container.querySelector('.om-shell')).not.toBeNull();
+  it.skipIf(!hasLocalStorage)('offers Console on a phone and remembers the choice', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(max-width: 720px)', addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {},
+    }));
+    const u = userEvent.setup();
+    try {
+      const { container, unmount } = renderApp({ token: 'owner-demo' });
+      await u.click(await screen.findByRole('button', { name: /Account/ }, T));
+      await u.click(screen.getByRole('button', { name: 'Console view' }));
+      await waitFor(() => expect(container.querySelector('.om-shell')).not.toBeNull());
+      expect(container.querySelector('.dsk')).toBeNull();
+      unmount();
+
+      const again = renderApp({ token: 'owner-demo' });
+      await screen.findByRole('button', { name: 'Desktop view' }, T);
+      expect(again.container.querySelector('.om-shell')).not.toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('keeps Pro screens out of the dock and the launcher for a guest', async () => {

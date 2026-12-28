@@ -1,13 +1,37 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, it } from 'vitest';
-import { HOME_COLUMN, close, focus, minimise, onWorkspace, open, position, restore, save, sendTo, toggleMax, top, type Windows } from './store';
+import { HOME_COLUMN, LIMIT, close, focus, isFull, minimise, onWorkspace, open, position, restore, save, sendTo, toggleMax, top, unseen, type Windows } from './store';
 
-it('focus orders windows and the ninth distinct screen evicts the least recently focused', () => {
+it('focus orders windows, and opening the ninth and the twelfth closes none', () => {
   let windows: Windows = [];
   for (let i = 0; i < 8; i++) windows = open(windows, String(i), '/' + i);
   windows = focus(windows, '0');
-  expect(open(windows, '8', '/8').map(w => w.id)).toEqual(['2', '3', '4', '5', '6', '7', '0', '8']);
-  expect(open(windows, '0', '/0/detail')).toHaveLength(8);
+  windows = open(windows, '8', '/8');
+  expect(windows.map(w => w.id)).toEqual(['1', '2', '3', '4', '5', '6', '7', '0', '8']);
+  expect(open(windows, '0', '/0/detail')).toHaveLength(9);
+  for (const id of ['9', '10', '11']) windows = open(windows, id, '/' + id);
+  expect(windows).toHaveLength(12);
+  expect(restore(save(windows), path => path.slice(1)).map(w => w.id)).toEqual(windows.map(w => w.id));
+});
+
+it('is full at the limit, except for a window that is open already', () => {
+  let windows: Windows = [];
+  for (let i = 0; i < LIMIT - 1; i++) windows = open(windows, String(i), '/' + i);
+  expect(isFull(windows, 'new')).toBe(false);
+  windows = open(windows, 'last', '/last');
+  expect(isFull(windows, 'new')).toBe(true);
+  expect(isFull(windows, '0')).toBe(false);
+});
+
+it('knows which windows nobody can see', () => {
+  const at = (x: number, width: number) => ({ x, y: 10, width, height: 60 });
+  let windows: Windows = [];
+  for (const [id, rect] of [['behind', at(20, 30)], ['beside', at(5, 30)], ['front', at(20, 40)]] as const) windows = position(open(windows, id, '/' + id), id, rect);
+  windows = minimise(open(open(windows, 'elsewhere', '/elsewhere', 1), 'away', '/away'), 'away');
+  const hidden = (list: Windows) => [...unseen(list, 0, w => (w.maximised ? { x: 0, y: 0, width: 100, height: 100 } : w.rect))].sort();
+  expect(hidden(windows)).toEqual(['away', 'behind', 'elsewhere']);
+  expect(hidden(toggleMax(windows, 'front'))).toEqual(['away', 'behind', 'beside', 'elsewhere']);
+  expect(hidden(focus(windows, 'behind'))).toEqual(['away', 'elsewhere']);
 });
 
 it('restores geometry after maximise, minimises to the dock and focuses from it', () => {
@@ -53,4 +77,13 @@ it('opens new windows right of Home’s tile column and inside the stage, cascad
     expect(rect.y + rect.height).toBeLessThanOrEqual(100);
   }
   expect(new Set(windows.map(w => w.rect.x)).size).toBeGreaterThan(1);
+});
+
+it('sizes only newly opened Files windows even when a saved size matches the default', () => {
+  const fresh = open([], 'files', '/files');
+  expect(fresh[0]?.needsInitialSize).toBe(true);
+  const saved = restore(save(fresh), () => 'files');
+  expect(saved[0]?.rect).toEqual(fresh[0]?.rect);
+  expect(open(saved, 'files', '/files')[0]?.needsInitialSize).toBeUndefined();
+  expect(position(fresh, 'files', { x: 20, y: 10, width: 55, height: 65 })[0]?.needsInitialSize).toBeUndefined();
 });

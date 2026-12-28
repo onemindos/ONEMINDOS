@@ -35,7 +35,7 @@ const requestApp = vi.fn();
 vi.mock('../session', () => ({ useSignedIn: () => signedIn, useSession: () => ({ signOut: vi.fn() }) }));
 vi.mock('../data/hub', async (real) => ({ ...(await real<object>()), useHub: () => ({
   instance: { data: {} }, nodes: { data: [] }, actions: { data: [] }, apps: { data: APPS, loading: false },
-  ...permissions, now: Date.now(), asOf: new Date().toISOString(), reloadAll: vi.fn(), appName: (id: string) => id,
+  ...permissions, now: Date.now(), asOf: new Date().toISOString(), state: 'answering', timeOf: () => new Date().toISOString(), reloadAll: vi.fn(), appName: (id: string) => id,
 }) }));
 vi.mock('../shell/Shell', () => ({ useShell: () => ({ role: 'owner', view: 'pro', nav: [], requestApp, openPalette: vi.fn() }), useActivity: () => ({ events: [] }) }));
 vi.mock('../shell/spacesDesktop', async (real) => ({ ...(await real<object>()), useSpacesDesktop: () => ({ enabled: true }) }));
@@ -94,7 +94,7 @@ const STOPPED = 'KolourPaint is stopped. Start it, and it opens.';
 
 /** Where each place names an app, and the control that opens it. */
 const PLACES: [string, () => ReactElement, (name: string) => HTMLElement | Promise<HTMLElement>][] = [
-  ['the Apps page', () => <AppsSpace />, (n) => within(screen.getByRole('list', { name: 'OneMind apps' })).getByText(n).closest('li')!],
+  ['the Apps page', () => <AppsSpace />, (n) => within(screen.getByRole('list', { name: /^Self-hosted$/ })).getByText(n).closest('li')!],
   ['the simple Home', () => <SimpleHome />, (n) => within(screen.getByRole('list', { name: 'My apps' })).getByText(n).closest('li')!],
   ['the Installed list', () => <Installed />, (n) => within(screen.getByRole('list', { name: 'Installed apps' })).getByRole('link', { name: n }).closest('li')!],
   ['Ask', () => <AskBar onClose={() => {}} />, async (n) => {
@@ -195,7 +195,7 @@ it.each([
 ])('uses App Management’s request for %s', async (label, action) => {
   const app = label === 'Start' ? APPS[2]! : APPS[0]!;
   show(BOX.url, <><AppsSpace /><AppManagement appId={app.id} /></>);
-  const tile = within(screen.getByRole('list', { name: 'OneMind apps' })).getByText(app.name);
+  const tile = within(screen.getByRole('list', { name: 'Self-hosted' })).getByText(app.name);
   fireEvent.contextMenu(tile);
   if (label === 'Start') {
     expect(screen.getByRole('menuitem', { name: 'Restart' })).toHaveAttribute('aria-disabled', 'true');
@@ -217,7 +217,7 @@ it('hides management for an account without requests and explains a pending requ
   permissions.canRequest = 'yes';
   permissions.actionList = [{ params: { app_id: 'cyberchef' }, state: 'awaiting_approval' }];
   show(BOX.url, <><AppsSpace /><AppManagement appId="cyberchef" /></>);
-  fireEvent.contextMenu(within(screen.getByRole('list', { name: 'OneMind apps' })).getByText('CyberChef'));
+  fireEvent.contextMenu(within(screen.getByRole('list', { name: 'Self-hosted' })).getByText('CyberChef'));
   const restart = screen.getByRole('menuitem', { name: 'Restart' });
   expect(restart).toHaveAccessibleDescription('A request for this app is waiting.');
   expect(screen.getByRole('button', { name: 'Restart' })).toBeDisabled();
@@ -228,7 +228,7 @@ it('hides management for an account without requests and explains a pending requ
 it('disables app requests on stale answers in the tile menu and management page', () => {
   permissions.freshness = 'stale';
   show(BOX.url, <><AppsSpace /><AppManagement appId="cyberchef" /></>);
-  fireEvent.contextMenu(within(screen.getByRole('list', { name: 'OneMind apps' })).getByText('CyberChef'));
+  fireEvent.contextMenu(within(screen.getByRole('list', { name: 'Self-hosted' })).getByText('CyberChef'));
   for (const label of ['Restart', 'Stop', 'Remove…']) {
     expect(screen.getByRole('menuitem', { name: label })).toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByRole('button', { name: label })).toBeDisabled();
@@ -246,6 +246,45 @@ it('closes Launchpad when App settings opens the management route', async () => 
   fireEvent.click(screen.getByRole('menuitem', { name: 'App settings' }));
   expect(screen.queryByRole('dialog', { name: 'Launcher' })).toBeNull();
   expect(screen.getByTestId('path')).toHaveTextContent('/installed/cyberchef');
+});
+
+describe("the box's own screen", () => {
+  const AT = 'http://localhost:8080/?kiosk=1';   // the desktop and the wall screen open the same address
+  let programs: string[] | undefined;            // what the hub says this screen can open; undefined: it is not that screen
+  let popup: { opener: unknown; document: { title: string }; location: { replace: ReturnType<typeof vi.fn> } };
+  beforeEach(() => {
+    signedIn.token = '';
+    popup = { opener: 1, document: { title: '' }, location: { replace: vi.fn() } };
+    vi.mocked(window.open).mockReturnValue(popup as unknown as Window);
+    vi.stubGlobal('fetch', vi.fn(async (input: string) => new URL(input, AT).pathname !== '/v1/instance/screen' ? Response.json([])
+      : programs ? Response.json({ programs, battery: null, network: null }) : Response.json({ error: 'not_found' }, { status: 404 })));
+  });
+  afterEach(() => { signedIn.token = 't'; });
+  const asked = () => waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith('/v1/instance/screen'))).toBe(true));
+
+  it('opens the app in a window of its own on the desktop', async () => {
+    programs = ['browser', 'files'];
+    show(AT, <AppsSpace />);
+    const tile = screen.getByRole('button', { name: /CyberChef/ });
+    await waitFor(() => expect(tile).not.toHaveAccessibleDescription(SCREEN.reason));
+    await userEvent.click(tile);
+    expect(window.open).toHaveBeenCalledWith('about:blank', '_blank', 'popup');
+    expect(popup.location.replace).toHaveBeenCalledWith('http://localhost:8080/.onemind/open-app/cyberchef');
+    expect(popup.opener).toBeNull();
+    expect(api.openAppSession).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it.each([
+    ['a wall screen, which offers no programs', () => { programs = []; }],
+    ['a page that is not on that screen', () => { programs = undefined; }],
+  ])('keeps the message on %s', async (_where, set) => {
+    set();
+    show(AT, <AppsSpace />);
+    await asked();
+    await userEvent.click(screen.getByRole('button', { name: /CyberChef/ }));
+    await expectAnswer(SCREEN);
+  });
 });
 
 describe('the message', () => {
