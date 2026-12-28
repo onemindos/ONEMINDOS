@@ -26,11 +26,15 @@ type Route struct {
 // Config is the relay role. A name that is not listed is closed: default deny. There is no
 // catch-all route and no way to serve a page, so the relay exposes no dashboard.
 type Config struct {
-	Listen   string  `json:"listen"` // public address, default :443
-	Routes   []Route `json:"routes"`
-	CodeHash string  `json:"code_hash,omitempty"` // sha256 of the pairing code; the code itself is never stored
-	SetupFP  string  `json:"setup_fp,omitempty"`  // sha256 of the setup certificate shown in the pairing text
-	Paired   bool    `json:"paired,omitempty"`    // set once the owner's hub has paired; the code is then spent
+	Listen string `json:"listen"` // public address, default :443
+	// ControlListen is a second public address for the same routes, default :8444: the mesh coordinator's port.
+	// A device away from home dials the control name on that port (Headscale's server_url and its embedded DERP), so
+	// the relay must answer there too. Empty serves Listen only (a relay set up before this field).
+	ControlListen string  `json:"control_listen,omitempty"`
+	Routes        []Route `json:"routes"`
+	CodeHash      string  `json:"code_hash,omitempty"` // sha256 of the pairing code; the code itself is never stored
+	SetupFP       string  `json:"setup_fp,omitempty"`  // sha256 of the setup certificate shown in the pairing text
+	Paired        bool    `json:"paired,omitempty"`    // set once the owner's hub has paired; the code is then spent
 }
 
 var nameRe = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -39,6 +43,14 @@ var nameRe = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9
 func (c *Config) Validate() error {
 	if _, port, err := net.SplitHostPort(c.Listen); err != nil || !validPort(port) {
 		return fmt.Errorf("listen must be host:port, got %q", c.Listen)
+	}
+	if c.ControlListen != "" {
+		if _, port, err := net.SplitHostPort(c.ControlListen); err != nil || !validPort(port) {
+			return fmt.Errorf("control_listen must be host:port, got %q", c.ControlListen)
+		}
+		if c.ControlListen == c.Listen {
+			return fmt.Errorf("control_listen %q is the same address as listen", c.ControlListen)
+		}
 	}
 	if len(c.Routes) == 0 {
 		return errors.New("a relay with no routes forwards nothing; add the hub's control name")
