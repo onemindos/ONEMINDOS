@@ -168,15 +168,27 @@ async function openPage(page: Page, name: string, screen = SCREEN): Promise<Loca
 
 /** Pulls the window to a width with the mouse, as a person does: the left edge to the side of the screen, then the right edge. */
 async function pull(page: Page, place: Locator, width: number): Promise<void> {
-  const frame = page.locator('.dsk-window:not([hidden])').filter({ has: page.locator('.dsk-window-body:not([inert])') });
-  const drag = async (edge: 'w' | 'e', x: number) => {
+  const front = page.locator('.dsk-window:not([hidden])').filter({ has: page.locator('.dsk-window-body:not([inert])') });
+  // By its name from here on: a drag that misses the edge can bring what lies behind to the front.
+  const frame = page.locator(`.dsk-window[data-window-id="${await front.getAttribute('data-window-id')}"]`);
+  /** How far the edge is from `x`, and where to take hold of it. */
+  const reach = async (edge: 'w' | 'e', x: number) => {
     const b = (await frame.boundingBox())!;
     const from = edge === 'w' ? b.x + 3 : b.x + b.width - 3;
-    if (Math.abs(from - x) < 5) return;
-    await page.mouse.move(from, b.y + b.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(x, b.y + b.height / 2, { steps: 3 });
-    await page.mouse.up();
+    return { from, y: b.y + b.height / 2, off: Math.abs(from - x) };
+  };
+  const drag = async (edge: 'w' | 'e', x: number) => {
+    // The window draws the last move of the mouse a moment after the button is let go (WebKit on a busy machine: some
+    // 20 ms, seen as one of the three steps missing). So wait for it, and drag once more if the edge did not follow.
+    for (let tries = 0; tries < 2; tries++) {
+      const { from, y, off } = await reach(edge, x);
+      if (off < 5) return;
+      await page.mouse.move(from, y);
+      await page.mouse.down();
+      await page.mouse.move(x, y, { steps: 3 });
+      await page.mouse.up();
+      if (await expect.poll(async () => (await reach(edge, x)).off, { timeout: 2000, intervals: [20, 50, 100] }).toBeLessThan(5).then(() => true, () => false)) return;
+    }
   };
   await drag('w', 3);
   await drag('e', width - 3);
