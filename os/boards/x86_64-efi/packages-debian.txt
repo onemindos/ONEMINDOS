@@ -63,7 +63,8 @@ espeak-ng
 # Unifont Chinese, Japanese and Korean (2 MB, where fonts-noto-cjk is 90 MB), Liberation keeps office papers' layout.
 fonts-inter fonts-jetbrains-mono fonts-liberation fonts-noto-color-emoji fonts-noto-core fonts-unifont
 # Small Wayland tools, present but not wired: nothing starts them and no key opens them until their own work lands.
-# One exception: onemind-no-office uses notify-send, to say that the box has no program for an office file (WO-119).
+# One exception: notify-send. onemind-no-office says with it that the box has no program for an office file (WO-119),
+# onemind-desktop that OneMind's window did not open because the screen could not be locked first.
 # slurp picks a part of the screen, swappy marks a picture up, wf-recorder records, cliphist keeps what was copied,
 # wlsunset warms the colours, wob draws a level bar, notify-send (libnotify-bin) sends a message from a script and
 # xdg-user-dirs names the usual folders (post-install.sh masks its login start).

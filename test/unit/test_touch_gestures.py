@@ -126,7 +126,8 @@ class OpenCommand(unittest.TestCase):
                                     ("kiosk", {"ONEMIND_DESKTOP_MODE": "kiosk"}, None)):
             with patch.object(sys, "argv", [str(DESKTOP), "open", "approvals"]), \
                     patch.dict(os.environ, {**env, **session}), \
-                    patch.dict(main.__globals__, launch_seat=Mock(return_value=seat)), \
+                    patch.dict(main.__globals__, launch_seat=Mock(return_value=seat),
+                               profile_browsers=Mock(return_value=[4711])), \
                     patch("os.geteuid", return_value=965), patch("os.execv", side_effect=hand_over):
                 with self.assertRaises(Handed):
                     main()
