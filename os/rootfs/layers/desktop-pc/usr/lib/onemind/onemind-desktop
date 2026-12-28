@@ -7,6 +7,7 @@ import fcntl
 from pathlib import Path
 import pwd
 import re
+import signal
 import socket
 import stat
 import subprocess
@@ -17,8 +18,8 @@ import time
 # Both modules are installed in the same, read-only OS directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from onemind_kiosk import KIOSK_URL, READY_TRIES, drm_env, keyboard_env, start_url, wait_for_gateway  # noqa: E402
-from onemind_display import launch_seat  # noqa: E402
-from onemind_desktop_lifecycle import DASHBOARD_WINDOWS, managed_program_count, managed_scope, marker, pending, seat_directory, seat_operation, write_marker  # noqa: E402
+from onemind_display import LOCK_HELD, desktop_idle_covered, launch_seat  # noqa: E402
+from onemind_desktop_lifecycle import DASHBOARD_TITLES, DASHBOARD_WINDOWS, managed_program_count, managed_scope, marker, pending, seat_directory, seat_operation, write_marker  # noqa: E402
 import onemind_screen_handoff as handoff  # noqa: E402
 
 
@@ -342,11 +343,14 @@ def read_program_request(path: Path, state: Path, now: float) -> tuple[str, str,
 
 def has_window(name: str, env: dict[str, str], do: str) -> bool:
     """`find` or `focus` a window of this program (wlrctl, Debian): focus also takes it out of the dock and raises it."""
+    if name == "dashboard":     # one question: any of the names with any of the titles
+        asked = [[f"app_id:{app_id}" for app_id in DASHBOARD_WINDOWS] + [f"title:{title}" for title in DASHBOARD_TITLES]]
+    else:
+        asked = [[f"app_id:{app_id}"] for app_id in (WINDOWS | NATIVE_WINDOWS)[name]]
     try:
-        ids = (WINDOWS | NATIVE_WINDOWS | {"dashboard": DASHBOARD_WINDOWS})[name]
-        return any(subprocess.run(["/usr/bin/wlrctl", "toplevel", do, f"app_id:{app_id}"],
-                                  env=env, check=False, timeout=1 / len(ids), stdout=subprocess.DEVNULL,
-                                  stderr=subprocess.DEVNULL).returncode == 0 for app_id in ids)
+        return any(subprocess.run(["/usr/bin/wlrctl", "toplevel", do, *words],
+                                  env=env, check=False, timeout=1 / len(asked), stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL).returncode == 0 for words in asked)
     except (OSError, subprocess.TimeoutExpired):
         return False
 
@@ -504,17 +508,95 @@ def dashboard_fallback(state):
             and state.get("state") in ("waiting", "locked"))
 
 
-def reopen_dashboard(request, browser, profile, env, start=subprocess.Popen):
+LOCK = ["/usr/lib/onemind/onemind-display", "lock"]
+LOCK_WAIT_S = 75     # the command itself gives up after 60 s
+COVER_WAIT_S = 5     # a lock that somebody else had started a moment before
+NO_LOCK = ["/usr/bin/notify-send", "--app-name=OneMind", "--expire-time=10000", "OneMind did not open",
+           "The screen could not be locked first. Try again."]
+
+
+def bring_lock(env, run=subprocess.run, covered=desktop_idle_covered, now=time.monotonic, sleep=time.sleep) -> bool:
+    """The box's own lock, as after idle: it locks the screen and then the hub's sessions of it. True once it covers."""
+    try:
+        code = run(LOCK, env=env, check=False, timeout=LOCK_WAIT_S).returncode
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"onemind-desktop: the lock did not start: {exc}", file=sys.stderr)
+        return False
+    if code == LOCK_HELD:
+        return True      # the window manager says that the screen is locked already
+    end = now() + COVER_WAIT_S
+    while code == 0 and now() < end:
+        if covered(env):
+            return True
+        sleep(0.1)
+    return False
+
+
+def open_behind_lock(browser, profile, env, start=subprocess.Popen, lock=bring_lock):
+    """OneMind's window ended while the person's seat goes on. Its sign-in ended with it, so a new window comes only
+    behind the lock; the sign-in there then opens the signed-in one, as after a start of the box."""
+    (profile.parent / "dashboard-profile-tag").unlink(missing_ok=True)   # the lock must not take the new one for the old
+    if lock(env):
+        return start(browser_args(profile, kiosk=False, url=KIOSK_URL))
+    try:
+        start(NO_LOCK)
+    except OSError as exc:
+        print(f"onemind-desktop: OneMind did not open, the screen could not be locked: {exc}", file=sys.stderr)
+    return browser
+
+
+def profile_browsers(profile, proc=Path("/proc")) -> list[int]:
+    """The main process of every browser that runs with the dashboard's own profile (its helpers have a --type)."""
+    found, ours = [], f"--user-data-dir={profile}".encode()
+    for entry in proc.iterdir():
+        if entry.name.isdecimal():
+            try:
+                words = (entry / "cmdline").read_bytes().split(b"\0")
+            except OSError:
+                continue
+            if ours in words and not any(word.startswith(b"--type=") for word in words):
+                found.append(int(entry.name))
+    return found
+
+
+def stop_browsers(pids, find, kill=os.kill, sleep=time.sleep) -> None:
+    for sig, looks in ((signal.SIGTERM, 10), (signal.SIGKILL, 1)):
+        for pid in pids:
+            try:
+                kill(pid, sig)
+            except ProcessLookupError:
+                pass
+        for _ in range(looks):
+            if not (pids := [pid for pid in find() if pid in pids]):
+                return
+            sleep(0.1)
+
+
+TITLE_WAIT_S = 10     # a window that was just opened has its title only once its page has loaded
+
+
+def reopen_dashboard(request, browser, profile, env, start=subprocess.Popen, lock=bring_lock, opening=False):
+    """Answer a request for OneMind's window. While the browser runs, for an installed app's window too, the sign-in in it
+    goes on: an ordinary new window is right. `opening`: one was just opened, so the request waits for its title."""
     try:
         with seat_operation(env):
             generation = marker(request)
             if generation is None:
                 return browser
+            if browser.poll() is None and matches_launch(env, generation):
+                there = has_window("dashboard", env, "focus")
+                if there or not opening:
+                    request.unlink()
+                if not there and not opening:
+                    start(browser_args(profile, kiosk=False, url=KIOSK_URL))   # handed to the browser that runs
+                return browser
             request.unlink()
             if browser.poll() is None or not matches_launch(env, generation):
                 return browser
-            if matches_launch(env, generation):
-                return start(browser_args(profile, kiosk=False, url=KIOSK_URL))
+            if not matches_launch(env, generation):
+                return browser
+        # Not under the seat's lock file: the lock may take a while, and the end of the seat must not wait for it.
+        return open_behind_lock(browser, profile, env, start, lock)
     except (OSError, UnicodeError, ValueError, subprocess.SubprocessError):
         print("dropped: the desktop changed", file=sys.stderr)
     return browser
@@ -540,6 +622,13 @@ def dashboard(profile: Path) -> int:
         state = {}
         ready = Path(os.environ.get("ONEMIND_SCREEN_READY", "/nonexistent"))
         compositor = os.environ.get("LABWC_PID", "")
+        newest, opened = None, 0.0
+
+        def start_window(command):
+            nonlocal opened
+            opened = time.monotonic()
+            return subprocess.Popen(command)
+
         try:
             while browser.poll() is None or handoff.FORM.is_file() or ready.is_file():
                 if compositor.isdecimal() and not Path(f"/proc/{compositor}").is_dir():
@@ -569,9 +658,14 @@ def dashboard(profile: Path) -> int:
                 if switching:
                     switching = False
                     browser = subprocess.Popen(browser_args(profile, kiosk=False, url=KIOSK_URL))
+                if browser is not newest:
+                    newest, opened = browser, time.monotonic()
                 request = profile.parent / "dashboard-open-request"
                 if request.is_file():
-                    browser = reopen_dashboard(request, browser, profile, os.environ)
+                    before, browser = browser, reopen_dashboard(request, browser, profile, os.environ, start_window,
+                                                                opening=time.monotonic() - opened < TITLE_WAIT_S)
+                    if browser is not before:
+                        confirmed = ""     # never the profile tag of the window that ended
                 handoff.expire_abandoned()
                 try:
                     st = handoff.FORM.lstat()
@@ -588,6 +682,12 @@ def dashboard(profile: Path) -> int:
                     next_state_check = now + 0.5
                     if state.get("pending") is True:
                         fallback_shown = False
+                    if (browser.poll() is not None and state.get("state") == "live"
+                            and (late := profile_browsers(profile))):
+                        # `open` handed its address to a window that closed in that moment, and became a new one.
+                        stop_browsers(late, lambda: profile_browsers(profile))
+                        browser = open_behind_lock(browser, profile, os.environ)
+                        confirmed = ""
                 if new_form and state.get("pending") is True and state.get("state") != "switching":
                     initial = state.get("profile")
                     prior_end = state.get("end") if state.get("state") == "ended" else None
@@ -736,6 +836,20 @@ NO_RUNTIME_DIR = ("onemind-desktop: no XDG_RUNTIME_DIR, so no logind session: pa
                   "(check greetd's journal for 'PAM unable to dlopen(pam_systemd.so)')")
 
 
+def ask_for_window(env: dict[str, str], generation: str, focus: bool = True) -> int:
+    """Bring OneMind's window to the front, or ask its one supervisor, dashboard(), to open it. Two that ask in the same
+    moment leave one request."""
+    try:
+        with seat_operation(env) as directory:
+            if not matches_launch(env, generation):
+                return 1
+            if not (focus and has_window("dashboard", env, "focus")):
+                handoff.write_marker(directory / "dashboard-open-request", generation)
+            return 0
+    except OSError:
+        return 1
+
+
 def main() -> int:
     if os.geteuid() == 0:
         raise SystemExit("OneMind Desktop needs an unprivileged console login")
@@ -743,26 +857,20 @@ def main() -> int:
     if mode[:1] == ["check-launch"] and len(mode) == 4:
         return check_launch(dict(os.environ), *mode[1:])
     if mode[:1] == ["open"] and len(mode) == 2:
-        if os.environ.get("ONEMIND_DESKTOP_MODE") == "desktop":
-            require_live(dict(os.environ))
-        if not handoff.end_is_clear(os.environ.get("ONEMIND_SCREEN_READY", "/nonexistent")):
+        env, address = dict(os.environ), open_url(mode[1])
+        desktop = env.get("ONEMIND_DESKTOP_MODE") == "desktop"
+        generation = require_live(env) if desktop else None
+        if not handoff.end_is_clear(env.get("ONEMIND_SCREEN_READY", "/nonexistent")):
             return 1
+        if desktop and not profile_browsers(env["ONEMIND_DESKTOP_PROFILE"]):
+            return ask_for_window(env, generation, focus=False)
         # The browser already runs in this session with this profile: Chromium hands the address to it.
         args = browser_args(Path(os.environ["ONEMIND_DESKTOP_PROFILE"]),
-                            os.environ.get("ONEMIND_DESKTOP_MODE") == "kiosk", open_url(mode[1]))
+                            os.environ.get("ONEMIND_DESKTOP_MODE") == "kiosk", address)
         os.execv(args[0], args)
     if mode == ["dashboard"]:
         env = dict(os.environ)
-        generation = require_live(env, recovery=True)
-        try:
-            with seat_operation(env) as directory:
-                if not matches_launch(env, generation):
-                    return 1
-                if not has_window("dashboard", env, "focus"):
-                    handoff.write_marker(directory / "dashboard-open-request", generation)
-                return 0
-        except OSError:
-            return 1
+        return ask_for_window(env, require_live(env, recovery=True))
     if mode == ["dashboard", "--supervise"] and os.environ.get("ONEMIND_DESKTOP_MODE") == "desktop":
         require_ready(dict(os.environ))
         # Issue #2347: the desktop (wallpaper and bar) is already on the screen, so the dashboard window waits as before

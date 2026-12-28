@@ -445,11 +445,12 @@ class EverydayApps(unittest.TestCase):
         # No key, no autostart line, no bar button and no unit of the desktop names one of them: no copy history either.
         commands = {"cliphist", "notify-send", "slurp", "swappy", "wf-recorder", "wlsunset", "wob", "xdg-user-dirs-update"}
         pattern = re.compile(r"(?<![\w-])(%s)(?![\w-])" % "|".join(sorted(commands)))
-        # One file may name one tool: the message that no program opens an office file yet (WO-119).
+        # Two files may name one tool: the message that no program opens an office file yet (WO-119), and the one that
+        # OneMind's window did not open because the screen could not be locked first.
         found = {str(path.relative_to(LAYER)): set(pattern.findall(path.read_text()))
                  for path in LAYER.rglob("*") if path.is_file() and path.parent.name != "__pycache__"}     # Python's own, left by a test that ran a file
         self.assertEqual({path: names for path, names in found.items() if names},
-                         {"usr/lib/onemind/onemind-no-office": {"notify-send"}})
+                         {"usr/lib/onemind/onemind-no-office": {"notify-send"}, "usr/lib/onemind/onemind-desktop": {"notify-send"}})
 
     def test_the_bar_is_decluttered_and_launches_the_everyday_apps_with_vendored_icons(self):
         """Founder 2026-12-06: a decluttered top bar and a dock of Files, Terminal, Browser and the dashboard."""

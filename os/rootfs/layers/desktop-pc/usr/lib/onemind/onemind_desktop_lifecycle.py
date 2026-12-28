@@ -29,6 +29,9 @@ DASHBOARD_WINDOWS = (
     "chrome-__usr_share_onemind_screen_starting.html-Default",
     "chrome-__run_onemind-session_handoff_start.html-Default",
 )
+# A window that the dashboard's page opens for an installed app has the same name, so only the title tells OneMind's own:
+# the dashboard's, and those of the two pages before it. onemind-panel asks for the same three.
+DASHBOARD_TITLES = ("OneMind", "OneMind is starting", "Opening OneMind")
 UNIT = ["/usr/bin/systemctl", "--user"]
 DISCONNECT = ["/usr/bin/python3", "-I", "/usr/lib/onemind/onemind_desktop_lifecycle.py", "--disconnect-files"]
 PROGRAM_UNIT = re.compile(r"onemind-(?:program-(?:[a-z0-9:.-]+-)?|flatpak-)[0-9a-f]{16}\.service")
