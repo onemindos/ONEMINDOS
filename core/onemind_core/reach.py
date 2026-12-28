@@ -20,6 +20,17 @@ back from inside even when the outside cannot reach it. So the test reports each
 or carrier-grade NAT, the name devices use, the loop-back answer, the box firewall) and says that the final proof is a
 phone or laptop on mobile data, whose path badge then reads Mesh, Your domain or Relay.
 
+Remote access (founder, 2026-12-13): this is the owner's one setting, Settings > Remote access, off or on with a plain
+choice of how. Both methods are the box's own Headscale only, and neither is the default:
+- port_forward ("your home router's port"): besides the router mapping, the box firewall opens exactly TCP 8444 and
+  UDP 3478 to the internet while it is on (the host service's remote_port chain). Your home address can change.
+- relay ("your own relay"): the owner pastes the relay's pairing text (`onemindd relay pair` prints it); the box dials
+  the relay over WireGuard and keeps the link up (internal/relay). The relay passes TLS on unopened.
+Turning it on, or changing the method, needs the owner's passkey every time once passkeys are active (the approval
+guard below); no standing approval covers it. Off closes everything it opened: the router mapping (and checks it is
+gone), the firewall opening and the relay link, each reported. The view says off, connecting or on, with the last
+handshake (relay) or the last check that passed.
+
 `away` in the view is what the desktop and phone apps dial on their domain and relay paths. They still speak TLS to the
 box's own name there (`hub.onemind.internal`), so these addresses are only a way in and never a new trust.
 """
@@ -47,6 +58,7 @@ from .errors import ApiError
 from .executors import ExecResult
 from .jsonbody import JsonBody
 from .ledger import Base, utc
+from .storage import StorageClient, StorageTimeout, StorageUnavailable
 from .store import FeatureSchema, SqlRepository
 
 SCHEMA = FeatureSchema("mesh_reach")
@@ -63,10 +75,16 @@ AWAY_TLS_NAME = "hub.onemind.internal"  # the gateway certificate always names i
 HOST_RE = re.compile(r"^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 PRIVATE_SUFFIXES = (".local", ".internal", ".localhost", ".lan", ".home", ".arpa", ".test", ".invalid", ".onion")
 CGNAT = ipaddress.IPv4Network((0x64400000, 10))  # 100.64/10, shared by carrier-grade NAT (RFC 6598)
-FIREWALL_LAN_ONLY = ("The box's firewall lets only the home network reach the mesh port (TCP 8444) today "
-                     "(os/rootfs/layers/onemind/usr/lib/onemind/host.nft). Opening exactly that port to the internet "
-                     "while this switch is on is the next step on the host side; until it lands, devices away from home "
-                     "cannot reach the mesh through a port forward.")
+FIREWALL_LAN_ONLY = ("The box's firewall does not let the internet reach the mesh port (TCP 8444) right now "
+                     "(os/rootfs/layers/onemind/usr/lib/onemind/host.nft, chain remote_port is empty), so devices away from "
+                     "home cannot reach the mesh through the port forward. Turn Remote access off and on again, or look at "
+                     "the Remote access firewall opening service.")
+FIREWALL_OPEN = ("The box's firewall lets the internet reach exactly TCP 8444 (the mesh coordinator; joining needs a "
+                 "one-time key you approved) and UDP 3478 (STUN) while this is on. Nothing else is open.")
+ADDRESS_CHANGES = ("Your home's internet address can change (most home connections do, now and then). Devices away "
+                   "from home find the box by the public name you set, so that name must follow the address.")
+RELAY_LINK_NET = ("198.18.255.254/30", "198.18.255.253/30")  # hub, relay (internal/relay HubLinkAddr, RelaySideAddr)
+PAIRING_RE = re.compile(r"^onemind-relay:v2\?[A-Za-z0-9%._~&=+-]{1,600}$")
 PROOF = ("The final proof is a phone or laptop on mobile data (Wi-Fi off): its path badge reads Mesh, Your domain or "
          "Relay. A box cannot see itself from the internet.")
 
@@ -98,6 +116,30 @@ def away_url(v: str) -> str:
     return f"https://{host}" + (f":{port}" if port and port != 443 else "")
 
 
+def parse_pairing(text: str) -> dict:
+    """A relay's pairing text (onemind-relay:v2, `onemindd relay pair`): host, port, WireGuard public key, app address.
+    Nothing in it is secret. The host service parses it again (internal/relay ParsePairingV2) before using it."""
+    from urllib.parse import parse_qs
+    t = text.strip()
+    if not PAIRING_RE.match(t):
+        raise ValueError("relay_pairing must be the text `onemindd relay pair` prints (onemind-relay:v2?...)")
+    q = parse_qs(t.split("?", 1)[1], keep_blank_values=True, strict_parsing=True)
+    if set(q) != {"host", "port", "key", "url"} or any(len(v) != 1 for v in q.values()):
+        raise ValueError("relay_pairing must have exactly host, port, key and url, once each")
+    host, port, key, url = (q[k][0] for k in ("host", "port", "key", "url"))
+    if not re.fullmatch(r"[0-9]{1,5}", port) or not 1 <= int(port) <= 65535:
+        raise ValueError("relay_pairing port must be a number from 1 to 65535")
+    if not re.fullmatch(r"[A-Za-z0-9+/]{43}=", key):
+        raise ValueError("relay_pairing key must be a WireGuard public key")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if (ip is not None and not ip.is_global) or (ip is None and not public_host(host)):
+        raise ValueError("relay_pairing host must be a public address or a public DNS name")
+    return {"host": host.lower(), "port": int(port), "key": key, "url": away_url(url)}
+
+
 class ReachParams(BaseModel):
     """What the owner approves (contract §12.22). Public addresses only; never a secret."""
 
@@ -109,9 +151,19 @@ class ReachParams(BaseModel):
                                    description="domain: https://name[:port] on your own domain that forwards to this box")
     relay_url: str | None = Field(default=None, max_length=300,
                                   description="relay: https://name[:port] of your own relay that forwards to this box")
+    relay_pairing: str | None = Field(default=None, max_length=700,
+                                      description="relay: the text `onemindd relay pair` printed on your relay; the box "
+                                                  "then dials the relay itself (WireGuard). Public values only.")
 
     @model_validator(mode="after")
     def _fits(self):
+        if self.relay_pairing is not None:
+            if self.mode != "relay":
+                raise ValueError("relay_pairing is only for mode relay")
+            pair = parse_pairing(self.relay_pairing)
+            if self.relay_url is not None and away_url(self.relay_url) != pair["url"]:
+                raise ValueError("relay_url and the pairing text name different addresses; leave relay_url out")
+            self.relay_pairing, self.relay_url = self.relay_pairing.strip(), pair["url"]
         need = {"port_forward": None, "domain": "domain_url", "relay": "relay_url"}[self.mode]
         for f in ("domain_url", "relay_url"):
             v = getattr(self, f)
@@ -138,6 +190,7 @@ class ReachBody(JsonBody):
     public_name: str | None = Field(default=None, max_length=253)
     domain_url: str | None = Field(default=None, max_length=300)
     relay_url: str | None = Field(default=None, max_length=300)
+    relay_pairing: str | None = Field(default=None, max_length=700)
     idempotency_key: str | None = Field(default=None, min_length=1, max_length=200)
 
 
@@ -188,6 +241,28 @@ def run_cmd(argv: list[str]) -> tuple[int, str]:
         return 127, ""
 
 
+class HostRemote:
+    """The host service's Remote access calls (internal/host/remoteaccess.go): the relay link and the router-port
+    firewall opening. A host that cannot be reached is said plainly, never hidden."""
+
+    def __init__(self, path: Path, timeout_s: float):
+        self.api = StorageClient(path, timeout_s)
+
+    def call(self, method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
+        try:
+            status, doc = self.api.call(method, path, body)
+        except (StorageUnavailable, StorageTimeout, OSError):
+            return 0, {"message": "The box's host service did not answer (onemind-host.socket)."}
+        return status, doc if isinstance(doc, dict) else {}
+
+
+def host_step(status: int, doc: dict, ok_detail: str) -> dict:
+    if 200 <= status < 300:
+        return {"state": "ok", "detail": ok_detail}
+    msg = doc.get("message") if isinstance(doc.get("message"), str) else ""
+    return {"state": "failed", "detail": (msg or f"The host service answered {status}.")[:300]}
+
+
 _EXT_IP = re.compile(r"(?:ExternalIPAddress\s*=|Public IP address\s*:)\s*([0-9.]+)")
 
 
@@ -233,14 +308,31 @@ class RouterPorts:
                 "detail": "Your router did not accept the forward (UPnP and NAT-PMP are off or missing on it). Turn one "
                           "on in the router, or forward TCP 8444 and UDP 3478 to this box by hand."}
 
-    def unmap(self) -> None:
-        """Take the forwards away again; best effort (a router that never had them answers no)."""
+    def unmap(self) -> dict:
+        """Take the forwards away again, then check they are gone. UPnP can list the router's mappings (`upnpc -l`);
+        NAT-PMP cannot, so there the router's yes to a zero lifetime is the best a box can know."""
+        if not self.exists(UPNPC) and not self.exists(NATPMPC):
+            return {"state": "unknown", "detail": "This box has neither upnpc nor natpmpc, so it cannot ask the router. "
+                                                  "If you forwarded TCP 8444 and UDP 3478 by hand, remove them in your router."}
         if self.exists(UPNPC):
             for proto, port in PORTS:
                 self.run([UPNPC, "-d", str(port), proto])
+            code, listing = self.run([UPNPC, "-l"])
+            if code == 0:
+                left = [f"{proto} {port}" for proto, port in PORTS
+                        if re.search(rf"\b{proto}\s+{port}->", listing, re.I)]
+                if left:
+                    return {"state": "still_there", "method": "upnp",
+                            "detail": f"Your router still lists {', '.join(left)}. Remove it in your router's settings."}
+                return {"state": "removed", "method": "upnp",
+                        "detail": "Your router no longer forwards TCP 8444 or UDP 3478 to this box (checked with UPnP)."}
         if self.exists(NATPMPC):
-            for proto, port in PORTS:
-                self.run([NATPMPC, "-a", str(port), str(port), proto.lower(), "0"])
+            ok = all(self.run([NATPMPC, "-a", str(port), str(port), proto.lower(), "0"])[0] == 0 for proto, port in PORTS)
+            if ok:
+                return {"state": "removed", "method": "natpmp",
+                        "detail": "Your router accepted removing both forwards (NAT-PMP cannot list them to check)."}
+        return {"state": "unknown", "detail": "The router did not confirm the forwards are gone. Check TCP 8444 and "
+                                              "UDP 3478 in your router's settings."}
 
 
 def address_kind(ip: str | None) -> str:
@@ -276,7 +368,7 @@ def check(cid: str, state: str, text: str) -> dict:
 
 def live_test(st: dict, *, control_url: str, ca_file: Path, router: RouterPorts,
               lookup: Callable[[str], list[str]] = resolve,
-              probe: Callable[[str, int, str, Path, str], bool] = tls_probe) -> dict:
+              probe: Callable[[str, int, str, Path, str], bool] = tls_probe, firewall_open: bool = False) -> dict:
     """Each piece of the way in, as seen from this box. `ready` only when every piece passed."""
     mode, params = st["mode"], st["params"]
     checks: list[dict] = []
@@ -309,7 +401,7 @@ def live_test(st: dict, *, control_url: str, ca_file: Path, router: RouterPorts,
                             "The mesh answers at your public address from inside your network. This suggests, but does "
                             "not prove, that it works from outside." if looped else
                             "The mesh did not answer at your public address from inside your network."))
-        checks.append(check("firewall", "fail", FIREWALL_LAN_ONLY))
+        checks.append(check("firewall", "ok", FIREWALL_OPEN) if firewall_open else check("firewall", "fail", FIREWALL_LAN_ONLY))
     else:
         url = params.get("domain_url" if mode == "domain" else "relay_url") or ""
         host, port = urlsplit(url).hostname or "", urlsplit(url).port or 443
@@ -339,8 +431,10 @@ def plan_for(params: dict) -> dict:
     if mode == "port_forward":
         steps = ["Ask your router (UPnP, else NAT-PMP) to forward TCP 8444 (the mesh coordinator and its relay) and UDP "
                  "3478 (STUN) to this box. Nothing else is forwarded.",
+                 "Open exactly those two ports to the internet in the box's firewall while this is on (host.nft, chain "
+                 "remote_port). The gateway, the rescue console and SSH stay closed to the internet.",
                  "Only the mesh coordinator answers on those ports; joining still needs an approved one-time key per device.",
-                 FIREWALL_LAN_ONLY]
+                 ADDRESS_CHANGES]
         summary = "Reach this box's mesh from anywhere through a port forward on your router."
     else:
         url = params["domain_url" if mode == "domain" else "relay_url"]
@@ -348,6 +442,13 @@ def plan_for(params: dict) -> dict:
         summary = f"Reach this box from anywhere through {what} ({url})."
         steps = [f"Your apps add {url} as a way in when away from home.",
                  "They still talk only to this box's own certificate there, so the address adds a way in, never trust."]
+        if mode == "relay" and params.get("relay_pairing"):
+            pair = parse_pairing(params["relay_pairing"])
+            steps.insert(0, f"This box dials your relay at {pair['host']} (UDP {pair['port']}, WireGuard, relay key "
+                            f"{pair['key'][:8]}…) and keeps the link up. No port opens on your home router.")
+            steps.insert(1, "Through the relay the internet reaches only this box's sign-in page (443, a passkey or "
+                            "authenticator needed away from home) and the mesh coordinator (8444, a one-time key you "
+                            "approved needed to join). The box reads everything that comes through the relay as the internet.")
     return {"summary": summary, "steps": steps + ["Turn it off at any time; off applies at once."]}
 
 
@@ -356,12 +457,76 @@ class ReachService:
     module functions read at call time, so tests swap them without touching a real router."""
 
     def __init__(self, gw, *, lan_ip: str | None, control_url: Callable[[], str], mesh_on: Callable[[], bool],
-                 ca_file: Callable[[], Path]):
+                 ca_file: Callable[[], Path], host: Callable[[], HostRemote | None] = lambda: None):
         self.gw, self.lan_ip, self.control_url, self.mesh_on, self.ca_file = gw, lan_ip, control_url, mesh_on, ca_file
+        self.host = host
         self.repo = ReachRepository(gw.db)
         gw.actions.register_type(ACTION, FeatureAction(
             "sensitive", self._run, frozenset({"person"}), check=self._recheck, params_model=ReachParams,
             check_request=self.check_request, plan_for=plan_for, background=True))
+        gw.approval_guards.insert(0, self._passkey_step_up)
+
+    def _passkey_step_up(self, p: Principal, action_id: str, body: dict, request) -> None:
+        """Approval guard: turning Remote access on, or changing its method, needs the owner's passkey (or a phone
+        approver key's signature) every time once passkeys are active. The identity guard verifies what is sent."""
+        if not p.is_owner:
+            return  # actions.approve refuses and audits non-owners itself
+        try:
+            action = self.gw.actions.get(action_id)
+        except ApiError:
+            return
+        if action.get("type") != ACTION:
+            return
+        identity = getattr(request.app.state, "identity", None)
+        if identity is None or not identity.passkeys_active():
+            return
+        if body.get("webauthn") is None and body.get("device_signature") is None:
+            self.gw.events.publish_event(
+                "auth", "step_up.required", {"attempted": "approve", "action_id": action_id, "type": ACTION},
+                principal=p.as_dict(), severity="warning", action_id=action_id)
+            raise ApiError(401, "unauthenticated", "turning Remote access on, or changing how, needs your passkey",
+                           reason="step_up_required")
+
+    def _host_call(self, method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
+        h = self.host()
+        if h is None:
+            return 0, {"message": "The box's host service is not set up on this box (onemind-host.socket)."}
+        return h.call(method, path, body)
+
+    def _firewall(self, open_: bool) -> dict:
+        status, doc = self._host_call("PUT", "/v1/remote-port", {"open": open_})
+        if 200 <= status < 300 and doc.get("open") is not open_:
+            return {"state": "failed", "detail": "The host service did not change the firewall opening."}
+        return host_step(status, doc, FIREWALL_OPEN if open_ else
+                         "The box's firewall no longer lets the internet reach TCP 8444 or UDP 3478.")
+
+    def _firewall_open(self) -> bool:
+        status, doc = self._host_call("GET", "/v1/remote-port")
+        return 200 <= status < 300 and doc.get("open") is True
+
+    def _link(self) -> dict | None:
+        status, doc = self._host_call("GET", "/v1/relay-link")
+        return doc if 200 <= status < 300 else None
+
+    def _link_remove(self) -> dict:
+        status, doc = self._host_call("DELETE", "/v1/relay-link")
+        if 200 <= status < 300 and doc.get("state") not in (None, "none"):
+            return {"state": "failed", "detail": "The relay link is still there after removal."}
+        return host_step(status, doc, "The link to your relay is down and forgotten, its key deleted.")
+
+    def _close(self, before: dict, keep: dict | None) -> dict:
+        """Close what the old setting opened and the new one does not use. Off (keep None) closes everything: the
+        firewall and the relay link are closed even when the saved mode says they were never opened."""
+        closed: dict = {}
+        new_mode = (keep or {}).get("mode")
+        if before["mode"] == "port_forward" and new_mode != "port_forward":
+            closed["router"] = self.ports().unmap()
+        if new_mode != "port_forward":
+            closed["firewall"] = self._firewall(False)
+        old_pairing = before["params"].get("relay_pairing")
+        if keep is None or (old_pairing and keep.get("relay_pairing") != old_pairing):
+            closed["relay_link"] = self._link_remove()  # a new pairing starts a new link with a new key
+        return closed
 
     def ports(self) -> RouterPorts:
         return RouterPorts(run=run_cmd, exists=tool_exists)  # module globals, read at call time
@@ -381,6 +546,38 @@ class ReachService:
             return "The mesh was turned off after this was asked; turn it on again first."
         return None
 
+    def state(self, st: dict) -> dict:
+        """off, connecting or on, in plain words, with the last handshake (relay) or the last check that passed."""
+        test = st.get("last_test") or {}
+        passed = test.get("checked_at") if test.get("result") == "works_from_inside" else None
+        out = {"state": "off", "detail": "Remote access is off: the box is reached on your home network only.",
+               "last_handshake": None, "last_check_passed": passed}
+        if st["mode"] == "off":
+            return out
+        if st["mode"] == "relay" and st["params"].get("relay_pairing"):
+            link = self._link()
+            if link is None:
+                return out | {"state": "connecting", "detail": "The box's host service did not say how the relay link is."}
+            on = link.get("state") == "on"
+            return out | {"state": "on" if on else "connecting", "last_handshake": link.get("last_handshake"),
+                          "detail": link.get("detail") or ""}
+        if st["mode"] == "port_forward":
+            mapped = (st.get("router") or {}).get("state") == "mapped"
+            if mapped and self._firewall_open():
+                return out | {"state": "on", "detail": "Your router forwards the mesh ports and the box's firewall lets "
+                                                       "them in. " + ADDRESS_CHANGES}
+            return out | {"state": "connecting", "detail": "Not every piece is in place yet; run the live test to see which."}
+        ok = passed is not None
+        return out | {"state": "on" if ok else "connecting",
+                      "detail": "The last live test passed." if ok else "Run the live test to check the way in."}
+
+    def relay_status(self) -> dict | None:
+        """The relay link as GET /v1/mesh shows it (net.py relay_view), or None while the relay method is not on."""
+        st = self.repo.get()
+        if st["mode"] != "relay" or not st["params"].get("relay_pairing"):
+            return None
+        return self.state(st)
+
     def view(self, p: Principal) -> dict:
         st = self.repo.get()
         out = {"mode": st["mode"], "away": away_of(st), "control_url": self.control_url(), "updated_at": st["updated_at"],
@@ -388,43 +585,64 @@ class ReachService:
         if p.is_owner:
             ports = self.ports()
             out |= {"params": st["params"], "router": st["router"], "last_test": st["last_test"],
-                    "tools": {"upnpc": ports.exists(UPNPC), "natpmpc": ports.exists(NATPMPC)}}
+                    "tools": {"upnpc": ports.exists(UPNPC), "natpmpc": ports.exists(NATPMPC)},
+                    "status": self.state(st)}
         return out
 
     def _run(self, a, finish: Callable[[ExecResult], None]) -> None:
         params = ReachParams.model_validate(a.params).model_dump(exclude_none=True)
         before = self.repo.get()
-        ports = self.ports()
-        if before["mode"] == "port_forward" and params["mode"] != "port_forward":
-            ports.unmap()
-        router = ports.map(self.lan_ip) if params["mode"] == "port_forward" else None
+        closed = self._close(before, params)
+        router = self.ports().map(self.lan_ip) if params["mode"] == "port_forward" else None
+        if router is not None:
+            router["firewall"] = self._firewall(True)
+        link = None
+        if params["mode"] == "relay" and params.get("relay_pairing"):
+            status, doc = self._host_call("PUT", "/v1/relay-link", {"pairing": params["relay_pairing"]})
+            link = host_step(status, doc, "The box saved the link to your relay and is dialing it.")
+            if link["state"] == "ok":
+                link["hub_key"] = doc.get("hub_key")
+            router = {"relay_link": link}
         self.repo.put(now=self.gw.clock(), mode=params["mode"], params=params, router=router, last_test=None,
                       updated_by=a.requested_by)
         self.gw.audit.append("mesh.reach.changed", a.requested_by, a.id, {
-            "before": before["mode"], "after": params["mode"], "router": (router or {}).get("state")})
+            "before": before["mode"], "after": params["mode"], "router": (router or {}).get("state"),
+            "firewall": ((router or {}).get("firewall") or {}).get("state"), "relay_link": (link or {}).get("state"),
+            "closed": {k: v.get("state") for k, v in closed.items()}})
         message = plan_for(params)["summary"] + " Run the live test to see each piece of the way in."
-        if router is not None:
-            message += " " + router["detail"]
+        if router is not None and "detail" in router:
+            message += " " + router["detail"] + " " + router["firewall"]["detail"]
+        if link is not None:
+            message += " " + link["detail"]
+            if link.get("hub_key"):
+                pair = parse_pairing(params["relay_pairing"])
+                message += (" On your relay, run: onemindd relay link set --address " + RELAY_LINK_NET[1] + " --listen-port "
+                            f"{pair['port']} --peer-key {link['hub_key']} --allowed {RELAY_LINK_NET[0].split('/')[0]}/32 ; "
+                            "and give it its two names: onemindd relay init --addr <its public IP> --route "
+                            f"hub.onemind.internal={RELAY_LINK_NET[0].split('/')[0]}:443 --route "
+                            f"control.onemind.internal={RELAY_LINK_NET[0].split('/')[0]}:8444 , then onemindd relay serve.")
         finish(ExecResult("succeeded", message, steps=[{"step": "mesh.reach.saved", "mode": params["mode"],
-                                                        "router": (router or {}).get("state")}]))
+                                                        "router": (router or {}).get("state"),
+                                                        "relay_link": (link or {}).get("state")}]))
 
     def turn_off(self, p: Principal) -> dict:
         """Off reduces exposure: at once, owner only, audited; the router forwards are taken away."""
         if not p.is_owner:
             raise self._deny(p, "change how this box is reached from the internet")
         before = self.repo.get()
-        if before["mode"] == "port_forward":
-            self.ports().unmap()
+        closed = self._close(before, None)
         self.repo.put(now=self.gw.clock(), mode="off", params={}, router=None, last_test=None, updated_by=p.as_dict())
-        self.gw.audit.append("mesh.reach.changed", p.as_dict(), None, {"before": before["mode"], "after": "off"})
-        return self.view(p)
+        self.gw.audit.append("mesh.reach.changed", p.as_dict(), None, {
+            "before": before["mode"], "after": "off", "closed": {k: v.get("state") for k, v in closed.items()}})
+        return self.view(p) | {"closed": closed}
 
     def test(self, p: Principal) -> dict:
         if not p.is_owner:
             raise self._deny(p, "test how this box is reached from the internet")
         st = self.repo.get()
         result = live_test(st, control_url=self.control_url(), ca_file=self.ca_file(), router=self.ports(),
-                           lookup=resolve, probe=tls_probe)
+                           lookup=resolve, probe=tls_probe,
+                           firewall_open=st["mode"] == "port_forward" and self._firewall_open())
         result["checked_at"] = utc(self.gw.clock()).isoformat().replace("+00:00", "Z")
         if st["mode"] != "off":
             self.repo.put(now=self.gw.clock(), last_test=result)

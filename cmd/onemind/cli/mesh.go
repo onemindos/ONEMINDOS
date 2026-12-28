@@ -83,6 +83,7 @@ func meshCommands(a *App) []*cobra.Command {
 	}
 	m.AddCommand(meshSettingsCommand(a))
 	m.AddCommand(meshDeviceCommand(a))
+	m.AddCommand(remoteAccessCommand(a))
 	return []*cobra.Command{m}
 }
 

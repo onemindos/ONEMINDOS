@@ -7,6 +7,7 @@
 # Reachable from the LAN only (private ranges below):  443 and 8443 (gateway, HTTPS), 8444 (Headscale join, until
 #   the mesh is up), 7443 (rescue console, owner login), 631 (CUPS printing: IPP and its web page; /admin is
 #   localhost-only in cupsd.conf), 123/udp (NTP), 5353/udp (mDNS), 3478/udp (STUN), 41641/udp (mesh).
+# Reachable through the owner's relay link (om-relay) only:  443 and 8444 (chain relay).
 # Reachable from loopback, the mesh and the pod network only:  k3s API 6443, kubelet 10250, flannel 8472/51820/51821,
 #   NATS leaf 7422. A home box has no reason to offer them to the LAN.
 # App pods are not the LAN: the "pods" chain below gives them the k3s API and the gateway only (H-04 host part).
@@ -49,6 +50,10 @@ table inet onemind_host {
     iifname "tailscale0" jump turn
     iifname "tailscale0" jump owner_mesh
 
+    # The owner's relay link (om-relay, NETWORKING.md §4.4): what arrives here is the internet, passed on by the owner's
+    # relay from its private link address. It goes to the relay chain and never reaches the lan chain.
+    iifname "om-relay" jump relay
+
     # Network basics: ping, path-MTU, IPv6 neighbour discovery, DHCP replies (they arrive before conntrack knows them).
     meta l4proto icmp accept
     meta l4proto ipv6-icmp accept
@@ -60,6 +65,9 @@ table inet onemind_host {
     iifname "cni0" jump pods
     iifname "flannel*" jump pods
     ip saddr @pod4 jump pods
+
+    # Remote access by router port: empty unless the owner turned it on with that method (see chain remote_port).
+    jump remote_port
 
     # The LAN, and only the LAN.
     ip saddr @lan4 jump lan
@@ -75,6 +83,21 @@ table inet onemind_host {
     tcp dport { 443, 8443, 8444, 7443 } accept
     tcp dport 631 accept
     udp dport { 123, 5353, 3478, 41641 } accept
+  }
+
+  # What the internet may reach through the owner's relay: the gateway (443, sign-in required) and the mesh
+  # coordinator (8444, joining needs an approved one-time key). Never the rescue console, setup wizard, Samba, SSH,
+  # CUPS, k3s, NATS or a port the owner opened for the LAN or the mesh.
+  chain relay {
+    tcp dport { 443, 8444 } accept
+    drop
+  }
+
+  # Empty on purpose. While the owner has Remote access on with the home router's port, onemindd host serve has
+  # onemind-firewall-remote.service add exactly "tcp dport 8444 accept" (the mesh coordinator: joining needs an approved
+  # one-time key) and "udp dport 3478 accept" (STUN) here, for any source; off flushes it. Pods and the relay link never
+  # reach it (their chains end in drop). The gateway, rescue console, SSH and every other port stay closed to the internet.
+  chain remote_port {
   }
 
   # What an app pod may reach on the host, besides the k3s ports accepted in input: the gateway (an agent app calls it
