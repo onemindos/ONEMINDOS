@@ -766,3 +766,75 @@ it('the whole way in works with the keyboard alone', async () => {
   await u.keyboard('012345{Enter}');
   expect(await desktop()).toBeVisible();
 });
+
+describe('the page\'s own lock', () => {
+  const HOME = window.location.href; // http://localhost: the address of the box's own screen, and of these tests
+  const { jsdom } = globalThis as unknown as { jsdom: { reconfigure(to: { url: string }): void } };
+  afterEach(() => jsdom.reconfigure({ url: HOME }));
+
+  /** Bea is signed in and locks the page from the menu. */
+  async function lockPage() {
+    hub.signedIn = true;
+    document.cookie = 'onemind_csrf=csrf-1; path=/';
+    writeLastUse(Date.now());
+    open();
+    await desktop();
+    fireEvent.click(screen.getAllByRole('button', { name: /^(Account|OneMind menu)/ })[0]!);
+    fireEvent.click(await screen.findByRole('button', { name: /^Lock/ }));
+    await title('Welcome back, Bea');
+  }
+  const buttons = () => screen.getAllByRole('button').map((b) => b.textContent);
+  const logins = () => of('/v1/auth/login').map((s) => s.body.username);
+
+  it('opens at the box\'s own screen only for the person who locked it; anybody else signs out first', async () => {
+    vi.spyOn(webauthn, 'webauthnSupported').mockReturnValue(true);
+    await lockPage();
+    expect(buttons()).toEqual(['Unlock', 'Sign out']);
+    press('Unlock');
+    await title('Unlock OneMind');
+    expect(buttons()).toEqual(['Sign in', 'Back to lock screen']);
+    type('Name', 'sam');
+    type('Password', 'another long passphrase');
+    press('Sign in');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Only the person who locked this screen can unlock it here.');
+    expect(logins()).toEqual([]);
+    expect(await violations()).toEqual([]);
+
+    hub.answers['/v1/auth/login'] = [comeIn];
+    type('Name', ' Bea ');
+    type('Password', 'a long passphrase');
+    press('Sign in');
+    await desktop();
+    expect(logins()).toEqual(['Bea']); // the hub takes a name in any case, so this form does too
+  });
+
+  it('keeps that rule in every window of the box and after a reload', async () => {
+    writeRecord({ state: 'locked', at: Date.now(), told: true, summary: { boxName: 'Home Hub', person: 'Bea', username: 'bea' } });
+    open();
+    await title('Welcome back, Bea');
+    expect(buttons()).toEqual(['Unlock', 'Sign out']);
+    press('Unlock');
+    await title('Unlock Home Hub');
+    type('Name', 'sam');
+    type('Password', 'another long passphrase');
+    press('Sign in');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Only the person who locked this screen');
+    expect(logins()).toEqual([]);
+  });
+
+  it('on another device lets somebody else in as before, and keeps no name', async () => {
+    jsdom.reconfigure({ url: 'https://onemind.local/' });
+    await lockPage();
+    expect(readRecord()).toMatchObject({ state: 'locked', summary: { person: 'Bea' } });
+    expect(JSON.stringify(readRecord())).not.toContain('username');
+    expect(buttons()).toEqual(['Unlock', 'Switch person', 'Sign out']);
+    press('Switch person');
+    await title('Switch person');
+    hub.answers['/v1/auth/login'] = [comeIn];
+    type('Name', 'sam');
+    type('Password', 'another long passphrase');
+    press('Sign in');
+    await desktop();
+    expect(logins()).toEqual(['sam']);
+  });
+});

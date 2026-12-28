@@ -51,7 +51,7 @@ import { href, navId, toRoute } from './routes';
 import { decideState, meRetryDelay, roleOf, showsNav, viewFor, type View } from './roles';
 import { usePoll } from '../lib/hooks';
 import { useDisplayName } from '../data/homeMe';
-import { inKiosk, KIOSK_IDLE_MINUTES, requestNativeScreenLock, useIdleLock, useIdleLockPreference, useNativeIdle } from './lock/state';
+import { inKiosk, KIOSK_IDLE_MINUTES, requestNativeScreenLock, useIdleLock, useIdleLockPreference, useNativeIdle, onBoxScreen } from './lock/state';
 import { routeFor, StandaloneScreen } from './wm/ScreenRoutes';
 
 interface ShellApi {
@@ -366,7 +366,7 @@ function ShellContent({ children }: { children: ReactNode }) {
             onConsoleView={() => setLayout('console')}
             onSignOut={leave}
             onLock={canLock ? lockNow : undefined}
-            onSwitchPerson={canLock ? switchPerson : undefined}
+            onSwitchPerson={canLock && !onBoxScreen() ? switchPerson : undefined}
           >
             {children}
           </DesktopShell>

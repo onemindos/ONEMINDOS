@@ -93,19 +93,22 @@ export interface LockSummary {
   waiting?: number;
   /** The display name of the person who locked, for "Welcome back" (never a token or an id). */
   person?: string;
+  /** Only at the box's own screen: the sign-in name of the person who locked, because nobody else unlocks there. */
+  username?: string;
   /** Open the switch-person form in the tab that requested it. */
   switching?: boolean;
 }
 
 export function parseSummary(value: unknown): LockSummary | null {
   if (!value || typeof value !== 'object') return null;
-  const { boxName, waiting, person } = value as Record<string, unknown>;
+  const { boxName, waiting, person, username } = value as Record<string, unknown>;
   if (typeof boxName !== 'string') return null;
   if (waiting !== undefined && !(Number.isSafeInteger(waiting) && (waiting as number) >= 0)) return null;
   return {
     boxName,
     ...(waiting === undefined ? {} : { waiting: waiting as number }),
     ...(typeof person === 'string' && person.trim() ? { person: person.trim().slice(0, 64) } : {}),
+    ...(typeof username === 'string' && username ? { username } : {}),
   };
 }
 

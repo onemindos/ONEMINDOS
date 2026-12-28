@@ -1307,17 +1307,18 @@ class DesktopPanel(unittest.TestCase):
         self.assertFalse(no_touchscreen(self.unknown("E: EV=40001\n") + self.TOUCH))
 
     @staticmethod
-    def matches(command, app_id, title, active):
+    def matches(command, app_id, title, active, minimized=False):
         """wlrctl 0.2.2's is_matched(): whole names; one of the app_id:, one of the title:, and every state:. It never sees
         that a window is maximized (the protocol's number for it is 0), so unmaximized is true of every window."""
         asked = {"app_id": [], "title": [], "state": []}
         for word in command[3:]:
             key, _, value = word.partition(":")
             asked[key].append(value)
-        real = {"active": active, "inactive": not active, "maximized": False, "unmaximized": True}
+        real = {"active": active, "inactive": not active, "minimized": minimized, "unminimized": not minimized,
+                "maximized": False, "unmaximized": True}
         return app_id in asked["app_id"] and title in asked["title"] and all(real[state] for state in asked["state"])
 
-    def test_the_bar_goes_only_when_the_dashboard_itself_is_in_front(self):
+    def test_the_bar_goes_only_when_the_dashboard_itself_is_there(self):
         commands, names = self.panel["watch_commands"], self.panel["dashboard_window"]()
         lists = self.launcher_names()
         self.assertEqual(names, ["app_id:" + name for name in lists])
@@ -1332,8 +1333,10 @@ class DesktopPanel(unittest.TestCase):
                 self.assertTrue(any(self.matches(c, name, before, True) for c in hidden))      # and comes back
             self.assertTrue(self.matches(shown, name, board, True), name)     # the page moved on: only the title changed
             self.assertFalse(any(self.matches(c, name, board, True) for c in hidden[:2]), name)     # it waits, without a spin
-            self.assertFalse(self.matches(shown, name, board, False))
-            self.assertTrue(any(self.matches(c, name, board, False) for c in hidden[:2]), name)
+            self.assertTrue(self.matches(shown, name, board, False), name)    # another program in front changes nothing
+            self.assertFalse(any(self.matches(c, name, board, False) for c in hidden[:2]), name)
+            self.assertFalse(self.matches(shown, name, board, False, minimized=True))
+            self.assertTrue(any(self.matches(c, name, board, False, minimized=True) for c in hidden[:2]), name)
         for other in ("chrome-localhost__app-Default", "chrome-example.org__-Default", "chromium"):    # an installed web app
             self.assertFalse(any(self.matches(c, other, board, True) for c in (shown, *hidden)), other)
 
@@ -1341,18 +1344,18 @@ class DesktopPanel(unittest.TestCase):
         """follow_desktop() itself, with every wlrctl command answered as the real program would answer it."""
         follow = self.panel["follow_desktop"]
         for name in self.launcher_names():
-            # In front, then another window is, then in front again; then the source of events is lost.
-            steps, sent, asked = [True, False, True], [], []
+            # There, then minimized, then there again; then the source of events is lost.
+            steps, sent, asked = [False, True, False], [], []
 
             def find(argv, **_):
                 asked.append(argv)
-                return Mock(returncode=0 if self.matches(argv, name, "OneMind", steps[0]) else 1)
+                return Mock(returncode=0 if self.matches(argv, name, "OneMind", not steps[0], steps[0]) else 1)
 
             def change(_monitor, _bar, commands):
                 asked.extend(commands)
-                self.assertFalse(any(self.matches(c, name, "OneMind", steps[0]) for c in commands if c[2] == "waitfor"))
+                self.assertFalse(any(self.matches(c, name, "OneMind", not steps[0], steps[0]) for c in commands if c[2] == "waitfor"))
                 steps.pop(0)
-                return bool(steps) and any(self.matches(c, name, "OneMind", steps[0]) for c in commands if c[2] == "waitfor")
+                return bool(steps) and any(self.matches(c, name, "OneMind", not steps[0], steps[0]) for c in commands if c[2] == "waitfor")
 
             bar = Mock()
             bar.poll.return_value = None
@@ -1365,15 +1368,16 @@ class DesktopPanel(unittest.TestCase):
 
     def test_two_dashboard_windows_cost_one_look_a_second(self):
         follow, name = self.panel["follow_desktop"], self.launcher_names()[0]
-        windows, looks, order = [True, False], 5, []     # one in front, one behind; only the first look changes the bar
+        windows, looks, order = [False, True], 5, []     # one there, one minimized; only the first look changes the bar
 
         def find(argv, **_):
-            order.append("look")
-            return Mock(returncode=0 if any(self.matches(argv, name, "OneMind", active) for active in windows) else 1)
+            if "title:OneMind" in argv:     # a look may ask a second question: is a page before the dashboard in front?
+                order.append("look")
+            return Mock(returncode=0 if any(self.matches(argv, name, "OneMind", not down, down) for down in windows) else 1)
 
         def change(_monitor, _bar, commands):
-            # The window behind matches a command of the hidden bar as soon as it starts.
-            self.assertTrue(any(self.matches(c, name, "OneMind", active) for active in windows for c in commands[:2]))
+            # The minimized window matches a command of the hidden bar as soon as it starts.
+            self.assertTrue(any(self.matches(c, name, "OneMind", not down, down) for down in windows for c in commands[:2]))
             order.append("watch")
             return order.count("look") < looks
 
@@ -1384,6 +1388,74 @@ class DesktopPanel(unittest.TestCase):
             follow(bar, Mock())
         self.assertEqual([call.args[0].name for call in bar.send_signal.call_args_list], ["SIGUSR1"])
         self.assertEqual(order, ["look", "watch"] + ["look", 1, "watch"] * (looks - 1))
+
+    def bar_after(self, *looks, still=True):
+        """follow_desktop() through one picture of the desktop after another, windows as (name, title, active, minimized).
+        Every command is answered as wlrctl 0.2.2 does. The signals sent after each picture; None: no watch ended, so
+        the panel did not even look. still=False: a second window makes it look once a second."""
+        follow, signals, bar, at = self.panel["follow_desktop"], [[]], Mock(), [0]
+        bar.poll.return_value = 0
+        bar.send_signal.side_effect = lambda signal: signals[-1].append(signal.name)
+
+        def match(argv):
+            return [window[0] for window in looks[at[0]] if self.matches(argv, *window)]
+
+        def ends(command):
+            return bool(match(command)) if command[2] == "waitfor" else not match(command)
+
+        def change(_monitor, _bar, commands):
+            if still:
+                self.assertFalse(any(ends(command) for command in commands), (looks[at[0]], commands))     # no spin
+            while at[0] + 1 < len(looks):
+                at[0] += 1
+                signals.append([])
+                if any(ends(command) for command in commands):
+                    return True
+                signals[-1] = None
+            return False
+
+        with (patch.dict(follow.__globals__, {"watch_change": change, "can_hide_bar": lambda: True}), patch("time.sleep"),
+              patch("subprocess.run", side_effect=lambda argv, **_: Mock(returncode=0 if match(argv) else 1))):
+            follow(bar, Mock())
+        return signals
+
+    def test_a_program_in_front_leaves_the_bar_away_without_a_signal(self):
+        for name in self.launcher_names():
+            alone, behind = (name, "OneMind", True, False), (name, "OneMind", False, False)
+            for title in ("foot", "OneMind", "Opening OneMind"):      # also a program that gives itself our title
+                terminal = ("foot", title, True, False)
+                self.assertEqual(self.bar_after([alone], [behind, terminal], [alone], [behind, terminal], [alone]),
+                                 [["SIGUSR1"], None, None, None, None])
+            # The page finished loading behind a program: the bar goes then too.
+            self.assertEqual(self.bar_after([(name, "OneMind is starting", False, False), terminal], [behind, terminal]),
+                             [[], ["SIGUSR1"]])
+
+    def test_the_bar_is_back_when_the_dashboard_is_minimized_or_closed(self):
+        for name in self.launcher_names():
+            there, terminal = (name, "OneMind", False, False), ("foot", "foot", True, False)
+            for gone in ([(name, "OneMind", False, True)], [(name, "OneMind", False, True), terminal], [], [terminal]):
+                self.assertEqual(self.bar_after([there, terminal], gone, [there]), [["SIGUSR1"], ["SIGUSR1"], ["SIGUSR1"]], gone)
+
+    def test_the_pages_before_the_dashboard_keep_the_bar(self):
+        for title in ("OneMind is starting", "Opening OneMind"):
+            for name in self.launcher_names():
+                for active in (True, False):
+                    self.assertEqual(self.bar_after([(name, title, active, False)]), [[]])
+                    self.assertEqual(self.bar_after([(name, "OneMind", active, False)], [(name, title, active, False)],
+                                                    [(name, "OneMind", active, False)]), [["SIGUSR1"]] * 3)
+
+    def test_with_two_dashboard_windows_one_that_is_there_is_enough(self):
+        one, two, _ = self.launcher_names()
+        there, down = (one, "OneMind", True, False), (two, "OneMind", False, True)
+        self.assertEqual(self.bar_after([there, (two, "OneMind", False, False)], [(two, "OneMind", True, False)]),
+                         [["SIGUSR1"], None])                     # two there, one closes
+        self.assertEqual(self.bar_after([down], [there]), [[], ["SIGUSR1"]])
+        for title in ("OneMind is starting", "Opening OneMind"):   # a page before it, in front of a dashboard
+            behind, before = (one, "OneMind", False, False), (two, title, True, False)
+            for after in ([behind], [behind, (two, "OneMind", True, False)]):
+                self.assertEqual(self.bar_after([behind, before], after), [[], ["SIGUSR1"]], after)
+            self.assertEqual(self.bar_after([behind, before], [there, (two, title, False, False)], still=False), [[], ["SIGUSR1"]])
+            self.assertEqual(self.bar_after([there], [behind, before]), [["SIGUSR1"], ["SIGUSR1"]])
 
     @staticmethod
     def launcher_names():
@@ -1415,7 +1487,8 @@ class DesktopPanel(unittest.TestCase):
             with (self.subTest(database=after_hotplug),
                   patch.dict(follow.__globals__, {"watch_change": Mock(return_value=True)}),
                   patch("subprocess.check_output", side_effect=[output, self.PAD, output, after_hotplug]) as probe,
-                  patch("subprocess.run", return_value=Mock(returncode=0))):
+                  patch("subprocess.run", side_effect=lambda argv, **_: Mock(
+                      returncode=0 if self.matches(argv, self.launcher_names()[0], "OneMind", True) else 1))):
                 bar = Mock()
                 bar.poll.return_value = None
                 follow(bar, Mock())

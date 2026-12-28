@@ -22,6 +22,8 @@ export const en = {
   'lock.lockedBox': '{name} is locked.',
   'lock.unlock': 'Unlock',
   'lock.ways': 'Unlock with your passkey, your password (and code if you set one up), or an access token.',
+  'lock.ways.boxScreen': 'Unlock with your password. For somebody else, sign out first.',
+  'lock.onlyWhoLocked': 'Only the person who locked this screen can unlock it here. For somebody else, go back to the lock screen and sign out.',
   'lock.waiting': '{n} waiting for a decision',
   'lock.waiting.one': '1 waiting for a decision',
   'lock.where': 'Signing in to {name}, in this house · no cloud account · {how}',

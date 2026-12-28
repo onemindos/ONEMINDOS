@@ -152,6 +152,45 @@ it('signs out on another device without requesting the box program count', async
   expect(screen.queryByRole('dialog', { name: 'Sign out of this screen?' })).toBeNull();
 });
 
+describe('"Switch person" in the OneMind menu', () => {
+  const HOME = window.location.href; // http://localhost: the address of the box's own screen, and of these tests
+  const { jsdom } = globalThis as unknown as { jsdom: { reconfigure(to: { url: string }): void } };
+  afterEach(() => { sessionStorage.clear(); jsdom.reconfigure({ url: HOME }); });
+
+  /** What the menu offers under "Leave". */
+  async function leaveRows() {
+    renderApp({ token: 'owner-demo', mock: false, route: '/' });
+    await screen.findByRole('navigation', { name: 'Main' }, { timeout: 4000 });
+    await waitFor(() => expect(hub.asked).toBeGreaterThan(0));
+    await userEvent.click(screen.getByRole('button', { name: 'OneMind menu' }));
+    return within(screen.getByRole('group', { name: 'Leave' })).getAllByRole('button').map((row) => row.textContent?.split(' ').slice(0, 2).join(' '));
+  }
+
+  it.each([
+    ['says that it is', AT_THE_BOX],
+    ['has not answered', 'waiting'],
+    ['does not know this window', 404],
+  ] as const)('is not offered at the address of the box\'s own screen, also when the hub %s', async (_, answer) => {
+    hub.screen = answer;
+    expect(await leaveRows()).toEqual(['Lock screen', 'Sign out']);
+  });
+
+  it('is not offered in a window of the box\'s own launcher, whatever its address', async () => {
+    jsdom.reconfigure({ url: 'https://onemind.local/' });
+    sessionStorage.setItem('onemind.kiosk', '1');
+    hub.screen = 404;
+    expect(await leaveRows()).toEqual(['Lock screen', 'Sign out']);
+  });
+
+  it('is offered on another device, and opens the sign-in for somebody else', async () => {
+    jsdom.reconfigure({ url: 'https://onemind.local/' });
+    hub.screen = 404;
+    expect(await leaveRows()).toEqual(['Switch person', 'Lock screen', 'Sign out']);
+    await userEvent.click(screen.getByRole('button', { name: 'Switch person' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Switch person' })).toBeVisible();
+  });
+});
+
 describe('the window that the box\'s own bar opens to sign out', () => {
   const address = '/?kiosk=1&open=sign-out'; // without desktop=1, so nothing has asked about the lock before
   const watched = () => Response.json({ lease_ms: 0, covered: false, fresh: false });
