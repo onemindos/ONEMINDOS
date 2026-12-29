@@ -61,7 +61,7 @@ function LocalModel({ app }: { app: CatalogApp }) {
   const fit = machineOnline && !report.error ? report.data?.fit?.nodes.find(n => n.node_id === hubID) : undefined;
   const row = !observed.error ? observed.data?.items.find(item => item.app === APP_ID) : undefined;
   const onThisHub = !!hubID && row?.node === hubID;
-  const health = row && onThisHub && machineOnline ? row.state : 'unknown';
+  const health = app.status === 'installed' && row && onThisHub && machineOnline ? row.state : 'unknown';
   const fitText = fit?.verdict === 'yes' ? 'Fits this hub'
     : fit?.verdict === 'yes-but-slow' ? 'Fits with limits'
     : fit?.verdict === 'not-on-this-machine' ? 'Unsupported on this hub' : 'Unknown';
@@ -74,7 +74,7 @@ function LocalModel({ app }: { app: CatalogApp }) {
   return <Card title="Local model support" level={3} subtitle="Ollama runtime">
     <p role="status">{lifecycle}</p>
     <dl>
-      <dt>Target</dt><dd>{machine?.hostname || hubID || 'Unknown'}{machine && !machineOnline && ' · offline or stale'}</dd>
+      <dt>Target</dt><dd>{machine?.hostname || hubID || 'Unknown'}{machine?.arch && ` · ${machine.arch}`}{machine && !machineOnline && ' · offline or stale'}</dd>
       <dt>Provider</dt><dd>OneMind Market · <a href={SOURCE}>Ollama source</a>{app.version && ` · catalog version ${app.version}`}</dd>
       <dt>Download and disk cost</dt><dd>Unknown. The gateway does not report measured sizes for this runtime and its models.</dd>
       <dt>Hardware fit</dt><dd>{fitText}{fit?.reasons.length ? ` · ${fit.reasons.join(' ')}` : ''}</dd>
@@ -83,7 +83,11 @@ function LocalModel({ app }: { app: CatalogApp }) {
       <dt>Last reported health on this hub</dt><dd>{health === 'running' ? 'Workload running according to the gateway'
         : health === 'starting' ? 'Starting' : health === 'needs_attention' ? 'Needs attention' : 'Unknown'}</dd>
     </dl>
-    {row?.node && !onThisHub && <p>The gateway reports this workload on a different machine.</p>}
+    {app.status === 'installed' && row?.node && !onThisHub && <p>The gateway reports this workload on a different machine.</p>}
+    {(report.error || observed.error) && <p role="status">Machine fit or health could not be refreshed. <Button onClick={() => {
+      void refreshPlacement();
+      void refreshObserved();
+    }}>Check machine again</Button></p>}
     {request && !hub.actions.error && <p>Latest request <Link to={href.approval(request.id)}>{request.state.replaceAll('_', ' ')}</Link></p>}
     <UnavailableActions reason="Lifecycle actions require a verified machine target" />
     <p>Market handles installation and app lifecycle requests. Review the package and target before requesting a change.</p>

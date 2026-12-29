@@ -11,7 +11,7 @@ import { seriousViolations } from '../test/helpers';
 
 const token = 'owner-demo';
 
-function mount({ observedNode = INSTANCE.hub_node_id, custom = false, denied = false } = {}) {
+function mount({ observedNode = INSTANCE.hub_node_id, custom = false, denied = false, status = 'installed' } = {}) {
   const calls = vi.fn(async (url: string) => {
     switch (new URL(url, window.location.origin).pathname) {
       case '/v1/app-state':
@@ -28,7 +28,7 @@ function mount({ observedNode = INSTANCE.hub_node_id, custom = false, denied = f
   const apps = vi.spyOn(api, 'apps').mockImplementation(async () => {
     if (denied) throw new ApiError(403, 'permission_denied', 'denied');
     return (await readApps()).map(app => app.id === 'ollama'
-      ? { ...app, source: custom ? 'https://example.test/ollama' : 'https://github.com/ollama/ollama', status: 'installed', installed: true } : app);
+      ? { ...app, source: custom ? 'https://example.test/ollama' : 'https://github.com/ollama/ollama', status, installed: status === 'installed' } : app);
   });
   const request = vi.spyOn(api, 'createAction');
   window.sessionStorage.setItem('onemind.token', token);
@@ -72,6 +72,13 @@ it('does not use another machine’s health and clears live information on disco
   expect(await screen.findByRole('link', { name: 'Review Ollama in Market' })).toBeVisible();
   expect(apps.mock.calls.length).toBeGreaterThan(before);
   expect(request).not.toHaveBeenCalled();
+});
+
+it('does not report running when the app stopped and the app state feed still has an older observation', async () => {
+  mount({ status: 'stopped' });
+  expect(await screen.findByText('Installed. Stopped according to the gateway.')).toBeVisible();
+  expect(await screen.findByText('Fits this hub')).toBeVisible();
+  expect(screen.queryByText('Workload running according to the gateway')).toBeNull();
 });
 
 it.each([
