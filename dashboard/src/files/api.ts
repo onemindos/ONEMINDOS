@@ -55,7 +55,7 @@ export interface SmallerCopyPlan {
   folder: string;
   max_edge: number;
   cancelled: boolean;
-  items: { source: string; destination: string; state: 'pending' | 'copied' | 'failed'; message?: string; retryable?: boolean }[];
+  items: { source: string; destination: string; state: 'pending' | 'copied' | 'failed' | 'uncertain'; message?: string; retryable?: boolean }[];
 }
 export interface TrashItem { id: string; trash: 'home' | 'shared'; root: string; path: string; name: string; type: string; size: number; trashed_at: string; purge_at: string }
 export interface Grant { id: string; subject: { kind: string; id: string }; slot: string | null; root: string; path: string; access: string; revoked_at: string | null }
@@ -293,7 +293,7 @@ export class FilesApi {
       throw new Error('The hub returned an invalid copy plan.');
     }
     const entries = list<SmallerCopyPlan['items'][number]>(items, 'copy', item => str(item.source) && str(item.destination)
-      && ['pending', 'copied', 'failed'].some(state => state === item.state)
+      && ['pending', 'copied', 'failed', 'uncertain'].some(state => state === item.state)
       && (item.message === undefined || str(item.message)) && (item.retryable === undefined || typeof item.retryable === 'boolean'));
     if (!entries.length || entries.length > 4 || ('plan_id' in body && body.plan_id !== id)) {
       throw new Error('The hub returned an invalid copy selection.');

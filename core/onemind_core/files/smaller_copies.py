@@ -10,7 +10,7 @@ from threading import Lock
 
 from ..auth import Principal
 from . import paths
-from .access import Root
+from .access import Root, parse_root
 from .errors import FilesError, conflict, not_found
 from .media import SMALL_COPY_EDGE, SMALL_COPY_MAX_INPUT, MediaRefused, MediaUnavailable
 from .service import FilesService
@@ -165,14 +165,19 @@ class SmallerCopies:
             with self.lock:
                 plan.running = False
                 self.worker.release()
-        if failure:
+        if item.result and item.result["state"] in {"copied", "uncertain"}:
+            self.files.reindex(parse_root(plan.root), plan.folder + (item.name,), depth=0)
+            event = "created" if item.result["state"] == "copied" else "publication_uncertain"
+            self.files.event(f"smaller_copy.{event}", p, {"request_id": plan.id, "index": index,
+                                                          "size": item.result["size"]})
+        elif failure:
             self.files.event("smaller_copy.failed", p, {"request_id": plan.id, "index": index, "reason": failure})
         with self.lock:
             return plan.view()
 
     def _failed(self, plan: Plan, item: Item, message: str, retryable: bool = False) -> None:
         with self.lock:
-            if not plan.cancelled and (not item.result or item.result["state"] != "copied"):
+            if not plan.cancelled and (not item.result or item.result["state"] not in {"copied", "uncertain"}):
                 item.result = {"state": "failed", "message": message, "retryable": retryable}
 
     def _unchanged(self, fd: int, item: Item) -> None:
@@ -200,9 +205,6 @@ class SmallerCopies:
                 with self.files._space(dst.root) as space, paths.dir_at(space, dst.parts) as dest:
                     self._check_destination(plan, item, dest)
                     self._publish(dst.root, dest, src, item, data)
-            item.result = {"state": "copied", "size": len(data)}
-        self.files.reindex(dst.root, dst.parts + (item.name,), depth=0)
-        self.files.event("smaller_copy.created", p, {"request_id": plan.id, "size": len(data)})
 
     @staticmethod
     def _check_destination(plan: Plan, item: Item, dest: int) -> None:
@@ -227,9 +229,26 @@ class SmallerCopies:
                     os.link(name, item.name, src_dir_fd=work, dst_dir_fd=dest, follow_symlinks=False)
                 except FileExistsError:
                     raise conflict("A copy name is already taken. Refresh the destination.", "exists") from None
-                os.fsync(dest)
-                found = paths.lstat_at(dest, item.name)
-                if not os.path.samestat(written, found) or found.st_size != len(data):
-                    raise conflict("The copy changed before readback. Refresh the destination.", "copy_changed")
+                # The link is the commit point. Latch it before any fallible housekeeping.
+                item.result = {"state": "uncertain", "size": len(data),
+                               "message": "A copy was linked, but its location could not be verified. Refresh the destination to check it."}
+                synced = True
+                try:
+                    os.fsync(dest)
+                except OSError:
+                    synced = False
+                try:
+                    found = paths.lstat_at(dest, item.name)
+                except (FilesError, OSError):
+                    return
+                if os.path.samestat(written, found) and found.st_size == len(data):
+                    item.result = {"state": "copied", "size": len(data)}
+                    if not synced:
+                        item.result["message"] = "The copy is visible. The box could not confirm it was synced to disk."
             finally:
-                os.unlink(name, dir_fd=work)
+                try:
+                    os.unlink(name, dir_fd=work)
+                except OSError:
+                    # Only the private stage is eligible for cleanup. Startup can reclaim it.
+                    if item.result and item.result["state"] == "copied":
+                        item.result.setdefault("message", "The copy is visible. Temporary storage cleanup is pending.")
