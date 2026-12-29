@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from 'react';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { useNotificationScope } from './notificationPrivacy';
+import { noAnswer } from './hubState';
 
 export const POLL_FALLBACK_MS = 30_000;
 /** While the stream is up it is the trigger; this slow poll covers a missed event or a proxy that buffers the stream. */
@@ -97,6 +98,8 @@ export function useNotificationFeed(available = true) {
 
   return {
     scope,
+    unreachable: noAnswer(notes.error) || noAnswer(alerts.error),
+    alertsFetchedAt: alerts.fetchedAt === undefined ? undefined : alerts.asked.fetchedAt,
     notifications: notes.data,
     alerts: alerts.data,
     alertsKnown: alerts.data !== undefined && !alerts.error,

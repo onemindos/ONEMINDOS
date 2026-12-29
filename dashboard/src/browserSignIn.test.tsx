@@ -13,7 +13,7 @@ import { forgetOthers, keep, keptText } from './apps/notes/kept';
 import { preferenceStores } from './data/prefs';
 import { FilesApi } from './files/api';
 import { askBoxCode } from './lib/boxcode';
-import { csrfToken, readAppSession, readRecord, withBrowserSession, writeAppSession, writeLastUse, writeRecord } from './lib/browserSession';
+import { csrfToken, heardScreenLocked, readAppSession, readRecord, withBrowserSession, writeAppSession, writeLastUse, writeRecord } from './lib/browserSession';
 import { useGateway } from './lib/gateway';
 import { usePoll } from './lib/hooks';
 import { SignIn } from './pages/SignIn';
@@ -335,6 +335,33 @@ describe('the box\'s screen lock', () => {
     expect(mounts).toBe(1);
     expect(hub.session).not.toBeNull();
     expect(hub.of('/v1/auth/logout')).toEqual([]);
+  });
+
+  it('replaces the screen session when the unlock belongs to a different person', async () => {
+    await signedIn();
+    const before = current?.key;
+    hub.screenLocked = true;
+    act(heardScreenLocked);
+    expect(ctx.waiting).toBe('screen_locked');
+    hub.signIn('u-second');
+    hub.screenLocked = false;
+    await settle(3_000);
+    expect(current?.person).toBe('u-second');
+    expect(current?.key).not.toBe(before);
+    expect(ctx.waiting).toBeNull();
+  });
+
+  it('a delayed screen read does not reopen a session after sign-out', async () => {
+    await signedIn();
+    let release!: () => void;
+    hub.hold = { path: '/v1/me', until: new Promise<void>(resolve => { release = resolve; }) };
+    act(heardScreenLocked);
+    await settle(3_000);
+    act(() => ctx.leave());
+    await settle();
+    await act(async () => release());
+    expect(current).toBeNull();
+    expect(work()).not.toBeInTheDocument();
   });
 
   it('on opening the page, waits for the unlock; that unlock counts as a use', async () => {

@@ -437,7 +437,15 @@ class EverydayApps(unittest.TestCase):
         for rule in ("format=OneMind", "actions=0", "icons=0", "history=0", "ignore-timeout=1", "default-timeout=1"):
             self.assertIn(rule, defaults.splitlines())
         self.assertTrue(criteria.startswith("invisible=1\n"))
-        restored = [line for line in criteria.splitlines() if line.startswith("[")]
+        critical, *fixed = criteria.strip().split("\n\n")[1:]
+        match, *rules = (line for line in critical.splitlines() if not line.startswith("#"))
+        self.assertEqual(match, '[app-name="thunar" urgency=critical !expiring !actionable]')
+        self.assertEqual(set(rules), {
+            r"format=Device operation in progress\nDo not disconnect media until the operation finishes.",
+            "invisible=0", "ignore-timeout=0", "default-timeout=0", "on-button-right=none", "on-touch=none",
+        })
+        self.assertIn("sort=-priority", defaults.splitlines())
+        restored = [block.splitlines()[0] for block in fixed]
         self.assertEqual(len(restored), 2)
         for match in restored:
             self.assertIn('app-name="OneMind" app-icon="" category="" desktop-entry="" !actionable', match)

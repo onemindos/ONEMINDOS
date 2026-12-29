@@ -2,4 +2,4 @@
 pr: pending
 branch: Zeus-Delacruz/debian-lock-notification-privacy
 ---
-Private notification previews stay in the signed-in dashboard. The Debian desktop’s shared notification service keeps only the two built-in desktop notices. The dashboard clears private previews when the screen locks or the connection is lost, then asks the hub again for the current person’s inbox.
+Private previews stay in the signed-in dashboard. The Debian desktop’s shared notification service retains only the built-in fixed notices and shows a content-free safety warning while Thunar finishes writing to a device. The dashboard clears private previews across locks and connection failures, keeps alert recovery available, and asks the hub again for the current person’s inbox.

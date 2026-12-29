@@ -26,6 +26,8 @@ import { ALERT_PREFIX, answered, isServerId, mergeNotifications, SERVER_PREFIX }
 import { useNotificationFeed } from '../data/useNotificationFeed';
 import { notificationHubAvailable, useNotificationLockRequest } from '../data/notificationPrivacy';
 import { steadyNow } from '../lib/steadyClock';
+import { csrfToken, heardScreenLocked } from '../lib/browserSession';
+import { NotificationRecovery } from './bar/NotificationRecovery';
 import { useDownloadToasts } from '../data/useDownloadToasts';
 import { FilesApi } from '../files/api';
 import { useTipSearch } from '../data/useTipSearch';
@@ -262,11 +264,22 @@ function ShellContent({ children }: { children: ReactNode }) {
   const preference = useIdleLockPreference(knownPerson?.kind === 'person' ? knownPerson.id : undefined, role === 'owner', true);
   const idle = !preference && inKiosk() ? KIOSK_IDLE_MINUTES : preference;
   const nativeIdle = useNativeIdle(preference, !!knownPerson && canLock && !mock && !token && (!waitingFor || waitingFor === 'screen_locked'));
+  const requestingLock = useRef(false);
   const lockNow = () => {
     if (!nativeIdle) return lockPage();
+    if (requestingLock.current) return;
+    requestingLock.current = true;
     setNotificationLockPending(true);
-    void requestNativeScreenLock().then((locked) => { if (!locked) lockPage(); }, lockPage)
-      .finally(() => setNotificationLockPending(false));
+    const cookie = csrfToken();
+    const fallback = () => { if (cookie === csrfToken()) lockPage(); };
+    void requestNativeScreenLock().then((locked) => {
+      if (cookie !== csrfToken()) return;
+      if (locked) heardScreenLocked();
+      else fallback();
+    }, fallback).finally(() => {
+      requestingLock.current = false;
+      setNotificationLockPending(false);
+    });
   };
   useIdleLock(canLock && knownPerson && !waitingFor && !nativeIdle ? idle : 0, lockPage, !mock && !token && !waitingFor);
   const previewMenu = layout === 'desktop' && spacesOn;
@@ -275,7 +288,9 @@ function ShellContent({ children }: { children: ReactNode }) {
   const saidTwice = new Set(feed.notifications?.filter(item => item.alert_id && openIds.has(item.alert_id)).map(item => SERVER_PREFIX + item.id));
   const pendingIds = new Set(pending.map(action => action.id));
   const covered = new Set(notifications.filter(item => item.id.startsWith(ALERT_PREFIX) || saidTwice.has(item.id) || (item.actionId && pendingIds.has(item.actionId))).map(item => item.id));
-  const reportState = hub.freshness === 'stale' || hub.freshness === 'offline' ? hub.freshness : 'ready';
+  const privateHidden = !feed.scope || feed.unreachable;
+  const alertAge = feed.alertsFetchedAt === undefined ? undefined : Math.floor((steadyNow() - feed.alertsFetchedAt) / 1000);
+  const retryNotices = () => { hub.reloadAll(); feed.reload(); };
   const openNotice = (n: ShellNotification) => {
     markRead([n.id], true);
     go(n.href);
@@ -283,16 +298,15 @@ function ShellContent({ children }: { children: ReactNode }) {
   const alertsHref = showsNav('alerts', view, role) ? href.alerts : undefined;
   const menuBar: BarFacts | undefined = previewMenu ? {
     viewChoice, onViewChoice: setViewChoice,
-    notices: { items: notifications, privateHidden: !feed.scope, covered: mock ? new Set() : covered, state: reportState, ageSeconds: hub.ageS, alertsHref, onRetry: hub.reloadAll, onOpen: openNotice, onSetRead: markRead },
+    notices: { items: notifications, privateHidden, covered: mock ? new Set() : covered, state: 'ready', ageSeconds: alertAge, alertsHref, onRetry: retryNotices, onOpen: openNotice, onSetRead: markRead },
   } : undefined;
   const controlCentre = <QuickSettings role={role} view={view} viewChoice={viewChoice} onViewChoice={setViewChoice} />;
-  const bell = feed.scope ? (
+  const bell = (
     <NotificationBell
       items={notifications}
       now={hub.now}
-      state={reportState}
-      ageSeconds={hub.ageS}
-      onRetry={hub.reloadAll}
+      unavailable={privateHidden ? <NotificationRecovery onRetry={retryNotices} alertsHref={alertsHref} ageSeconds={alertAge} /> : undefined}
+      onRetry={retryNotices}
       onOpen={openNotice}
       onSetRead={markRead}
       onReadAll={readAll}
@@ -300,7 +314,7 @@ function ShellContent({ children }: { children: ReactNode }) {
       alertsHref={alertsHref}
       settingsHref={href.setting('notifications')}
     />
-  ) : undefined;
+  );
   const account = (
     <>
       <span className="dash-hide-compact">

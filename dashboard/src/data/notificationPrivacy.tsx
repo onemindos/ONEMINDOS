@@ -3,8 +3,10 @@ import { createContext, useContext, useLayoutEffect, useMemo, useState, useSyncE
 import { useSignedIn } from '../session';
 import type { Hub } from './hub';
 
-export function notificationHubAvailable(hub: Pick<Hub, 'state' | 'freshness'>) {
-  return hub.state !== 'silent' && hub.state !== 'late' && hub.freshness !== 'offline' && hub.freshness !== 'stale';
+export function notificationHubAvailable(hub: Pick<Hub, 'state'> & Partial<Pick<Hub, 'heldAt'>>) {
+  // The aggregate age includes the app catalogue, whose normal poll is 30 seconds.
+  // Individual preview reads discard their own data on failure.
+  return hub.state !== 'silent' && hub.heldAt === undefined;
 }
 
 const LockRequest = createContext<{ pending: boolean; setPending: (pending: boolean) => void }>({
@@ -30,11 +32,11 @@ function subscribeOnline(change: () => void) {
 
 /** A fresh grant check is needed after lock, reconnect or a change of person. */
 export function useNotificationScope(available = true): AbortSignal | null {
-  const { api, person, principal, account, waiting } = useSignedIn();
+  const { api, person, principal, account, waiting, locked } = useSignedIn();
   const { pending } = useContext(LockRequest);
   const online = useSyncExternalStore(subscribeOnline, () => navigator.onLine);
   const identity = account?.id ?? principal?.id;
-  const enabled = available && online && !!identity && !waiting && !pending;
+  const enabled = available && online && !!identity && !waiting && !locked && !pending;
   const scope = useMemo(() => enabled ? { api, person, identity } : null, [api, person, identity, enabled]);
   const [request, setRequest] = useState<{ scope: object; signal: AbortSignal }>();
   useLayoutEffect(() => {

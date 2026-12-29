@@ -7,6 +7,9 @@ import { BarProvider } from './bar/barItem';
 import { NotificationItem } from './bar/NotificationItem';
 import { NeedsYouProvider } from './NeedsYou';
 import { steadyNow } from '../lib/steadyClock';
+import { NotificationBell } from '@onemind/ui';
+import { NotificationRecovery } from './bar/NotificationRecovery';
+import { notificationHubAvailable } from '../data/notificationPrivacy';
 
 const signOut = vi.fn();
 const api = { alerts: async () => [] };
@@ -46,4 +49,33 @@ it('keeps other notifications and the read controls beside what needs the person
   expect(mark).toHaveBeenLastCalledWith([notice.id], true);
   await user.click(messages.getByRole('button', { name: 'Clear Updates' }));
   expect(mark).toHaveBeenCalledTimes(2);
+});
+
+it('keeps the privacy scope open when one routine poll is late', () => {
+  expect(notificationHubAvailable({ state: 'late' })).toBe(true);
+  expect(notificationHubAvailable({ state: 'silent' })).toBe(false);
+  expect(notificationHubAvailable({ state: 'connecting', heldAt: 1 })).toBe(false);
+});
+
+it.each(['desktop', 'console'])('keeps keyboard recovery available in the %s notification panel', async (layout) => {
+  const retry = vi.fn();
+  const now = Date.now();
+  const actions = { onOpen: vi.fn(), onSetRead: vi.fn(), onRetry: retry };
+  render(<MemoryRouter><BarProvider>
+    {layout === 'desktop'
+      ? <NotificationItem now={now} timeZone="UTC" notices={{ ...actions, items: [], covered: new Set(), state: 'ready', privateHidden: true, alertsHref: '/alerts' }} />
+      : <NotificationBell {...actions} now={now} items={[]} onReadAll={vi.fn()}
+          unavailable={<NotificationRecovery onRetry={retry} alertsHref="/alerts" />} />}
+  </BarProvider></MemoryRouter>);
+  const user = userEvent.setup();
+  const trigger = screen.getByRole('button', { name: /Notifications.*critical alert status unavailable/i });
+  trigger.focus();
+  await user.keyboard('{Enter}');
+  const button = screen.getByRole('button', { name: 'Try again' });
+  expect(button).toHaveFocus();
+  expect(screen.getByRole('link', { name: 'All alerts' })).toHaveAttribute('href', '/alerts');
+  await user.keyboard('{Enter}');
+  expect(retry).toHaveBeenCalledOnce();
+  await user.keyboard('{Escape}');
+  expect(trigger).toHaveFocus();
 });

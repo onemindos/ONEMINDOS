@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { screen, within } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { personStorage } from '../data/prefs';
 import { renderApp } from '../test/helpers';
 import { spacesResponse } from '../test/spacesHub';
+import type { NotificationItem } from '../api/wiring';
 
 function mount(path: string, nativeLibrary: 'existing' | 'unavailable' | false = 'existing', token = 'owner-demo') {
   const fetch = vi.fn(async (input: string) => {
@@ -30,6 +31,33 @@ function mount(path: string, nativeLibrary: 'existing' | 'unavailable' | false =
 
 afterEach(() => vi.unstubAllGlobals());
 
+it('retires App Page alert previews offline and reads them again on reconnect', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (input: string) => new URL(input).pathname === '/v1/me/spaces'
+    ? spacesResponse()
+    : Response.json({ error: 'not_found' }, { status: 404 })));
+  let online = true;
+  const connection = vi.spyOn(window.navigator, 'onLine', 'get').mockImplementation(() => online);
+  onTestFinished(() => connection.mockRestore());
+  const { getApi } = renderApp({ route: '/apps/vaultwarden', token: 'owner-demo', mock: false });
+  const row = (title: string): NotificationItem => ({
+    id: 'fixture-note', title, body: 'Synthetic app notification body', source: 'fixture',
+    severity: 'info', topic: 'fixture', link: '/apps/vaultwarden', action_id: null, alert_id: null,
+    read_at: null, created_at: '2026-12-29T13:00:00Z',
+  });
+  const request = vi.spyOn(getApi(), 'notifications').mockResolvedValue([row('App preview before disconnect')]);
+  await userEvent.setup().click(await screen.findByRole('tab', { name: 'Alerts' }));
+  expect(await screen.findByText('App preview before disconnect')).toBeVisible();
+  online = false;
+  act(() => window.dispatchEvent(new Event('offline')));
+  expect(screen.queryByText('App preview before disconnect')).toBeNull();
+  expect(screen.queryByText(/Synthetic app notification body/)).toBeNull();
+  expect(within(screen.getByRole('tabpanel', { name: 'Alerts' })).getByRole('button', { name: 'Try again' })).toBeVisible();
+  request.mockResolvedValue([row('App preview after reconnect')]);
+  online = true;
+  act(() => window.dispatchEvent(new Event('online')));
+  expect(await screen.findByText('App preview after reconnect')).toBeVisible();
+  expect(screen.queryByText('App preview before disconnect')).toBeNull();
+});
 it('opens the Legacy app address and the dock in the same window', async () => {
   vi.stubGlobal('fetch', vi.fn(async (raw: string) => {
     if (new URL(raw).pathname === '/v1/me/spaces') return spacesResponse();
