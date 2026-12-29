@@ -54,6 +54,49 @@ class F11GatewayOrder(unittest.TestCase):
             self.assertEqual(summary["phases"]["gateway_exec_ms"], 18)
 
 
+class F24FirmwareEvidence(unittest.TestCase):
+    def setUp(self):
+        self.fb = load_firstboot()
+        self.probe = {"__name__": "test_fwupd"}
+        exec(self.fb.F24_FWUPD_PY, self.probe)
+
+    def test_activation_timeout_is_distinct_from_generic_timeout_and_denial(self):
+        classify = self.probe["classify"]
+        error = b"GDBus.Error:org.freedesktop.DBus.Error."
+        self.assertEqual(classify(1, error + b"TimedOut: Failed to activate service 'org.freedesktop.fwupd': timed out"),
+                         "activation-timeout")
+        self.assertEqual(classify(1, error + b"NoReply: Message recipient disconnected"), "bus-no-reply")
+        self.assertEqual(classify(1, error + b"TimedOut: Operation timed out"), "bus-timeout")
+        self.assertEqual(classify(1, error + b"AccessDenied: details"), "bus-access-denied")
+        self.assertEqual(classify(124, b""), "command-timeout")
+
+    def test_no_devices_is_only_a_success_for_discovery(self):
+        no_devices = self.probe["classify"](2, b"Idle...: 0%No detected devices\n")
+        self.assertEqual(no_devices, "no-devices")
+        lines = ('F24_FWUPD_version={"rc": 2, "error": "no-devices"}\r\n'
+                 'F24_FWUPD_discovery={"rc": 2, "error": "no-devices"}\r\n')
+        checks = self.fb.f24_fwupd_checks(self.fb.f24_fwupd_evidence(lines))
+        self.assertEqual(checks, {"fwupdmgr": False, "fwupd_get_devices_runs": True})
+        checks = self.fb.f24_fwupd_checks({"version": {"rc": 0}, "discovery": {"rc": 2, "error": "other-error"}})
+        self.assertEqual(checks, {"fwupdmgr": True, "fwupd_get_devices_runs": False})
+
+    def test_probe_emits_only_fixed_error_category_and_runs_version_once(self):
+        def call(argv, **kwargs):
+            self.assertEqual(argv, ["fwupdmgr", "--version"])
+            kwargs["stdout"].write(b"Failed to connect to daemon: synthetic-device-id")
+            return 1
+
+        with unittest.mock.patch("tempfile.TemporaryFile", return_value=io.BytesIO()), \
+             unittest.mock.patch("subprocess.call", side_effect=call) as command, \
+             unittest.mock.patch.dict(self.probe, {"state": lambda: {"ActiveState": "inactive"}}), \
+             contextlib.redirect_stdout(io.StringIO()) as stream:
+            self.probe["main"]("version")
+        command.assert_called_once()
+        self.assertNotIn("synthetic-device-id", stream.getvalue())
+        evidence = self.fb.f24_fwupd_evidence(stream.getvalue())["version"]
+        self.assertEqual((evidence["rc"], evidence["error"]), (1, "daemon-connect-error"))
+
+
 def quiet(fn, *args):
     """Run a check without its ===> line on the test output (the verdict is read from RESULTS)."""
     with contextlib.redirect_stdout(io.StringIO()):
