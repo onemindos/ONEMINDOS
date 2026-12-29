@@ -286,8 +286,12 @@ class Lifecycle(unittest.TestCase):
         self.assertFalse(self.code["cleanup_managed_work"](self.directory, self.env, run, root))
 
     def test_thunar_override_is_loaded_only_by_the_screen_user_manager(self):
+        screen_uid = 965
+        accounts = ROOT / "onemind/usr/lib/sysusers.d/onemind-kiosk.conf"
+        declarations = [line.split()[:3] for line in accounts.read_text().splitlines()]
+        self.assertIn(["u", "onemind-kiosk", str(screen_uid)], declarations)
         layer = ROOT / "desktop-pc/etc"
-        manager = layer / "systemd/system/user@965.service.d/20-onemind-screen-units.conf"
+        manager = layer / "systemd/system" / f"user@{screen_uid}.service.d" / "20-onemind-screen-units.conf"
         units = layer / "onemind/screen-user-units"
         self.assertIn("Environment=SYSTEMD_UNIT_PATH=/etc/onemind/screen-user-units:", manager.read_text().splitlines())
         self.assertIn("KillMode=control-group",
