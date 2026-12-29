@@ -88,6 +88,26 @@ class Desktop(unittest.TestCase):
             show_surface(profile, browser, env, run)
             run.assert_not_called()
 
+    def test_permanent_bar_resets_backoff_after_a_healthy_run(self):
+        follow = runpy.run_path(str(LAUNCHER.with_name("onemind-panel")))["follow_permanent"]
+        clock, waits, stopped = [0], [], []
+        lifetimes = iter([0, 0, 40, 0])
+
+        def watch(*_):
+            clock[0] += next(lifetimes)
+
+        def over(_session, wait=0):
+            if wait:
+                waits.append(wait)
+            return len(waits) == 4
+
+        with patch.dict(follow.__globals__, session_over=over, watch_change=watch, stop=stopped.append,
+                        attempt=lambda run, *args: run(*args)), \
+                patch("subprocess.Popen", side_effect=lambda _args: object()), \
+                patch("time.monotonic", side_effect=lambda: clock[0]):
+            follow(object())
+        self.assertEqual(waits, [1, 2, 1, 2])
+
     def test_dashboard_fallback_requires_a_confirmed_failed_desktop_handoff(self):
         fallback = self.launcher["dashboard_fallback"]
         self.assertFalse(fallback({}))

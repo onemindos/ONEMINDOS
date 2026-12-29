@@ -13,6 +13,7 @@ from selectors import DefaultSelector, EVENT_READ
 import socket
 import subprocess
 import sys
+import time
 
 
 # Each state is a start of Waybar, never a signal to a running one. SIGUSR1 only turns the bar round: one that comes while
@@ -207,9 +208,12 @@ def follow_permanent(session):
     restart_delay = 1
     try:
         while not session_over(session):
+            started = time.monotonic()
             bar = attempt(subprocess.Popen, BAR_SHOWN)
             if bar is not None:
                 attempt(watch_change, session, bar, None, [])
+                if time.monotonic() - started >= LONGEST_PAUSE:
+                    restart_delay = 1
             stop(bar)
             if session_over(session, restart_delay):
                 break
