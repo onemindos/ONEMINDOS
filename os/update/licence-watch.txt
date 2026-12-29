@@ -12,7 +12,13 @@ kanshi
 wlr-randr
 swayidle
 swaylock
+gir1.2-gtk-3.0
+gir1.2-gtksessionlock-0.1
+libgtk-session-lock0
+python3-gi
 wlopm
+wlrctl
+gir1.2-glib-2.0
 brightnessctl
 espeak-ng
 espeak-ng-data
@@ -32,3 +38,26 @@ nvme-cli
 dnsmasq-base
 modemmanager
 lisgd
+
+# The PC desktop's typefaces and small Wayland tools (Debian main, x86_64-efi only).
+cliphist
+fonts-inter
+fonts-jetbrains-mono
+fonts-liberation
+fonts-noto-color-emoji
+fonts-noto-core
+fonts-unifont
+libnotify-bin
+slurp
+swappy
+wf-recorder
+wlsunset
+wob
+xdg-user-dirs
+
+# The PC desktop's file programs (Debian main, x86_64-efi only).
+heif-gdk-pixbuf
+mousepad
+mpv
+ristretto
+webp-pixbuf-loader

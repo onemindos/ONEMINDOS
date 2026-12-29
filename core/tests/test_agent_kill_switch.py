@@ -18,7 +18,7 @@ from conftest import ADULT, AGENT, GUEST, OWNER, action_body, make_client
 from files_support import fc, files_root, files_settings, mkdir  # noqa: F401 (pytest fixtures)
 from onemind_core.app import create_app
 from onemind_core.audit import verify
-from test_identity import LOCAL_PEER, csrf, id_settings, setup_owner
+from test_identity import LOCAL_PEER, SoftAuthenticator, csrf, id_settings, register_passkey, setup_owner, stepped
 
 PATH = "/v1/agents/kill-switch"
 
@@ -143,6 +143,29 @@ def test_identity_issued_agent_token_is_refused(settings, clock, executor):
         assert r.status_code == 200 and r.json()["on"] is True
         assert refused(idc.get("/v1/nodes", headers=h))
         assert idc.get("/v1/nodes").status_code == 200  # the owner's session still works
+
+
+def test_owner_can_stop_without_step_up_but_must_prove_identity_to_resume(settings, clock, executor):
+    with TestClient(create_app(id_settings(settings), clock=clock, executor=executor), client=LOCAL_PEER) as idc:
+        setup_owner(idc)
+        key = SoftAuthenticator()
+        register_passkey(idc, key)
+        clock.advance(600)
+
+        assert stop(idc, True, headers=csrf(idc)).status_code == 200
+        denied = stop(idc, False, headers=csrf(idc))
+        assert denied.status_code == 401
+        assert denied.json()["reason"] == "step_up_required"
+        step = next(detail["step_up"] for detail in denied.json()["details"] if "step_up" in detail)
+        assert (step["op"], step["target"]) == ("stop.resume", "agents:global")
+        assert stop(idc, False, headers=ADULT).status_code == 403
+        assert refused(stop(idc, False, headers=AGENT))
+        assert idc.get(PATH).json()["on"] is True
+
+        resumed = stepped(idc, "PUT", PATH, auth=key, json={"on": False, "reason": "testing"})
+        assert resumed.status_code == 200, resumed.text
+        assert resumed.json()["on"] is False
+        assert idc.get("/v1/apps", headers=AGENT).status_code == 200
 
 
 def test_an_agents_files_request_cannot_be_approved_while_stopped(fc, settings):

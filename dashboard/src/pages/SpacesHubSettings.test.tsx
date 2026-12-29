@@ -3,6 +3,7 @@ import type { Space, SpacesDocument } from '@onemind/sdk';
 import { screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
+import { layoutModeStore } from '../shell/layoutMode';
 import { renderApp } from '../test/helpers';
 import { sameModelDisplays } from '../test/spacesHub';
 
@@ -28,9 +29,8 @@ it('reads and saves the selected space using the hub revision', async () => {
     return Response.json({ version: 1, classic_desktop: false, spaces, active_space_id: active }, { headers: { ETag: revision } });
   }));
 
+  layoutModeStore('owner').save('console');
   renderApp({ token: 'owner-demo', mock: false, route: '/settings/desktop' });
-  await user.click(await screen.findByRole('button', { name: /Account/ }));
-  await user.click(screen.getByRole('button', { name: 'Console view' }));
   expect(await screen.findByRole('checkbox', { name: 'Spaces desktop' })).toBeChecked();
   const selector = await screen.findByRole('combobox', { name: 'Active space' });
   expect(selector).toHaveValue('overview');

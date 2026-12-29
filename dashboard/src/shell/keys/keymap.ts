@@ -8,7 +8,7 @@ import { WORKSPACES } from '../wm/store';
 export type Mod = 'cmd' | 'alt' | 'altshift' | 'none';
 /** `code` is the physical key (stable under Alt and Shift on any layout); `key` is the typed character. */
 export interface Binding { mod: Mod; key?: string; code?: string }
-export type Group = 'Open' | 'Windows' | 'Workspaces' | 'Tiling' | 'Help';
+export type Group = 'Open' | 'Windows' | 'Workspaces' | 'Tiling' | 'Notes' | 'Help';
 export interface KeyEntry { id: string; group: Group; description: string; keys: string; bindings: Binding[] }
 
 const digits = Array.from({ length: WORKSPACES }, (_, i) => i + 1);
@@ -27,9 +27,17 @@ export const KEYMAP: readonly KeyEntry[] = [
   { id: 'cycle-previous', group: 'Windows', description: 'Previous window on this workspace', keys: 'Alt [', bindings: [{ mod: 'alt', code: 'BracketLeft' }] },
   { id: 'snap-left', group: 'Windows', description: 'Snap the window to the left half', keys: 'Alt Shift ←', bindings: [{ mod: 'altshift', code: 'ArrowLeft' }] },
   { id: 'snap-right', group: 'Windows', description: 'Snap the window to the right half', keys: 'Alt Shift →', bindings: [{ mod: 'altshift', code: 'ArrowRight' }] },
+  { id: 'snap-up', group: 'Windows', description: 'Full size; from a half, its upper quarter', keys: 'Alt Shift ↑', bindings: [{ mod: 'altshift', code: 'ArrowUp' }] },
+  { id: 'snap-down', group: 'Windows', description: 'Back to its own size, then to the dock; from a half, its lower quarter', keys: 'Alt Shift ↓', bindings: [{ mod: 'altshift', code: 'ArrowDown' }] },
   ...digits.map((n): KeyEntry => ({ id: `workspace-${n}`, group: 'Workspaces', description: `Go to workspace ${n}`, keys: `Alt ${n}`, bindings: [{ mod: 'alt', code: `Digit${n}` }] })),
   ...digits.map((n): KeyEntry => ({ id: `send-${n}`, group: 'Workspaces', description: `Send the window to workspace ${n}`, keys: `Alt Shift ${n}`, bindings: [{ mod: 'altshift', code: `Digit${n}` }] })),
   { id: 'tiling', group: 'Tiling', description: 'Turn tiling on or off', keys: 'Alt T', bindings: [{ mod: 'alt', code: 'KeyT' }] },
+  // Bound by the Notes window itself (apps/notes/keys.ts), only while it is in use. Save, bold and italic also work while typing.
+  { id: 'notes-new', group: 'Notes', description: 'New note (when not typing)', keys: 'N', bindings: [{ mod: 'none', key: 'n' }] },
+  { id: 'notes-find', group: 'Notes', description: 'Search notes (when not typing)', keys: 'F', bindings: [{ mod: 'none', key: 'f' }] },
+  { id: 'notes-save', group: 'Notes', description: 'Save the note', keys: 'Ctrl/⌘ Enter', bindings: [{ mod: 'cmd', key: 'Enter' }] },
+  { id: 'notes-bold', group: 'Notes', description: 'Bold text in a note', keys: 'Ctrl/⌘ B', bindings: [{ mod: 'cmd', key: 'b' }] },
+  { id: 'notes-italic', group: 'Notes', description: 'Italic text in a note', keys: 'Ctrl/⌘ I', bindings: [{ mod: 'cmd', key: 'i' }] },
   { id: 'tips-search', group: 'Help', description: 'Focus search in Tips', keys: '/', bindings: [{ mod: 'none', key: '/' }] },
   { id: 'shortcuts', group: 'Help', description: 'Keyboard shortcuts (this sheet)', keys: '?', bindings: [{ mod: 'none', key: '?' }] },
 ];

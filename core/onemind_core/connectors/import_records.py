@@ -7,7 +7,7 @@ from uuid import UUID
 
 from ..auth import Principal
 from ..builtin_apps import BuiltinAppEntry
-from ..builtin_apps.records import CreateRecordRequest, RecordInput, Records
+from ..builtin_apps.records import DELETED_FOR_GOOD, CreateRecordRequest, RecordInput, Records
 from ..errors import ApiError
 
 
@@ -65,6 +65,8 @@ class RecordImporter:
         except ApiError as exc:
             if exc.status != 409 or exc.error != "conflict":
                 raise
+            if exc.reason == DELETED_FOR_GOOD:
+                return record_id  # the person threw it away for good; the next import must not bring it back
             # A changed source copy must leave the person's existing native record and history intact.
             self.records.history(app, record_id, self.person)
         return record_id

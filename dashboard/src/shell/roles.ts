@@ -52,12 +52,20 @@ export function decideState(role: string | null | undefined, hub: 'yes' | 'no' |
   return cannotDecide(role) ? 'no' : hub;
 }
 
+/** May this screen be a panel of this person's Space, or a window that stays open? As in the dock, except that Fabric has parts for everybody. */
+export function showsPanel(id: string, view: View, role?: string | null): boolean {
+  return id === 'fabric' || showsNav(id, view, role);
+}
+
 /** Is this nav item shown to this view? Pro screens stay hidden until the role is known. */
 export function showsNav(id: string, view: View, role?: string | null): boolean {
   if (view === 'simple' && SIMPLE_HIDDEN.has(id)) return false;
   // Approvals is for the owner, who decides. Adults, teens, children and guests cannot, and the
   // role is not known yet in the 'unknown' view, so nothing is offered until it is.
   if (id === 'approvals' && (view === 'unknown' || cannotDecide(role))) return false;
+  // Fabric is offered to those who may see its parts. Its address stays open to everybody signed in, for the live
+  // events, as before; the app then shows only what this person may read.
+  if (id === 'fabric' && !canOpenProScreen(view)) return false;
   if (OWNER_SCREENS.has(id) && role !== 'owner') return false;
   return !PRO_SCREENS.has(id) || canOpenProScreen(view);
 }

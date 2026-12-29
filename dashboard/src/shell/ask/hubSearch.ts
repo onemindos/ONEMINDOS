@@ -24,10 +24,10 @@ export function searchHitAction(link: string): HubAction | undefined {
 
 const FILE_LINK = 'onemind://app/files/open';
 
-export function searchHitPath(link: string): string | undefined {
+export function searchHitPath(link: string, selectFile = false): string | undefined {
   if (link === FILE_LINK || link.startsWith(`${FILE_LINK}?`)) {
     const target = fileLocation(new URLSearchParams(link.slice(FILE_LINK.length)));
-    return target ? fileLocationPath(target) : undefined;
+    return target ? fileLocationPath(target) + (selectFile ? '&select=1' : '') : undefined;
   }
   const path = toRoute(link);
   return path && routeFor(path) ? path : undefined;
@@ -51,6 +51,6 @@ export async function searchHub(sdk: OneMind, query: string, signal?: AbortSigna
   return (await searchHits(sdk, query, signal)).map(hit => ({
     id: `${hit.provider}:${hit.id}`, label: hit.title || 'Untitled',
     detail: typeof hit.subtitle === 'string' && hit.subtitle ? hit.subtitle : hit.type,
-    path: searchHitPath(hit.link), action: hit.type === 'action' ? searchHitAction(hit.link) : undefined,
+    path: searchHitPath(hit.link, hit.provider === 'files' && hit.type === 'file'), action: hit.type === 'action' ? searchHitAction(hit.link) : undefined,
   }));
 }

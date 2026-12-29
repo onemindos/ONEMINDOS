@@ -225,6 +225,10 @@ class WopiHost:
             return None
         if ses.revoked_at is not None or utc(ses.expires_at) <= now:
             return None
+        if ses.locked_at is not None or ses.page_locked_at is not None:
+            raise FilesError(401, "unauthenticated", "the sign-in session behind this WOPI token is locked",
+                             reason="screen_locked" if ses.locked_at is not None else "session_locked",
+                             headers={"WWW-Authenticate": "Bearer"})
         if ses.transport == "cookie":
             idle = timedelta(hours=self.gw.settings.section(IdentitySettings).session_idle_hours)
             if now - utc(ses.last_seen_at) >= idle:

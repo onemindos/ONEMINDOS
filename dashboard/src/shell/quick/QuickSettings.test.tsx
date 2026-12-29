@@ -25,6 +25,7 @@ interface Gateway {
   storage?: unknown;
   failing?: string[];
   killOn?: boolean;
+  killRefusals?: number;
 }
 function gateway(g: Gateway = {}) {
   let quiet: unknown = g.quiet ?? null;
@@ -45,6 +46,10 @@ function gateway(g: Gateway = {}) {
         }
         return json({ quiet_hours: quiet, routes: [], digest: { enabled: false, at: '08:00' } }, 200, { etag });
       case '/v1/agents/kill-switch':
+        if (init?.method === 'PUT' && g.killRefusals) {
+          g.killRefusals -= 1;
+          return json({ error: 'rate_limited', reason: 'rate', message: 'too many requests', retry_after_s: 1 }, 429, { 'Retry-After': '1' });
+        }
         if (init?.method === 'PUT') g.killOn = true;
         return json({ on: !!g.killOn, changed_by: null, changed_at: null, reason: null });
       case '/v1/network':
@@ -168,6 +173,23 @@ describe('quick settings panel (#841)', () => {
     expect(await screen.findByText(/All agents are stopped/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /resume/i })).toBeNull(); // resuming lives in Agents
     expect(screen.getByRole('link', { name: /Resume them in Agents/ })).toHaveAttribute('href', '/settings/agents');
+  });
+
+  it('says in the dialog that the agents still run when the box did not take the stop, and pressing again works', async () => {
+    const f = gateway({ killRefusals: 1 });
+    mount('owner-demo', 'owner');
+    const u = userEvent.setup();
+    await u.click(trigger());
+    await u.click(await screen.findByRole('button', { name: 'Stop all agents' }));
+    const dlg = await screen.findByRole('alertdialog');
+    await u.click(within(dlg).getByRole('button', { name: 'Stop agents' }));
+    expect(await within(dlg).findByRole('alert')).toHaveTextContent('The agents are still running. The box did not take the stop. Try again.');
+    expect(screen.queryByText(/All agents are stopped/)).toBeNull();
+    expect(puts(f, '/v1/agents/kill-switch')).toHaveLength(1); // never sent again by itself
+    await u.click(within(dlg).getByRole('button', { name: 'Stop agents' }));
+    expect(await screen.findByText(/All agents are stopped/)).toBeInTheDocument();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(puts(f, '/v1/agents/kill-switch')).toHaveLength(2);
   });
 
   it('hides Stop all agents and the box tiles from other roles', async () => {

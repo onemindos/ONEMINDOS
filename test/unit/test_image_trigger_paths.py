@@ -1,100 +1,115 @@
 # SPDX-License-Identifier: Apache-2.0
-"""image.yml skips pull requests that change only files the image never reads (founder, 2026-12-05).
-
-The pull_request `paths:` filter ends with `!` patterns for files under os/ that nothing in the image build
-(os/rootfs/Containerfile, the Makefile, os/assemble, os/boards), the first-boot smoke or the battery (test/qemu)
-reads: the update and ceremony guides, the ceremony records, the update tools' unit tests and the rehearsal
-stand-ins. This test reads the workflow, applies GitHub's rules (patterns in order, the last match wins, a `!`
-match excludes) and checks that image files still start the run, those files alone do not, the push trigger and
-the nightly are unchanged, and scripts/ci-image-scope.py lists the same exclusions.
-"""
+"""WO-145: every PR and main push reaches the image scope; every exempt path starts e2e."""
 import importlib.util
-import pathlib
+import re
+from pathlib import Path
 import unittest
 
 import yaml
 
-ROOT = pathlib.Path(__file__).resolve().parents[2]
-WF = ROOT / ".github" / "workflows" / "image.yml"
-spec = importlib.util.spec_from_file_location("ci_image_scope", ROOT / "scripts" / "ci-image-scope.py")
-scope = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(scope)
+WF = Path(__file__).resolve().parents[2] / ".github" / "workflows"
 
-FULL_LIST = ['os/**', 'test/qemu/**', 'test/printing/**', 'cmd/**', 'internal/**', 'core/**', 'dashboard/**',
-             'ui/src/**', 'apps/**', 'go.mod', 'go.sum', '.dockerignore', 'Makefile', '.github/workflows/image.yml',
-             '.github/workflows/battery.yml']
-EXCLUDED = ['os/update/*.md', 'os/update/ceremony-records/**', 'os/update/tests/**',
-            'os/update/rehearsal-standins.py']
+spec = importlib.util.spec_from_file_location("ci_image_scope", WF.parents[1] / "scripts/ci-image-scope.py")
+policy = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(policy)
 
-
-def triggers(patterns: list[str], files: list[str]) -> bool:
-    """GitHub's `paths` rule: per file, the last matching pattern decides; the run starts if any file is included."""
-    def included(f: str) -> bool:
-        keep = False
-        for p in patterns:
-            neg = p.startswith("!")
-            if scope.glob_re(p[1:] if neg else p).match(f):
-                keep = not neg
-        return keep
-    return any(included(f) for f in files)
+LEGACY_PUSH_PATHS = [
+    "os/**", "test/qemu/**", "test/printing/**", "cmd/**", "internal/**", "core/**", "dashboard/**",
+    "ui/src/**", "apps/**", "go.mod", "go.sum", ".dockerignore", "Makefile",
+    ".github/workflows/image.yml", ".github/workflows/battery.yml",
+]
 
 
-def on() -> dict:
-    return yaml.safe_load(WF.read_text(encoding="utf-8"))[True]   # yaml reads `on:` as True
+def desktop_scope_errors(jobs):
+    """A desktop build or boot cannot run on exempt PRs, directly or by inheritance."""
+    scope_guard = "needs.scope.outputs.os == 'true'"
+
+    def guarded(job, seen):
+        if job in seen or job not in jobs:
+            return False
+        spec = jobs[job]
+        condition = str(spec.get("if", "")).removeprefix("${{").removesuffix("}}").strip()
+        needs = spec.get("needs", [])
+        needs = [needs] if isinstance(needs, str) else needs
+        # Accept simple positive conjunctions. Complex expressions need an explicit
+        # regression case before they can be relied on as a scope or event guard.
+        without_only = condition.replace("inputs.only || 'all'", "inputs.only")
+        terms = set(re.split(r"\s*&&\s*", without_only)) if "||" not in without_only else set()
+        if terms & {"github.event_name == 'push'", "github.ref == 'refs/heads/main'",
+                    "github.event_name != 'pull_request'"}:
+            return True
+        if "scope" in needs and scope_guard in terms:
+            return True
+        if re.search(r"\b(always|cancelled|failure)\s*\(", condition):
+            return False
+        return any(guarded(dep, seen | {job}) for dep in needs)
+
+    return [job for job, spec in jobs.items()
+            if ("desktop" in f"{job} {spec.get('name', '')}".lower() or "FDESKTOP=1" in str(spec.get("steps", [])))
+            and not guarded(job, set())]
 
 
 class ImageTriggerPaths(unittest.TestCase):
-    def setUp(self):
-        self.pr = on()["pull_request"]["paths"]
+    def test_scope_receives_unknown_paths_and_every_main_push(self):
+        workflow = yaml.safe_load((WF / "image.yml").read_text())
+        on = workflow[True]
+        self.assertNotIn("paths", on["pull_request"])
+        self.assertEqual(on["push"]["paths"], LEGACY_PUSH_PATHS)
+        self.assertIn("main", on["push"]["branches"])
+        self.assertEqual(on["schedule"], [{"cron": "17 8 * * *"}])
+        self.assertIn("workflow_dispatch", on)
+        self.assertNotIn("merge_group", on)
+        self.assertIn("labeled", on["pull_request"]["types"])
+        self.assertIn("ready_for_review", on["pull_request"]["types"])
 
-    def test_image_files_still_start_the_run(self):
-        for f in ("os/rootfs/Containerfile", "os/rootfs/layers/base/etc/onemind/update.conf",
-                  "os/rootfs/layers/base/usr/lib/onemind/tuf/README.md",      # a .md that IS image content
-                  "os/rootfs/layers/base/usr/lib/onemind/tuf/stable/root.json",
-                  "os/boards/installer-x86_64/UPDATES.md",                     # board folders are copied whole
-                  "test/qemu/firstboot.py", "test/qemu/CRITERIA.md", "core/onemind_core/serve.py",
-                  "cmd/onemindd/main.go", "internal/update/tuf.go", "Makefile", ".github/workflows/battery.yml",
-                  # os/update files the build, smoke or battery runs or reads:
-                  "os/update/licence-gate.py",       # image.yml licence gate on the rootfs
-                  "os/update/pick-snapshot.py",      # battery.yml snapshot apply
-                  "os/update/tuf-repo.py", "os/update/requirements-tuf.txt",   # make update-signed, test/qemu/usrepo.py
-                  "os/update/check-dev-trust.sh",    # os/assemble/dev-channel-image.sh
-                  "os/update/build-release.sh", "os/update/channel.json", "os/update/scan-rootfs.sh",
-                  "os/update/tests-helper.py",       # `tests/**` must not swallow look-alike names
-                  "os/update/sub/README.md"):        # `*.md` stops at the folder
-            self.assertTrue(triggers(self.pr, [f]), f)
+    def test_only_base_policy_selects_a_skip(self):
+        jobs = yaml.safe_load((WF / "image.yml").read_text())["jobs"]
+        checkout = next(step for step in jobs["scope"]["steps"] if step.get("with", {}).get("path") == "image-policy")
+        self.assertEqual(checkout["with"]["ref"], "${{ github.event.repository.default_branch }}")
+        gate = yaml.safe_load((WF / "gate.yml").read_text())["jobs"]["merge-gate"]["steps"][0]
+        self.assertEqual(gate["with"]["ref"],
+                         "${{ github.event_name == 'pull_request' && github.event.repository.default_branch || github.sha }}")
+        self.assertIn("mode != 'none'", jobs["scope"]["outputs"]["rootfs"])
+        self.assertIn("outputs.rootfs == 'true'", jobs["build-rootfs"]["if"])
+        for job in ("image", "installer", "build-secureboot-image", "battery",
+                    "battery-secureboot", "battery-secureboot-gate"):
+            self.assertIn("outputs.os == 'true'", jobs[job]["if"], job)
+        for job in ("smoke", "smoke-gate", "build-fixtures", "build-fixtures-grub"):
+            self.assertIn("outputs.smoke == 'true'", jobs[job]["if"], job)
+        self.assertLessEqual(jobs["scope"]["timeout-minutes"], 5)
 
-    def test_files_the_image_never_reads_do_not(self):
-        for f in ("os/update/CEREMONY.md", "os/update/CEREMONY-CHECKLIST.md", "os/update/CEREMONY-RUNBOOK.md",
-                  "os/update/STEP5-SIGNED-UPDATE.md", "os/update/KEYS.md", "os/update/CHANNEL.md",
-                  "os/update/README.md", "os/update/ceremony-records/README.md",
-                  "os/update/ceremony-records/2026/root-v1.json", "os/update/tests/test_tuf_repo.py",
-                  "os/update/tests/fixtures/x/y.pem", "os/update/rehearsal-standins.py"):
-            self.assertFalse(triggers(self.pr, [f]), f)
-        self.assertFalse(triggers(self.pr, ["os/update/CEREMONY.md", "os/update/tests/test_x.py", "docs/x.md"]))
-        # Mixed with an image file, the run still starts.
-        self.assertTrue(triggers(self.pr, ["os/update/CEREMONY.md", "os/rootfs/Containerfile"]))
+    def test_the_smoke_has_room_to_pass_on_a_busy_runner(self):
+        jobs = yaml.safe_load((WF / "image.yml").read_text())["jobs"]
+        self.assertGreaterEqual(jobs["smoke"]["timeout-minutes"], 90)
 
-    def test_positive_list_is_unchanged_and_exclusions_come_last(self):
-        self.assertEqual(self.pr, FULL_LIST + ["!" + p for p in EXCLUDED])
+    def test_december_5_exclusions_are_pr_only(self):
+        for path in ("os/update/CEREMONY.md", "os/update/ceremony-records/root.json",
+                     "os/update/tests/test_tuf_repo.py", "os/update/rehearsal-standins.py"):
+            self.assertFalse(policy.starts_image(path), path)
+            self.assertTrue(policy.not_image(path), path)
+            self.assertTrue(any(policy.glob_re(p).match(path) for p in LEGACY_PUSH_PATHS), path)
+        self.assertTrue(policy.starts_image("os/update/nested/README.md"))
 
-    def test_push_schedule_and_dispatch_are_unchanged(self):
-        o = on()
-        self.assertEqual(o["push"]["branches"], ["main", "release/next"])
-        self.assertEqual(o["push"]["paths"], FULL_LIST)     # main still builds on every os/ change
-        self.assertFalse(any(p.startswith("!") for p in o["push"]["paths"]))
-        self.assertEqual(o["schedule"], [{"cron": "17 8 * * *"}])
-        self.assertIn("workflow_dispatch", o)
+    def test_desktop_jobs_cannot_bypass_full_scope(self):
+        jobs = yaml.safe_load((WF / "image.yml").read_text())["jobs"]
+        self.assertEqual(desktop_scope_errors(jobs), [])
+        for job, body, rejected in (
+            ("desktop", {"if": "!github.event.pull_request.draft"}, True),
+            ("desktop", {"needs": "build-rootfs"}, True),
+            ("desktop", {"needs": "build-fixtures"}, True),
+            ("desktop", {"needs": "installer"}, False),
+            ("desktop", {"needs": "build-fixtures", "if": "!cancelled()"}, True),
+            ("desktop", {"needs": "build-fixtures", "if": "always()"}, True),
+            ("desktop", {"needs": "scope", "if": "always() && needs.scope.outputs.os == 'true'"}, False),
+            ("desktop", {"needs": "scope", "if": "needs.scope.outputs.os == 'true' || always()"}, True),
+            ("desktop", {"if": "github.event_name == 'push'"}, False),
+            ("display-check", {"steps": [{"run": "make firstboot FDESKTOP=1"}]}, True),
+        ):
+            with self.subTest(body=body):
+                self.assertEqual(desktop_scope_errors({**jobs, job: body}), [job] if rejected else [])
 
-    def test_scope_script_lists_the_same_exclusions(self):
-        self.assertEqual(list(scope.NOT_IMAGE), [p[1:] for p in self.pr if p.startswith("!")])
-        # A PR mixing payload with excluded files gets the smoke only, not the full matrix.
-        self.assertFalse(scope.needs_full_image(["core/onemind_core/x.py", "os/update/CEREMONY.md",
-                                                 "os/update/tests/test_tuf_repo.py"]))
-        self.assertTrue(scope.needs_full_image(["os/update/CEREMONY.md", "os/update/licence-gate.py"]))
-        self.assertTrue(scope.is_os("os/update/scan-rootfs.sh"))
-        self.assertFalse(scope.is_os("os/update/rehearsal-standins.py"))
-
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_e2e_runs_on_dashboard_and_shared_ui_without_requiring_fragments(self):
+        on = yaml.safe_load((WF / "e2e.yml").read_text())[True]
+        self.assertIn("ready_for_review", on["pull_request"]["types"])
+        self.assertLessEqual({"dashboard/**", "ui/src/**", "core/**", "tests/e2e/**"},
+                             set(on["pull_request"]["paths"]))

@@ -40,6 +40,7 @@ function mount(app: string, rows: BuiltinRecord[]) {
     const url = new URL(input, window.location.origin);
     if (url.pathname === '/v1/builtin-apps') return json(registry);
     if (url.pathname.endsWith('/records')) return json(rows);
+    if (url.pathname.endsWith('/record-counts')) return json({ all: rows.length, shared_with_me: 0, deleted: 0, tags: [], places: [] });
     if (url.pathname === '/v1/mail/accounts') return json([]);
     if (url.pathname === '/v1/agents') return json([]);
     return json([]);
@@ -77,18 +78,18 @@ it('keeps place, tags and sharing under Advanced in the editor', async () => {
 
 it('shows a plain subtitle and a date on each row', async () => {
   const wellness = encodeWellnessBody(parseWellnessDay({ date: '2026-12-01', sleep_minutes: 450, steps: 8000, notes: '' }));
-  const cases: [string, BuiltinRecord, string][] = [
-    ['notes', record({ title: 'Garden', body: '# Plan\nPlant **beans**' }), 'Plan'],
+  const cases: [string, BuiltinRecord, string, string?][] = [
+    ['notes', record({ title: 'Garden', body: '# Plan\nPlant **beans**' }), 'Plan', '12/1/26'], // Notes has a narrow column.
     ['contacts', record({ kind: 'contact', title: 'Ana', body: encodeContactBody({ phone: '555 0100', email: 'ana@example.org', address: '', notes: '' }) }), '555 0100 · ana@example.org'],
     ['boards', record({ kind: 'board', title: 'Roof', body: EMPTY_BOARD }), 'Empty board'],
     ['wellness', record({ kind: 'daily', title: '2026-12-01', body: wellness }), 'Sleep 7 h 30 min · 8,000 steps'],
     ['mail', record({ kind: 'message', title: 'Hello', body: 'Dinner at seven?' }), 'Dinner at seven?'],
   ];
-  for (const [id, row, subtitle] of cases) {
+  for (const [id, row, subtitle, date = 'Dec 1, 2026'] of cases) {
     mount(id, [row]);
     expect(await screen.findByRole('link', { name: row.title })).toBeInTheDocument();
     expect(screen.getByText(subtitle)).toBeInTheDocument();
-    expect(screen.getByText('Dec 1, 2026')).toBeInTheDocument();
+    expect(screen.getByText(date)).toBeInTheDocument();
     cleanup();
   }
 });
@@ -160,6 +161,7 @@ it('opens a saved Legacy transcript and sends a follow-up in the same conversati
     <SessionProvider deps={{ mock: false, makeApi: () => new MockApi('owner-demo'), knownPrincipal: () => ({ id: 'owner', kind: 'person', role: 'owner' }) }}>
       <ToastProvider><Routes>
         <Route path="/legacy" element={<Legacy />} />
+        <Route path="/apps/legacy" element={<Legacy />} />
         <Route path="/apps/:appId/*" element={<AppRoute />} />
       </Routes></ToastProvider>
     </SessionProvider>

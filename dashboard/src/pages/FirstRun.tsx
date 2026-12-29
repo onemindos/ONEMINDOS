@@ -21,7 +21,7 @@
 // Software settings persist through §12.41. Backup configuration stays in §12.12.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { Onboarding, applyTheme, cleanAddress, siteAnchors, siteIdFor, slugifyBoxName, useToast, type OnboardingDraft, type SavedPlace, type StarterApp, type SetupBasemap, type ReachStatus } from '@onemind/ui';
+import { Button, Onboarding, applyTheme, cleanAddress, siteAnchors, siteIdFor, slugifyBoxName, useToast, type OnboardingDraft, type SavedPlace, type StarterApp, type SetupBasemap, type ReachStatus } from '@onemind/ui';
 import type { OneMind, components } from '@onemind/sdk';
 import { ApiError, type CatalogApp } from '../api/types';
 import type { BackupDestinationRecord, FirstRunSettings, FirstRunSettingsBody, FirstRunState } from '../api/client';
@@ -85,7 +85,9 @@ export function placeOf(status: SavedPlace['status'], site: GeoSite): SavedPlace
 }
 
 const starterKits = SPACE_KITS.filter((kit) => kit.panels?.every((tabs) => tabs.every(standalonePanelScreen)) ?? true);
-export const FIRST_RUN_KITS = starterKits.map((kit) => ({ id: kitId(kit), name: kit.name, description: kit.description }));
+/** Not a first Space: pages about how the box runs. "New Space" still has them. */
+const LATER_KITS = ['nats-fabric', 'health'];
+export const FIRST_RUN_KITS = starterKits.filter((kit) => !LATER_KITS.includes(kitId(kit))).map((kit) => ({ id: kitId(kit), name: kit.name, description: kit.description }));
 
 /** The person's Spaces with the kit added as a new Space (its place the saved site) and made the active one. */
 export function withFirstSpace(doc: SpacesDocument, kit: string, placeId: string | null): { doc: SpacesDocument; name: string } {
@@ -138,7 +140,7 @@ export function FirstRun({ onDone }: { onDone: () => void }) {
     previewed.current.set(id, plan.plan_sha256);
     return plan.plan.summary;
   } : undefined, [api, planFn]);
-  if (error) return <div role="alert">{error} <button onClick={() => setAttempt((x) => x + 1)}>Try again</button></div>;
+  if (error) return <div role="alert">{error} <Button size="sm" onClick={() => setAttempt((x) => x + 1)}>Try again</Button></div>;
   if (!loaded) return <p role="status">Loading first-run settings and backup destinations…</p>;
   const { state } = loaded;
   // Offered whenever the gateway can issue one: a kit needs no backup destination (D-028), because it also
@@ -252,12 +254,12 @@ export function FirstRun({ onDone }: { onDone: () => void }) {
 }
 
 function WizardRecovery({ onBack }: { onBack: () => void }) {
-  const { token, signOut } = useSignedIn();
+  const { token, leave } = useSignedIn();
   const client = useGateway(token);
   return <main className="dash-page">
     <div className="dash-actions">
-      <button type="button" onClick={onBack}>Back to setup</button>
-      <button type="button" onClick={signOut}>Sign out</button>
+      <Button onClick={onBack}>Back to setup</Button>
+      <Button onClick={leave}>Sign out</Button>
     </div>
     <RecoverRemoteApprovals client={client} onRegistered={async () => onBack()} />
   </main>;

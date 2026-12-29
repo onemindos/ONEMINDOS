@@ -3,6 +3,8 @@
 //! judge. `tell` plays a story with any engine and returns what the judge found.
 #![allow(dead_code)] // each test file uses a part of it
 
+pub mod accidents;
+pub mod contract;
 pub mod folder;
 pub mod hub;
 pub mod judge;

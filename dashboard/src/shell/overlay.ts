@@ -7,6 +7,6 @@
  * inside a page do not count.
  */
 export function overlayOpen(except?: Element | null): boolean {
-  return [...document.querySelectorAll('[aria-modal="true"], dialog[open], .dsk-bar [aria-expanded="true"]')].some((e) => e !== except);
+  return [...document.querySelectorAll('[aria-modal="true"], dialog[open], .dsk-bar [aria-expanded="true"], .om-context-menu')].some((e) => e !== except);
 }
 

@@ -6,6 +6,7 @@ import { formatDate } from '../i18n';
 import { useGateway, viaSdk } from '../lib/gateway';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
+import { namedLabel, namedScope, type NamedId, type useNamedStopTargets } from '../shell/stop/namedStops';
 
 type StopView = components['schemas']['StopView'];
 type StopRequest = components['schemas']['StopRequest'];
@@ -22,17 +23,19 @@ const SCOPES = {
   sessions: 'Other sessions',
   tokens: 'Agent and plugin tokens',
   network: 'Network',
-  physical: 'Physical actions',
+  physical: 'Things that move',
 } as const;
-type ScopeChoice = keyof typeof SCOPES;
+type CategoryChoice = keyof typeof SCOPES;
+type ScopeChoice = CategoryChoice | NamedId;
 const LEVELS: Record<Level, string> = { pause: 'Pause', freeze: 'Freeze', safe_state: 'Safe state' };
-const DURATIONS: Record<Duration, string> = { '15m': '15 minutes', '1h': '1 hour', until_resumed: 'Until resumed' };
+const DURATIONS: Record<Duration, string> = { '15m': '15 minutes', '1h': '1 hour', until_resumed: 'Until I resume' };
 
 type Pending = { key: string } & ({ kind: 'apply'; request: StopRequest; choice: ScopeChoice } | { kind: 'release'; stop: StopView });
 
 function scopeLabel(scope: StopView['scope']) {
   if (scope.kind === 'everything') return SCOPES.everything;
-  if (scope.kind === 'category' && scope.id && scope.id in SCOPES) return SCOPES[scope.id as ScopeChoice];
+  if (scope.kind === 'category' && scope.id && scope.id in SCOPES) return SCOPES[scope.id as CategoryChoice];
+  if ((scope.kind === 'app' || scope.kind === 'machine') && scope.id) return namedLabel(scope.kind, scope.id);
   return `${scope.kind.replace('_', ' ')} ${scope.id ?? ''}`.trim();
 }
 
@@ -42,6 +45,8 @@ function consequence(choice: ScopeChoice, level: Level) {
   if (choice === 'tokens') return 'This revokes agent and plugin tokens. Resume does not restore them.';
   if (choice === 'apps') return 'This stops the installed apps until you resume.';
   if (choice === 'machines') return 'This pauses the machines until you resume.';
+  const named = namedScope(choice);
+  if (named) return named.kind === 'app' ? 'This stops the selected app until you resume.' : 'This pauses the selected virtual machine until you resume.';
   if (choice === 'everything' && strict) {
     return 'This blocks AI agents, denies waiting approvals, signs out other sessions, revokes agent and plugin tokens, stops apps and pauses machines. Resume does not restore sessions or tokens.';
   }
@@ -50,7 +55,7 @@ function consequence(choice: ScopeChoice, level: Level) {
 }
 
 /** The owner's scoped software Stops: apply one, see what the hub confirmed, release it (C9). */
-export function StopHolds() {
+export function StopHolds({ named }: { named: ReturnType<typeof useNamedStopTargets> }) {
   const { token } = useSignedIn();
   const sdk = useGateway(token);
   const stops = usePoll(async () => {
@@ -65,9 +70,12 @@ export function StopHolds() {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string>();
   const active = (stops.data ?? []).filter(stop => stop.active);
+  const selectedName = namedScope(choice);
+  const available = !selectedName || named[selectedName.kind].ids.some(id => id === choice);
 
   function ask() {
-    const scope = choice === 'everything' ? { kind: 'everything' as const } : { kind: 'category' as const, id: choice };
+    if (!available) return;
+    const scope = selectedName ?? (choice === 'everything' ? { kind: 'everything' as const } : { kind: 'category' as const, id: choice });
     // One key per confirmation: a retry of this request can never apply a second Stop.
     setPending({ kind: 'apply', key: uuid4(), choice, request: { scope, level, duration } });
   }
@@ -79,10 +87,18 @@ export function StopHolds() {
     const headers = { 'Idempotency-Key': change.key };
     try {
       if (change.kind === 'apply') {
-        await viaSdk(() => sdk.call<StopView>({ method: 'POST', path: '/v1/stop', body: change.request, headers }));
+        const target = namedScope(change.choice);
+        if (target && !named[target.kind].ids.some(id => id === change.choice)) throw new Error('The hub no longer offers that target.');
+        const answer = await viaSdk(() => sdk.call<StopView>({ method: 'POST', path: '/v1/stop', body: change.request, headers }));
+        if (target && (!answer?.active || answer.scope?.kind !== target.kind || answer.scope.id !== target.id)) {
+          throw new Error('The hub did not confirm the requested target.');
+        }
       } else {
         // The hub asks the owner to verify their identity before it releases a Stop; the SDK shows that step.
-        await viaSdk(() => sdk.call<StopView>({ method: 'DELETE', path: `/v1/stop/${encodeURIComponent(change.stop.id)}`, headers }));
+        const answer = await viaSdk(() => sdk.call<StopView>({ method: 'DELETE', path: `/v1/stop/${encodeURIComponent(change.stop.id)}`, headers }));
+        if ((change.stop.scope.kind === 'app' || change.stop.scope.kind === 'machine') && (answer?.id !== change.stop.id || answer.active !== false)) {
+          throw new Error('The hub did not confirm the requested resume.');
+        }
       }
     } catch (error) {
       setFailed(error instanceof Error ? error.message : 'The hub did not confirm the change.');
@@ -92,34 +108,37 @@ export function StopHolds() {
     }
   }
 
-  return <Card title="Scoped Stop">
-    <p>Hold one part of the hub, or everything. The hub lists each target and whether it confirmed the stop.</p>
+  return <Card title="Stop part of the box">
+    <p>Hold a category such as apps or virtual machines, or choose Everything for a wider hold. The hub reports which targets confirmed the stop.</p>
     <div className="stop-filters">
-      <label>Stop scope <select value={choice} onChange={event => setChoice(event.currentTarget.value as ScopeChoice)}>
+      <label>What <select value={available ? choice : ''} onChange={event => setChoice(event.currentTarget.value as ScopeChoice)}>
+        {!available && <option value="" disabled>Choose a target</option>}
         {Object.entries(SCOPES).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+        {[...named.app.ids, ...named.machine.ids].map(id => <option key={id} value={id}>{scopeLabel(namedScope(id)!)}</option>)}
       </select></label>
-      <label>Stop level <select value={level} onChange={event => setLevel(event.currentTarget.value as Level)}>
+      <label>How <select value={level} onChange={event => setLevel(event.currentTarget.value as Level)}>
         {Object.entries(LEVELS).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
       </select></label>
-      <label>Hold for <select value={duration} onChange={event => setDuration(event.currentTarget.value as Duration)}>
+      <label>How long <select value={duration} onChange={event => setDuration(event.currentTarget.value as Duration)}>
         {Object.entries(DURATIONS).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
       </select></label>
-      <Button variant="danger" size="sm" disabled={busy} onClick={ask}>Apply Stop</Button>
+      <Button variant="danger" size="sm" disabled={busy || !available} onClick={ask}>Stop</Button>
     </div>
     {failed && <p role="alert">Stop change unconfirmed. {failed}</p>}
     {stops.error ? <p role="status">Hub state unconfirmed for scoped Stops.</p>
       : !stops.data ? <p>Checking the hub…</p>
       : active.length === 0 ? <p>No scoped Stop is active.</p>
       : <ul className="stop-rows">{active.map(stop => {
+        const total = stop.targets.length;
         const confirmed = stop.targets.filter(target => target.status === 'confirmed').length;
         const name = `${scopeLabel(stop.scope)} · ${LEVELS[stop.level] ?? stop.level}`;
         return <li key={stop.id}>
           <strong>{name}</strong>
-          <StatusPill dot={false} tone={confirmed === stop.targets.length ? 'bad' : 'neutral'}
-            label={`${confirmed} of ${stop.targets.length} confirmed`} />
-          <span className="om-hint">{stop.expires_at ? `Until ${formatDate(stop.expires_at, { timeStyle: 'short' })}` : 'Until resumed'}</span>
-          <Button size="sm" variant="secondary" disabled={busy} aria-label={`Release ${name}`}
-            onClick={() => setPending({ kind: 'release', key: uuid4(), stop })}>Release</Button>
+          <StatusPill dot={false} tone={confirmed === total ? 'bad' : 'neutral'}
+            label={total === 0 ? 'Nothing was running' : `${confirmed} of ${total} have stopped`} />
+          <span className="om-hint">{stop.expires_at ? `Until ${formatDate(stop.expires_at, { timeStyle: 'short' })}` : DURATIONS.until_resumed}</span>
+          <Button size="sm" variant="secondary" disabled={busy} aria-label={`Resume ${name}`}
+            onClick={() => setPending({ kind: 'release', key: uuid4(), stop })}>Resume</Button>
           <details className="stop-targets">
             <summary>Targets</summary>
             <ul>{stop.targets.map(target => <li key={`${target.kind}:${target.id}`}>
@@ -131,12 +150,12 @@ export function StopHolds() {
     <Dialog open={!!pending} role="alertdialog" onClose={() => setPending(undefined)}
       title={pending?.kind === 'release' ? 'Release this Stop?' : 'Apply this Stop?'}
       description={pending && (pending.kind === 'apply'
-        ? `${SCOPES[pending.choice]}, ${LEVELS[pending.request.level]}, ${DURATIONS[pending.request.duration].toLowerCase()}. ${consequence(pending.choice, pending.request.level)} Work already dispatched may continue.`
+        ? `${scopeLabel(pending.request.scope)}, ${LEVELS[pending.request.level]}, ${DURATIONS[pending.request.duration]}. ${consequence(pending.choice, pending.request.level)} Work already dispatched may continue.`
         : `${scopeLabel(pending.stop.scope)} can run again. The hub asks you to verify it is you first.`)}
       actions={<>
         <Button variant="ghost" onClick={() => setPending(undefined)}>Cancel</Button>
         {pending && <Button variant={pending.kind === 'apply' ? 'danger' : 'primary'} onClick={() => void run(pending)}>
-          {pending.kind === 'apply' ? 'Apply Stop' : 'Release Stop'}
+          {pending.kind === 'apply' ? 'Stop' : 'Release Stop'}
         </Button>}
       </>} />
   </Card>;

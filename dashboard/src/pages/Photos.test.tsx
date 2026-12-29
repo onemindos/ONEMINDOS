@@ -8,6 +8,7 @@ import { DEMO_TOKENS } from '../api/fixtures';
 import { MockApi } from '../api/mock';
 import { SessionProvider } from '../session';
 import { dayOf } from './Photos';
+import { withClassicDesktop } from '../test/spacesHub';
 
 const page1 = { items: [
   { id: 'ast_1', file_name: 'IMG_1.JPG', taken_at: '2026-05-02T12:00:00Z', size: 2_500_000, level: 'in_verified_backup' },
@@ -26,7 +27,7 @@ function mount(over?: (url: URL, init?: RequestInit) => Response | undefined, wh
     if (url.pathname.endsWith('/content')) return new Response('x', { headers: { 'content-type': url.pathname.includes('ast_3') ? 'application/octet-stream' : 'image/jpeg' } });
     return json({});
   });
-  vi.stubGlobal('fetch', fetch);
+  vi.stubGlobal('fetch', withClassicDesktop(fetch));
   vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:photo', revokeObjectURL: () => undefined }));
   window.sessionStorage.setItem('onemind.token', who);
   render(<MemoryRouter initialEntries={['/photos']}><SessionProvider deps={{ mock: false, makeApi: () => new MockApi(who), knownPrincipal: () => DEMO_TOKENS[who] }}><App mock={false} /></SessionProvider></MemoryRouter>);

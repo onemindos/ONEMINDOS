@@ -6,7 +6,7 @@
 // row; nothing else on the page depends on it.
 import { useState } from 'react';
 import { Link } from 'react-router';
-import { Button, Card, EmptyState, PageHeader, StatusPill, formatAgo } from '@onemind/ui';
+import { Button, Card, EmptyState, PageHeader, StatusPill, TableScroll, formatAgo } from '@onemind/ui';
 import type { OneMindApi, PluginInfo } from '../api/client';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
@@ -21,7 +21,7 @@ type Slot = NonNullable<PluginInfo['slots']>[number];
 /** The design's five places, in its order, with what each one means in plain words. */
 export const PLACES: { slot: Slot['slot']; label: string; adds: string }[] = [
   { slot: 'home_tile', label: 'Home tile', adds: 'A tile on Home' },
-  { slot: 'map_layer', label: 'Map layer', adds: 'Its own layer on the Map' },
+  { slot: 'map_layer', label: 'Map layer', adds: 'Its own layer in OneMap' },
   { slot: 'settings_panel', label: 'Settings panel', adds: 'Its own settings' },
   { slot: 'commands', label: 'Commands', adds: 'Commands you can run from the CLI and the run bar' },
   { slot: 'dock_item', label: 'Dock item', adds: 'Opens its own window from the dock' },
@@ -75,7 +75,7 @@ function Master({ list, api }: { list: PluginInfo[]; api: OneMindApi }) {
     <section aria-label={`${sel.name} places`} className="dash-plugins-detail">
       <h2>{sel.name} <State status={sel.status} /></h2>
       <p>Here is every place this plugin can show up, and when a person has to say yes.</p>
-      <table className="dash-plugins-table">
+      <TableScroll label={`Places used by ${sel.name}`}><table className="dash-plugins-table">
         <caption className="om-visually-hidden">Places used by {sel.name}</caption>
         <thead><tr><th scope="col">Place</th><th scope="col">What it adds</th><th scope="col">Declared</th><th scope="col">Who decides</th></tr></thead>
         <tbody>{PLACES.map((pl, i) => {
@@ -87,7 +87,7 @@ function Master({ list, api }: { list: PluginInfo[]; api: OneMindApi }) {
             <td>{s?.declared && s.approval === 'each_time' ? 'A person approves each call' : s?.declared ? 'Nothing to approve' : 'Not applicable'}</td>
           </tr>;
         })}</tbody>
-      </table>
+      </table></TableScroll>
       <p className="om-hint">Version {sel.installed_version ?? 'unknown'}. An update is kept only if it comes up healthy; otherwise the previous revision returns by itself. Roll back below if a new version misbehaves.</p>
       <AppRollback key={`rb-${sel.id}`} appId={sel.id} disabled={hub.canRequest === 'no'} />
       <PluginDetail key={sel.id} api={api} id={sel.id} name={sel.name} />

@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 // One app icon for every screen (CRITIQUE #20): Home, the Store, the jobs tray and the approval
-// card all draw the same tile. Built-ins use the registry’s named Phosphor glyph and color.
+// card all draw the same tile. Built-ins use OneMind's shared presentation identity.
 import { useState, type CSSProperties } from 'react';
+import { IdentityIcon } from '../icons/IdentityIcon';
+import { screenGlyph } from '../icons/identityGlyphs';
 import { safeHttpUrl } from '../lib/trust';
-import { appGlyph } from './appGlyphs';
+import { appGlyph, isAppGlyph } from './appGlyphs';
+import { appCategoryTile, getAppIdentity } from './appIdentity';
 
 /**
  * The eight tile hues (each a gradient pair). Tiles keep their colour in both themes, like an
@@ -38,34 +41,40 @@ export function monogram(name: string): string {
 }
 
 export interface AppIconProps {
-  app: { id: string; name: string; icon?: string | null; color?: string | null };
+  app: { id: string; name: string; icon?: string | null; color?: string | null; category?: string | null };
+  source?: 'onemind' | 'self-hosted' | 'computer';
   size?: number;
   className?: string;
 }
 
 /** Decorative (aria-hidden): the app's name is always written next to it. */
-export function AppIcon({ app, size = 48, className }: AppIconProps) {
+export function AppIcon({ app, source, size = 48, className }: AppIconProps) {
   const icon = app.icon;
   // Browsers normalize backslashes and control characters before following an image URL.
   // eslint-disable-next-line no-control-regex
   const local = icon?.startsWith('/') && !icon.startsWith('//') && !/[\\\u0000-\u001f\u007f]/.test(icon);
-  const src = local ? icon : safeHttpUrl(icon);
+  const appStreamPng = source === 'computer' && icon && icon.length <= 32790 &&
+    /^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(icon);
+  const src = local || appStreamPng ? icon : safeHttpUrl(icon);
   const [failedSrc, setFailedSrc] = useState<string>();
+  if (source === 'computer' && screenGlyph(app.id)) {
+    return <span className={className ?? 'om-app-icon'} data-screen={app.id} style={{ width: size, height: size }} aria-hidden="true">
+      <IdentityIcon id={app.id} size={Math.round(size * 0.52)} />
+    </span>;
+  }
   const hasIcon = Boolean(src && src !== failedSrc);
-  const color = app.color && /^#[0-9a-f]{6}$/i.test(app.color) ? app.color : undefined;
-  const registryGlyph = !!color || (typeof icon === 'string' && /^[A-Z][A-Za-z0-9]{1,39}$/.test(icon));
-  const hue = color ? { name: 'registry', a: color, b: color } : hasIcon ? TILE_HUES[tileHue(app.id)]! : SLATE;
-  const Glyph = appGlyph(icon);
+  const identity = source === 'self-hosted' || source === 'computer' ? undefined : getAppIdentity(app.id);
+  const category = appCategoryTile(app.category);
+  const [a, b] = identity?.colors ?? category.colors;
+  const Glyph = appGlyph(identity?.icon ?? (isAppGlyph(icon) ? icon : category.icon));
   return (
     <span
       className={className ? `om-app-icon ${className}` : 'om-app-icon'}
-      data-hue={hue.name}
-      style={{ width: size, height: size, fontSize: Math.round(size * 0.38), '--om-app-icon-a': hue.a, '--om-app-icon-b': hue.b, '--om-app-icon-fg': TILE_TEXT } as CSSProperties}
+      data-hue={identity?.id ?? app.category ?? 'other'}
+      style={{ width: size, height: size, '--om-app-icon-a': a, '--om-app-icon-b': b, '--om-app-icon-fg': TILE_TEXT } as CSSProperties}
       aria-hidden="true"
     >
-      {hasIcon ? <img src={src ?? undefined} onError={() => setFailedSrc(src ?? undefined)} alt="" width={size} height={size} loading="lazy" /> : registryGlyph
-        ? <Glyph weight="duotone" size={Math.round(size * 0.6)} focusable="false" />
-        : monogram(app.name)}
+      {hasIcon ? <img src={src ?? undefined} onError={() => setFailedSrc(src ?? undefined)} alt="" width={size} height={size} loading="lazy" /> : <Glyph weight="duotone" size={Math.round(size * 0.6)} focusable="false" />}
     </span>
   );
 }

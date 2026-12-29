@@ -20,8 +20,9 @@ import uvicorn
 from fastapi.testclient import TestClient
 from sqlalchemy import update
 
-from onemind_core import serve
+from onemind_core import screenpeer, serve
 from onemind_core.app import create_app
+from onemind_core.display import DisplaySettings
 from onemind_core.files import office as office_mod, wopi as wopi_mod
 from onemind_core.files.office import OfficeSettings
 from onemind_core.files.wopi import LOCK_TTL, TOKEN_TTL, WopiRepository, WopiTokenRow
@@ -30,7 +31,7 @@ from onemind_core.netconf import NetSettings
 from conftest import AGENT, OWNER
 from files_support import audit_events, files_root, files_settings, ok, upload  # noqa: F401
 from test_identity import (
-    LOCAL_PEER, PASSWORD, SoftAuthenticator, confirm_setup_kit, id_settings, register_passkey, setup_owner, stepped,
+    LOCAL_PEER, PASSWORD, SoftAuthenticator, confirm_setup_kit, csrf, id_settings, register_passkey, setup_owner, stepped,
 )
 
 DOC = b"PK\x03\x04 first draft of the household budget"
@@ -42,9 +43,12 @@ def office_settings(request):
 
 
 @pytest.fixture
-def wc(settings, clock, executor, files_settings, office_settings):
+def wc(settings, clock, executor, files_settings, office_settings, tmp_path):
     """A gateway with a temporary FILES root and household sign-in (bearer sessions, as the CLI and apps use)."""
-    s = id_settings(replace(settings, sections={**settings.sections, "files": files_settings, "office": office_settings}))
+    display = DisplaySettings(dir=tmp_path / "display", outputs_file=tmp_path / "outputs.json")
+    s = id_settings(replace(settings, sections={
+        **settings.sections, "files": files_settings, "office": office_settings, "display": display,
+    }))
     with TestClient(create_app(s, clock=clock, executor=executor), client=LOCAL_PEER) as c:
         yield c
 
@@ -258,6 +262,35 @@ def test_a_read_only_token_cannot_lock_or_save(wc, owner):
     assert wc.get(wopi(t, "/contents")).content == DOC
     assert lock(wc, t).status_code == 403
     assert put(wc, t, b"read-only edit").status_code == 403
+
+
+@pytest.mark.parametrize("native_lock", [True, False])
+def test_editor_token_is_refused_while_the_browser_session_is_locked(wc, owner, monkeypatch, native_lock):
+    if native_lock:
+        monkeypatch.setattr(screenpeer, "screen_uid", lambda: 965)
+        monkeypatch.setattr(screenpeer, "peer_uid", lambda *_: 965)
+        browser = TestClient(wc.app, client=("127.0.0.1", 40000), base_url="http://127.0.0.1:8080")
+        lock_path = "/v1/auth/screen/lock"
+    else:
+        browser = TestClient(wc.app, client=LOCAL_PEER)
+        lock_path = "/v1/auth/session/lock"
+    assert browser.post("/v1/auth/login", json={"username": "zeus", "password": PASSWORD}).status_code == 200
+    put_doc(wc, owner)
+    t = token(browser, {**owner, "headers": csrf(browser)}, home(owner))
+    assert lock(wc, t).status_code == 200
+    unsaved = b"synthetic editor draft"
+    assert browser.post(lock_path, headers=csrf(browser)).status_code == (200 if native_lock else 204)
+    refused = [
+        wc.get(wopi(t)), wc.get(wopi(t, "/contents")), lock(wc, t, override="REFRESH_LOCK"), put(wc, t, unsaved),
+    ]
+    for response in refused:
+        assert response.status_code == 401
+        assert response.json()["reason"] == ("screen_locked" if native_lock else "session_locked")
+    assert download(wc, owner, home(owner)) == DOC
+    if native_lock:
+        assert browser.post("/v1/auth/screen/unlock", json={"password": PASSWORD}).status_code == 200
+        assert put(wc, t, unsaved).status_code == 200
+        assert download(wc, owner, home(owner)) == unsaved
 
 
 # ---- big files: hashed and sent a chunk at a time --------------------------------------------------------

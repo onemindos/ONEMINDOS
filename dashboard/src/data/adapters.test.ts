@@ -188,7 +188,8 @@ describe('actions → approvals, progress, notifications, activity', () => {
 
 describe('routes from ui links', () => {
   it('maps the ui hash links to dashboard paths', () => {
-    expect(toRoute('#/home')).toBe('/');
+    expect(toRoute('#/')).toBe('/');
+    expect(toRoute('#/home')).toBe('/home');
     expect(toRoute('#/apps')).toBe('/market');
     expect(toRoute('#/app/immich')).toBe('/market/immich');
     expect(toRoute('#/approvals/a-1')).toBe('/approvals?highlight=a-1');

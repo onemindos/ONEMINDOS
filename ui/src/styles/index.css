@@ -2,5 +2,6 @@
 @import '../tokens/tokens.css';
 @import './fonts.css';
 @import './base.css';
+@import './fields.css';
 @import './components.css';
 @import './third-party-icons.css';

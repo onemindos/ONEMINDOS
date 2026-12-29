@@ -4,7 +4,7 @@
 The gateway side (settings, generated swayidle and kanshi files) is core/tests/test_display.py. Here: the exact argument
 lists the session runs, how it follows a settings change, and static checks of the unit, the udev rule and the package
 list. The booted proof (blank and wake, brightness, kanshi on the real panel) is on the Dell; no hardware path ran yet."""
-import importlib.util, json, os, re, subprocess, tempfile, unittest, unittest.mock
+import importlib.util, json, os, re, select, signal, socket, subprocess, sys, tempfile, threading, time, unittest, unittest.mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 LIB = os.path.join(ROOT, "os", "rootfs", "layers", "onemind", "usr", "lib")
@@ -165,6 +165,470 @@ class LidClosed(unittest.TestCase):
         self.assertEqual(disp.LID_CLOSED[:2], ["/usr/bin/busctl", "get-property"])
         self.assertEqual(disp.LID_CLOSED[-2:], ["org.freedesktop.login1.Manager", "LidClosed"])
 
+
+class DesktopLidPower(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.ready = os.path.join(folder.name, "screen-ready")
+        self.env = {"ONEMIND_SCREEN_READY": self.ready}
+        self.panel = {"name": "eDP-1", "enabled": True, "position": {"x": 0, "y": 0}}
+        self.external = {"name": "HDMI-A-1", "enabled": True}
+        self.actions = []
+
+    def run_display(self, argv, **_kwargs):
+        self.actions.append(argv)
+        return subprocess.CompletedProcess(argv, 0, stdout="b false\n" if argv == disp.LID_CLOSED else "", stderr="")
+
+    def cover(self, _env):
+        self.actions.append("covered")
+        return True
+
+    def test_lone_panel_locks_before_dark_and_stays_dark_until_open(self):
+        lid = disp.DesktopLid(self.ready)
+        for closed in (True, True, False, False, True, False):
+            self.assertTrue(lid.prepare(self.env, [self.panel], closed, self.cover))
+            lid.power(self.env, [self.panel], closed, self.run_display)
+        off = ["/usr/bin/wlopm", "--off", "eDP-1"]
+        on = ["/usr/bin/wlopm", "--on", "eDP-1"]
+        self.assertEqual(self.actions, ["covered", off, off, disp.LID_CLOSED, on,
+                                        "covered", off, disp.LID_CLOSED, on])
+
+    def test_rapid_reopen_still_covers_before_the_poll_can_see_the_closed_lid(self):
+        events = disp.LidEvents.__new__(disp.LidEvents)
+        events.loop, events.closed_edge, events.stop_requested = unittest.mock.Mock(), False, False
+        events.loop.get_context.return_value.iteration.return_value = False
+        for closed in (True, False):
+            signal = unittest.mock.Mock()
+            signal.unpack.return_value = ("org.freedesktop.login1.Manager", {"LidClosed": closed}, [])
+            events.changed(None, None, None, None, None, signal)
+        lid = disp.DesktopLid(self.ready, events)
+        self.assertTrue(lid.prepare(self.env, [self.panel], False, self.cover))
+        lid.power(self.env, [self.panel], False, self.run_display)
+        self.assertEqual(self.actions, ["covered"])
+
+    def test_external_screen_keeps_its_normal_layout_without_a_new_lock(self):
+        lid = disp.DesktopLid(self.ready)
+        outputs = [self.panel, self.external]
+        self.assertTrue(lid.prepare(self.env, outputs, True, self.cover))
+        lid.power(self.env, outputs, True, self.run_display)
+        self.assertEqual(self.actions, [])
+        layout, _ = disp.screen_plan(outputs, "HDMI-A-1", True, set(), False)
+        self.assertIn(["--output", "eDP-1", "--off"], [layout[i:i + 3] for i in range(len(layout))])
+        disabled = [self.panel, {**self.external, "enabled": False}]
+        self.assertTrue(lid.prepare(self.env, disabled, True, self.cover))
+        lid.power(self.env, disabled, True, self.run_display)
+        self.assertEqual(self.actions, ["covered", ["/usr/bin/wlopm", "--off", "eDP-1"]])
+
+    def test_unplugging_the_only_external_screen_while_closed_requires_a_cover(self):
+        lid = disp.DesktopLid(self.ready)
+        for outputs in ([self.panel], [self.panel, self.external], [self.panel]):
+            self.assertTrue(lid.prepare(self.env, outputs, True, self.cover))
+        self.assertEqual(self.actions, ["covered", "covered"])
+
+    def test_an_unknown_lid_read_changes_neither_the_lock_nor_the_outputs(self):
+        lid = disp.DesktopLid(self.ready)
+        self.assertTrue(lid.prepare(self.env, [self.panel], True, self.cover))
+        lid.power(self.env, [self.panel], True, self.run_display)
+        self.actions.clear()
+
+        def screen(argv, **kwargs):
+            self.actions.append(argv)
+            output = json.dumps([self.panel]) if argv[0] == "/usr/bin/wlr-randr" else ""
+            return subprocess.CompletedProcess(argv, 0, stdout=output, stderr="")
+
+        with unittest.mock.patch.object(lid, "prepare") as cover:
+            disp.follow_screens(self.env, run=screen, state=os.path.dirname(self.ready), desktop_lid=lid)
+        cover.assert_not_called()
+        self.assertEqual(self.actions, [["/usr/bin/wlr-randr", "--json"], disp.LID_CLOSED])
+        self.assertTrue(os.path.isfile(disp.dark_panel_file(self.ready)))
+
+    def test_rejected_cover_leaves_panel_power_alone(self):
+        lid = disp.DesktopLid(self.ready)
+
+        def screen(argv, **_kwargs):
+            self.actions.append(argv)
+            out = "b true\n" if argv == disp.LID_CLOSED else json.dumps([self.panel])
+            return subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
+
+        with unittest.mock.patch.object(disp, "cover_lid", return_value=False) as cover:
+            disp.follow_screens(self.env, run=screen, state=os.path.dirname(self.ready), desktop_lid=lid)
+        cover.assert_called_once_with(self.env)
+        self.assertEqual(self.actions, [["/usr/bin/wlr-randr", "--json"], disp.LID_CLOSED])
+        self.assertFalse(os.path.exists(disp.dark_panel_file(self.ready)))
+
+    def test_first_setup_is_still_accessible_and_lock_failure_ends_the_desktop(self):
+        def setup(env, **options):
+            return disp.lock(env, is_configured=lambda: False, ask=lambda: (200, {"lock_screen": False}),
+                             run=lambda *_args, **_kw: self.fail("first setup started a lock"), **options)
+
+        end = unittest.mock.Mock()
+        self.assertTrue(disp.cover_lid(self.env, request=setup, end=end))
+        end.assert_not_called()
+        self.assertTrue(disp.cover_lid(self.env, request=lambda *_a, **_kw: disp.LOCK_HELD, end=end))
+        end.assert_not_called()
+        self.assertFalse(disp.cover_lid(self.env, request=lambda *_a, **_kw: 1, end=end))
+        end.assert_called_once_with(self.env)
+
+    def test_a_native_lock_already_covering_the_panel_is_not_started_again(self):
+        def locked(env, **options):
+            return disp.lock(env, is_configured=lambda: True, later=lambda *_: None,
+                             run=lambda *_args, **_kw: self.fail("lid started a second lock"), **options)
+
+        end = unittest.mock.Mock()
+        self.assertTrue(disp.cover_lid(self.env, request=locked, covered=lambda _: True, end=end))
+        end.assert_not_called()
+
+    def test_idle_wake_while_closed_targets_the_external_screen_only(self):
+        def screen(argv, **_kwargs):
+            self.actions.append(argv)
+            if argv == disp.LID_CLOSED:
+                out = "b true\n"
+            elif argv[0] == "/usr/bin/wlr-randr":
+                out = json.dumps([self.panel, self.external])
+            else:
+                out = ""
+            return subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
+
+        self.assertEqual(disp.wake_outputs(self.env, screen), 0)
+        self.assertEqual(self.actions[-1], ["/usr/bin/wlopm", "--on", "HDMI-A-1"])
+        self.assertNotIn(["/usr/bin/wlopm", "--on", "*"], self.actions)
+
+    def test_idle_wake_lights_every_output_immediately_when_lid_is_open_or_unknown(self):
+        for reading in ("b false\n", ""):
+            with self.subTest(reading=reading):
+                self.actions.clear()
+
+                def screen(argv, **_kwargs):
+                    self.actions.append(argv)
+                    out = reading if argv == disp.LID_CLOSED else ""
+                    return subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
+
+                self.assertEqual(disp.wake_outputs(self.env, screen), 0)
+                self.assertEqual(self.actions, [disp.LID_CLOSED, ["/usr/bin/wlopm", "--on", "*"]])
+
+    def test_closed_lid_leaves_a_disabled_external_off_and_darkens_the_locked_panel(self):
+        lid = disp.DesktopLid(self.ready)
+        disabled = {**self.external, "enabled": False}
+
+        def screen(argv, **_kwargs):
+            self.actions.append(argv)
+            out = ("b true\n" if argv == disp.LID_CLOSED
+                   else json.dumps([self.panel, disabled]))
+            return subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
+
+        with unittest.mock.patch.object(disp, "cover_lid", side_effect=self.cover):
+            main = disp.follow_screens(self.env, conf=os.path.dirname(self.ready),
+                                       state=os.path.dirname(self.ready), run=screen, desktop_lid=lid)
+        self.assertEqual(main, "eDP-1")
+        self.assertEqual(self.actions, [["/usr/bin/wlr-randr", "--json"], disp.LID_CLOSED,
+                                        "covered", ["/usr/bin/wlopm", "--off", "eDP-1"]])
+
+    def test_desktop_idle_resume_is_guarded_even_when_idle_lock_is_disabled(self):
+        original = """timeout 120 'wlopm --off "*"' resume 'wlopm --on "*"'\n"""
+        argv, verified = disp.desktop_idle_config(["swayidle", "-C", "original"], self.ready, 0,
+                                                 read=lambda _: original, lid_guard=True)
+        self.assertFalse(verified)
+        with open(argv[-1]) as copy:
+            self.assertEqual(copy.read(), """timeout 120 'wlopm --off "*"' resume '/usr/lib/onemind/onemind-display wake-outputs'\n""")
+
+
+class LidEventDeployment(unittest.TestCase):
+    def test_image_checks_gi_under_the_same_isolated_python_that_runs_the_session(self):
+        command = "/usr/bin/python3 -I"
+        wrapper = rd("os", "rootfs", "layers", "onemind", "usr", "lib", "onemind", "onemind-display")
+        install = rd("os", "boards", "x86_64-efi", "post-install.sh")
+        self.assertIn(f'session) exec {command} /usr/lib/onemind/onemind_display.py "$@" ;;', wrapper)
+        self.assertIn(f"""{command} -c 'from gi.repository import Gio, GLib""", install)
+        self.assertIn("GLib.unix_signal_add", install)
+
+    def test_missing_gi_logs_the_poll_fallback(self):
+        with unittest.mock.patch.dict(sys.modules, {"gi": None}), unittest.mock.patch.object(disp, "log") as log:
+            self.assertIsNone(disp.native_lid_events())
+        log.assert_called_once()
+        self.assertIn("polling", log.call_args.args[0])
+
+    def test_stop_is_observed_only_after_the_native_wait_returns(self):
+        # Model delivery from inside GLib, without having the bindings installed on the test host.
+        gio, glib = unittest.mock.Mock(), unittest.mock.Mock()
+        with unittest.mock.patch.dict(sys.modules, {"gi": unittest.mock.Mock(),
+                                                    "gi.repository": unittest.mock.Mock(Gio=gio, GLib=glib)}):
+            events = disp.LidEvents()
+        term, hup = glib.unix_signal_add.call_args_list
+        self.assertEqual(term.args, (glib.PRIORITY_HIGH, signal.SIGTERM, events.request_stop, None))
+        self.assertEqual(hup.args, (glib.PRIORITY_HIGH, signal.SIGHUP, events.request_stop, None))
+        order = []
+
+        def callback():
+            handler, data = term.args[2:]
+            self.assertTrue(handler(data))
+            order.append("returned from callback")
+
+        events.loop.run.side_effect = callback
+        with self.assertRaises(SystemExit) as stopped:
+            events.wait(3)
+        self.assertEqual(stopped.exception.code, 0)
+        self.assertEqual(order, ["returned from callback"])
+        events.loop.quit.assert_called_once()
+        events.glib.timeout_source_new.return_value.destroy.assert_called_once()
+
+    def test_a_word_from_the_gateway_wakes_the_loop_also_when_it_was_not_asleep(self):
+        gio, glib = unittest.mock.Mock(), unittest.mock.Mock()
+        with unittest.mock.patch.dict(sys.modules, {"gi": unittest.mock.Mock(),
+                                                    "gi.repository": unittest.mock.Mock(Gio=gio, GLib=glib)}):
+            events = disp.LidEvents("/the/folder")
+        gio.File.new_for_path.assert_called_once_with("/the/folder")
+        name, told = events.folder.connect.call_args.args
+        self.assertEqual(name, "changed")
+        file = lambda name: unittest.mock.Mock(**{"get_basename.return_value": name})
+        told(events.folder, file("idle.json"), None, None)
+        events.loop.quit.assert_not_called()    # a setting is read at the next look, as before
+        for word in ("seat-ended", "lock-request"):
+            told(events.folder, file(word), None, None)
+            events.wait(3)                      # at once
+            events.loop.run.assert_not_called()
+        events.wait(3)
+        events.loop.run.assert_called_once()    # then it sleeps again
+
+    def test_the_real_folder_monitor_ends_the_wait_when_the_gateway_writes(self):
+        if importlib.util.find_spec("gi") is None:
+            self.skipTest("PyGObject is not installed for the test interpreter")
+        code = """
+import importlib.util, os, sys, threading, time
+from unittest.mock import Mock, patch
+from gi.repository import Gio
+spec = importlib.util.spec_from_file_location("display", sys.argv[1])
+disp = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(disp)
+with patch.object(Gio, "bus_get_sync", return_value=Mock()):
+    events = disp.LidEvents(sys.argv[2])
+def write():
+    time.sleep(1)
+    tmp = os.path.join(sys.argv[2], ".seat-ended.tmp")
+    open(tmp, "w").close()
+    os.replace(tmp, os.path.join(sys.argv[2], "seat-ended"))
+for _ in range(2):      # new, then written over
+    threading.Thread(target=write).start()
+    began = time.monotonic()
+    events.wait(8)
+    print(time.monotonic() - began)
+    events.wait(0.5)    # the rest of what one write says
+"""
+        with tempfile.TemporaryDirectory() as conf:
+            done = subprocess.run([sys.executable, "-I", "-c", code, spec.origin, conf], capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        waits = [float(line) for line in done.stdout.split()]
+        self.assertEqual(len(waits), 2)
+        self.assertLess(max(waits), 4, waits)
+
+    def test_real_sigterm_unwinds_native_wait_and_stops_display_helpers(self):
+        if importlib.util.find_spec("gi") is None:
+            self.skipTest("PyGObject is not installed for the test interpreter")
+        from gi.repository import GLib
+        self.assertTrue(callable(GLib.unix_signal_add))
+        # No real bus or compositor. Only the disposable child's GLib loop, POSIX signal and serve() are real.
+        code = """
+import importlib.util, os, sys
+from unittest.mock import Mock, patch
+from gi.repository import Gio, GLib
+spec = importlib.util.spec_from_file_location("display", sys.argv[1])
+disp = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(disp)
+def ready():
+    print(os.getpid(), flush=True)
+    return False
+
+def spawn(argv, **_):
+    child = Mock()
+    child.poll.return_value = None
+    child.terminate.side_effect = lambda: print(argv[0], flush=True)
+    return child
+
+def session(_):
+    with patch.object(Gio, "bus_get_sync", return_value=Mock()):
+        events = disp.LidEvents()
+    GLib.idle_add(ready)
+    disp.serve(find=lambda: ("unused", "wayland-0"), desktop_lid=Mock(events=events),
+               screens=lambda _env: None, spawn=spawn, rounds=1)
+    return 3  # No signal was honoured.
+
+with patch.object(disp, "commands", return_value=([["swayidle"], ["kanshi"]], [])), \
+     patch.object(disp, "signature"), patch.object(disp, "publish"), patch.object(disp, "lock_requested"), \
+     patch.object(disp, "session", side_effect=session):
+    sys.exit(disp.main(["session"]))
+"""
+        with subprocess.Popen([sys.executable, "-I", "-c", code, spec.origin],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as probe:
+            self.assertTrue(select.select([probe.stdout], [], [], 10)[0], "child never entered GLib")
+            self.assertEqual(probe.stdout.readline().strip(), str(probe.pid))
+            self.assertIsNone(probe.poll())
+            os.kill(probe.pid, signal.SIGTERM)
+            cleaned, errors = probe.communicate(timeout=10)
+        self.assertEqual(probe.returncode, 0, errors)
+        self.assertCountEqual(cleaned.splitlines(), ["swayidle", "kanshi"])
+
+
+class SlowAgeLock(unittest.TestCase):
+    def test_a_slow_keeper_is_left_running_until_its_next_observation(self):
+        kept = unittest.mock.Mock()
+        kept.poll.return_value = None
+        start = unittest.mock.Mock(return_value=kept)
+        elapsed = [0]
+        cover = disp.AgedSeatCover(start, lambda _env: elapsed[0] >= 8.5)
+        self.assertFalse(cover({}))
+        elapsed[0] = 4
+        self.assertFalse(cover({}))
+        elapsed[0] = 8.5
+        self.assertTrue(cover({}))
+        start.assert_called_once_with(disp.SWAYLOCK, env={})
+
+    def test_lock_held_covers_an_aged_seat(self):
+        kept = unittest.mock.Mock()
+        kept.poll.return_value = disp.LOCK_HELD
+        aged = disp.AgedSeatCover(unittest.mock.Mock(return_value=kept), lambda _env: False)
+        self.assertFalse(aged({}))
+        self.assertTrue(aged({}))
+
+
+class EndedSeat(unittest.TestCase):
+    """F100: within 10 seconds of the end of a seat its screen is locked, or its session is over."""
+    LIVE, ENDED = {"state": "live"}, {"state": "ended", "end": "a" * 32}
+
+    def setUp(self):
+        self.now, self.ended_at, self.locked_at = 100.0, None, None
+        self.keepers, self.ends = [], []
+
+    def cover(self, takes=None, ends_after=(), code=1):
+        """takes: seconds a lock needs, None for never. ends_after: how long the first keepers live, each ending with `code`."""
+        def start(argv, env):
+            self.assertIs(argv, disp.SWAYLOCK)
+            began, n, keeper = self.now, len(self.keepers), unittest.mock.Mock()
+            if n < len(ends_after):
+                keeper.poll.side_effect = lambda: code if self.now >= began + ends_after[n] else None
+            else:
+                keeper.poll.return_value = None
+                if takes is not None and self.locked_at is None:
+                    self.locked_at = began + takes
+            self.keepers.append(keeper)
+            return keeper
+
+        def pause(seconds):
+            self.assertLessEqual(seconds, 0.25)
+            self.now += seconds
+
+        return disp.EndedSeatCover(start, lambda _env: self.locked_at is not None and self.now >= self.locked_at,
+                                   lambda _env: self.ends.append(self.now), pause, lambda: self.now,
+                                   lambda: None if self.ended_at is None else self.now - self.ended_at)
+
+    def test_a_lock_that_needs_six_seconds_or_eight_and_a_half_keeps_the_session(self):
+        for takes in (6, 8.5):
+            with self.subTest(takes=takes):
+                self.setUp()
+                cover = self.cover(takes)
+                cover.look(self.LIVE)
+                self.now += 2.9                 # the last look was long ago: the note says when the end was
+                self.ended_at = self.now - 0.1
+                self.assertTrue(cover({}))
+                self.assertEqual((len(self.keepers), self.ends), (1, []))
+                self.assertLess(self.now - self.ended_at, 10)
+
+    def test_no_lock_ends_the_session_inside_the_ten_seconds_counted_from_the_end(self):
+        for ago in (0.1, 2.5):
+            with self.subTest(ago=ago):
+                self.setUp()
+                cover = self.cover()
+                cover.look(self.LIVE)
+                self.now += 3
+                self.ended_at = self.now - ago
+                self.assertFalse(cover({}))
+                self.assertEqual(len(self.ends), 1)
+                self.assertGreaterEqual(self.ends[0] - self.ended_at, disp.SEAT_SHUT - 0.01)
+                self.assertLess(self.ends[0] - self.ended_at, 9.5)
+                self.assertFalse(cover({}))     # the session did not end: asked again at once, not after nine more seconds
+                self.assertLess(self.ends[1] - self.ended_at, 9.5)
+
+    def test_without_a_note_of_this_end_it_counts_from_the_last_look_that_was_fine(self):
+        for wrong in (None, 50, -20):           # no note, the note of an earlier end, a clock that was set back
+            with self.subTest(wrong=wrong):
+                self.setUp()
+                cover = self.cover()
+                cover.look(self.LIVE)
+                looked = self.now
+                self.now += 3
+                self.ended_at = None if wrong is None else self.now - wrong
+                cover.look(None)                # no answer from the gateway proves nothing
+                cover.look(self.ENDED)
+                self.assertFalse(cover({}))
+                self.assertLess(self.ends[0] - looked, 9.5)
+
+    def test_a_keeper_that_ends_without_a_lock_is_followed_by_another(self):
+        for code in (0, 1, -9):
+            with self.subTest(code=code):
+                self.setUp()
+                cover = self.cover(takes=3, ends_after=(1, 0.5), code=code)
+                self.assertTrue(cover({}))
+                self.assertEqual((len(self.keepers), self.ends), (3, []))
+
+    def test_a_lock_that_cannot_be_started_is_tried_until_the_time_is_up(self):
+        cover = self.cover()
+        cover.start = unittest.mock.Mock(side_effect=OSError)
+        with unittest.mock.patch.object(disp, "log"):
+            self.assertFalse(cover({}))
+        self.assertGreater(cover.start.call_count, 10)
+        self.assertEqual(len(self.ends), 1)
+
+    def test_swaylocks_word_that_the_screen_is_locked_already_is_cover(self):
+        self.assertTrue(self.cover(ends_after=(0.5,), code=disp.LOCK_HELD)({}))
+        self.assertEqual((len(self.keepers), self.ends), (1, []))
+
+    def test_two_looks_at_one_end_start_one_lock_and_an_old_keeper_is_no_cover_for_the_next_end(self):
+        cover = self.cover(takes=6)
+        self.assertTrue(cover({}))
+        self.assertTrue(cover({}))
+        self.assertEqual(len(self.keepers), 1)
+        self.locked_at = None                   # opened again; its keeper still runs
+        cover.look(self.LIVE)
+        self.now += 1
+        self.assertTrue(cover({}))
+        self.assertEqual((len(self.keepers), self.ends), (2, []))
+
+    def test_an_old_lock_that_breaks_long_after_the_end_gets_the_whole_time_for_a_new_one(self):
+        self.ended_at = self.now
+        cover = self.cover(takes=5)
+        for _ in range(3):                      # the lock is up at each look, minutes after the end
+            self.assertTrue(cover({}))
+            self.now += 300
+        self.assertTrue(cover({}))
+        self.now, self.locked_at = self.now + 3, None
+        self.assertTrue(cover({}))
+        self.assertEqual((len(self.keepers), self.ends), (2, []))
+
+    def test_the_lifecycle_keeps_work_shut_behind_the_lock_and_closes_it_once(self):
+        sys.path.insert(0, os.path.join(ROOT, "os/rootfs/layers/desktop-pc/usr/lib/onemind"))
+        try:
+            import onemind_desktop_lifecycle as life
+        finally:
+            sys.path.pop(0)
+        with tempfile.TemporaryDirectory(prefix="onemind-desktop-") as parent:
+            env = {"ONEMIND_SCREEN_READY": os.path.join(parent, "screen-ready")}
+            os.chmod(parent, 0o700)
+            cleanup = unittest.mock.Mock(side_effect=lambda *_: self.assertGreaterEqual(self.now, self.locked_at) or True)
+            for takes, closed in ((None, 0), (6, 1)):
+                self.setUp()
+                seat, cover = life.SeatEnd(env, now=lambda: self.now), self.cover(takes)
+                for _ in range(2):
+                    seat.observe(self.ENDED, cover, cleanup)
+                self.assertEqual(cleanup.call_count, closed)
+                self.assertEqual(os.path.exists(os.path.join(parent, "desktop-ending")), not closed)
+            self.assertEqual(len(self.keepers), 1)
+
+    def test_the_note_of_the_gateway_is_read_by_its_time(self):
+        with tempfile.TemporaryDirectory() as conf:
+            self.assertIsNone(disp.seat_ended_ago(conf))
+            path = os.path.join(conf, "seat-ended")
+            open(path, "w").close()
+            os.utime(path, (1000, 1000))
+            self.assertEqual(disp.seat_ended_ago(conf, clock=lambda: 1002.5), 2.5)
 
 
 class MainScreen(unittest.TestCase):
@@ -440,7 +904,7 @@ class MainScreen(unittest.TestCase):
                                      "autostart").splitlines() if line.strip() and not line.startswith("#")]
         at = lines.index("/usr/lib/onemind/onemind-display arrange || true")
         self.assertGreater(at, 1)    # after the lock (issue #2330): the lock stays the first thing on the screen
-        for later in ("onemind-desktop dashboard", "/usr/bin/waybar"):
+        for later in ("onemind-desktop dashboard", "/usr/lib/onemind/onemind-panel &"):
             self.assertGreater(next(i for i, line in enumerate(lines) if later in line), at, later)
 
 
@@ -649,12 +1113,21 @@ class ScreenLock(unittest.TestCase):
         return code, ran, open(ready).read() if os.path.exists(ready) else None
 
     def opens(self, answers, configured=True):
-        """Run boot-open with the gateway's answers in order; (lifted, posts, signals sent)."""
-        answers, posted, sent = iter(answers), [], []
+        """Run boot-open with the gateway's answers in order; (lifted, posts, signals sent). 41 is the lock's window and
+        42 its password helper, both named swaylock (WO-101); the window ends when it is signalled."""
+        answers, posted, sent, box = iter(answers), [], [], FakeBox()
+        self.addCleanup(box.close)
+        box.process(41, "swaylock", 700)
+        box.process(42, "swaylock", 701)
+        box.process(40, "python3", 699)
+        box.note(window=[41, 700], keeper=[40, 699])
+
+        def kill(pid, sig):
+            sent.append((pid, sig))
+            box.gone(40, 41, 42)
         with unittest.mock.patch("sys.stderr"):
             lifted = disp.boot_open(post=lambda path, body: posted.append(path) or next(answers), sleep=lambda s: None,
-                                    is_configured=lambda: configured, find=lambda: [41, 42],
-                                    kill=lambda pid, sig: sent.append((pid, sig)), tries=3)
+                                    is_configured=lambda: configured, find=box.window, kill=kill, tries=3)
         return lifted, posted, sent
 
     def test_the_screen_starts_locked_at_once_without_asking_the_gateway(self):
@@ -671,7 +1144,9 @@ class ScreenLock(unittest.TestCase):
         lifted, posted, sent = self.opens([(200, {"lock_screen": False})])
         self.assertTrue(lifted)
         self.assertEqual(posted, ["/v1/auth/screen/lock"])
-        self.assertEqual(sent, [(41, disp.signal.SIGUSR1), (42, disp.signal.SIGUSR1)])  # swaylock: unlock and exit
+        # swaylock: unlock and exit. To the window only (WO-101): this test wanted the signal at the password helper 42
+        # too, which killed it; the window then quit without unlocking and the screen stayed black.
+        self.assertEqual(sent, [(41, disp.signal.SIGUSR1)])
         lifted, posted, sent = self.opens([(0, {}), (0, {}), (200, {"lock_screen": False})])
         self.assertEqual((lifted, len(posted)), (True, 3))   # it waits for the gateway to start
 
@@ -736,6 +1211,401 @@ class ScreenLock(unittest.TestCase):
         self.assertIn("/data/onemind/screen-downloads/{,**} rw,", rd("os/rootfs/layers/onemind/etc/apparmor.d/onemind-gateway"))
 
 
+class FakeBox:
+    """A session's runtime folder and a /proc with only the processes a test puts there."""
+
+    def __init__(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.proc, self.run = os.path.join(self.tmp.name, "proc"), os.path.join(self.tmp.name, "run")
+        os.mkdir(self.proc), os.mkdir(self.run)
+        self.env = {"XDG_RUNTIME_DIR": self.run, "WAYLAND_DISPLAY": "wayland-0"}
+        self.close = self.tmp.cleanup
+
+    def process(self, pid, name, started, state="S"):
+        os.makedirs(os.path.join(self.proc, str(pid)), exist_ok=True)
+        with open(os.path.join(self.proc, str(pid), "stat"), "w") as f:
+            f.write(f"{pid} ({name}) {state} 1 " + "0 " * 17 + f"{started} 0 0\n")
+
+    def gone(self, *pids):
+        for pid in pids:
+            if os.path.exists(os.path.join(self.proc, str(pid), "stat")):
+                os.remove(os.path.join(self.proc, str(pid), "stat"))
+
+    def note(self, **entries):
+        with open(os.path.join(self.run, disp.LOCK_NOTE), "w") as f:
+            json.dump(entries, f)
+
+    def window(self, sleep=lambda s: None):
+        return disp.lock_window(self.env, self.proc, sleep)
+
+
+class LockAlwaysHasAWayOut(unittest.TestCase):
+    """WO-101: a box nobody has set up yet never stays black or locked, and a box with an owner never opens by itself."""
+
+    def setUp(self):
+        self.box = FakeBox()
+        self.addCleanup(self.box.close)
+        self.logged = []
+        for patch in (unittest.mock.patch.object(disp, "log", self.logged.append), unittest.mock.patch("sys.stderr")):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    # Who gets the signal.
+    def test_only_the_window_the_keeper_wrote_down_is_found(self):
+        self.box.process(40, "python3", 699)
+        self.box.process(41, "swaylock", 700)
+        self.box.process(42, "swaylock", 701)                     # its password helper
+        self.assertEqual(self.box.window(), [])                   # nothing written down: nothing to signal
+        self.box.note(window=[41, 700], keeper=[1, 1])
+        self.assertEqual(self.box.window(), [41])
+        self.box.process(41, "swaylock", 900)                     # the number was used again, even for a swaylock
+        self.assertEqual(self.box.window(), [])
+        self.box.process(41, "foot", 700)                         # another program
+        self.assertEqual(self.box.window(), [])
+        self.box.process(41, "swaylock", 700, state="Z")          # it ended
+        self.assertEqual(self.box.window(), [])
+        self.box.process(41, "swaylock", 700)
+        with unittest.mock.patch.object(disp.os, "getuid", lambda uid=os.getuid() + 1: uid):
+            self.assertEqual(self.box.window(), [])               # another account's
+        for bad in ({}, {"window": [41]}, {"window": 41}, {"window": ["x", 700]}, {"window": [None, None]}):
+            self.box.note(**bad)
+            self.assertEqual(self.box.window(), [], bad)
+        with open(os.path.join(self.box.run, disp.LOCK_NOTE), "w") as f:
+            f.write('["half')
+        self.assertEqual(self.box.window(), [])
+        self.assertEqual(disp.lock_window({}, self.box.proc), [])
+
+    def test_the_note_is_for_this_account_only_and_names_window_and_keeper(self):
+        self.box.process(41, "swaylock", 700)
+        self.box.process(os.getpid(), "python3 (x) y", 699)       # a name may hold brackets and spaces
+        disp.note_lock(41, self.box.env, self.box.proc)
+        path = os.path.join(self.box.run, disp.LOCK_NOTE)
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        with open(path) as f:
+            self.assertEqual(json.load(f), {"window": [41, 700], "keeper": [os.getpid(), 699]})
+        self.assertEqual(self.box.window(), [41])
+        self.assertEqual(os.listdir(self.box.run), [disp.LOCK_NOTE])
+        disp.note_lock(41, {"XDG_RUNTIME_DIR": "/nonexistent"}, self.box.proc)     # not written: said, and no crash
+        self.assertEqual(len(self.logged), 1)
+
+    def test_while_the_keeper_brings_a_new_window_the_question_waits_for_it(self):
+        self.box.process(40, "python3", 699)
+        self.box.note(window=[41, 700], keeper=[40, 699])
+        naps = []
+
+        def nap(seconds):
+            naps.append(seconds)
+            if len(naps) == 3:
+                self.box.process(51, "swaylock", 800)
+                self.box.note(window=[51, 800], keeper=[40, 699])
+        self.assertEqual(self.box.window(nap), [51])
+        self.box.gone(40, 51)
+        self.assertEqual(self.box.window(lambda s: self.fail("no lock runs: nothing to wait for")), [])
+
+    # When the signal is sent.
+    def opened(self, post, find, sleep=lambda s: None):
+        sent = []
+        got = disp.boot_open(post=post, sleep=sleep, is_configured=lambda: True, find=find,
+                             kill=lambda pid, sig: sent.append((pid, sig)))
+        return got, sent
+
+    def test_a_hub_that_answers_after_ten_minutes_still_opens_a_new_box(self):
+        clock, windows = [0.0], [41]
+
+        def post(path, body):
+            if clock[0] < 600:
+                return [(0, {}), (404, {}), (429, {}), (503, {}), (401, {})][int(clock[0]) % 5]
+            return 200, {"lock_screen": False}
+        pauses = []
+
+        def sleep(seconds):
+            pauses.append(seconds)
+            clock[0] += seconds
+        got, sent = self.opened(post, lambda: list(windows) if not (clock[0] > 600 and len(pauses) > 30) else [], sleep)
+        self.assertEqual((got, sent), (True, [(41, disp.signal.SIGUSR1)]))
+        self.assertEqual(pauses[:7], [1, 2, 4, 8, 16, 30, 30])
+        self.assertLessEqual(max(pauses), 30)
+
+    def test_a_hub_that_never_answers_never_opens_it(self):
+        looks = iter([[41]] * 501 + [[]])                         # until the lock itself is gone
+        asked = []
+        got, sent = self.opened(lambda p, b: asked.append(p) or (0, {}), lambda: next(looks))
+        self.assertEqual((got, sent, len(asked)), (False, [], 501))
+
+    def test_only_the_word_false_opens_it(self):
+        for body in ({"lock_screen": True}, {"lock_screen": None}, {"lock_screen": 0}, {"lock_screen": ""}, {"lock_screen": "false"},
+                     {"locked": False}, {}, [], None, "false", False):
+            self.assertEqual(self.opened(lambda p, b, a=body: (200, a), lambda: [41]), (False, []), body)
+            sent = []
+            disp.catch_up(True, post=lambda p, b, a=body: (200, a), sleep=lambda s: None, running=lambda: [41],
+                          kill=lambda *a: sent.append(a))
+            self.assertEqual(sent, [], body)
+        for status in (0, 201, 204, 401, 403, 404, 429, 500, 503):
+            self.assertIsNone(disp.hub_word(status, {"lock_screen": False}), status)
+
+    def test_an_idle_lock_on_a_new_box_outlasts_a_hub_that_is_still_starting(self):
+        answers, sent = iter([(0, {}), (404, {}), (429, {}), (503, {}), (200, {"lock_screen": False})]), []
+        looks = iter([[41]] * 5 + [[]])
+        status = disp.catch_up(True, post=lambda p, b: next(answers), sleep=lambda s: None, running=lambda: next(looks),
+                               kill=lambda pid, sig: sent.append(pid))
+        self.assertEqual((status, sent), (200, [41]))
+
+    def test_the_idle_locks_question_is_asked_as_long_as_the_lock_stands(self):
+        looks, asked = iter([[41]] * 501 + [[]]), []
+        status = disp.catch_up(True, post=lambda p, b: asked.append(p) or (0, {}), sleep=lambda s: None,
+                               running=lambda: next(looks), kill=lambda *a: self.fail("no answer opens nothing"))
+        self.assertEqual((status, len(asked)), (0, 502))
+
+    def test_a_window_that_dies_at_the_signal_is_followed_to_the_next_one(self):
+        for answer, want in (((200, {"lock_screen": False}), [41, 51]),
+                             ((200, {"lock_screen": True}), [41]), ((0, {}), [41])):   # somebody has a password by now
+            looks, sent, asked = iter([[41], [41], [51], [51], []]), [], []
+            self.assertTrue(disp.lift_lock(lambda: next(looks), lambda p, b: asked.append(p) or answer, [41],
+                                           lambda pid, sig: sent.append(pid), lambda s: None))
+            self.assertEqual((sent, asked), (want, ["/v1/auth/screen/lock"]), answer)   # asked again; each window once
+        quiet = lambda p, b: self.fail("no second window: no second question")
+        self.assertFalse(disp.lift_lock(lambda: [], quiet, [41], lambda *a: self.fail("nothing to signal"), lambda s: None))
+        sent = []                                                 # one that hears nothing is not signalled again and again
+        disp.lift_lock(lambda: [41], quiet, [41], lambda pid, sig: sent.append(pid), lambda s: None)
+        self.assertEqual(sent, [41])
+
+    def test_the_gateways_word_is_only_good_for_the_window_that_was_up_when_it_was_asked(self):
+        # The first owner is made from a phone while the lock's window is being replaced: the earlier "nobody" is stale.
+        for second, want in ((True, []), (False, [51]), (None, [])):
+            looks, answers, sent = iter([[41], [51], [51], []]), iter([False, second]), []
+            got = disp.boot_open(post=lambda p, b: (200, {"lock_screen": next(answers)}), sleep=lambda s: None,
+                                 is_configured=lambda: True, find=lambda: next(looks), kill=lambda pid, sig: sent.append(pid))
+            self.assertEqual((got, sent), (bool(want), want), second)
+
+    def test_the_signal_reaches_the_checked_process_or_nobody(self):
+        did = []
+
+        def opened(pid):
+            did.append(f"hold {pid}")
+            return os.open(os.devnull, os.O_RDONLY)
+        with unittest.mock.patch.object(disp.os, "pidfd_open", opened, create=True), \
+             unittest.mock.patch.object(disp.signal, "pidfd_send_signal", lambda fd, sig: did.append("send"), create=True):
+            self.assertTrue(disp.signal_window(41, 10, find=lambda: did.append("check") or [41]))
+            self.assertEqual(did, ["hold 41", "check", "send"])       # held first, checked next, signalled last
+            did.clear()
+            for now in ([], [51]):                                    # it ended, or a new window is up
+                self.assertFalse(disp.signal_window(41, 10, find=lambda n=now: n))
+            self.assertNotIn("send", did)
+        with unittest.mock.patch.object(disp.os, "pidfd_open", unittest.mock.Mock(side_effect=ProcessLookupError), create=True):
+            self.assertFalse(disp.signal_window(41, 10, find=lambda: self.fail("nothing to check")))
+        # One that was not signalled is not counted as lifted, and the next look finds the new one.
+        looks, tried = iter([[41], [51], []]), []
+        self.assertTrue(disp.lift_lock(lambda: next(looks), lambda p, b: (200, {"lock_screen": False}), [41],
+                                       lambda pid, sig: tried.append(pid) or pid == 51, lambda s: None))
+        self.assertEqual(tried, [41, 51])
+        self.assertFalse(disp.lift_lock(lambda: [41], lambda p, b: (0, {}), [41], lambda pid, sig: False, lambda s: None))
+        import inspect
+        for command in (disp.boot_open, disp.catch_up, disp.lift_lock):
+            self.assertIs(inspect.signature(command).parameters["kill"].default, disp.signal_window)
+
+    @unittest.skipUnless(hasattr(os, "pidfd_open") and os.path.exists("/proc/self/stat"), "Linux: pidfd and /proc")
+    def test_a_real_process_gets_the_signal_only_while_it_is_the_window(self):
+        with subprocess.Popen([sys.executable, "-I", "-c", "import time; time.sleep(60)"]) as child:
+            self.assertFalse(disp.signal_window(child.pid, 10, find=lambda: []))
+            self.assertIsNone(child.poll())
+            self.assertTrue(disp.signal_window(child.pid, 10, find=lambda: [child.pid]))
+            self.assertEqual(child.wait(timeout=20), -10)
+        self.assertFalse(disp.signal_window(child.pid, 10, find=lambda: [child.pid]))
+
+    def test_the_word_comes_from_loopback_itself_and_no_other_address(self):
+        import http.server, threading
+        seen = []
+
+        class Answers(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                seen.append((self.server.server_port, self.path))
+                self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                there = self.server is servers[0]
+                self.send_response(302 if there else 200)
+                if there:
+                    self.send_header("Location", f"http://127.0.0.1:{servers[1].server_port}/elsewhere")
+                self.send_header("Content-Length", "0" if there else "22")
+                self.end_headers()
+                if not there:
+                    self.wfile.write(b'{"lock_screen": false}')
+            do_GET = do_POST
+
+            def log_message(self, *args):
+                pass
+        servers = [http.server.HTTPServer(("127.0.0.1", 0), Answers) for _ in range(2)]
+        for server in servers:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            self.addCleanup(server.server_close)
+            self.addCleanup(server.shutdown)
+        first, second = (server.server_port for server in servers)
+        with unittest.mock.patch.object(disp, "GATEWAY", f"http://127.0.0.1:{first}"):
+            status, body = disp.post("/v1/auth/screen/lock", {})                # sent on to an address that says "nobody"
+        self.assertEqual((status, disp.hub_word(status, body)), (302, None))
+        self.assertEqual(seen, [(first, "/v1/auth/screen/lock")])
+        seen.clear()
+        # A proxy in the environment the program starts with (it is read once, at the start) is not asked either.
+        ask = ("import importlib.util as u, sys; s = u.spec_from_file_location('d', sys.argv[1]); d = u.module_from_spec(s); "
+               "s.loader.exec_module(d); d.GATEWAY = sys.argv[2]; print(d.post('/v1/auth/screen/lock', {})[0])")
+        ran = subprocess.run([sys.executable, "-I", "-B", "-c", ask, disp.__file__, f"http://127.0.0.1:{first}"], timeout=60,
+                             env={"http_proxy": f"http://127.0.0.1:{second}"}, capture_output=True, text=True)
+        self.assertEqual((ran.stdout.strip(), ran.stderr), ("302", ""))         # the hub's address, not the proxy
+        self.assertEqual([port for port, _ in seen], [first])
+
+    # The keeper.
+    def keep(self, windows, there=lambda env: True, lived=1.0, other=lambda env: True):
+        """Run the keeper over windows [(locked, exit code)]; (its exit code, what happened in order)."""
+        did, clock, left = [], [0.0], iter(windows)
+
+        def start(env):
+            nth = next(left)
+            if isinstance(nth, Exception):
+                raise nth
+            did.append("window")
+
+            def wait():
+                clock[0] += lived
+                return nth[1]
+            return type("P", (), {"pid": 41, "wait": staticmethod(wait)}), nth[0]
+
+        def sleep(seconds):
+            did.append("pause")
+            clock[0] += seconds
+        code = disp.lock_keeper(self.box.env, lambda: did.append("said"), start=start, note=lambda pid, env: did.append("note"),
+                                there=there, end=lambda env: did.append("end"), other=other, sleep=sleep, now=lambda: clock[0])
+        return code, did
+
+    def test_an_unlocked_window_ends_the_keeper_and_nothing_comes_back(self):
+        self.assertEqual(self.keep([(True, 0)]), (0, ["window", "note", "said"]))
+
+    def test_a_window_that_dies_is_followed_by_a_new_lock(self):
+        # 1: its password helper crashed; -9: killed by hand. The compositor keeps the screen shut until the new one is up.
+        for code in (1, -9, -10, 3):
+            got, did = self.keep([(True, code), (True, 0)])
+            self.assertEqual((got, did), (0, ["window", "note", "said", "pause", "window", "note"]), code)
+            self.assertNotIn("end", did)
+
+    def test_after_three_new_windows_in_a_row_the_session_ends(self):
+        got, did = self.keep([(True, 1)] * 9)
+        self.assertEqual((got, did.count("window"), did.count("pause"), did[-1]), (1, 4, 3, "end"))
+        got, did = self.keep([(True, 1), (False, 1), (False, -9), OSError("no program")])   # one that cannot lock counts too
+        self.assertEqual((got, did.count("window"), did.count("pause"), did[-1]), (1, 3, 3, "end"))
+        # Windows that stood for a while start a new row: a lock that is hit now and then never ends the session.
+        got, did = self.keep([(True, 1)] * 9 + [(True, 0)], lived=disp.STEADY)
+        self.assertEqual((got, did.count("window"), "end" in did), (0, 10, False))
+
+    def test_a_lock_that_never_came_up_is_the_callers_to_answer(self):
+        for windows, want in (([(False, 1)], 1), ([(False, 2)], 2), ([OSError("no program")], 1)):
+            got, did = self.keep(windows)
+            self.assertEqual((got, "said" in did, "end" in did), (want, False, False), windows)
+        # One that was shot or stopped while it was locking may have shut the screen already: a new one takes it over.
+        self.assertEqual(self.keep([(False, -9), (True, 0)]), (0, ["window", "pause", "window", "note", "said"]))
+
+    def test_another_lock_or_the_end_of_the_session_ends_the_keeper(self):
+        self.assertEqual(self.keep([(True, 1), (False, 2)])[0], 0)   # somebody else's lock is on the screen
+        # "Already locked", but no other keeper looks after it: this one stays, or nobody would open the shut screen.
+        alone = lambda env: False
+        self.assertEqual(self.keep([(True, 1), (False, 2), (True, 0)], other=alone)[1].count("window"), 3)
+        got, did = self.keep([(True, 1)] + [(False, 2)] * 9, other=alone)
+        self.assertEqual((got, did.count("window"), did[-1]), (1, 4, "end"))
+        got, did = self.keep([(True, 1)], there=lambda env: False)
+        self.assertEqual((got, did), (0, ["window", "note", "said"]))
+        states = iter([True, False])
+        got, did = self.keep([(True, 1)], there=lambda env: next(states))
+        self.assertEqual((got, did[-1]), (0, "pause"))               # it went during the pause
+
+    def test_another_keeper_is_one_that_runs_and_is_not_this_one(self):
+        self.assertFalse(disp.another_keeper(self.box.env, self.box.proc))     # nothing written down
+        self.box.process(40, "python3", 699)
+        self.box.process(os.getpid(), "python3", 650)
+        for keeper, want in (([40, 699], True), ([40, 1], False), ([43, 699], False), ([os.getpid(), 650], False), (None, False)):
+            self.box.note(window=[41, 700], keeper=keeper)
+            self.assertEqual(disp.another_keeper(self.box.env, self.box.proc), want, keeper)
+
+    def test_a_restarted_compositor_is_another_one(self):
+        with unittest.mock.patch.object(disp, "process", {"77": ("labwc", 5, 965), "78": ("bash", 5, 965)}.get):
+            self.assertTrue(disp.compositor_there({"LABWC_PID": "77"}))
+            self.assertFalse(disp.compositor_there({"LABWC_PID": "78"}))
+            self.assertFalse(disp.compositor_there({"LABWC_PID": "79"}))
+        self.assertFalse(disp.compositor_there(self.box.env))        # no labwc: the session's socket answers, or not
+
+    # Starting it, with real processes.
+    def program(self, code):
+        return lambda argv, **kw: subprocess.Popen([sys.executable, "-I", "-c", code, *argv[1:]], **kw)
+
+    def test_the_window_is_a_child_and_counts_as_locked_once_it_says_so(self):
+        self.assertEqual(disp.WINDOW, [word for word in disp.SWAYLOCK if word != "-f"])
+        self.assertIn("-f", disp.SWAYLOCK)
+        ready = "import os, sys; assert '-f' not in sys.argv; os.write(int(sys.argv[sys.argv.index('--ready-fd') + 1]), b'\\n'); sys.exit(7)"
+        with unittest.mock.patch.object(disp, "catches", lambda pid, sig: True):
+            child, locked = disp.start_window(dict(os.environ), self.program(ready), seconds=20)
+            self.assertEqual((locked, child.wait()), (True, 7))
+        child, locked = disp.start_window(dict(os.environ), self.program("import sys; sys.exit(2)"), seconds=20)
+        self.assertEqual((locked, child.wait()), (False, 2))
+        child, locked = disp.start_window(dict(os.environ), self.program("import time; time.sleep(60)"), seconds=1)
+        self.assertEqual((locked, child.wait()), (False, -9))        # it never said so: stopped, not trusted
+
+    def test_a_window_counts_as_locked_only_once_it_handles_the_signal(self):
+        # swaylock says ready a moment before it handles "unlock and exit"; a signal in between would kill it.
+        asked, answers = [], iter([False, False, True])
+        ready = "import os, sys, time; os.write(int(sys.argv[sys.argv.index('--ready-fd') + 1]), b'\\n'); time.sleep(60)"
+        with unittest.mock.patch.object(disp, "catches", lambda pid, sig: asked.append((pid, sig)) or next(answers)):
+            child, locked = disp.start_window(dict(os.environ), self.program(ready), seconds=20)
+        self.addCleanup(child.wait)
+        self.addCleanup(child.kill)
+        self.assertEqual((locked, child.poll()), (True, None))
+        self.assertEqual(asked, [(child.pid, disp.signal.SIGUSR1)] * 3)
+
+    def test_the_command_comes_back_when_the_screen_is_locked_and_the_keeper_stays(self):
+        kept = []
+
+        def spawn(argv, **kw):
+            self.assertEqual((argv, kw["start_new_session"]), (disp.KEEPER, True))
+            kept.append(self.program("import os, time; os.write(1, b'locked\\n'); time.sleep(60)")(argv, **kw))
+            return kept[-1]
+        got = disp.start_lock(disp.SWAYLOCK, dict(os.environ), timeout=20, spawn=spawn)
+        self.assertEqual((got.returncode, kept[0].poll()), (0, None))
+        kept[0].kill(), kept[0].wait()
+        for code, want in (("raise SystemExit(2)", 2), ("pass", 1)):   # it could not lock; it ended without a word
+            self.assertEqual(disp.start_lock(disp.SWAYLOCK, dict(os.environ), timeout=20, spawn=self.program(code)).returncode, want)
+
+        def slow(argv, **kw):
+            kept.append(self.program("import time; time.sleep(60)")(argv, **kw))
+            return kept[-1]
+        with self.assertRaises(subprocess.TimeoutExpired):             # the callers read that as "not locked"
+            disp.start_lock(disp.SWAYLOCK, dict(os.environ), timeout=0.5, spawn=slow)
+        self.assertIsNone(kept[1].poll())                              # and the keeper goes on trying
+        kept[1].kill(), kept[1].wait()
+
+    def test_a_signal_waits_until_the_window_handles_it(self):
+        os.makedirs(os.path.join(self.box.proc, "41"))
+        for mask, want in (("0000000000000200", True), ("0000000000000000", False), ("fffffffffffffdff", False)):
+            with open(os.path.join(self.box.proc, "41", "status"), "w") as f:
+                f.write(f"Name:\tswaylock\nSigCgt:\t{mask}\n")
+            self.assertEqual(disp.catches(41, 10, self.box.proc), want, mask)   # 10: SIGUSR1 on Linux
+        self.assertFalse(disp.catches(43, 10, self.box.proc))
+
+    def test_every_way_to_lock_gets_the_keeper(self):
+        import inspect
+        for command in (disp.lock, disp.boot_lock):
+            self.assertIs(inspect.signature(command).parameters["run"].default, disp.start_lock)
+        self.assertIs(inspect.signature(disp.serve).parameters["spawn"].default, disp.start_program)
+        with unittest.mock.patch.object(disp.subprocess, "Popen") as popen:
+            disp.start_program(disp.SWAYLOCK, {"A": "1"})
+            disp.start_program(["/usr/bin/swayidle"], {"A": "1"})
+        self.assertEqual([call.args[0] for call in popen.call_args_list], [disp.KEEPER, ["/usr/bin/swayidle"]])
+        self.assertEqual(disp.KEEPER[1:], ["-I", os.path.abspath(disp.__file__), "lock-keeper"])
+        with unittest.mock.patch.object(disp, "lock_keeper", return_value=2) as keeper:
+            self.assertEqual(disp.main(["lock-keeper"]), 2)
+            self.assertIs(keeper.call_args.args[1], disp.say_locked)
+
+    def test_the_session_ends_the_way_autostart_ends_it(self):
+        ran = []
+        disp.end_session({"LABWC_PID": "77"}, run=lambda argv, **kw: ran.append(argv))
+        self.assertEqual(ran, [["/usr/bin/labwc", "--exit"]])
+        self.assertIn("|| { /usr/bin/labwc --exit; exit 0; }", rd("os/rootfs/layers/desktop-pc/etc/xdg/onemind-labwc/autostart"))
+        disp.end_session({}, run=lambda *a, **k: self.fail("no labwc session: nothing to end"))
+
+
 class SessionLoop(unittest.TestCase):
     """Issue #2384 (found on the Latitude 5540, build 0.1.20261213082627): an owner's remote lock wrote lock-request but
     no swaylock came, and no swayidle ran. onemind-display.service has ProtectHome=yes, which hides /run/user, where the
@@ -754,10 +1624,12 @@ class SessionLoop(unittest.TestCase):
         lines = [l for l in rd(self.AUTOSTART).splitlines() if l and not l.startswith("#")]
         first = [i for i, l in enumerate(lines) if l.startswith("/usr/lib/onemind/onemind-display boot-lock ")]
         loop = [i for i, l in enumerate(lines) if l == "/usr/lib/onemind/onemind-display session &"]
-        bar = [i for i, l in enumerate(lines) if l.startswith("/usr/bin/waybar ")]
-        self.assertEqual((len(first), len(loop), len(bar)), (1, 1, 1))
+        panel = [i for i, l in enumerate(lines)
+                 if re.match(r"^(?:exec\s+)?(?:/usr/lib/onemind/)?onemind-panel(?:\s|[;&]|$)", l.lstrip())]
+        self.assertEqual((len(first), len(loop), len(panel)), (1, 1, 1))
+        self.assertFalse(any(re.match(r"^(?:exec\s+)?(?:/usr/bin/)?waybar(?:\s|[;&]|$)", line.lstrip()) for line in lines))
         self.assertLess(first[0], loop[0])
-        self.assertLess(loop[0], bar[0])
+        self.assertLess(loop[0], panel[0])
 
     def test_the_session_loop_serves_only_its_own_socket_and_ends_with_it(self):
         with tempfile.TemporaryDirectory() as run:
@@ -997,6 +1869,223 @@ class SavedBrightness(unittest.TestCase):
         self.assertEqual((r.returncode, r.stderr), (3, "refused\n"))      # what a real command says is kept for the line
 
 
+class BrightnessKeys(unittest.TestCase):
+    """WO-71: the brightness keys on the desktop, locked or not, through the route WO-70 made (logind)."""
+
+    UP, DOWN = True, False
+
+    def presses(self, raw, top, up, n=1):
+        out = []
+        for _ in range(n):
+            raw = disp.next_level(raw, top, up)
+            out.append(raw)
+        return out
+
+    def test_a_step_is_five_points_from_each_end(self):
+        self.assertEqual(self.presses(4800, 96000, self.UP), [9600])                 # 5 % (the Latitude) to 10 %
+        self.assertEqual(self.presses(96000, 96000, self.DOWN), [91200])             # 100 % to 95 %
+        self.assertEqual(self.presses(67200, 96000, self.UP), [72000])
+        self.assertEqual(self.presses(16320, 96000, self.UP), [19200])               # 17 %: to the next multiple of 5
+        self.assertEqual(self.presses(16320, 96000, self.DOWN), [14400])
+
+    def test_the_floor_is_five_percent_and_the_ceiling_a_hundred(self):
+        for top in (1, 3, 7, 10, 15, 100, 249, 255, 937, 96000):
+            up, down = self.presses(0, top, self.UP, 60), self.presses(top, top, self.DOWN, 60)
+            self.assertEqual((up[-1], up[-2]), (top, top), top)                      # it gets there and stays there
+            self.assertEqual(down[-1], down[-2], top)
+            self.assertGreaterEqual(down[-1] * 100, 5 * top)                         # never under 5 %, not by rounding
+            self.assertTrue(all(raw * 100 >= 5 * top for raw in up + down), top)
+            for way in (up, down):                                                   # each press moves, until the end
+                moved = way[:way.index(way[-1]) + 1]
+                self.assertEqual(len(set(moved)), len(moved), top)
+        # A level under the floor (the hardware kept it): down leaves it alone, up goes to the floor.
+        self.assertEqual(self.presses(960, 96000, self.DOWN), [960])
+        self.assertEqual(self.presses(960, 96000, self.UP), [4800])
+
+    def press(self, up, panels, code=0, allowed=lambda up, pct: True):
+        ran, logged = [], []
+        with tempfile.TemporaryDirectory() as sysfs, unittest.mock.patch.object(disp, "BACKLIGHT", sysfs), \
+                unittest.mock.patch.object(disp, "log", logged.append):
+            for name, raw, top in panels:
+                os.mkdir(os.path.join(sysfs, name))
+                for f, text in (("brightness", raw), ("max_brightness", top), ("type", "raw")):
+                    with open(os.path.join(sysfs, name, f), "w") as out:
+                        out.write(f"{text}\n")
+            self.assertEqual(disp.brightness_key(up, {}, run=lambda argv, **kw: ran.append(argv)
+                                                 or subprocess.CompletedProcess(argv, code, stdout="", stderr="no\n"),
+                                                 allowed=allowed), 0)
+        return ran, logged
+
+    PANEL = [("intel_backlight", 4800, 96000)]
+
+    def ask(self, answer, up=True, panels=None, is_configured=True, wait=0.2):
+        """One press with the real question to a gateway that answers as `answer` does: (levels set, log, questions)."""
+        asked = []
+
+        def gateway(body, wait):
+            asked.append(body)
+            return answer()
+        ran, logged = self.press(up, panels or self.PANEL, allowed=lambda up, pct: disp.key_allowed(
+            up, pct, ask=gateway, is_configured=lambda: is_configured, wait=wait))
+        return [argv[-1] for argv in ran], logged, asked
+
+    def test_a_yes_of_the_gateway_sets_the_level(self):
+        self.assertEqual(self.ask(lambda: (200, {"allowed": True})),
+                         (["9600"], [], [{"key": "brighter", "level": 10}]))
+        self.assertEqual(self.ask(lambda: (200, {"allowed": True}), up=False, panels=[("p", 96000, 96000)]),
+                         (["91200"], [], [{"key": "dimmer", "level": 95}]))
+
+    def test_a_no_sets_nothing(self):
+        for no in ((404, {}), (403, {}), (422, {}), (429, {}), (500, {}), (200, {}), (200, {"allowed": False}),
+                   (200, {"allowed": "yes"}), (200, []), (200, None), (503, {}), (503, {"error": "conflict"}), (-1, None)):
+            ran, logged, asked = self.ask(lambda: no)
+            self.assertEqual((ran, logged, len(asked)), ([], [], 1), no)
+
+    def test_without_a_gateway_the_key_works_and_leaves_one_log_line(self):
+        def late():
+            time.sleep(0.6)
+            return 404, {}
+        for why, answer in (("no answer", lambda: (0, {})), ("late", late), ("starting", lambda: (503, {"error": "unavailable"}))):
+            began = time.monotonic()
+            ran, logged, asked = self.ask(answer)
+            self.assertLess(time.monotonic() - began, 0.55, why)                   # it did not wait for the late answer
+            self.assertEqual((ran, len(logged), len(asked)), (["9600"], 1, 1), why)
+            self.assertIn("without it", logged[0])
+        self.assertLessEqual(disp.KEY_WAIT, 1.0)
+
+    def test_a_box_that_is_not_set_up_yet_is_not_asked(self):
+        ran, logged, asked = self.ask(lambda: (404, {}), is_configured=False)
+        self.assertEqual((ran, len(logged), asked), (["9600"], 1, []))
+
+    def test_the_question_fits_the_gateways_limits_on_every_panel(self):
+        for top in (1, 3, 7, 10, 15, 100, 249, 255, 937, 96000):
+            for raw in sorted({0, 1, top // 20, top // 2, top - 1, top} & set(range(top + 1))):
+                for up in (True, False):
+                    asked = []
+                    ran, _ = self.press(up, [("p", raw, top)], allowed=lambda up, pct: asked.append(pct))
+                    self.assertEqual(ran, [])                                      # None is not a yes
+                    self.assertEqual(len(asked), int(disp.next_level(raw, top, up) != raw))   # nothing to change: no question
+                    self.assertTrue(all(5 <= pct <= 100 for pct in asked), (raw, top, up, asked))
+
+    def answer_of(self, raw, close=True):
+        """key_allowed with the program's own HTTP client and decoder, against a server that sends `raw`: (it, the log,
+        what arrived)."""
+        got, logged, over = [], [], threading.Event()
+        server = socket.create_server(("127.0.0.1", 0))
+
+        def serve():
+            c = server.accept()[0]
+            with c:
+                seen = b""
+                while b"}" not in seen:
+                    seen += c.recv(65536)
+                got.append(seen)
+                c.sendall(raw)
+                if not close:
+                    over.wait(5)
+        t = threading.Thread(target=serve, daemon=True)
+        t.start()
+        with unittest.mock.patch.object(disp, "GATEWAY", f"http://127.0.0.1:{server.getsockname()[1]}"), \
+                unittest.mock.patch.object(disp, "log", logged.append):
+            try:
+                allowed = disp.key_allowed(True, 10, is_configured=lambda: True, wait=0.5)
+            finally:
+                over.set()
+                t.join(5)
+                server.close()
+        return allowed, logged, got[0]
+
+    @staticmethod
+    def http(status, body, length=None):
+        return (f"HTTP/1.1 {status} x\r\nContent-Type: application/json\r\nContent-Length: "
+                f"{len(body) if length is None else length}\r\nConnection: close\r\n\r\n").encode() + body
+
+    def test_the_real_client_takes_only_a_genuine_yes(self):
+        allowed, logged, sent = self.answer_of(self.http(200, b'{"allowed": true}'))
+        self.assertEqual((allowed, logged), (True, []))
+        head, _, body = sent.partition(b"\r\n\r\n")
+        self.assertTrue(head.startswith(b"POST /v1/system/screen-keys HTTP/1.1"))
+        self.assertEqual(json.loads(body), {"key": "brighter", "level": 10})
+        self.assertNotRegex(head.lower(), rb"\n(origin|sec-fetch-site|authorization|cookie):")
+        refusal = b'{"error": "permission_denied", "message": "no"}'
+        for why, raw in {"not JSON": self.http(200, b"<html>hello</html>"), "empty": self.http(200, b""),
+                         "not UTF-8": self.http(200, b"\xff\xfe{"), "cut short": self.http(200, b'{"allowed": tr', 900),
+                         "allowed false": self.http(200, b'{"allowed": false}'), "a word": self.http(200, b'{"allowed": "true"}'),
+                         "a list": self.http(200, b"[true]"), "not HTTP": b"hello\r\n\r\n",
+                         "403": self.http(403, refusal), "404": self.http(404, refusal), "422": self.http(422, b"x"),
+                         "429": self.http(429, b""), "500": self.http(500, b'{"error": "unavailable"}'),
+                         "a 503 that refuses": self.http(503, refusal), "a 503 that says yes": self.http(503, b'{"allowed": true}'),
+                         "a 503 that is not JSON": self.http(503, b"busy")}.items():
+            self.assertEqual(self.answer_of(raw)[:2], (False, []), why)
+
+    def test_the_real_client_goes_on_without_a_gateway_only_when_none_answers(self):
+        busy = self.http(503, b'{"error": "unavailable", "message": "starting"}')
+        for why, raw, close in (("unavailable", busy, True), ("closed without a word", b"", True), ("silent", b"", False),
+                                ("the text never comes", self.http(200, b"", 17), False)):
+            allowed, logged, _ = self.answer_of(raw, close)
+            self.assertEqual((allowed, len(logged)), (True, 1), why)
+        refusal = self.http(403, b"", 17)                                          # a no counts before its text is there
+        self.assertEqual(self.answer_of(refusal, close=False)[:2], (False, []))
+        free = socket.create_server(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+        free.close()
+        logged = []
+        with unittest.mock.patch.object(disp, "GATEWAY", f"http://127.0.0.1:{port}"), \
+                unittest.mock.patch.object(disp, "log", logged.append):
+            self.assertTrue(disp.key_allowed(True, 10, is_configured=lambda: True))     # nobody listens
+        self.assertEqual(len(logged), 1)
+
+    def test_a_question_that_breaks_is_not_a_missing_gateway(self):
+        def breaks():
+            raise RuntimeError("made up")
+        with unittest.mock.patch.object(threading, "excepthook"):
+            self.assertEqual(self.ask(breaks)[:2], ([], []))
+
+    def test_a_key_asks_logind_for_the_next_level(self):
+        ran, logged = self.press(self.UP, [("intel_backlight", 4800, 96000)])
+        self.assertEqual((ran, logged), ([[*SavedBrightness.SET, "intel_backlight", "9600"]], []))
+        self.assertEqual(self.press(self.DOWN, [("intel_backlight", 4800, 96000)]), ([], []))    # at the floor already
+        self.assertEqual(self.press(self.UP, [("intel_backlight", 96000, 96000)]), ([], []))
+
+    def test_no_panel_does_nothing_and_logs_nothing(self):
+        self.assertEqual(self.press(self.UP, []), ([], []))
+        self.assertEqual(self.press(self.DOWN, []), ([], []))
+
+    def test_a_refusal_or_an_unreadable_level_is_one_log_line(self):
+        ran, logged = self.press(self.UP, [("intel_backlight", 4800, 96000)], code=1)
+        self.assertEqual((len(ran), len(logged)), (1, 1))
+        self.assertIn("exit code 1", logged[0])
+        ran, logged = self.press(self.UP, [("intel_backlight", "?", 96000)])
+        self.assertEqual((len(ran), len(logged)), (0, 1))
+
+    def test_the_program_takes_the_two_fixed_words_and_nothing_after_them(self):
+        got = []
+        with unittest.mock.patch.object(disp, "brightness_key", lambda up, env: got.append(up) or 0), \
+                unittest.mock.patch("sys.stderr"):
+            self.assertEqual((disp.main(["brightness-up"]), disp.main(["brightness-down"])), (0, 0))
+            self.assertEqual((disp.main(["brightness-up", "100"]), disp.main(["brightness"])), (2, 2))
+        self.assertEqual(got, [True, False])
+
+    def test_only_the_two_brightness_keys_work_at_the_lock(self):
+        from xml.etree import ElementTree
+        rc = ElementTree.fromstring(rd("os/rootfs/layers/desktop-pc/etc/xdg/onemind-labwc/rc.xml").encode())
+        locked = {k.get("key"): [dict(a.attrib) for a in k] for k in rc.iter("keybind") if "allowWhenLocked" in k.attrib}
+        self.assertEqual(locked, {
+            f"XF86MonBrightness{key}": [{"name": "Execute", "command": f"/usr/lib/onemind/onemind-display brightness-{word}"}]
+            for key, word in (("Up", "up"), ("Down", "down"))})
+
+    def test_a_held_key_runs_one_step_at_a_time(self):
+        # labwc repeats a held key about 25 times a second, also at the lock: flock lets one step run and drops the rest,
+        # before Python starts, so holding a key cannot pile up programs.
+        lines = [l.strip() for l in rd("os/rootfs/layers/onemind/usr/lib/onemind/onemind-display").splitlines()
+                 if l.strip() and not l.startswith("#")]
+        run = "/usr/lib/onemind/gateway/venv/bin/python3 -I /usr/lib/onemind/onemind_display.py \"$@\""
+        self.assertEqual(lines, ['case "${1:-}" in brightness-up|brightness-down)',
+                                 'exec /usr/bin/flock --nonblock "${XDG_RUNTIME_DIR:?}/onemind-brightness.lock" ' + run + " ;;",
+                                 'session) exec /usr/bin/python3 -I /usr/lib/onemind/onemind_display.py "$@" ;;',
+                                 "esac", "exec " + run])
+
+
 class IdleDefault(unittest.TestCase):
     """Issue #2384: a box nobody changed locks after 10 minutes without input and before it sleeps."""
 
@@ -1024,3 +2113,114 @@ class IdleDefault(unittest.TestCase):
     def test_a_missing_state_folder_does_not_stop_the_session(self):
         run = lambda argv, **kw: subprocess.CompletedProcess(argv, 0, stdout="[]", stderr="")
         self.assertFalse(disp.publish({}, out="/nonexistent/onemind-display/outputs.json", run=run))
+
+
+class DesktopIdle(unittest.TestCase):
+    def test_one_swayidle_and_seat_observer_before_output_work(self):
+        with tempfile.TemporaryDirectory() as directory:
+            ready = os.path.join(directory, "screen-ready")
+            conf = os.path.join(directory, "swayidle.conf")
+            lock = "'/usr/lib/onemind/onemind-display lock'"
+            original = f"timeout 600 {lock}\nbefore-sleep {lock}\ntimeout 900 'wlopm --off *'\n"
+            with open(conf, "w") as stream:
+                stream.write(original)
+            order, children, acknowledgements = [], [], []
+            profile = "a" * 32
+            active = {"state": "live", "profile": profile, "idle_seconds": 300}
+            disabled = {"state": "live", "profile": profile, "idle_seconds": 0}
+            seats = iter([active, None, active, disabled, disabled])
+
+            def spawn(argv, env):
+                self.assertFalse(any(p.alive for p in children))
+                children.append(FakeProc(argv))
+                return children[-1]
+
+            with unittest.mock.patch.object(disp, "publish"), unittest.mock.patch.object(disp, "lock_requested"):
+                disp.serve(directory, sleep=lambda _: None, spawn=spawn, find=lambda: (directory, "wayland-0"),
+                           screens=lambda _: order.append("outputs"), rounds=5, desktop_ready=ready,
+                           watch_seat=lambda _: order.append("seat"), read_seat=lambda: next(seats),
+                           acknowledge=lambda path, payload, **kw: acknowledgements.append(payload))
+            with open(children[0].argv[-1]) as stream:
+                self.assertEqual(stream.read(), original.replace("timeout 600", "timeout 300"))
+            self.assertEqual(children[1].argv[-1], conf)
+            self.assertEqual(acknowledgements, [{"profile": profile, "seconds": 300, "covered": False}])
+            self.assertEqual(order, ["seat", "outputs"] * 5)
+
+    def test_kiosk_does_not_query_or_acknowledge_desktop_idle(self):
+        abort = lambda *a, **k: self.fail("kiosk requested desktop idle")
+        with unittest.mock.patch.object(disp, "publish"):
+            disp.serve("/nonexistent", find=lambda: ("/run", "wayland-0"), screens=lambda env: None,
+                       rounds=1, sleep=lambda _: None, read_seat=abort, acknowledge=abort)
+
+
+class PamEndReceipt(unittest.TestCase):
+    def test_pam_finds_only_the_verified_seat_after_a_restart(self):
+        import io
+        from pathlib import Path
+
+        uid = os.getuid()
+        with tempfile.TemporaryDirectory() as parent:
+            runtime = Path(parent) / str(uid)
+            runtime.mkdir(mode=0o700)
+            seat = runtime / "onemind-desktop-new"
+            seat.mkdir(mode=0o700)
+            (seat / "screen-ready").touch(mode=0o600)
+            self.assertIsNone(disp.pam_end_receipt(str(runtime), uid))
+
+            receipt = seat / "desktop-end-complete"
+            with os.fdopen(os.open(receipt, os.O_WRONLY | os.O_CREAT, 0o600), "w") as file:
+                file.write("d" * 32)
+            sent = []
+            self.assertEqual(disp.unlock(io.BytesIO(b"synthetic password\0"),
+                                         post=lambda _path, body: (sent.append(body) or 200, {}),
+                                         receipt=lambda: disp.pam_end_receipt(str(runtime), uid)), 0)
+            self.assertEqual(sent[0]["completed_end"], "d" * 32)
+            (seat / "desktop-ending").touch(mode=0o600)
+            self.assertIsNone(disp.pam_end_receipt(str(runtime), uid))
+            (seat / "desktop-ending").unlink()
+            receipt.chmod(0o644)
+            self.assertIsNone(disp.pam_end_receipt(str(runtime), uid))
+            receipt.chmod(0o600)
+            other = runtime / "onemind-desktop-other"
+            other.mkdir(mode=0o700)
+            (other / "screen-ready").touch(mode=0o600)
+            self.assertIsNone(disp.pam_end_receipt(str(runtime), uid))
+
+
+class DesktopRestartInterlock(unittest.TestCase):
+    def test_switch_keeper_and_restart_do_not_uncover_the_old_compositor(self):
+        from pathlib import Path
+
+        native = Path(ROOT) / "os/rootfs/layers/desktop-pc/usr/lib/onemind"
+        nonce, grant = "a" * 32, "x" * 43
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(sys, "path", [str(native), *sys.path]):
+            import onemind_screen_handoff as handoff
+
+            old = Path(tmp) / "onemind-desktop-old"
+            fresh = Path(tmp) / "onemind-desktop-new"
+            old.mkdir(mode=0o700)
+            fresh.mkdir(mode=0o700)
+            env = {"ONEMIND_SCREEN_READY": str(old / "screen-ready")}
+            new_env = {"ONEMIND_SCREEN_READY": str(fresh / "screen-ready")}
+            request = unittest.mock.Mock(return_value=(204, {}))
+            with handoff.publication_lock(old / "screen-ready", "desktop-switch-keeper"):
+                with self.assertRaises(BlockingIOError):
+                    disp.request_desktop_restart(env, nonce, request)
+            request.assert_not_called()
+
+            self.assertFalse(disp.request_desktop_restart(env, nonce, lambda *_, **__: (404, {})))
+            self.assertTrue(handoff.end_is_clear(old / "screen-ready"))
+            self.assertTrue(disp.request_desktop_restart(env, nonce, request))
+            self.assertFalse(handoff.end_is_clear(old / "screen-ready"))
+            cleanup = unittest.mock.Mock(return_value=True)
+            ask = lambda path, _body=None: (200, {"switch": nonce}) if path == handoff.STATE else (204, {})
+            self.assertFalse(handoff.prepare_switch(env, nonce, grant, cleanup, ask))
+            cleanup.assert_not_called()
+
+            duplicate = lambda *_, **__: (208, {})
+            self.assertTrue(disp.request_desktop_restart(env, nonce, duplicate))
+            self.assertFalse(handoff.end_is_clear(old / "screen-ready"))
+            self.assertTrue(disp.request_desktop_restart(new_env, nonce, duplicate))
+            self.assertTrue(handoff.end_is_clear(fresh / "screen-ready"))
+            self.assertTrue(handoff.prepare_switch(new_env, nonce, grant, cleanup, ask))
+            cleanup.assert_called_once()

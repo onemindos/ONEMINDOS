@@ -37,7 +37,7 @@ function RegisteredApp({ appId, route, fallback }: { appId: string; route: strin
   if (app.id === 'weather') return <WeatherScreen />;
   if (app.id === 'calculator') return <CalculatorScreen />;
   if (app.id === 'clock') return <ClockScreen />;
-  if (app.id === 'media' || app.id === 'news' || app.id === 'library') return <NativeLibrary kind={app.id} />;
+  if (app.id === 'media' || app.id === 'news') return <NativeLibrary kind={app.id} />;
   if (app.state === 'existing' && app.route !== `/apps/${app.id}`) return <Navigate to={app.route} replace />;
   if (app.id === 'calls' && app.state === 'existing') {
     // Capture permission is scoped to this freshly loaded document by the gateway.

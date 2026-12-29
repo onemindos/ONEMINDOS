@@ -181,12 +181,16 @@ export interface InstalledApp {
   app: CatalogApp;
   node: string;
   state: InstalledRunState;
-  /** When the hub last heard about this app's health. */
-  checked_at: string;
+  /** When the hub last heard about this app's health; absent when that is not known. */
+  checked_at?: string;
   /** PROPOSED per-app URL behind the gateway login (PD-02). */
   url?: string;
   /** Replaces "behind the OneMind sign-in" (and its lock) when `url` is not behind it, e.g. a v0 hub's direct app port. */
   url_note?: string;
+  /** "Open" does something from here even without a `url`: a window, or a message that says where the app opens. */
+  can_open?: boolean;
+  /** Short text for the list when there is no `url` ("No page of its own"); `url_note` is then the whole reason. */
+  url_label?: string;
   update?: ReleaseNote;
   data_size?: string;
   last_backup?: string | null;
@@ -250,4 +254,5 @@ export interface Collection {
 export type LoadState =
   | { kind: 'loading' }
   | { kind: 'error'; code: string; message: string }
-  | { kind: 'ready'; fetched_at: string; stale?: boolean };
+  /** `refresh_error`: the hub answers, but could not refresh this list; the last copy shows. */
+  | { kind: 'ready'; fetched_at?: string; stale?: boolean; refresh_error?: string };

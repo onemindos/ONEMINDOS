@@ -80,14 +80,10 @@ describe('Fabric wire', () => {
     expect(result.current.count).toBe(0);
   });
 
-  it('is reachable from the desktop settings after enabling the Spaces desktop', async () => {
-    renderApp({ token: 'owner-demo', route: '/settings/desktop' });
-    expect(await screen.findByRole('checkbox', { name: 'Spaces desktop' })).not.toBeChecked();
-    expect(screen.queryByRole('link', { name: 'Open NATS Fabric' })).not.toBeInTheDocument();
-    const user = userEvent.setup();
-    await user.click(screen.getByRole('checkbox', { name: 'Spaces desktop' }));
-    await user.click(screen.getByRole('link', { name: 'Open NATS Fabric' }));
-    expect(await screen.findByRole('heading', { name: 'NATS Fabric' })).toBeVisible();
+  it('is a part of Fabric on every desktop, also the classic one', async () => {
+    renderApp({ token: 'owner-demo', route: '/fabric' });
+    await userEvent.setup().click(await screen.findByRole('link', { name: 'Live events' }));
+    expect(await screen.findByRole('heading', { name: 'Live events' })).toBeVisible();
     expect(screen.getByText('Fabric needs a real hub.')).toBeVisible();
     expect(screen.getByText('No events received yet.')).toBeVisible();
   });

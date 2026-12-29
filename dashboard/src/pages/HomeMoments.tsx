@@ -82,7 +82,7 @@ function LiveMoments({ token }: { token: string }) {
           {(s) => (
             <section aria-label="Moment settings">
               <label>Pushes a day from things that need you{' '}
-                <select className="om-input" value={s.push_limit ?? 3} disabled={busy}
+                <select value={s.push_limit ?? 3} disabled={busy}
                   onChange={(e) => void save({ muted: s.muted ?? [], push_limit: Number(e.target.value) })}>
                   {[0, 1, 2, 3].map((n) => <option key={n} value={n}>{n}</option>)}
                 </select>

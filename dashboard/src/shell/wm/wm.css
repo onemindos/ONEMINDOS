@@ -3,17 +3,51 @@
 .wm-stage[hidden], .wm-frame[hidden] { display: none; }
 .wm-stage .wm-frame { position: absolute; }
 .wm-frame .dsk-window-bar { justify-content: flex-end; gap: var(--om-space-2); }
-.wm-move { flex: 1; align-self: stretch; border: 0; background: transparent; cursor: move; touch-action: none; }
+/* Never smaller than the app needs, and then still inside the stage, also after the screen got smaller. */
+.wm-frame:not([data-full], [data-tiled]) {
+  min-width: min(100%, var(--wm-min-w)); min-height: min(100%, var(--wm-min-h));
+  left: min(var(--wm-x), 100% - min(100%, var(--wm-min-w))) !important; top: min(var(--wm-y), 100% - min(100%, var(--wm-min-h))) !important;
+}
+/* The whole title bar moves the window; what stands on it lies above. */
+.wm-move { position: absolute; inset: 0; z-index: 0; border: 0; background: transparent; cursor: move; touch-action: none; border-radius: inherit; }
+.wm-frame .wm-titlebar > :not(.wm-move) { position: relative; z-index: 1; }
+.wm-frame .wm-titlebar > .wm-title { flex: 1; pointer-events: none; }
 .wm-move:focus-visible, .wm-edge:focus-visible { outline: 2px solid var(--om-color-focus); outline-offset: -2px; }
-.wm-edge { position: absolute; padding: 0; border: 0; background: transparent; touch-action: none; z-index: 3; }
-.wm-edge[data-edge^="n"] { top: 0; }
-.wm-edge[data-edge^="s"] { bottom: 0; }
-.wm-edge[data-edge$="e"] { right: 0; }
-.wm-edge[data-edge$="w"] { left: 0; }
-.wm-edge:is([data-edge="s"], [data-edge="n"]) { left: 12px; right: 12px; height: 7px; cursor: ns-resize; }
-.wm-edge:is([data-edge="w"], [data-edge="e"]) { top: 12px; bottom: 12px; width: 7px; cursor: ew-resize; }
-.wm-edge:is([data-edge="nw"], [data-edge="se"]) { width: 16px; height: 16px; cursor: nwse-resize; }
-.wm-edge:is([data-edge="ne"], [data-edge="sw"]) { width: 16px; height: 16px; cursor: nesw-resize; }
+/* The handles reach a few pixels out of the frame, so a round corner cuts nothing off and the edge is easy to catch.
+   Inside they are narrow: the scroll bar and the buttons stay free. */
+.wm-frame.wm-frame { overflow: visible; }
+.wm-frame > .wm-titlebar { border-radius: calc(var(--dsk-radius-window) - 1px) calc(var(--dsk-radius-window) - 1px) 0 0; }
+.wm-frame > .dsk-window-body { border-radius: 0 0 calc(var(--dsk-radius-window) - 1px) calc(var(--dsk-radius-window) - 1px); }
+.wm-edge { --out: 8px; --in: 4px; --corner: 26px; position: absolute; padding: 0; border: 0; background: transparent; touch-action: none; z-index: 3; }
+.wm-edge[data-edge^="n"] { top: calc(-1 * var(--out)); }
+.wm-edge[data-edge^="s"] { bottom: calc(-1 * var(--out)); }
+.wm-edge[data-edge$="e"] { right: calc(-1 * var(--out)); }
+.wm-edge[data-edge$="w"] { left: calc(-1 * var(--out)); }
+.wm-edge:is([data-edge="s"], [data-edge="n"]) { left: 14px; right: 14px; height: calc(var(--out) + var(--in)); cursor: ns-resize; }
+.wm-edge:is([data-edge="w"], [data-edge="e"]) { top: 14px; bottom: 14px; width: calc(var(--out) + var(--in)); cursor: ew-resize; }
+.wm-edge:is([data-edge="nw"], [data-edge="se"], [data-edge="ne"], [data-edge="sw"]) { z-index: 4; width: var(--corner); height: var(--corner); cursor: nwse-resize; }
+.wm-edge:is([data-edge="ne"], [data-edge="sw"]) { cursor: nesw-resize; }
+/* The close button is near the upper corner, so that handle reaches less far in. */
+.wm-edge:is([data-edge="nw"], [data-edge="ne"]) { --corner: 16px; }
+@media (pointer: coarse) {
+  .wm-edge { --out: 14px; --corner: 38px; }
+  .wm-edge:is([data-edge="nw"], [data-edge="ne"]) { --corner: 22px; }
+}
+/* Where the window lands if it is let go now. */
+.wm-landing {
+  position: absolute; pointer-events: none; box-sizing: border-box; border-radius: var(--dsk-radius-window);
+  border: 2px solid var(--om-color-focus); background: color-mix(in srgb, var(--om-color-focus) 22%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .wm-landing { animation: wm-landing var(--dsk-t-fast, 120ms) var(--dsk-ease, ease-out); }
+  @keyframes wm-landing { from { opacity: 0; transform: scale(.98); } }
+}
+/* Text can be selected inside an app and on a page, never on the desktop, the bar, the dock or a frame, so a press beside a handle selects nothing. */
+.dsk { -webkit-user-select: none; user-select: none; }
+.dsk :is(.dsk-window-body, .spaces-panel-body, .spaces-page, main.dsk-desktop, .om-dialog, input, textarea, [contenteditable]) { -webkit-user-select: text; user-select: text; }
+/* While something is dragged nothing is selected, and the pointer keeps the shape of what it holds. */
+[data-wm-drag] * { -webkit-user-select: none !important; user-select: none !important; cursor: var(--wm-cursor) !important; }
+[data-wm-drag] :is(iframe, canvas) { pointer-events: none; }
 .dsk-dock-item[data-open]::after { content: ''; width: 5px; height: 5px; border-radius: 50%; background: var(--om-color-focus); position: absolute; bottom: 0; }
 @media (prefers-reduced-motion: no-preference) {
   ::view-transition-old(wm-dismiss) { animation: wm-dismiss var(--dsk-t-fast, 120ms) ease-in both; }
@@ -44,3 +78,5 @@
   flex: 1 1 auto; min-height: 0; overflow-y: hidden;
   margin-bottom: calc(var(--dsk-dock-h) + var(--om-space-3) + var(--om-space-3) + var(--dsk-jobs-reserve, 0px) + env(safe-area-inset-bottom, 0px));
 }
+/* Wholly behind another window: its shadow would only add up with the others, to a black edge around the front one. */
+.wm-frame[data-unseen] { box-shadow: none; }

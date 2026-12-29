@@ -37,7 +37,7 @@ func (f CollectorFacts) Mirror(ctx context.Context, mount string) (*storage.Mirr
 // Disks implements Facts.
 func (f CollectorFacts) Disks(ctx context.Context, m *storage.Mirror) ([]storage.Disk, error) {
 	ds, err := f.C.Inventory(ctx, m)
-	if err == nil && m != nil && m.State != storage.StateUnavailable {
+	if err == nil && m != nil && m.BtrfsMounted() {
 		f.C.LUKS(ctx, m, ds)
 	}
 	return ds, err

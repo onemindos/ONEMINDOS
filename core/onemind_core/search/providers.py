@@ -27,6 +27,7 @@ from ..files import paths
 from ..files.access import is_person, parse_root, person_access
 from ..files.errors import FilesError
 from ..files.index import IndexRootRow, IndexRow
+from ..files.visibility import system_artifact
 from ..identity import scopes as sc
 from ..tips import TipsService
 from . import pdftext
@@ -103,7 +104,7 @@ class FilesProvider(Provider):
                 q = q.where(IndexRow.revision > after)
             with db.session() as s:
                 for row in s.scalars(q.execution_options(yield_per=1000)):
-                    if row.deleted or row.type not in FILE_TYPES:
+                    if row.deleted or row.type not in FILE_TYPES or system_artifact(row.path):
                         w.delete(row.file_id)
                     else:
                         w.put(self._item(row, self._pdf_for(w, row, budget)))
@@ -140,7 +141,7 @@ class FilesProvider(Provider):
         with self.files.index.db.session() as s:
             rows = list(s.scalars(select(IndexRow).where(IndexRow.file_id.in_(take), IndexRow.root == root)))
         for row in rows:
-            if not row.deleted and self._is_pdf(row):
+            if not row.deleted and not system_artifact(row.path) and self._is_pdf(row):
                 w.put(self._item(row, self._pdf_text(row)))
         w.set_cursor(f"pdf-todo:{root}", json.dumps(rest) if rest else None)
 
@@ -152,6 +153,8 @@ class FilesProvider(Provider):
             seen: dict[str, bool] = {}
 
             def by_role(item: Item) -> bool:
+                if system_artifact(item.key):
+                    return False
                 if item.scope not in seen:
                     try:
                         seen[item.scope] = person_access(p, parse_root(item.scope)).read
@@ -162,6 +165,8 @@ class FilesProvider(Provider):
         grants = [(g.root, paths.split_path(g.path)) for g in self.files.grants_for(p)]  # agents only; else none
 
         def by_grant(item: Item) -> bool:
+            if system_artifact(item.key):
+                return False
             try:
                 parts = paths.split_path(item.key)
             except FilesError:

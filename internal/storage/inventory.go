@@ -135,7 +135,7 @@ func ParseLsblk(data []byte, set *Mirror) ([]Disk, error) {
 		return nil, fmt.Errorf("lsblk JSON: %w", err)
 	}
 	members := map[string]bool{}
-	if set != nil && set.State != StateUnavailable {
+	if set != nil && set.BtrfsMounted() {
 		if set.UUID != "" {
 			members[set.UUID] = true
 		}

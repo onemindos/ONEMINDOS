@@ -34,8 +34,8 @@ describe('dock order (final design 01)', () => {
     expect(dockSplit([item('home'), { ...item('map'), label: 'Map', badge: 2 }], ['home', 'map'], true).dock[1]).toMatchObject({ label: 'Map', badge: 2 });
   });
 
-  it('the registry order is the Atlas default: Home, Map, Approvals, Files, Market, Backups (Protect), Machines', () => {
-    expect(dockOrder()).toEqual(['home', 'map', 'approvals', 'files', 'market', 'backups', 'machines']);
+  it('the registry order is the Atlas default: Home, Map, Approvals, Files, Market, Backups (Protect), Fabric', () => {
+    expect(dockOrder()).toEqual(['home', 'map', 'approvals', 'files', 'market', 'backups', 'fabric']);
   });
 });
 
@@ -134,10 +134,10 @@ describe('the desktop shell, wired to the hub', () => {
     const dock = await screen.findByRole('navigation', { name: 'Main' }, T);
     const first = dock.querySelector('.dsk-dock-item');
     expect(first).toHaveAccessibleName(/^OneMind launcher/);
-    await within(dock).findByRole('link', { name: /Machines/ }, T); // Pro places appear once the role is known
+    await within(dock).findByRole('link', { name: /Fabric/ }, T); // Pro places appear once the role is known
     const places = [...dock.querySelectorAll('a.dsk-dock-item .dsk-dock-label')].map((l) => l.textContent);
-    expect(places.slice(0, 7)).toEqual(['Home', 'Map', 'Approvals', 'Files', 'Market', 'Backups', 'Machines']);
-    expect(within(dock).getByRole('link', { name: 'Map' })).toHaveAttribute('href', MAP_PATH);
+    expect(places.slice(0, 7)).toEqual(['Home', 'OneMap', 'Approvals', 'Files', 'Market', 'Backups', 'Fabric']);
+    expect(within(dock).getByRole('link', { name: 'OneMap' })).toHaveAttribute('href', MAP_PATH);
     // The old bright per-screen colours are gone: tiles carry no inline hue.
     expect(dock.querySelector('.dsk-tile[style*="--dsk-tile-a"]')).toBeNull();
   });

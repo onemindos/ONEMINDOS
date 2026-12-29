@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # One media job (task I21). Runs inside onemind-media@.service: no network, no /data, a private /tmp, a dynamic user,
 # memory and time limits. The connection carries one header line, then the file's bytes:
-#     thumb <64-1024> | exif | media | strip
+#     thumb <64-2048> | exif | media | strip
 # Answer: "OK\n" and the result, or "ERR\n" and nothing (the reason goes to the journal). The verbs and their arguments
 # are fixed here; the caller can pick a verb and a size and nothing else, so it cannot make this run another program.
 set -eu
@@ -13,7 +13,7 @@ IFS=' ' read -r verb px extra || fail "no header"
 [ -z "${extra:-}" ] || fail "bad header"
 case "$verb" in
   thumb) case "$px" in ''|*[!0-9]*) fail "bad size" ;; esac
-         [ "${#px}" -le 4 ] && [ "$px" -ge 64 ] && [ "$px" -le 1024 ] || fail "bad size" ;;
+         [ "${#px}" -le 4 ] && [ "$px" -ge 64 ] && [ "$px" -le 2048 ] || fail "bad size" ;;
   exif|media|strip) [ -z "${px:-}" ] || fail "bad header" ;;
   *) fail "unknown verb" ;;
 esac

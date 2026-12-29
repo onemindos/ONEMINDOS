@@ -5,6 +5,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { openScreen, renderApp, seriousViolations } from './test/helpers';
+import { withClassicDesktop } from './test/spacesHub';
 
 const T = { timeout: 4000 };
 
@@ -12,6 +13,8 @@ describe('sign-in', () => {
   it('rejects an unknown token and signs in the owner', async () => {
     const u = userEvent.setup();
     renderApp();
+    await u.click(screen.getByRole('button', { name: 'Need help?' }));
+    await u.click(screen.getByRole('button', { name: 'Sign in with an access token' }));
     await u.type(screen.getByLabelText('Access token'), 'nope');
     await u.click(screen.getByRole('button', { name: 'Sign in' }));
     expect(await screen.findByText(/not accepted/)).toBeInTheDocument();
@@ -46,7 +49,7 @@ describe('Home', () => {
       }
       return Response.json({ error: 'not_found', message: 'Unavailable' }, { status: 404 });
     });
-    vi.stubGlobal('fetch', fetch);
+    vi.stubGlobal('fetch', withClassicDesktop(fetch));
     try {
       const firstClient = renderApp({ token: 'owner-demo', route: '/installed', mock: false });
       const dock = within(await screen.findByRole('navigation', { name: 'Main' }, T));
@@ -296,5 +299,5 @@ it('a 401 from the hub signs the person out', async () => {
   const { getApi } = renderApp({ token: 'owner-demo', route: '/nodes' });
   await screen.findByRole('list', { name: 'Nodes' }, T);
   (getApi() as unknown as { principal: undefined }).principal = undefined;
-  await waitFor(() => expect(screen.getByLabelText('Access token')).toBeInTheDocument(), { timeout: 15_000 });
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'Sign in to OneMind' })).toBeInTheDocument(), { timeout: 15_000 });
 }, 20_000);

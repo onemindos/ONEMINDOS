@@ -95,7 +95,7 @@ function LiveFleet({ token, owner }: { token: string; owner: boolean }) {
       })}</ul>}
       {owner && !active && <form onSubmit={(e) => { e.preventDefault(); if (VERSION.test(version.trim())) void file('os.rollout.start', { version: version.trim() }, `Roll out ${version.trim()}`); }}>
         <label htmlFor="rollout-version">Version to roll out</label>{' '}
-        <input id="rollout-version" className="om-input" value={version} onChange={(e) => setVersion(e.target.value)} placeholder="for example 1.3.0" autoComplete="off" />{' '}
+        <input id="rollout-version" value={version} onChange={(e) => setVersion(e.target.value)} placeholder="for example 1.3.0" autoComplete="off" />{' '}
         <Button type="submit" disabled={busy || !VERSION.test(version.trim())}>Ask to start a rollout</Button>
         <p className="om-note">Default waves: 10 %, then 50 %, then everyone. It pauses on the first machine that fails.</p>
       </form>}

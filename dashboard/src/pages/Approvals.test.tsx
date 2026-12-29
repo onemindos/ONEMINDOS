@@ -13,6 +13,7 @@ import { toActionPlan } from '../data/adapters';
 import { PASSKEY_NOT_USED, PASSKEY_UNAVAILABLE, approveWithStepUp } from '../lib/approve';
 import { getPasskey, webauthnSupported } from '../lib/webauthn';
 import { SessionProvider } from '../session';
+import { withClassicDesktop } from '../test/spacesHub';
 
 vi.mock('../lib/webauthn', async (orig) => ({
   ...(await orig<typeof import('../lib/webauthn')>()),
@@ -80,7 +81,7 @@ describe('Approvals page', () => {
       change: 'create',
       record: { kind: 'note', title: 'Garden proposal', body: 'Add a watering schedule.', shared_roles: ['adult'], shared_agents: [] },
     }), { headers: { 'Content-Type': 'application/json' } }));
-    vi.stubGlobal('fetch', fetch);
+    vi.stubGlobal('fetch', withClassicDesktop(fetch));
     try {
       const { calls } = setup({ who: { action: { type: 'builtin_record.change' as Action['type'],
         params: { app_id: 'notes', change: 'create' }, plan: null, plan_sha256: undefined } } });
@@ -91,6 +92,22 @@ describe('Approvals page', () => {
         expect.arrayContaining([expect.stringMatching(/\/v1\/builtin-apps\/notes\/record-requests\/act-plan$/)]),
       ]));
       expect(calls).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([
+    [{ from_version: null }, 'Bring this deleted item back as it was.'],
+    [{ from_version: 2 }, /Make version 2 the newest version\./],
+  ])('says what bringing a built-in record back will do: %j', async (extra, words) => {
+    vi.stubGlobal('fetch', withClassicDesktop(vi.fn(async () => new Response(JSON.stringify({
+      change: 'restore', record_id: 'rec-1', version: 4, ...extra,
+    }), { headers: { 'Content-Type': 'application/json' } }))));
+    try {
+      setup({ who: { action: { type: 'builtin_record.change' as Action['type'],
+        params: { app_id: 'notes', change: 'restore', record_id: 'rec-1' }, plan: null, plan_sha256: undefined } } });
+      expect(await screen.findByText(words, {}, T)).toBeInTheDocument();
     } finally {
       vi.unstubAllGlobals();
     }

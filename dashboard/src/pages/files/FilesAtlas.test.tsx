@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Atlas Files (07): the sidebar of spaces, disks and backup destinations, facts about backup runs read from
-// backups/status and /runs, the footer, the drop zone and the per-file copy count (by the box's own change time, never mtime).
+// Places, window-wide uploads, and backup facts from the hub's own runs and file change times.
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
@@ -17,7 +16,7 @@ const LAST = '2026-11-21T02:10:00Z';
 const NEXT = '2026-11-22T02:10:00Z';
 const roots = [
   { root: 'home:owner', kind: 'home', name: 'My files', path: '/', access: 'read-write', writable: true, used_bytes: 2000, quota_bytes: null, free_bytes: 5_000_000 },
-  { root: 'shared', kind: 'shared', name: 'Family', path: '/', access: 'read-write', writable: true, used_bytes: 1000, quota_bytes: null, free_bytes: 5_000_000 },
+  { root: 'shared', kind: 'shared', name: 'Shared', path: '/', access: 'read-write', writable: true, used_bytes: 1000, quota_bytes: null, free_bytes: 5_000_000 },
 ];
 const entries = [
   { name: 'Seeds', path: '/Seeds', type: 'dir', size: null, mtime: '2026-11-19T10:00:00Z' },
@@ -63,7 +62,10 @@ function mount(opts: { backups?: unknown; runs?: unknown; backupsStatus?: number
   render(<MemoryRouter initialEntries={['/files']}><SessionProvider deps={{ mock: false, makeApi: () => api, knownPrincipal: () => (opts.noPrincipal ? undefined : DEMO_TOKENS[token]) }}><App mock={false} /></SessionProvider></MemoryRouter>);
   return calls;
 }
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  window.localStorage.removeItem('onemind.files.view');
+  vi.unstubAllGlobals();
+});
 
 describe('backup facts', () => {
   const now = Date.parse(LAST);
@@ -87,48 +89,50 @@ describe('backup facts', () => {
 });
 
 describe('Atlas Files', () => {
-  it('shows spaces, disks, destinations and the last primary run, and no per-file copy claim', async () => {
-    mount();
-    const nav = await screen.findByRole('navigation', { name: 'Places' });
-    const spaces = within(nav).getByRole('list', { name: 'Spaces' });
-    expect(within(spaces).getByRole('button', { name: /My files/ })).toHaveAttribute('aria-pressed', 'true');
-    expect(await within(nav).findByText('hub NVMe')).toBeInTheDocument();
-    expect(within(nav).getByText(/Health ok · 41 °C/)).toBeInTheDocument();
-    expect(await within(nav).findByText('rosa-box')).toBeInTheDocument();
-    await screen.findByRole('button', { name: 'Preview plan.pdf' });
-    expect(await screen.findByText(/Last backup to black-usb at/, { selector: '.dash-files-foot span' })).toBeInTheDocument();
-    expect(screen.getByText('Also set up: rosa-box (daily, not checked here)')).toBeInTheDocument();
-    expect(within(nav).getByText(/daily, not checked here/)).toBeInTheDocument();
-    // No per-file claim anywhere: mtime can be backdated.
-    expect(screen.queryByRole('columnheader', { name: 'Copies' })).toBeNull();
+  it('opens at the permitted places and links to storage and backup details from the footer', async () => {
+    const calls = mount();
+    const nav = within(await screen.findByRole('navigation', { name: 'Places' }));
+    expect(await nav.findByRole('button', { name: 'My files' })).toHaveAttribute('aria-pressed', 'true');
+    expect(nav.getByRole('button', { name: 'Shared' })).toBeInTheDocument();
+    expect(nav.getByRole('link', { name: 'Photos' })).toHaveAttribute('href', '/photos');
+    expect(nav.getByRole('link', { name: 'Notes' })).toHaveAttribute('href', '/apps/notes');
+    expect(nav.queryByText('hub NVMe')).toBeNull();
+    expect(nav.queryByText('rosa-box')).toBeNull();
+    const footer = within((await screen.findByText(/Last backup to black-usb at/)).closest('footer')!);
+    expect(footer.getByRole('link', { name: 'Storage' })).toHaveAttribute('href', '/storage');
+    expect(footer.getByRole('link', { name: 'Backups' })).toHaveAttribute('href', '/backups');
+    expect(calls.some(c => c.path === '/v1/storage/devices')).toBe(false);
     expect(screen.queryByText(/\bcop(y|ies)\b/)).toBeNull();
     expect(await seriousViolations(screen.getByRole('main'))).toEqual([]);
   });
 
-  it('shows owner disks on a real box, where the role comes from GET /v1/me and no principal is injected', async () => {
-    mount({ noPrincipal: true });
-    const nav = await screen.findByRole('navigation', { name: 'Places' });
-    expect(await within(nav).findByText('hub NVMe', {}, { timeout: 4000 })).toBeInTheDocument();
+  it('offers maintenance links and verified backup facts when the hub supplies the owner role', async () => {
+    const calls = mount({ noPrincipal: true });
+    const footer = within((await screen.findByText(/Last backup to black-usb at/)).closest('footer')!);
+    expect(footer.getByRole('link', { name: 'Storage' })).toHaveAttribute('href', '/storage');
+    expect(calls.some(c => c.path === '/v1/backups/runs')).toBe(true);
+    expect(calls.some(c => c.path === '/v1/storage/devices')).toBe(false);
   });
 
   it('picking a space in the sidebar lists that space', async () => {
     const calls = mount();
     const u = userEvent.setup();
-    await u.click(await screen.findByRole('button', { name: /Family/ }));
+    await u.click(await screen.findByRole('button', { name: 'Shared' }));
     await waitFor(() => expect(calls.some((c) => c.path === '/v1/files/list' && c.search.get('root') === 'shared')).toBe(true));
   });
 
   it('a role that may not read backups gets no backup facts, and nothing is guessed', async () => {
     mount({ backupsStatus: 403 });
-    await screen.findByRole('button', { name: 'Preview plan.pdf' });
+    await screen.findByRole('button', { name: 'Open plan.pdf' });
     expect(screen.queryByText(/Last backup to/)).toBeNull();
     expect(screen.queryByRole('list', { name: 'Backup destinations' })).toBeNull();
   });
 
   it('dropping a file uploads it over tus into the open folder', async () => {
     const calls = mount();
-    const zone = await screen.findByRole('region', { name: /Drop files here/ });
-    fireEvent.drop(zone, { dataTransfer: { files: [new File(['abc'], 'drop.txt', { type: 'text/plain' })] } });
+    await screen.findByRole('button', { name: 'Open plan.pdf' });
+    const zone = screen.getByRole('region', { name: 'Browse files' });
+    fireEvent.drop(zone, { dataTransfer: { types: ['Files'], files: [new File(['abc'], 'drop.txt', { type: 'text/plain' })] } });
     await waitFor(() => expect(calls.some((c) => c.method === 'PATCH' && c.path === '/v1/files/uploads/upl_1')).toBe(true));
   });
 });
@@ -147,7 +151,7 @@ describe('per-file copy count (ctime, never mtime)', () => {
     expect(copiesOf(toBackupState(status({ destinations: [] }), []), '2026-11-19T10:00:00Z')).toBeUndefined();
     expect(copiesOf(toBackupState(status(), [run('d1', LAST, { system: 'failed', state: 'failed' })]), '2026-11-19T10:00:00Z')).toMatchObject({ have: 0 });
   });
-  it('the Files table shows how many backups hold each file, from the box\'s own change time', async () => {
+  it('selection shows how many backups hold each file, from the box\'s own change time', async () => {
     const withCtime = [
       { name: 'plan.pdf', path: '/plan.pdf', type: 'file', size: 480_000, mtime: '2020-01-01T00:00:00Z', ...changed('2026-11-19T10:00:00Z') },
       { name: 'new.txt', path: '/new.txt', type: 'file', size: 10, mtime: '2020-01-01T00:00:00Z', ...changed('2026-11-21T09:00:00Z') }];
@@ -161,9 +165,12 @@ describe('per-file copy count (ctime, never mtime)', () => {
     }));
     window.sessionStorage.setItem('onemind.token', 'owner-demo');
     render(<MemoryRouter initialEntries={['/files']}><SessionProvider deps={{ mock: false, makeApi: () => new MockApi('owner-demo'), knownPrincipal: () => DEMO_TOKENS['owner-demo'] }}><App mock={false} /></SessionProvider></MemoryRouter>);
-    const table = await screen.findByRole('table');
-    expect(await within(table).findByText('2 of 2 copies of this version')).toBeInTheDocument();
-    expect(within(table).getByText('Not backed up since it changed')).toBeInTheDocument();
-    expect(within(table).getByRole('columnheader', { name: 'Backed up' })).toBeInTheDocument();
+    const plan = await screen.findByRole('button', { name: 'Open plan.pdf' });
+    await screen.findByText(/Last backup to black-usb at/);
+    fireEvent.click(plan, { detail: 1 });
+    const selected = within(screen.getByRole('group', { name: 'Selection actions' }));
+    expect(selected.getByText('2 of 2 copies of this version')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Open new.txt' }), { detail: 1 });
+    expect(selected.getByText('Not backed up since it changed')).toBeInTheDocument();
   });
 });

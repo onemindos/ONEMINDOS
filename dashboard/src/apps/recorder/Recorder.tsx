@@ -153,7 +153,7 @@ function RecorderPanel({ token, capture, playback, invalidLink, root, attachment
           ? <Button onClick={() => machine.current?.stop()}>Stop recording</Button>
           : <Button disabled={!available || pending} onClick={() => void start()}>Start recording</Button>}
         {draft && !recording && !note && <>
-          <label>Note title<input className="om-input" maxLength={200} value={title}
+          <label>Note title<input maxLength={200} value={title}
             onChange={(event) => setTitle(event.target.value)} /></label>
           <div className="dash-row">
             <Button disabled={!title.trim() || !root || pending || !status.data?.transcription_configured}

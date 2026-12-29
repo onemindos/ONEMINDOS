@@ -36,11 +36,18 @@ export interface ScreenDef {
    * or a link (a path with a parameter has no nav entry), or one that only exists to say what is not built yet.
    */
   hidden?: boolean;
+  /**
+   * This page is one part of another app (its screen id): the same window, window title and dock tile, and no tile of
+   * its own, so it is `hidden` too. Its address and its `pro` gate stay its own.
+   */
+  partOf?: string;
+  /** More words that find it in the launcher, the Apps page and the command bar. */
+  words?: readonly string[];
   /** Available only on the opted-in Spaces desktop. */
   spacesOnly?: boolean;
   load: ScreenLoader;
   /** More paths of the same screen (a detail page, a tab). Nav and window title stay this screen's. */
-  extra?: { path: string; load?: ScreenLoader; /** Owner-only page: guarded by OwnerOnly (shell/ProOnly.tsx), titled with this text. */ owner?: string }[];
+  extra?: { path: string; load?: ScreenLoader; /** This address opens on every desktop, also when the screen is `spacesOnly`. */ anyDesktop?: boolean; /** Owner-only page: guarded by OwnerOnly (shell/ProOnly.tsx), titled with this text. */ owner?: string }[];
   /** Old paths that now live here; they replace-redirect to `to`. */
   redirects?: { from: string; to: string }[];
 }

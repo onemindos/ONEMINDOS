@@ -6,12 +6,12 @@ import { PRO_SETTINGS } from '../proSettings';
 import { personStorage } from '../../data/prefs';
 import { useSignedIn } from '../../session';
 import { useShell } from '../Shell';
-import { showsNav } from '../roles';
+import { showsPanel } from '../roles';
 import { SpacesStoreContext, useSpacesDesktop } from '../spacesDesktop';
 import { namedByList, useWindowNames } from '../windowIdentity';
 import { routeFor } from './ScreenRoutes';
-import { isSpaceWindowPath, type Space, type SpaceWindow } from '../spaces/model';
-import { close, LIMIT, minimise, onWorkspace, open, restore, save, sendTo, top, validWorkspace, type Rect, type Windows } from './store';
+import { isSpaceWindowPath, type SavedSpaceLayout, type Space, type SpaceWindow } from '../spaces/model';
+import { close, fit, isFull, LIMIT, minimise, onWorkspace, open, restore, save, sendTo, top, unseen, validWorkspace, type Rect, type Windows } from './store';
 import { isLayout, tile, type Layout } from './tiling';
 
 const query = '(max-width: 720px)';
@@ -21,9 +21,27 @@ function watchWidth(notify: () => void) {
   return () => media?.removeEventListener?.('change', notify);
 }
 const isNarrow = () => window.matchMedia?.(query).matches ?? false;
+/** A layout saved at the hub: it refuses windows smaller than this share of the screen (SpaceWindowRect in core/onemind_core/spaces.py). */
+const HUB_MIN = { width: 25, height: 20 };
+/** And no more than this many of them (SavedSpaceLayout there). It gets the ones used last; this browser keeps them all. */
+const HUB_WINDOWS = 8;
+const FULL = `${LIMIT} windows are open. Close one first.`;
 const WINDOWS_KEY = 'shell.windows';
 const LEGACY_SPACE_KEY = 'shell.windows.migrated-space';
+const layoutKey = (id: string) => `shell.layout-windows.${id}`;
 type WindowSpace = Pick<Space, 'id' | 'active_layout_id' | 'saved_layouts'>;
+
+const sameWindow = (a: SpaceWindow, b?: SpaceWindow) => !!b && a.path === b.path && a.minimised === b.minimised && a.maximised === b.maximised
+  && (['x', 'y', 'width', 'height'] as const).every(side => a.rect[side] === b.rect[side]);
+/** The windows of a saved layout: all of them where this browser saved it, else (or once it was saved again elsewhere) the hub's. */
+function layoutWindows(storage: Storage | null, layout: Pick<SavedSpaceLayout, 'id' | 'windows'>): SpaceWindow[] {
+  try {
+    const all = JSON.parse(storage?.getItem(layoutKey(layout.id)) ?? '[]') as SpaceWindow[];
+    const last = all.slice(-HUB_WINDOWS);
+    if (all.length > HUB_WINDOWS && last.length === layout.windows.length && layout.windows.every((item, i) => sameWindow(item, last[i]))) return all;
+  } catch { /* Unreadable: the hub has the windows used last. */ }
+  return layout.windows;
+}
 
 function readWindowStack(storage: Storage | null, key: string, space: WindowSpace | undefined, workspace: number): string | null {
   let previous: string | null = null;
@@ -36,7 +54,7 @@ function readWindowStack(storage: Storage | null, key: string, space: WindowSpac
     if (!migrated || migrated === space.id) previous = storage?.getItem(WINDOWS_KEY) ?? null;
   } catch { /* Storage unavailable. A hub layout can still seed the stack. */ }
   const layout = space?.saved_layouts?.find(item => item.id === space.active_layout_id);
-  return layout ? JSON.stringify(layout.windows.map(item => ({ ...item, ws: workspace }))) : previous;
+  return layout ? JSON.stringify(layoutWindows(storage, layout).map(item => ({ ...item, ws: workspace }))) : previous;
 }
 
 export function useWindows(activeSpace?: WindowSpace) {
@@ -60,7 +78,13 @@ export function useWindows(activeSpace?: WindowSpace) {
   const activeId = doc?.active_space_id;
   const space = activeSpace ?? (spacesOn ? doc?.spaces.find(item => item.id === activeId) : undefined);
   const toast = useToast();
-  const { identify, setAppOpen } = useWindowNames();
+  const { setAppOpen } = useWindowNames();
+  const said = useRef<number | undefined>(undefined);
+  /** One message, also after many tries. */
+  const sayFull = useCallback(() => {
+    if (said.current !== undefined) toast.dismiss(said.current);
+    said.current = toast.show({ title: FULL });
+  }, [toast]);
   const storage = useMemo(() => person ? personStorage(person) : null, [person]);
   const narrow = useSyncExternalStore(watchWidth, isNarrow, () => false);
   const { pathname, search, hash } = useLocation();
@@ -79,6 +103,13 @@ export function useWindows(activeSpace?: WindowSpace) {
   const order = useRef<string[]>([]);
   const loaded = useRef<{ person: string; key: string } | undefined>(undefined);
   const stacks = useRef(new Map<string, Windows>());
+  /** What this tab last read or wrote for a Space. Anything else on the saved list was opened in another tab and stays there. */
+  const written = useRef(new Map<string, ReadonlySet<string>>());
+  /** For each Space seen on a narrow screen: the windows it had before (`ids`), and those of them not drawn now. They come back when it is wide. */
+  const waiting = useRef(new Map<string, { ids: ReadonlySet<string>; windows: Windows }>());
+  const beenWide = useRef(false);
+  /** Windows the person placed or maximised before their own stack was loaded: that size wins over the saved one. */
+  const placedEarly = useRef(new Set<string>());
   // A hub reload may briefly hide the active ID. Keep its stack until the document returns.
   const retainedKey = spacesOn && loaded.current?.person === person ? loaded.current?.key : undefined;
   const key = space ? `${WINDOWS_KEY}.${space.id}` : retainedKey ?? WINDOWS_KEY;
@@ -88,49 +119,75 @@ export function useWindows(activeSpace?: WindowSpace) {
   const allowed = useCallback((path: string) => {
     const route = routeFor(path);
     if (route?.screen.id === 'spaces') return;
-    if (!route || (!spacesOn && route.screen.spacesOnly) || (route.owner && role !== 'owner') || !showsNav(route.screen.id, view, role)) return;
+    if (!route || (!spacesOn && route.spacesOnly) || (route.owner && role !== 'owner') || !showsPanel(route.screen.id, view, role)) return;
     if (route.screen.id === 'settings' && route.section) {
       const section = SETTINGS_SECTIONS.find(s => s.id === route.section);
       if (!section || (view !== 'pro' && PRO_SETTINGS.has(section.id))) return;
     }
     if (route.screen.id === 'troubleshoot' && role !== 'owner') return;
-    return route.screen.id;
+    return route.window;
   }, [role, spacesOn, view]);
 
-  const update = useCallback((next: Windows) => {
+  /** `byItself`: a new window that took its first size, which nobody chose. */
+  const update = useCallback((next: Windows, byItself = false) => {
+    const before = latest.current;
     latest.current = next;
     setWindows(next);
-    if (!person || loaded.current?.person !== person || loaded.current.key !== key) return;
+    if (!person || loaded.current?.person !== person || loaded.current.key !== key) {
+      for (const was of before) {
+        const now = next.find(w => w.id === was.id);
+        if (!now) placedEarly.current.delete(was.id);
+        else if (!byItself && (now.rect !== was.rect || now.maximised !== was.maximised)) placedEarly.current.add(was.id);
+      }
+      return;
+    }
     stacks.current.set(scope, next);
     try {
-      storage?.setItem(key, save(next.filter(w => allowed(w.path))));
+      const mine = written.current.get(scope);
+      const others = restore(storage?.getItem(key) ?? null, allowed).filter(w => !mine?.has(w.id) && !next.some(own => own.id === w.id));
+      written.current.set(scope, new Set(next.map(w => w.id)));
+      storage?.setItem(key, save([...others, ...next.filter(w => allowed(w.path))]));
     } catch { /* Private or full storage still permits this visit. */ }
   }, [allowed, key, person, scope, storage]);
 
-  function captureSpaceWindows(): SpaceWindow[] {
-    return onWorkspace(latest.current, wsRef.current).flatMap(({ path, rect, minimised, maximised }) => {
+  /** For the hub the windows used last; `all` says how many this browser keeps for this layout. */
+  function captureSpaceWindows(layoutId: string): { windows: SpaceWindow[]; all: number } {
+    const all: SpaceWindow[] = onWorkspace(latest.current, wsRef.current).flatMap(({ path, rect, minimised, maximised }) => {
       const route = path.split(/[?#]/)[0]!;
-      return isSpaceWindowPath(route) && allowed(route) ? [{ path: route, rect, minimised, maximised }] : [];
+      return isSpaceWindowPath(route) && allowed(route) ? [{ path: route, rect: fit(rect, HUB_MIN.width, HUB_MIN.height), minimised, maximised }] : [];
     });
+    const windows = all.slice(-HUB_WINDOWS);
+    try {
+      if (all.length === windows.length) storage?.removeItem(layoutKey(layoutId));
+      else if (storage) {
+        storage.setItem(layoutKey(layoutId), JSON.stringify(all));
+        return { windows, all: all.length };
+      }
+    } catch { /* Private or full storage: only the hub's part is kept. */ }
+    return { windows, all: windows.length };
   }
 
-  const restoreSpaceWindows = useCallback((saved: SpaceWindow[]) => {
+  const restoreSpaceWindows = useCallback((layout: Pick<SavedSpaceLayout, 'id' | 'windows'>) => {
     if (role === undefined || !person) return false;
     const ws = wsRef.current;
-    const incoming = restore(JSON.stringify(saved.map(item => ({ ...item, ws }))), allowed);
+    const incoming = restore(JSON.stringify(layoutWindows(storage, layout).map(item => ({ ...item, ws }))), allowed);
     const visible = narrow ? incoming.slice(-1) : incoming;
     const elsewhere = latest.current.filter(item => item.ws !== ws && !visible.some(next => next.id === item.id));
     pendingRestore.current = undefined;
-    update([...elsewhere, ...visible].slice(-LIMIT));
+    // The windows on the other workspaces stay. What does not fit beside them is not opened, and that is said.
+    const over = Math.max(0, elsewhere.length + visible.length - LIMIT);
+    if (over) sayFull();
+    update([...elsewhere, ...visible.slice(over)]);
     return true;
-  }, [allowed, narrow, person, role, update]);
+  }, [allowed, narrow, person, role, sayFull, storage, update]);
 
   useLayoutEffect(() => {
     if (waitingForSpace || role === undefined || !person) {
       // The current URL renders while the account or Space loads. Do not restore a different stack.
       if (waitingForSpace) pendingRestore.current = undefined;
       const match = atDesktop ? undefined : routeFor(path);
-      const next = match && (spacesOn || !match.screen.spacesOnly) ? open(latest.current, match.screen.id, path) : [];
+      const next = match && (spacesOn || !match.spacesOnly) ? open(latest.current, match.window, path) : [];
+      if (!next.length) placedEarly.current.clear();
       latest.current = next;
       setWindows(next);
       return;
@@ -152,6 +209,7 @@ export function useWindows(activeSpace?: WindowSpace) {
     if (first) {
       next = (stacks.current.get(scope) ?? restore(readWindowStack(storage, key, space, wsRef.current), allowed))
         .filter(w => allowed(w.path));
+      if (!written.current.has(scope)) written.current.set(scope, new Set(next.map(w => w.id)));
       loaded.current = { person, key };
       order.current = [];
       const reopen = switchingSpace || (space ? path === '/' : pathname === '/');
@@ -163,18 +221,43 @@ export function useWindows(activeSpace?: WindowSpace) {
       const pending = pendingRestore.current;
       if (pending && (path !== pending.from || (pending.to !== '/' && !allowed(pending.to)))) pendingRestore.current = undefined;
     }
+    if (!narrow) {
+      beenWide.current = true;
+      const back = waiting.current.get(scope)?.windows ?? [];
+      next = [...back.filter(w => allowed(w.path) && !next.some(item => item.id === w.id)), ...next];
+      waiting.current.delete(scope);
+    }
     // The router may still hold the old Space's focused URL. Load the new stack before routing it.
     const match = atDesktop || switchingSpace || pendingRestore.current ? undefined : routeFor(path);
-    if (match && (spacesOn || !match.screen.spacesOnly)) {
-      if (next.length === LIMIT && !next.some(w => w.id === match.screen.id)) {
-        toast.show({ title: `Closed ${identify(next[0]!.path).title || 'a window'} to make room` });
-      }
-      next = open(next, match.screen.id, path, wsRef.current);
+    if (match && (spacesOn || !match.spacesOnly)) {
+      if (!narrow && isFull(next, match.window)) {
+        sayFull();
+        pendingRestore.current = { from: path, to: top(next, wsRef.current)?.path ?? '/' };
+      } else next = open(next, match.window, path, wsRef.current);
+    }
+    if (first) {
+      const early = latest.current.filter(w => placedEarly.current.has(w.id));
+      next = next.map(w => {
+        const placed = early.find(item => item.id === w.id);
+        return placed ? { ...w, rect: placed.rect, maximised: placed.maximised, own: placed.own, needsInitialSize: placed.needsInitialSize } : w;
+      });
+      placedEarly.current.clear();
     }
     // At "/" the desktop has focus: the windows stay where they are over it (Atlas), none of them active.
     if (narrow) {
       const visible = top(next, wsRef.current);
-      next = visible ? [{ ...visible, ws: wsRef.current }] : next.slice(-1);
+      const drawn = visible ? [{ ...visible, ws: wsRef.current }] : next.slice(-1);
+      const isDrawn = (w: { id: string }) => w.id === drawn[0]?.id;
+      // What was open before the screen was narrow waits, also the window in front once another takes its place.
+      // A window opened on a narrow screen makes room for the next, and a screen that was never wide (a phone) has one.
+      const before = waiting.current.get(scope)
+        ?? { ids: new Set((beenWide.current ? next : next.filter(w => !isDrawn(w))).map(w => w.id)), windows: [] };
+      const left = next.filter(w => !isDrawn(w) && before.ids.has(w.id));
+      const windows = [...before.windows.filter(w => !isDrawn(w) && !left.some(item => item.id === w.id)), ...left];
+      waiting.current.set(scope, { ids: before.ids, windows });
+      // This tab does not draw them, so it must not take them off the saved list either.
+      written.current.set(scope, new Set([...written.current.get(scope) ?? []].filter(id => !windows.some(w => w.id === id))));
+      next = drawn;
     }
     update(next);
   // URL, Space ID, view and display size drive the stack. Edits within the same Space leave it alone.
@@ -225,6 +308,7 @@ export function useWindows(activeSpace?: WindowSpace) {
   const tiled = visible.filter(id => !here.find(w => w.id === id)!.maximised);
   const rects = tiling && !narrow ? tile(tiling, tiled.length) : [];
   const tiles: Record<string, Rect> = Object.fromEntries(rects.map((rect, i) => [tiled[i]!, rect]));
+  const hidden = unseen(windows, workspace, w => (narrow || w.maximised ? { x: 0, y: 0, width: 100, height: 100 } : tiles[w.id] ?? w.rect));
   function cycle(step: 1 | -1) {
     const live = visible.map(id => here.find(w => w.id === id)!);
     if (live.length < 2) return false;
@@ -232,5 +316,13 @@ export function useWindows(activeSpace?: WindowSpace) {
     navigate(live[(at + step + live.length) % live.length]!.path);
   }
   const active = atDesktop ? undefined : top(windows, workspace)?.id;
-  return { windows, narrow, update, dismiss, active, workspace, switchWorkspace, sendWindow, tiling, setTiling, toggleTiling, tiles, cycle, captureSpaceWindows, restoreSpaceWindows };
+  /** How many windows are open in a Space: the ones here now, or the ones it was left with. */
+  function windowsIn(spaceId: string): number {
+    if (spaceId === space?.id) return windows.length;
+    const other = `${WINDOWS_KEY}.${spaceId}`;
+    try {
+      return (stacks.current.get(JSON.stringify([person, other])) ?? restore(storage?.getItem(other) ?? null, allowed)).filter(w => allowed(w.path)).length;
+    } catch { return 0; }
+  }
+  return { windowsIn, windows, hidden, narrow, update, dismiss, active, workspace, switchWorkspace, sendWindow, tiling, setTiling, toggleTiling, tiles, cycle, captureSpaceWindows, restoreSpaceWindows };
 }

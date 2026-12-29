@@ -19,7 +19,7 @@ function HistoryBody({ record }: { record: BuiltinRecord }) {
 
 function ConversationBody({ record }: { record: BuiltinRecord }) {
   return <>
-    {isSavedChat(record) && <Link to={`/legacy?conversation=${encodeURIComponent(record.id)}`}>Open in chat</Link>}
+    {isSavedChat(record) && <Link to={`/apps/legacy?conversation=${encodeURIComponent(record.id)}`}>Open in chat</Link>}
     <HistoryBody record={record} />
   </>;
 }

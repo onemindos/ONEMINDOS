@@ -4,6 +4,7 @@ import type { ScreenDef } from '../types';
 const screen: ScreenDef = {
   id: 'home',
   path: '/',
+  extra: [{ path: '/home', load: () => import('./HomeWindow') }],
   title: 'Home',
   icon: 'home',
   section: 'primary',

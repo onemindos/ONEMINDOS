@@ -4,7 +4,9 @@
 // the browser can derive from actions and nodes (adapters.notificationsFrom). A fact the hub
 // already reports is never listed twice. Text from the hub is data: the bell renders it as text.
 import type { ShellNotification } from '@onemind/ui';
+import type { Action } from '../api/types';
 import type { AlertInfo, NotificationItem } from '../api/wiring';
+import { readableTimes } from '../lib/time';
 import { href } from '../shell/routes';
 
 /** Ids carry their origin so a click knows whether to tell the hub or only this browser. */
@@ -47,7 +49,7 @@ export function fromServer(items: readonly NotificationItem[]): ShellNotificatio
     severity: n.severity,
     source: n.topic,
     title: n.title,
-    body: n.body || undefined,
+    body: readableTimes(n.body) || undefined,
     created: n.created_at,
     read: n.read_at !== null,
     href: n.link || topicHref(n.topic, n.action_id),
@@ -61,7 +63,7 @@ export function fromAlerts(alerts: readonly AlertInfo[], covered: ReadonlySet<st
     .filter((a) => a.state === 'open' && !covered.has(a.id))
     .map((a) => {
       const id = ALERT_PREFIX + a.id;
-      return { id, kind: kindFor(a.topic ?? 'alerts', a.severity, null), severity: a.severity, source: a.topic ?? 'alerts', title: a.title, body: a.body || undefined, created: a.opened_at, read: read.has(id), href: a.link || href.alerts };
+      return { id, kind: kindFor(a.topic ?? 'alerts', a.severity, null), severity: a.severity, source: a.topic ?? 'alerts', title: a.title, body: readableTimes(a.body) || undefined, created: a.opened_at, read: read.has(id), href: a.link || href.alerts };
     });
 }
 
@@ -75,4 +77,33 @@ export function mergeNotifications(server: readonly NotificationItem[] | undefin
   const alertIds = new Set((server ?? []).map((n) => n.alert_id).filter((x): x is string => !!x));
   const out = [...hub, ...fromAlerts(alerts ?? [], alertIds, read), ...derived.filter((d) => !(d.actionId && actionIds.has(d.actionId)))];
   return out.sort((x, y) => Date.parse(y.created) - Date.parse(x.created));
+}
+
+const ASKS = /^Needs your approval:\s*/;
+function answer(action: Action | undefined): string {
+  switch (action?.state) {
+    case undefined: return 'no longer waiting';
+    case 'cancelled': return action.decided_by ? 'denied' : 'withdrawn';
+    case 'expired': return 'ended without an answer';
+    case 'succeeded': return 'approved and done';
+    case 'failed': return 'approved, but it did not work';
+    case 'outcome_unknown': return 'approved, how it ended is not known';
+    default: return 'approved';
+  }
+}
+
+/**
+ * A message "Needs your approval" stays in the list after the request was answered. Then it must not ask again: it says
+ * what came of the request. `asOf` is when the list of requests was read; a message newer than that is left alone.
+ */
+export function answered(items: readonly ShellNotification[], actions: readonly Action[] | undefined, asOf: number | undefined): ShellNotification[] {
+  if (!actions || asOf === undefined) return [...items];
+  const byId = new Map(actions.map((a) => [a.id, a]));
+  return items.map((n) => {
+    if (n.kind !== 'approval_waiting' || !n.actionId || Date.parse(n.created) > asOf - 60_000) return n;
+    const action = byId.get(n.actionId);
+    if (action?.state === 'awaiting_approval' || action?.state === 'requested') return n;
+    const what = n.title.replace(ASKS, '');
+    return { ...n, kind: 'info', severity: 'info', title: `${what[0]?.toUpperCase() ?? ''}${what.slice(1)}: ${answer(action)}`, body: undefined };
+  });
 }

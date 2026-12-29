@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
+import { getAppIdentity } from '@onemind/ui';
 import type { ScreenDef } from '../types';
 
 const screen: ScreenDef = {
   id: 'updates',
   path: '/updates',
-  title: 'OS updates',
+  title: getAppIdentity('updates')?.name ?? 'Updates',
+  words: ['OS updates'],
   icon: 'updates',
   section: 'Your box',
   order: 120,

@@ -10,7 +10,7 @@ The gateway is the box's front door for people, apps and AI agents alike: everyt
 the SDKs, the MCP tools) is something an agent could one day be pointed at. A shell can do anything on the box, so the
 founder's decision D-014 and its build SEC-TERM-01 keep it out of that door entirely: it exists only in the rescue
 console's own process, and a test (`internal/rescue/terminal_test.go`, `TestNoTerminalInTheGatewaySurface`) fails if
-the gateway's API or code ever mentions one. The rescue console also keeps working when Kubernetes or the gateway
+the gateway's API or code ever mentions one. The one exception is a name: an owner signed in at the box's own screen can press a button there that opens the box's own terminal program on that same screen (`POST /v1/instance/screen/open`), and no keystroke or output passes the gateway. The rescue console also keeps working when Kubernetes or the gateway
 is broken, which is exactly when a shell is most useful.
 
 ## What stands between a browser and the shell

@@ -48,6 +48,7 @@ LOCK_COMMAND = "/usr/lib/onemind/onemind-display lock"
 class DisplaySettings:
     dir: Path = Path("/data/onemind/display")                      # ONEMIND_DISPLAY_DIR: written by the gateway
     outputs_file: Path = Path("/run/onemind-display/outputs.json")  # ONEMIND_DISPLAY_OUTPUTS_FILE: written by the session
+    session_dir: Path = Path("/run/onemind-session")                # ONEMIND_DISPLAY_SESSION_DIR: written by the session (screenprograms.py)
 
 
 class OutputSetting(JsonBody):

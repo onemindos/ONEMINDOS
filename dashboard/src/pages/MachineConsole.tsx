@@ -4,7 +4,7 @@ import { Link, useParams } from 'react-router';
 import { OneMindError, type paths } from '@onemind/sdk';
 import { useGateway } from '../lib/gateway';
 import { Button, PageHeader } from '@onemind/ui';
-import RFB from '@novnc/novnc';
+import type RFB from '@novnc/novnc';
 import { useSignedIn } from '../session';
 import { useShell } from '../shell/Shell';
 
@@ -55,6 +55,11 @@ export function MachineConsole({ name, token }: { name: string; token: string })
         if (!grant || typeof grant !== 'object' || !('machine' in grant) || grant.machine !== name ||
           !('ticket' in grant) || typeof grant.ticket !== 'string' || !grant.ticket ||
           !('path' in grant) || grant.path !== path + '/ws') throw new Error('Invalid console ticket.');
+        // noVNC tries out the browser's video decoder while it loads, which can take seconds in WebKit. Loaded here, it
+        // holds up only a console that opens, not the page around it.
+        const { default: Viewer } = await import('@novnc/novnc');
+        // The window can close, or ask for a new ticket, while noVNC loads. Nothing may wait between this and the socket.
+        if (!live || !display.current) return;
         const url = new URL(grant.path, window.location.origin);
         url.protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
         url.searchParams.set('ticket', grant.ticket);
@@ -62,7 +67,7 @@ export function MachineConsole({ name, token }: { name: string; token: string })
         socket = new WebSocket(url, 'binary');
         // noVNC's disconnect event omits the WebSocket close code. Keep the broker's takeover reason.
         socket.addEventListener('close', onClose);
-        client = new RFB(display.current, socket);
+        client = new Viewer(display.current, socket);
         client.viewOnly = viewOnly;
         client.scaleViewport = true;
         client.addEventListener('connect', onConnect);

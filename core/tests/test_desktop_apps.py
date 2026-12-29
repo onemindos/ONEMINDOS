@@ -39,6 +39,7 @@ class RecordingHost:
         self.up = True
         self.trusted = ["flathub"]   # the owner approved desktop.source.trust (the trust tests start without it)
         self.where: list[str] = []
+        self.launch_generations: list[str | None] = []
 
     def status(self):
         if not self.up:
@@ -70,9 +71,10 @@ class RecordingHost:
         self._do("remove", app_id)
         del self.installed[app_id]
 
-    def launch(self, app_id, where="screen"):
+    def launch(self, app_id, where="screen", launch_generation=None):
         self._do("launch", app_id)
         self.where.append(where)
+        self.launch_generations.append(launch_generation)
 
     def trust(self, source):
         self._do("trust", source)
@@ -89,6 +91,7 @@ def box(settings, clock, executor):
     with TestClient(app) as c:
         c.clock, c.n, c.svc = clock, 0, app.state.desktop_apps
         c.svc.host = RecordingHost()
+        c.svc.screen_generation = lambda: "a" * 32
         yield c
 
 
@@ -274,11 +277,13 @@ def test_launch_needs_an_installed_app_and_separate_owner_approval(box, settings
     assert settled(box, request)["state"] == "succeeded"
     assert box.svc.host.calls.count(("launch", OBSIDIAN)) == 1
     assert box.svc.host.where == ["screen"]       # the box's own screen unless the stream is asked for
+    assert box.svc.host.launch_generations == ["a" * 32]
     assert "desktopapp.launched" in [e["event"] for e in audit_events(settings)]
     stream = box.post(f"{path}?where=stream", headers={**OWNER, "Idempotency-Key": "launch-stream"})
     assert stream.status_code == 202 and stream.json()["params"] == {"app_id": OBSIDIAN, "where": "stream"}
     assert box.post(f"/v1/actions/{stream.json()['id']}/approve", headers=OWNER).status_code == 200
     assert settled(box, stream)["state"] == "succeeded" and box.svc.host.where == ["screen", "stream"]
+    assert box.svc.host.launch_generations == ["a" * 32, None]
     assert box.post(f"{path}?where=desk", headers={**OWNER, "Idempotency-Key": "launch-bad"}).status_code == 422
 
 
@@ -337,6 +342,7 @@ def test_the_host_client_speaks_the_host_protocol():
     short = Path(tempfile.mkdtemp(prefix="om", dir="/tmp"))  # a Unix socket path is limited to about 100 bytes
     sock = str(short / "host.sock")
     seen: list[tuple[str, str]] = []
+    bodies: dict[str, bytes] = {}
     answers = [(200, {"available": False, "unavailable_reason": "Flatpak is not installed", "installed": []}),
                (200, {"available": True, "unavailable_reason": None, "installed": [{"app_id": OBSIDIAN}]}),
                (200, {"results": CATALOG}), (200, {"ok": "true"}), (409, {"error": "refused", "reason": "not_installed", "message": "x"}),
@@ -352,7 +358,15 @@ def test_the_host_client_speaks_the_host_protocol():
             data = b""
             while b"\r\n\r\n" not in data:
                 data += c.recv(65536)
-            seen.append(tuple(data.split(b"\r\n")[0].decode().split()[:2]))
+            head, _, sent = data.partition(b"\r\n\r\n")
+            # The whole body before the answer, as the real host does: else the client may still write when this closes.
+            length = next((int(line.split(b":")[1]) for line in head.split(b"\r\n")[1:]
+                           if line.lower().startswith(b"content-length:")), 0)
+            while len(sent) < length:
+                sent += c.recv(65536)
+            seen.append(tuple(head.split(b"\r\n")[0].decode().split()[:2]))
+            if sent:
+                bodies[" ".join(seen[-1])] = sent
             body = json.dumps(doc).encode()
             c.sendall(b"HTTP/1.1 %d X\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n"
                       % (status, len(body)) + body)
@@ -370,7 +384,7 @@ def test_the_host_client_speaks_the_host_protocol():
     with pytest.raises(FlatpakHostError) as e:
         host.remove(OBSIDIAN)
     assert e.value.reason == "not_installed"
-    host.launch(OBSIDIAN)
+    host.launch(OBSIDIAN, launch_generation="a" * 32)
     with pytest.raises(FlatpakHostError) as e2:
         host.update(OBSIDIAN)
     assert e2.value.reason == "host_error"
@@ -386,6 +400,9 @@ def test_the_host_client_speaks_the_host_protocol():
                     ("POST", f"/v1/flatpak/apps/{OBSIDIAN}/launch?where=screen"), ("POST", f"/v1/flatpak/apps/{OBSIDIAN}/update"),
                     ("DELETE", f"/v1/flatpak/apps/{OBSIDIAN}"), ("GET", "/v1/flatpak"), ("POST", "/v1/flatpak/sources/flathub"),
                     ("DELETE", "/v1/flatpak/sources/flathub")]
+    # Only the launch carries a body: which desktop session it is for.
+    assert {request: json.loads(sent) for request, sent in bodies.items()} == {
+        f"POST /v1/flatpak/apps/{OBSIDIAN}/launch?where=screen": {"launch_generation": "a" * 32}}
 
 
 def test_no_socket_means_unavailable_with_a_reason(tmp_path):

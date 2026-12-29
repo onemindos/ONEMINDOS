@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# WO-75: open one of the box's own programs (browser, terminal, files) asked for from OneMind's page on this screen.
+# The gateway writes the request into its display folder (owner onemind, 0755): this session can read it, never write
+# one. Started by the desktop session's autostart (etc/xdg/onemind-labwc/autostart). Approved apps keep their own file
+# and their own pair (onemind-desktop-launch).
+[Unit]
+Description=OneMind Desktop: open this computer's programs from OneMind
+ConditionUser=onemind-kiosk
+
+[Path]
+PathChanged=/data/onemind/display/program-request
+Unit=onemind-desktop-program.service

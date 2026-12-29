@@ -3,22 +3,30 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request, Response
 
 from .. import __version__
-from ..apimodels import DevLayer, Healthz, Instance, InstanceName
+from ..apimodels import DevLayer, Healthz, Instance, InstanceAddress, InstanceName
 from ..auth import Principal
 from ..context import Gateway
 from ..errors import error_responses
+from ..identity.scopes import register_route_scope
+from ..netconf import NetSettings
 from ..onboarding import OnboardingService
+from ..screenpeer import PROXY_HEADERS
 
 
 # Route order in the app and in /openapi.json (routers/__init__.py).
 ORDER = 100
+
+# Every household role: a child who typed the box's IP address needs the name as much as an owner does.
+register_route_scope("GET,HEAD", r"/v1/instance/address", ("instance:read",))
 
 # Where scripts/lab-dev.sh puts dev code on a lab box (docs/learning/lab-live-loop.md). It exists only while dev code
 # runs: `lab-dev.sh undo` deletes it, and so does every boot (usr/lib/tmpfiles.d/onemind-lab-dev.conf), which is when
@@ -59,13 +67,37 @@ def dev_layer(root: Path | None = None) -> dict:
     return {"active": True, "parts": parts, "unlocked_until": unlocked}
 
 
+# What the box's own screen asks for: http://localhost:8080 (the image's starting.html and launchers) or the address.
+ON_THE_BOX = re.compile(r"(?:localhost|127\.0\.0\.1)(?::[0-9]{1,5})?", re.IGNORECASE)
+
+
+def asked_on_the_box(request: Request) -> bool:
+    """True for a plain HTTP question from a program on this box that asked for localhost or 127.0.0.1.
+
+    The connection's own address decides. A header that names another client only ever says no: then a program on the
+    box passes on somebody else's question."""
+    try:
+        addr = ipaddress.ip_address(request.client.host if request.client else "")
+    except ValueError:
+        return False
+    addr = getattr(addr, "ipv4_mapped", None) or addr
+    hosts = request.headers.getlist("host")
+    return (addr.is_loopback and request.url.scheme == "http" and len(hosts) == 1
+            and ON_THE_BOX.fullmatch(hosts[0]) is not None and not any(h in request.headers for h in PROXY_HEADERS))
+
+
 def register(app: FastAPI, gw: Gateway) -> None:
     settings = gw.settings
     principal = gw.principal
 
     # ---- open ---------------------------------------------------------------------------
     @app.get("/healthz", tags=["meta"], operation_id="meta.healthz", responses={200: {"model": Healthz}})
-    def healthz():
+    def healthz(request: Request, response: Response):
+        # WO-135: the screen's "OneMind is starting" page is a file, so it has no origin, and the browser throws away an
+        # answer marked same-origin (guard.py). Only here and only on the box itself: with this mark any website could
+        # see that a OneMind box answers at an address. In plain words: docs/learning/starting-page.md.
+        if asked_on_the_box(request):
+            response.headers["Cross-Origin-Resource-Policy"] = "cross-origin"
         return {"ok": True}
 
     # The sign-in screen says which box it belongs to ("Home OneMind"). Only the display name the
@@ -94,3 +126,19 @@ def register(app: FastAPI, gw: Gateway) -> None:
     def instance(_: Principal = Depends(principal)):
         name = OnboardingService(gw.db).read()["box_name"] or settings.instance_name
         return {"name": name, "version": __version__, "hub_node_id": settings.node_id}
+
+    # An app opens only below one of the box's names (<app>.<box>.local, proxy.py), so a dashboard opened by IP address
+    # has to say which name. The box's own name, never onemind.local: that may be another box on the network (#1719).
+    @app.get(
+        "/v1/instance/address", tags=["instance"], operation_id="instance.address",
+        openapi_extra={"security": [{"bearer": ["instance:read"]}]},
+        responses={200: {"model": InstanceAddress}, **error_responses(401, 403)},
+    )
+    def instance_address(_: Principal = Depends(principal)):
+        net = settings.section(NetSettings)
+        name = f"{net.box()}.local"  # one of net.box_domains(), which the app proxy answers to
+        if net.tls:
+            port, usual, scheme = (443 if "443" in net.https_ports else int(net.https_ports[0])), 443, "https"
+        else:
+            port, usual, scheme = settings.port, 80, "http"
+        return {"name": name, "url": f"{scheme}://{name}" + ("" if port == usual else f":{port}")}

@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 // fixtureRunner replays recorded output from testdata/<prefix>.*.
@@ -498,5 +500,89 @@ func TestPlanRepair(t *testing.T) {
 func TestStepQuoting(t *testing.T) {
 	if s := (Step{Cmd: []string{"echo", "a b", "it's"}}).String(); s != `echo 'a b' 'it'\''s'` {
 		t.Error(s)
+	}
+}
+
+func TestExt4DataMount(t *testing.T) {
+	for _, tc := range []struct {
+		board, options string
+		want           State
+	}{
+		{"arm64-efi", "rw,noatime", StateExt4},
+		{"rpi5", "rw,nodelalloc", StateExt4},
+		{"cloud-aws", "rw", StateExt4},
+		{"jetson-orin", "rw", StateExt4},
+		{"rpi5", "ro,noatime", StateUnavailable},
+		{"cloud-proxmox", "rw", StateUnavailable},
+		{"x86_64-efi", "rw", StateUnavailable},
+		{"unknown", "rw", StateUnavailable},
+		{"", "rw", StateUnavailable},
+	} {
+		t.Run(tc.board+"-"+tc.options, func(t *testing.T) {
+			release := filepath.Join(t.TempDir(), "os-release")
+			if tc.board != "" {
+				if err := os.WriteFile(release, []byte(fmt.Sprintf("ID=debian\nONEMIND_BOARD=%q\n", tc.board)), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			c := &Collector{OSRelease: release, Run: runFunc(func(name string, args ...string) ([]byte, int, error) {
+				if name != "findmnt" {
+					t.Fatalf("unexpected tool %s", name)
+				}
+				return fmt.Appendf(nil, `{"filesystems":[{"source":"/dev/vda7","fstype":"ext4","options":%q}]}`, tc.options), 0, nil
+			})}
+			m, err := c.MirrorStatus(context.Background(), "/data")
+			if err != nil || m.State != tc.want || m.BtrfsMounted() || m.AvailableBytes != nil {
+				t.Fatalf("want %s without a btrfs set, got %+v, %v", tc.want, m, err)
+			}
+			if plan := PlanRepair(m); !plan.Blocked || len(plan.Steps) != 0 {
+				t.Fatalf("ext4 must not allow btrfs repair: %+v", plan)
+			}
+		})
+	}
+}
+
+func TestExt4BoardLayoutsMatchAllowlist(t *testing.T) {
+	layouts, err := filepath.Glob("../../os/boards/*/layout.yaml")
+	if err != nil || len(layouts) == 0 {
+		t.Fatalf("board layouts: %v, %v", layouts, err)
+	}
+
+	// Jetson uses its own flash layout and carries separate coverage in TestExt4DataMount.
+	for _, path := range layouts {
+		board := filepath.Base(filepath.Dir(path))
+		t.Run(board, func(t *testing.T) {
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var layout struct {
+				Partitions []struct {
+					Label string `yaml:"label"`
+					FS    string `yaml:"fs"`
+				} `yaml:"partitions"`
+			}
+			if err := yaml.Unmarshal(raw, &layout); err != nil {
+				t.Fatal(err)
+			}
+			var dataFilesystems []string
+			for _, partition := range layout.Partitions {
+				if partition.Label == "onemind-data" {
+					dataFilesystems = append(dataFilesystems, partition.FS)
+				}
+			}
+			if len(dataFilesystems) != 1 || dataFilesystems[0] == "" {
+				t.Fatalf("want exactly one onemind-data filesystem, got %v", dataFilesystems)
+			}
+			release := filepath.Join(t.TempDir(), "os-release")
+			if err := os.WriteFile(release, []byte(fmt.Sprintf("ONEMIND_BOARD=%q\n", board)), 0600); err != nil {
+				t.Fatal(err)
+			}
+			collector := &Collector{OSRelease: release}
+			filesystem := dataFilesystems[0]
+			if got, want := collector.expectsExt4(), filesystem == "ext4"; got != want {
+				t.Errorf("layout declares onemind-data as %q, expectsExt4() = %t, want %t", filesystem, got, want)
+			}
+		})
 	}
 }

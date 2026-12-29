@@ -36,8 +36,37 @@ $ curl -X POST https://box.local:8443/v1/auth/setup -H "Authorization: Bearer $I
 - **Password** (`POST /v1/auth/login {username, password, totp?}`). With an authenticator app set up (`/v1/auth/totp/setup` then `/confirm`), the 6-digit code is required; a code is never accepted twice.
 - **Passkey** (`POST /v1/auth/login/options` then `POST /v1/auth/login {passkey}`).
 - `"client": "browser"` (default) sets the cookie pair; `"cli"` or `"app"` returns bearer tokens.
-- 10 failed attempts a minute from one address lock that address out for 15 minutes (`429 rate_limited`, `Retry-After`).
-- A minimal page at `/signin` covers setup, enrolment, sign-in and adding a passkey until the new UI ships its own screens.
+- 10 failed attempts a minute from one address lock that address out for 15 minutes (`429 rate_limited`, `Retry-After`). A session that is valid but not from this place (`401`, reason `remote_factor_required` on a request that carries a session) and one refused because the box's screen is locked (`401`, reason `screen_locked`) are not failed attempts; a wrong password at the lock is. The hub's own reads for the briefing keep the place of the request they are made for.
+- **`/signin`** is the address the box and the CLI hand out. It leads to the dashboard's sign-in page and takes an invite code along: a browser keeps the part after `#` and never sends it to the box. A box without a dashboard shows a small page of its own there, for setup, enrolment, sign-in and adding a passkey.
+- **The page** (`dashboard/src/pages/SignIn.tsx`) asks for a name and a password. The code from the phone is a second step, and only the hub opens it: `totp_required` or `totp_invalid`, after the password was right. `remote_factor_required` (away from home, no authenticator on the account) opens a step without a field, because no code can help there. The page forgets the password when the person leaves the step. Everything else is under "Need help?".
+
+### A sign-in that lasts
+
+> **Explain it like I am the founder**
+> When you sign in, the box gives your browser a key it keeps in a pocket that no web page can look into. The browser shows the key by itself on every visit, also in a new tab. So you sign in once, and it holds while you use it.
+> Walk away, and the page locks after your lock time. Close the browser and come back later than that, and it asks for your password first.
+
+- **Opening the page:** the dashboard asks the hub who is signed in (`GET /v1/me`) and shows nothing of a person before the answer. No person's token is stored in the browser. An access token under "Need help?" is still for that one tab.
+- **On every change** the page repeats the CSRF value in `OneMind-CSRF`. One wrapper does it for every request (`dashboard/src/lib/browserSession.ts`).
+- **The last use** is kept in the browser: a key, a click or a moving pointer on the page, in any tab. An app's own traffic never counts. When it is older than the person's lock time (15 minutes for an owner), missing, or in the future, a page that opens locks before it shows anything. A page that stays open measures the time since the last touch with two clocks, the computer's and one of its own that nobody can set, and locks when either says it is over: setting the computer's clock back wins no time. A last use from the future does not count. A person without a lock time (never set, as for everyone who is not an owner, or switched off) gets 15 minutes here too, so nobody stays signed in for days after closing the browser. Their setting does not change, and a page that stays open still never locks by itself.
+- **The page's lock** closes the page at once in every tab and then tells the hub, again and again until the hub has heard, also after a reload. The page opens only with a new sign-in. Another tab that only notes that the hub has heard does not disturb a sign-in on its way; a new lock or a sign-out does.
+- **The lock of the box's screen** (`screen_locked`) is not a sign-out: the page hides everything, waits, and comes back by itself after the unlock, with the open work as it was. The map's live feed rests meanwhile and is opened once more after the unlock. The hub gives the same answer when a sign-in at the box's own screen got no request for the screen's lock time (10 minutes unless the owner changed it), for example after its tab was closed. Then the screen itself is not locked and nobody is asked for an unlock. So the waiting page always has a button **Sign in again**: it ends that sign-in at the hub, closes the work that was open behind it, and goes to the sign-in page.
+- **Signing out** ends the session at the hub and closes the page in every tab. If the hub does not answer, the page stays signed out and tells it later. Pressing **Sign out**, also on the lock screen, clears text in Notes that was not saved, in every tab it signs out and without a question. A lock, a sign-in that ran out and **Sign in again** keep that text for the same person; nobody else sees it.
+- **Installed apps:** while the page is open and not locked, it renews the pass after 45 minutes.
+- **Signing in again after the page's lock** starts a new sign-in and ends the old, locked one. What an app still had open under the old one stops within about a second: a running download or upload, a playing film. The page asks for a new pass at once, so the app opens again without a sign-in; the transfer or the film has to be started again.
+
+### Installed apps, and a page that locks itself
+
+> **Explain it like I am the founder**
+> An installed app lives at its own address, so it cannot see how you signed in. Before an app opens, the page asks the box for a **pass** for it. The pass is sealed: only this box can read it, it works for apps only, and it lasts one hour.
+> When you signed in with a browser, the pass holds nothing but the number of your sign-in. Every time it is used, the box looks up that number and asks again: is this person still signed in? Sign out, and the apps close with it.
+> A page can also **lock itself**, for when you walk away. The box then refuses that sign-in everywhere until you sign in again.
+
+- **The pass** (`POST /v1/auth/app-session`): a token sign-in is sealed as its token, a browser sign-in as its session id, never as its cookie, the cookie's hash or its CSRF value. A session id that did not come out of a sealed pass signs nobody in. A browser sends `OneMind-CSRF`, as on every change.
+- **Asked again at every use** by one function, `IdentityService.app_session`: not signed out or revoked, inside the 72 hours and the 30 days, account active, credentials unchanged, setup finished, the home-network rule for the way the app request came, and the lock of the box's screen. The sign-in, the per-app sharing check and connections that are already open all use it. An open WebSocket, a running answer (one with nothing to say too) and an upload close within about a second. A credential that ends in the middle of a request leaves that request watched, never unwatched.
+- **App traffic is not use.** It never moves `last_seen_at`, or an app that asks every few seconds would keep a forgotten sign-in alive for 30 days.
+- **The lock** (`POST /v1/auth/session/lock`, browser sessions only): every route but signing out and the locks answers `401`, reason `session_locked`. The box screen's own lock says `screen_locked`. There is no unlock route: signing in again opens the page, with the ordinary rate limit and audit, and when it is the same person in the same browser the hub ends the locked session. Apps opened before the lock go on until their hour is over; on the box's own screen they close with the page.
+- Without TLS (development) the app cookie is called `onemind_app_session`, because there the browser's own cookie is already `onemind_session`.
 
 ## 3. Approvals with a passkey (F-2)
 
@@ -91,6 +120,38 @@ POST /v1/actions/7f3c/approve
 - Passwords: stdlib scrypt, N=2^15, r=8, p=1, parameters stored per hash. TOTP: RFC 6238 SHA-1, 6 digits, ±1 step, replay-protected. TOTP secrets are stored readable (protected by the data-disk encryption of H-11).
 - WebAuthn: `webauthn` 3.0.1 (BSD-3-Clause), with user verification required and attestation `none`.
 - Static-file tokens keep v0 behaviour: no role scopes and no sharing filter.
-- Audit lines (through `publish_event`): `auth.setup.*`, `auth.login.{succeeded,failed}`, `auth.enrol.*`, `auth.session.{revoked,refreshed}`, `auth.logout`, `auth.passkey.*`, `auth.totp.*`, `auth.password.*`, `auth.token.{created,rotated,revoked}`, `auth.step_up.{succeeded,failed,required}`, `auth.approval.token`, `authz.denied`, `user.{created,updated,disabled}`, `app.access.updated`. No line carries a password, token, cookie or code. Successful token use is recorded as `last_used_at` (at most once a minute), not as an audit line per request.
+- Audit lines (through `publish_event`): `auth.setup.*`, `auth.login.{succeeded,failed}`, `auth.enrol.*`, `auth.session.{revoked,refreshed,locked}`, `auth.logout`, `auth.passkey.*`, `auth.totp.*`, `auth.password.*`, `auth.token.{created,rotated,revoked}`, `auth.step_up.{succeeded,failed,required}`, `auth.approval.token`, `authz.denied`, `user.{created,updated,disabled}`, `app.access.updated`. No line carries a password, token, cookie or code. Successful token use is recorded as `last_used_at` (at most once a minute), not as an audit line per request.
 
 **Not in this branch (follow-ups):** `onemind tokens` CLI (DEV-CLI-9); break-glass rotation of the static owner token after first use; the `approval` field and `approved_via` on the action (DEV-API-7); adults requesting actions (the §3 action rules still allow only owners and agents); the `:own`/`:<type>` narrowing filters; `POST /v1/agents/{id}/suspend` (CORE-SEC-6); Kanidm/OIDC (CORE-SEC-10); dashboard screens (UI stream).
+
+## 8. The box's own sign-in screen (WO-72)
+
+> **Explain it like I am the founder**
+> The screen in your room shows who can open it: a tile with a name for each person. Pick yourself, type your password.
+> The names go to that screen only. Anyone else who asks, on your home network or on a web page open on the box itself, is told that there is no such thing.
+> Trying the other names does not give anybody more tries. There is one count for the whole screen.
+
+- **The tiles** (`GET /v1/auth/screen/people`): an id and a name for each person who could open the screen now, the one who used it last first. That is every active owner with a password, and anyone else with a password and a live session on this screen. The hub answers only a connection over loopback that the kernel says the screen's own account (`onemind-kiosk`) opened (`screenpeer.py`), and never one a browser marked as coming from a page. Everyone else gets the `404` of an address that does not exist. The account is the boundary: any program that runs as that account can read the names.
+- **Opening it** (`POST /v1/auth/screen/unlock`, at the box only): `password` with `person_id` (a tile) or `username` (a typed name). Then only that person's password is checked. With neither, the password is tried for everyone who may open the screen, which the fallback lock (swaylock) needs.
+- **What the screen can say**, from the status and the `reason`:
+
+| Answer | Means |
+|---|---|
+| `200` | open |
+| `401` `bad_credentials` | the name and the password do not match; the same for a name nobody has |
+| `403` `owner_only` | the password is right, but this person may not open the screen now |
+| `429` `too_many_failures` | this screen's own limit: ten wrong tries in a minute, then 15 minutes |
+| `429` `auth_backoff` | the limit of the whole address: more than ten refused requests in a minute from any program on the box, then 15 minutes. The tiles get it too |
+| `429` `rate` | too many requests at once. Not about passwords; over in a second |
+
+- **A `429` never says anything about the password:** it was not checked. `Retry-After` (and `retry_after_s` in the body) is the real time left in seconds, rounded up.
+- Every wrong try is in the audit log (`auth.screen.unlock_failed`) with the person's id when one was named. A typed name that is nobody's is not written down, because people type their password into the wrong field.
+
+### The program on the screen
+
+`onemind_sign_in.py` (desktop only; the kiosk has no session lock and keeps what it had). It draws on the compositor's session lock (`ext-session-lock-v1`) through Debian's own binding, `gir1.2-gtksessionlock-0.1`, and is a window of the lock-keeper in `onemind_display.py`, as swaylock is.
+
+- **Only two things open it:** the hub's `200` to a password typed there, and `SIGUSR1` from `onemind-display`, which it sends on the hub's word that nobody has a password yet. The program ends with `10` then; any other end counts as "it died" and opens nothing.
+- **It fails closed.** It cannot lock: swaylock shows at once. It dies while the screen is locked: the compositor keeps the screen shut and the keeper starts it again; after three quick deaths swaylock takes over. swaylock cannot lock either: the session ends on greetd's safe screen, also for a lock after idle time or one an owner asked for from elsewhere.
+- **The password** goes from the field into one request to loopback, is never sent twice, and is wiped after 30 seconds without a key.
+- Proof on a booted machine: F81 to F86, F90 and F92 to F95 in `test/qemu/CRITERIA-FIRSTBOOT.md` (section 72).

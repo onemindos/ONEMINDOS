@@ -10,6 +10,8 @@ const screen: ScreenDef = {
   order: 135,
   hue: ['#8f7cf0', '#4a37b5'],
   pro: true,
-  load: () => import('../../pages/Migrate').then((m) => ({ default: m.Migrate })),
+  partOf: 'fabric',
+  hidden: true,
+  load: () => import('../../pages/fabric/app/FabricApp').then((m) => ({ default: m.FabricApp })),
 };
 export default screen;

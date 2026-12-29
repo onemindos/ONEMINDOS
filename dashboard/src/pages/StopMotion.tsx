@@ -36,7 +36,7 @@ export function StopMotion() {
     } finally { setBusy(false); }
   };
   return <>
-    <Card title="Physical actions" subtitle="The motion lockout refuses anything that would move something in the real world, for every person and agent.">
+    <Card title="Things that move" subtitle="The motion lockout refuses anything that would move something in the real world, for every person and agent.">
       <Load res={lockout} what="Reading the motion lockout">{(s) => <>
         <p><StatusPill tone={s.locked ? 'bad' : 'ok'} label={s.locked ? 'Locked out' : 'Allowed'} />
           {s.locked && s.reason ? ` Reason: ${s.reason}` : ''}{s.changed_at ? ` Changed ${s.changed_at}.` : ''}</p>
@@ -44,7 +44,7 @@ export function StopMotion() {
         <div className="dash-actions">
           {s.locked
             ? <Button variant="secondary" disabled={busy} onClick={() => void change(false)}>Allow physical actions again</Button>
-            : <Button variant="danger" disabled={busy} onClick={() => void change(true)}>Lock out physical actions</Button>}
+            : <Button variant="danger" disabled={busy} onClick={() => void change(true)}>Lock everything that moves</Button>}
         </div>
       </>}</Load>
       {note && <p role="status" className={`om-note om-tone-${note.tone}`}>{note.text}</p>}

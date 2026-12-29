@@ -24,9 +24,31 @@ test('Files uploads bytes and shares them only after owner approval', async ({ p
   const content = Buffer.from('OneMind disposable Files fixture\n');
   await signIn(page, E.ownerToken);
   await page.goto('/files');
-  await expect(page.getByRole('button', { name: 'Upload files' })).toBeEnabled();
-  await page.locator('input[type=file]').setInputFiles({ name, mimeType: 'text/plain', buffer: content });
-  await page.getByRole('button', { name: `Share link for ${name}` }).click();
+  // By keyboard: the folder's own menu offers the upload.
+  const upload = page.getByRole('menuitem', { name: 'Upload files', exact: true });
+  await page.getByRole('region', { name: 'Folder contents' }).press('Shift+F10');
+  await expect(upload).toBeEnabled();
+  await page.keyboard.press('Escape');
+  await expect(upload).toBeHidden();
+  // By mouse: so does the Files menu on the page (the bar at the top has the app's own menu of that name).
+  await page.getByRole('region', { name: 'Browse files' }).getByRole('button', { name: 'Files menu', exact: true }).click();
+  const choosing = page.waitForEvent('filechooser');
+  await upload.click();
+  await (await choosing).setFiles({ name, mimeType: 'text/plain', buffer: content });
+  const preview = page.getByRole('button', { name: `Open ${name}`, exact: true });
+  await preview.click({ button: 'right' });
+  const fileMenu = page.getByRole('menu', { name, exact: true });
+  await expect(fileMenu.getByRole('menuitem', { name: 'Open', exact: true })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(fileMenu).toBeHidden();
+  await expect(preview).toBeFocused();
+  await preview.press('Shift+F10');
+  await fileMenu.getByRole('menuitem', { name: 'Open', exact: true }).click();
+  await expect(page.getByText(content.toString().trim(), { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Close preview', exact: true }).click();
+  await expect(preview).toBeFocused();
+  await preview.click();
+  await page.getByRole('group', { name: 'Selection actions' }).getByRole('button', { name: `Share link for ${name}`, exact: true }).click();
   const share = page.getByRole('dialog', { name: `Share link for ${name}` });
   await share.getByLabel('Expires after').selectOption({ label: '1 hour' });
   const created = page.waitForResponse((r) => new URL(r.url()).pathname === '/v1/files/shares' && r.request().method() === 'POST');

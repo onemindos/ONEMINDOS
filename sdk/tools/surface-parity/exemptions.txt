@@ -66,14 +66,13 @@ cli agentbrowser.sessions.visit later-agent-browser
 # ---- found by this ratchet, not in the report (#1244) ------------------------------------------------
 
 # ---- not a person's screen or command, by design -----------------------------------------------------
-group door issue=#1232 A door for machines, not a person's screen: the MCP endpoint, the protocol and surface registries, Prometheus metrics, the built-in and database listings for operators, loopback forward-auth, token refresh and the web-push key. Confirm per row when a screen is wanted.
+group door issue=#1232 A door for machines, not a person's screen: the MCP endpoint, the protocol registry, Prometheus metrics, the built-in and database listings for operators, loopback forward-auth, token refresh and the web-push key. Confirm per row when a screen is wanted.
 dashboard auth.forward door
 dashboard auth.refresh door
 dashboard mcp.post door
 dashboard meta.protocol door
 dashboard monitoring.metrics door
 dashboard push.vapid_key door
-dashboard surfaces.list door
 group dashboard-wider-read issue=#1232 The dashboard screen shows this same list through a wider read, so a second request would only repeat it: Settings > SSH keys (SshKeys.tsx) reads GET /v1/ssh (ssh.get), which returns the service state plus the same SshKey list from the same call (core/onemind_core/routers/ssh.py svc.view()); `onemind ssh-key list` calls the narrower read. test_surface_parity and core test_ssh_access check both halves. Founder to confirm.
 dashboard ssh.keys.list dashboard-wider-read
 group phone-session-report issue=#1232 G9: the owner's phone terminal tells the audit log when a session opens, closes or is refused. Only the phone sends it (the session lives there), so a dashboard screen or an `onemind` command for it would be a button that writes false audit rows. The box's sshd journal stays the record of real logins. Founder to confirm.
@@ -143,9 +142,12 @@ cli auth.approver_keys.register cli-browser-ceremony
 cli auth.login_options cli-browser-ceremony
 cli auth.logout cli-browser-ceremony
 cli auth.passkeys.register cli-browser-ceremony
+cli auth.recovery.kit.redeem cli-browser-ceremony
+cli auth.session.lock cli-browser-ceremony
 cli auth.passkeys.register_options cli-browser-ceremony
 group cli-visual-layout issue=#1232 A layout a person arranges on screen (Home, the dashboard card); a terminal has nothing to arrange. Founder to confirm.
 cli me.dashboard_card.save cli-visual-layout
+cli me.home.pages.save cli-visual-layout
 cli me.home.save cli-visual-layout
 cli recovery.complete_options cli-browser-ceremony
 group sdk-step-up issue=#1214 The step-up ceremony (D-028) runs inside the SDK (sdk/ts/src/stepup.ts) when any owner change answers 401 step_up_required, so no screen names its two routes; the CLI cannot answer a passkey challenge (it tells the owner to sign in with the passkey in the dashboard).
@@ -168,10 +170,11 @@ group cli-starts-config-apply issue=#1285 Applying a settings bundle starts from
 dashboard config.apply cli-starts-config-apply
 
 # ---- the phone's 1.0 scope: what the phone leaves to the dashboard (FOUNDER TO CONFIRM) --------------
-group mobile-files-browse-only issue=#1232 Mobile scope: the phone browses, downloads, uploads, renames, trashes and shares files and handles requests, trash, held downloads, access and app passwords (Files > Manage). Owner quotas, the file-details dump, the office editor (WOPI, a protocol for the editor's own client) and polling or cancelling an unfinished upload (the phone's tus client resumes by HEAD) stay on the dashboard.
+group mobile-files-browse-only issue=#1232 Mobile scope: the phone browses, downloads, uploads, renames, trashes and shares files and handles requests, trash, held downloads, access and app passwords (Files > Manage). The newest-first Recent list across all places, owner quotas, the file-details dump, the office editor (WOPI, a protocol for the editor's own client) and polling or cancelling an unfinished upload (the phone's tus client resumes by HEAD) stay on the dashboard.
 mobile files.details mobile-files-browse-only
 mobile files.quotas.list mobile-files-browse-only
 mobile files.quotas.set mobile-files-browse-only
+mobile files.recent mobile-files-browse-only
 mobile files.uploads.delete mobile-files-browse-only
 mobile files.uploads.status mobile-files-browse-only
 mobile files.wopi.check_file_info mobile-files-browse-only
@@ -327,8 +330,17 @@ cli vault.request_import client-apps-own-routes
 
 # ---- Market 2.0 train: signed catalogue and one app registry (M2-6, M2-8) ---------------------------
 
-group screen-unlock-at-box issue=#1232 Worklist 60: the box screen is unlocked at the box only (loopback, no proxy), by swaylock's PAM helper (os/rootfs/layers/onemind/usr/lib/onemind/onemind-screen-unlock) and `onemind system display unlock`. A dashboard tab is either on the locked screen itself, behind swaylock, or somewhere else, where the route refuses it; the dashboard signs a locked session out and offers sign-in instead. Founder to confirm.
+group screen-unlock-at-box issue=#1232 Worklist 60: the box screen is unlocked at the box only (loopback, no proxy), by swaylock's PAM helper (os/rootfs/layers/onemind/usr/lib/onemind/onemind-screen-unlock) and `onemind system display unlock`. A dashboard tab is either on the locked screen itself, behind swaylock, or somewhere else, where the route refuses it; the dashboard says the page is locked, comes back by itself after the unlock and offers a new sign-in (WO-79). Founder to confirm.
 dashboard auth.screen.unlock screen-unlock-at-box
+group box-screen-programs issue=#1232 WO-75: both routes answer only OneMind's own page on the box's own screen (404 to every other caller, a terminal too), so an `onemind` command could never call them. The dashboard calls both, from its dock, its Apps list and its bar (dashboard/src/shell/boxScreen.tsx).
+cli instance.screen.open box-screen-programs
+
+group screen-keys-at-box issue=#1232 WO-71: a press of a brightness key on the box's own keyboard, asked for by the screen session's program only (loopback, the screen's account, no web page). The route answers 404 to a dashboard tab and to a terminal on purpose, so neither can call it; both set the brightness with system.display.set.
+dashboard system.screen_keys.press screen-keys-at-box
+cli system.screen_keys.press screen-keys-at-box
+
+group screen-people-at-box issue=#1232 WO-72: the names on the box's own sign-in screen go to programs of that screen's own account only (loopback, no web page). The route answers 404 to a dashboard tab on purpose, so no dashboard caller can exist.
+dashboard auth.screen.people screen-people-at-box
 
 # ---- train alpha-6: wave B + C routes whose screen is another surface's or still to build -------------------
 group sync-reminders-devices issue=#1299 D-033 OneMind Sync: the reminders change feed and push are a person's own devices syncing (the phone app and `onemind reminders`); the dashboard reads and edits reminders live through the gateway and keeps no offline copy, so it never pulls the feed or pushes queued changes.
@@ -340,3 +352,10 @@ dashboard geo.set_position asset-position-cli
 group tak-link-dashboard issue=#1260 D-032 TAK link: the dashboard card sets the link with the box CA's certificate or a .p12; asking a TAK Server to sign a certificate (enroll) is the `onemind tak` command until the card gets its username form, and TAK markers reach the Map as `tak` assets through the data commons, so the marker list is the CLI's and agents' read.
 dashboard tak.bridge.enroll tak-link-dashboard
 dashboard tak.markers.list tak-link-dashboard
+group app-frame-screens issue=#1874 WO-103 is split as its order asks: part 1 is the gateway's half (order, numbers, recently deleted, bring back, several at once). The callers are part 2, the one frame every built-in app is drawn in. Delete these lines there.
+dashboard builtinapps.purge_record app-frame-screens
+group records-person-in-the-app issue=#1874 Deleting for good is a person's own act in the app, behind one question. An agent can drive the command line with its owner's token, and an agent must have no way to delete for good (WO-103), so there is no command. Several at once is the bar over a list a person ticks in the app; on the command line each record's delete, restore and tag change is its own request that an owner approves. Founder to confirm.
+cli builtinapps.purge_record records-person-in-the-app
+cli builtinapps.change_records records-person-in-the-app
+group download-place-phone issue=#693 WO-98: the phone shows the Inbox line and the held downloads (Files > Manage). Opening the line needs a Files screen that can start in a given folder, which it cannot do yet; that is an order of its own.
+mobile files.downloads.show download-place-phone

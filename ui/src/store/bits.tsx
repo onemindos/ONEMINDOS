@@ -10,13 +10,14 @@ import { StatusPill } from '../components/StatusPill';
 import { cx } from '../lib/cx';
 import { formatAgo, secondsSince } from '../lib/time';
 import { AppIcon } from '../components/AppIcon';
+import { NO_ANSWER } from '../home/HubLine';
 import { DEPLOY_CLASSES, QUALITY_TIERS } from './taxonomy';
 import { qualityOf } from './logic';
 import type { CatalogApp, FitSummary, LoadState } from './types';
 
 /** The app's icon tile: the shared AppIcon (CRITIQUE #20), kept under its store name. */
-export function AppTile({ app, size = 48 }: { app: Pick<CatalogApp, 'id' | 'name' | 'icon'>; size?: number }) {
-  return <AppIcon app={app} size={size} />;
+export function AppTile({ app, size = 48 }: { app: Pick<CatalogApp, 'id' | 'name' | 'icon'> & Partial<Pick<CatalogApp, 'category'>>; size?: number }) {
+  return <AppIcon app={app} source="self-hosted" size={size} />;
 }
 
 /** Deployment class pill, plus "Plugin" and "Blocked" when they apply (TAXONOMY §2). */
@@ -112,6 +113,15 @@ export function LoadGate({
         )}
       </div>
     );
+  // The page already says what is not there; nobody answered, so there is no error of the hub to quote.
+  if (state.kind === 'error' && state.code === NO_ANSWER)
+    return (
+      <div role="status">
+        <EmptyState icon="alert" title="Your box is not answering" action={onRetry && <Button onClick={onRetry}>Try again</Button>}>
+          <p>Nothing has loaded yet.</p>
+        </EmptyState>
+      </div>
+    );
   if (state.kind === 'error')
     return (
       <div role="alert">
@@ -124,18 +134,21 @@ export function LoadGate({
     );
   return (
     <>
+      {!state.stale && state.refresh_error && (
+        <p className="om-hint" role="status">Your box could not refresh this list: {state.refresh_error}</p>
+      )}
       {state.stale && <StaleBanner fetchedAt={state.fetched_at} now={now} what={what} />}
       {children}
     </>
   );
 }
 
-export function StaleBanner({ fetchedAt, now, what }: { fetchedAt: string; now: number; what: string }) {
+export function StaleBanner({ fetchedAt, now, what }: { fetchedAt?: string; now: number; what: string }) {
   return (
     <div className="om-store-banner om-tone-warn" role="status">
       <Icon name="clock" />
       <p>
-        <strong>Last known {what}</strong>, from {formatAgo(secondsSince(fetchedAt, now))}. The hub is not answering, so this is not live and nothing can be
+        <strong>Last known {what}</strong>{fetchedAt && `, from ${formatAgo(secondsSince(fetchedAt, now))}`}. The hub is not answering, so this is not live and nothing can be
         requested until it is back.
       </p>
     </div>

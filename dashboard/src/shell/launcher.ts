@@ -2,7 +2,7 @@
 // The Atlas launcher's logic (final design 03): one search across apps, system screens, machines and commands,
 // a best match, and for every command the exact `onemind` line (the same command works in a terminal, over SSH and
 // in the run bar). Commands that change something never act here: they file a request that waits for a person.
-import { scorePaletteCommand, type NavItem, type PaletteCommand } from '@onemind/ui';
+import { getAppIdentity, scorePaletteCommand, type NavItem, type PaletteCommand } from '@onemind/ui';
 import type { NodeStatus } from '../api/types';
 
 export type LauncherKind = 'apps' | 'system' | 'machines' | 'commands';
@@ -63,8 +63,11 @@ export const asksAPerson = (c: PaletteCommand) => !!c.request;
 export function launcherItems(d: LauncherData): LauncherItem[] {
   const out: LauncherItem[] = [];
   for (const a of d.apps) out.push({ key: `app:${a.id}`, kind: 'apps', title: a.name, keywords: [a.id], href: a.href, app: a });
-  for (const n of d.nav) out.push({ key: `nav:${n.id}`, kind: 'system', title: n.label, keywords: [n.id], href: n.href, nav: n });
-  for (const m of d.machines) out.push({ key: `machine:${m.id}`, kind: 'machines', title: m.name, subtitle: MACHINE_WORD[m.status], keywords: [m.id, 'machine', 'node'], href: '/nodes', machine: m });
+  for (const n of d.nav) {
+    const title = getAppIdentity(n.id)?.name ?? n.label;
+    out.push({ key: `nav:${n.id}`, kind: 'system', title, keywords: [n.id, n.label, ...(n.words ?? [])], href: n.href, nav: n });
+  }
+  for (const m of d.machines) out.push({ key: `machine:${m.id}`, kind: 'machines', title: m.name, subtitle: MACHINE_WORD[m.status], keywords: [m.id, 'machine', 'node'], href: `/fabric/joined/${encodeURIComponent(`node:${m.id}`)}`, machine: m });
   for (const c of d.commands.filter(listsCommand)) out.push({ key: `cmd:${c.id}`, kind: 'commands', title: c.title, subtitle: c.subtitle, keywords: [...(c.keywords ?? []), c.equivalent ?? ''], command: c });
   return out;
 }

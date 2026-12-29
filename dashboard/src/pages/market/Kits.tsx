@@ -5,7 +5,7 @@
 // still be requested one by one, each its own reviewed app.install.
 import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
-import { Button, PageHeader, StatusPill } from '@onemind/ui';
+import { Button, PageHeader, StatusPill, TableScroll } from '@onemind/ui';
 import { ApiError, type Kit, type KitMember } from '../../api/types';
 import { useHub } from '../../data/hub';
 import { usePoll } from '../../lib/hooks';
@@ -19,7 +19,7 @@ const RISK_TONE: Record<string, 'ok' | 'warn' | 'bad' | 'neutral'> = { green: 'o
 const toInstall = (kit: Kit) => kit.apps.filter((m) => m.installable && m.status === 'not_installed');
 
 function Members({ kit, picked, toggle }: { kit: Kit; picked: Set<string>; toggle: (id: string) => void }) {
-  return <table aria-label={`Apps in ${kit.name}`}>
+  return <TableScroll label={`Apps in ${kit.name}`}><table aria-label={`Apps in ${kit.name}`}>
     <thead><tr><th><span className="om-visually-hidden">Include</span></th><th>App</th><th>Why</th><th>Status</th><th>Tier</th><th>Risk</th></tr></thead>
     <tbody>{kit.apps.map((m: KitMember) => <tr key={m.id}>
       <td>{m.installable && m.status === 'not_installed'
@@ -30,7 +30,7 @@ function Members({ kit, picked, toggle }: { kit: Kit; picked: Set<string>; toggl
       <td>{m.tier ?? '-'}</td>
       <td>{m.risk ? <StatusPill tone={RISK_TONE[m.risk] ?? 'neutral'} label={m.risk} /> : '-'}</td>
     </tr>)}</tbody>
-  </table>;
+  </table></TableScroll>;
 }
 
 function KitCard({ kit, open }: { kit: Kit; open?: boolean }) {

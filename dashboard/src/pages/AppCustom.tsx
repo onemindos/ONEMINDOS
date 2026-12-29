@@ -4,7 +4,7 @@
 // update is the ordinary request an owner approves in Approvals. Rollback points the catalog at the
 // previous deployed revision; the update that applies it also waits for an owner.
 import { useState } from 'react';
-import { Button, PageHeader, useToast } from '@onemind/ui';
+import { Button, PageHeader, TableScroll, useToast } from '@onemind/ui';
 import type { CustomPlan, CustomRollbackPlan } from '../api/types';
 import { errorText } from '../data/hub';
 import { usePoll } from '../lib/hooks';
@@ -93,13 +93,13 @@ export function CustomApps() {
       {list.error ? <p role="alert">{list.error.message}</p> : !list.data ? <p role="status">Loading custom apps…</p> : list.data.length === 0 ? <p>No custom app is linked yet.</p> : <ul>
         {list.data.map((a) => <li key={a.app_id}>
           <p><a href={href.app(a.app_id)}><strong>{a.app_id}</strong></a> — {a.url} ({a.status.replace(/_/g, ' ')})</p>
-          <table aria-label={`Revisions of ${a.app_id}`}>
+          <TableScroll label={`Revisions of ${a.app_id}`}><table aria-label={`Revisions of ${a.app_id}`}>
             <thead><tr><th>Revision</th><th>Commit</th><th>Version</th><th>Scan</th><th>Deployed</th><th>Now</th></tr></thead>
             <tbody>{a.revisions.map((r) => <tr key={r.revision}>
               <td>{r.revision}</td><td><code>{r.commit.slice(0, 12)}</code></td><td>{r.version ?? '-'}</td><td>{r.scan.result}</td>
               <td>{r.deployed_at ? new Date(r.deployed_at).toLocaleString() : '-'}</td><td>{r.deployed ? 'running' : r.current ? 'next' : ''}</td>
             </tr>)}</tbody>
-          </table>
+          </table></TableScroll>
           {api.customApp && <Toggle label={`details of ${a.app_id}`}><CustomAppDetail api={api} id={a.app_id} /></Toggle>}
           {a.rollback_to !== null && a.status === 'installed' && <Button disabled={busy || notOwner} onClick={() => void goBack(a.app_id)}>{`Roll back ${a.app_id} to revision ${a.rollback_to}`}</Button>}
         </li>)}

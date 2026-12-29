@@ -6,7 +6,8 @@ The console routes are not in the OpenAPI, the SDK or the MCP tools: only `onemi
 route, POST /v1/auth/recovery/kit/redeem, turns a one-time code made at the console into an owner sign-in (design
 path 2: a normal owner session at password level, with the normal lifetime, marked auth_method "kit"), so a phone on
 the home network can be enrolled with a new passkey after every key was lost. Like any password-level session it is not a passkey
-step-up: approvals that need a passkey still need one.
+step-up: approvals that need a passkey still need one. That route alone is in the OpenAPI, because the dashboard's
+sign-in page calls it ("Need help?", WO-77). No agent tool offers it (surfaces/parity.py: a credential).
 """
 
 from __future__ import annotations
@@ -47,9 +48,35 @@ class PasskeyBody(OwnerBody):
     credential_id: str = Field(min_length=1, max_length=1024)
 
 
-class RedeemBody(_Body):
-    code: str = Field(min_length=12, max_length=32)
-    client: str = Field(default="browser", pattern=r"^(browser|app|cli)$")
+class KitRedeemBody(_Body):
+    code: str = Field(min_length=12, max_length=32, description="The code the box's console shows after the owner "
+                      "recovery key was typed there: 12 letters and digits, hyphens and case ignored. Works once, for 15 minutes.")
+    client: str = Field(default="browser", pattern=r"^(browser|app|cli)$", description="browser: the answer sets the "
+                        "sign-in cookies. app or cli: it carries tokens instead.")
+
+
+class KitSession(BaseModel):
+    id: str
+    expires_at: str
+
+
+class KitPrincipal(BaseModel):
+    id: str
+    kind: str
+    role: str
+    display_name: str | None
+
+
+class KitSignIn(BaseModel):
+    """The owner's new session, as after a password sign-in (IdentityService.start_session)."""
+
+    session: KitSession
+    principal: KitPrincipal
+    csrf_token: str | None = Field(default=None, description="Browser only: repeat it in OneMind-CSRF on every change.")
+    access_token: str | None = Field(default=None, description="App and CLI only.")
+    expires_at: str | None = Field(default=None, description="App and CLI only: when access_token ends.")
+    refresh_token: str | None = Field(default=None, description="App and CLI only.")
+    refresh_expires_at: str | None = Field(default=None, description="App and CLI only.")
 
 
 def register(app: FastAPI, gw: Gateway) -> None:
@@ -96,8 +123,9 @@ def register(app: FastAPI, gw: Gateway) -> None:
         kit.require_session(request)
         return JSONResponse(content=kit.sign_in_code(body.user_id), headers={"Cache-Control": "no-store"})
 
-    @app.post("/v1/auth/recovery/kit/redeem", include_in_schema=False, responses=error_responses(401, 422, 429))
-    def kit_redeem(body: RedeemBody, request: Request):
+    @app.post("/v1/auth/recovery/kit/redeem", operation_id="auth.recovery.kit.redeem", tags=["auth"],
+              response_model=KitSignIn, responses=error_responses(401, 422, 429))
+    def kit_redeem(body: KitRedeemBody, request: Request):
         """From any device: a one-time code from the box's console signs its owner in, as a normal owner session at
         password level (auth_method "kit", the normal lifetime; design path 2), so they can add a new passkey. It is
         not a passkey step-up, so approvals that need a passkey still ask for one."""

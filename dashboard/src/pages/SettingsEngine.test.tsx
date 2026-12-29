@@ -51,14 +51,14 @@ afterEach(() => vi.unstubAllGlobals());
 
 it('shows the bus, the links, the message store and each machine for the owner, from GET /v1/engine', async () => {
   const { fetch, container } = mount((p) => response(p === '/v1/engine' ? owner : {}));
-  expect(await screen.findByText(/1 machine connected, 1 not connected/)).toBeInTheDocument();
+  expect(await screen.findByText(/1 computer linked, 1 not linked/)).toBeInTheDocument();
   expect(screen.getByText('Running')).toBeInTheDocument();
   expect(screen.getByRole('meter', { name: 'Message store' })).toHaveAttribute('aria-valuenow', '67108864');
   expect(screen.getByText('64.0 MiB of 256.0 MiB used')).toBeInTheDocument();
   const a = screen.getByRole('row', { name: /^aaaa1111/ });
-  expect(within(a).getByText('Connected')).toBeInTheDocument();
+  expect(within(a).getByText('Linked')).toBeInTheDocument();
   expect(a).toHaveTextContent('40');
-  expect(within(screen.getByRole('row', { name: /^bbbb2222/ })).getByText('Not connected')).toBeInTheDocument();
+  expect(within(screen.getByRole('row', { name: /^bbbb2222/ })).getByText('Not linked')).toBeInTheDocument();
   expect(screen.getByRole('row', { name: /^NODE_aaaa1111/ })).toHaveTextContent('1');
   expect(fetch.mock.calls.map(([u]) => new URL(String(u)).pathname)).toContain('/v1/engine');
   expect(await seriousViolations(container)).toEqual([]);
@@ -66,7 +66,7 @@ it('shows the bus, the links, the message store and each machine for the owner, 
 
 it('shows a non-owner only the summary', async () => {
   mount((p) => response(p === '/v1/engine' ? summary : {}));
-  expect(await screen.findByText(/1 machine connected/)).toBeInTheDocument();
+  expect(await screen.findByText(/1 computer linked/)).toBeInTheDocument();
   expect(screen.queryByRole('table')).not.toBeInTheDocument();
   expect(screen.queryByText('Technical details')).not.toBeInTheDocument();
 });
@@ -82,13 +82,14 @@ it('says when the bus is not answering', async () => {
   const down = { ...summary, monitor: { state: 'down', checked_at: 't', errors: {} }, health: { status: 'unknown', error: null }, links: { up: 0, down: 0 } };
   mount((p) => response(p === '/v1/engine' ? down : {}));
   expect(await screen.findByText('Not answering')).toBeInTheDocument();
-  expect(screen.getByText(/No other machine is joined yet/)).toBeInTheDocument();
+  expect(screen.getByText(/does not say which computers are linked/)).toBeInTheDocument();
+  expect(screen.queryByText(/No other computer is linked/)).toBeNull();
 });
 
 it('is not shown to a person without monitoring:read', async () => {
   const { fetch } = mount((p) => (p === '/v1/engine' ? response({ error: 'permission_denied', message: 'no' }, 403) : response({})));
   await vi.waitFor(() => expect(fetch.mock.calls.some(([u]) => new URL(String(u)).pathname === '/v1/engine')).toBe(true));
-  await vi.waitFor(() => expect(screen.queryByText('Engine')).not.toBeInTheDocument());
+  await vi.waitFor(() => expect(screen.queryByText('NATS server')).not.toBeInTheDocument());
   expect(screen.queryByText(/Loading/)).not.toBeInTheDocument();
 });
 
@@ -96,4 +97,29 @@ it('has no engine data in demo mode and says so', async () => {
   const { fetch } = mount(() => response({}), true);
   expect(await screen.findByText(/Demo mode has no engine data/)).toBeInTheDocument();
   expect(fetch.mock.calls.some(([u]) => new URL(String(u)).pathname === '/v1/engine')).toBe(false);
+});
+
+it('gives each computer its name and a way to its page, and the server its own numbers', async () => {
+  const members = [{ id: 'node:aaaa1111', name: 'kitchen' }];
+  mount((p) => response(p === '/v1/engine' ? { ...owner, server: { ...owner.server, in_msgs: null, out_msgs: 7654321 } } : p === '/v1/fleet' ? { members, sources: [] } : {}));
+  expect(await screen.findByRole('link', { name: 'kitchen' })).toHaveAttribute('href', '/fabric/joined/node%3Aaaaa1111');
+  expect(screen.getByRole('link', { name: 'bbbb2222' })).toBeInTheDocument();
+  const fact = (name: string) => screen.getByText(name).nextElementSibling;
+  expect(fact('Messages in')).toHaveTextContent('Not reported');
+  expect(fact('Messages out')).toHaveTextContent((7654321).toLocaleString());
+  expect(fact('Running for')).toHaveTextContent('1h');
+  expect(fact('Receivers too slow')).toHaveTextContent('1');
+  expect(screen.getByRole('link', { name: /Live events/ })).toHaveAttribute('href', '/fabric/live');
+});
+
+it('says the reading is old when the hub stops answering', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    let up = true;
+    mount((p) => (p !== '/v1/engine' ? response({}) : up ? response(owner) : response({ error: 'unavailable', message: 'no' }, 503)));
+    expect(await screen.findByText('Running')).toBeInTheDocument();
+    up = false;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(await screen.findByText(/showing the last reading, not live/)).toBeInTheDocument();
+  } finally { vi.useRealTimers(); }
 });

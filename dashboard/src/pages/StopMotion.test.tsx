@@ -27,7 +27,7 @@ it('locks physical actions with a reason and shows what the machines were told',
   expect(await screen.findByText('Allowed')).toBeVisible();
   expect(await screen.findByText('2')).toBeVisible(); // revoked job keys
   await user.type(screen.getByLabelText(/Reason/), 'Robot is being serviced');
-  await user.click(screen.getByRole('button', { name: 'Lock out physical actions' }));
+  await user.click(screen.getByRole('button', { name: 'Lock everything that moves' }));
   await waitFor(() => expect(puts).toEqual([{ locked: true, reason: 'Robot is being serviced' }]));
   expect(await screen.findByText('Physical actions are locked out.')).toBeVisible();
   expect(await screen.findByRole('button', { name: 'Allow physical actions again' })).toBeVisible();

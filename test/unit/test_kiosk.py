@@ -131,17 +131,17 @@ class PanelGpu(unittest.TestCase):
 
 class BrowserPolicy(unittest.TestCase):
     """Chromium's managed policy: only the local gateway, no devtools, downloads, files, printing or saved passwords."""
-    # The lockdown file is bound over the image's empty placeholder in the dashboard's units only (below).
+    # Dashboard units bind the lockdown over the ordinary handoff-file block.
     PATH = os.path.join(ROOT, "os", "rootfs", "layers", "onemind", "usr", "lib", "onemind", "chromium-kiosk", "onemind-kiosk.json")
     MANAGED = os.path.join(ROOT, "os", "rootfs", "layers", "onemind", "etc", "chromium", "policies", "managed")
     BIND = ("BindReadOnlyPaths=/usr/lib/onemind/chromium-kiosk/onemind-kiosk.json:"
             "/etc/chromium/policies/managed/onemind-kiosk.json")
 
     def test_every_unit_that_shows_the_dashboard_binds_the_lockdown(self):
-        # The image-wide file is an empty placeholder, so a unit without the bind would show an unlocked browser.
+        # The ordinary browser's only restriction here is the handoff file block.
         import json
         with open(os.path.join(self.MANAGED, "onemind-kiosk.json")) as f:
-            self.assertEqual(json.load(f), {})
+            self.assertEqual(json.load(f), {"URLBlocklist": ["file:///run/onemind-session/handoff/start.html"]})
         self.assertIn(self.BIND, read("systemd", "system", "onemind-kiosk.service").splitlines())
         greetd = os.path.join(ROOT, "os", "rootfs", "layers", "desktop-pc", "usr", "lib", "systemd", "system", "greetd.service")
         with open(greetd) as f:
@@ -162,6 +162,30 @@ class BrowserPolicy(unittest.TestCase):
                         starters.add(name)
         self.assertEqual(starters, {"onemind_kiosk.py", "onemind-desktop"})
         self.assertIn("ExecStart=/usr/lib/onemind/onemind-kiosk", read("systemd", "system", "onemind-kiosk.service"))
+
+    def test_the_image_checks_the_exact_ordinary_policy_and_explains_a_mismatch(self):
+        import json
+        import subprocess
+        import sys
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+
+        board = Path(ROOT) / "os/boards/x86_64-efi/post-install.sh"
+        script = board.read_text(encoding="utf-8").split("<<'PY_CHROMIUM_POLICY'\n", 1)[1].split("\nPY_CHROMIUM_POLICY", 1)[0]
+        with open(os.path.join(self.MANAGED, "onemind-kiosk.json"), encoding="utf-8") as policy:
+            exact = json.load(policy)
+        with TemporaryDirectory() as directory:
+            policy = Path(directory) / "ordinary.json"
+            for contents, valid in ((exact, True), ({}, False),
+                                    ({"URLBlocklist": [*exact["URLBlocklist"], "file://*"]}, False),
+                                    ({**exact, "AllowFileSelectionDialogs": False}, False)):
+                with self.subTest(valid=valid, contents=contents):
+                    policy.write_text(json.dumps(contents, indent=2), encoding="utf-8")
+                    result = subprocess.run([sys.executable, "-I", "-c", script, str(policy)],
+                                            capture_output=True, text=True, check=False, timeout=10)
+                    self.assertEqual(result.returncode, 0 if valid else 1)
+                    if not valid:
+                        self.assertIn(f"found {contents!r}", result.stderr)
 
     def test_the_privacy_settings_apply_to_every_chromium(self):
         # The no-call-out half stays image-wide, so the desktop's regular browser makes no background calls either.
@@ -195,10 +219,11 @@ class BrowserPolicy(unittest.TestCase):
         self.assertEqual(pol["URLBlocklist"], ["*", "chrome://*", "file://*", "javascript://*"])
         # Live bug #1849 (x86 lab, 2026-12-08): Chromium's URL filter has no path wildcard, so the two "/*" entries
         # match nothing and the dashboard showed "This page is blocked". The plain origins match every path under them.
-        # Issue #2347: plus exactly one file, the "OneMind is starting" page in the image; file://* stays blocked.
+        # Allow exactly two local files: the starting page and the one-time hand-over form. Other files stay blocked.
         self.assertEqual(pol["URLAllowlist"], ["http://localhost:8080/*", "http://127.0.0.1:8080/*",
                                                "http://localhost:8080", "http://127.0.0.1:8080",
-                                               "file:///usr/share/onemind/screen/starting.html"])
+                                               "file:///usr/share/onemind/screen/starting.html",
+                                               "file:///run/onemind-session/handoff/start.html"])
         from urllib.parse import urlsplit
         origin = "{0.scheme}://{0.netloc}".format(urlsplit(k.KIOSK_URL))
         self.assertIn(origin, [e for e in pol["URLAllowlist"] if "*" not in e])
@@ -207,6 +232,20 @@ class BrowserPolicy(unittest.TestCase):
                                                     "BrowserGuestModeEnabled", "PrintingEnabled", "PasswordManagerEnabled", "BrowserSignin")},
                          {"DeveloperToolsAvailability": 2, "AllowFileSelectionDialogs": False, "DownloadRestrictions": 3,
                           "BrowserGuestModeEnabled": False, "PrintingEnabled": False, "PasswordManagerEnabled": False, "BrowserSignin": 0})
+
+    def test_the_dashboards_window_may_open_an_apps_own_address(self):
+        # An installed app opens at http://<id>.localhost:8080 in a pop-up of the dashboard's browser, which runs under
+        # this lockdown. Chromium's filter format: a host without a leading dot also matches the names under it, and the
+        # port must be the same (components/url_matcher/url_util.cc, FilterToComponents). So the plain entry is enough.
+        import json
+        with open(self.PATH) as f:
+            pol = json.load(f)
+        self.assertIn("http://localhost:8080", pol["URLAllowlist"])
+        for name in ("onemind-privacy.json", "onemind-kiosk.json"):
+            with open(os.path.join(self.MANAGED, name)) as f:
+                pol.update(json.load(f))
+        # No policy forbids pop-ups, so Chromium's default holds: a pop-up from the person's own click opens.
+        self.assertFalse([key for key in pol if "Popup" in key])
 
     def test_the_browser_makes_no_background_calls_out(self):
         # C-10 (final review 2), offline first and sovereign ownership: no metrics, no Safe Browsing lookups,
@@ -307,12 +346,12 @@ class NeverBlank(unittest.TestCase):
         self.assertEqual(k.STARTING_PAGE, "/" + os.path.relpath(self.PAGE, os.path.join(ROOT, "os", "rootfs", "layers",
                                                                                        "onemind")))
 
-    def test_the_policy_allows_only_that_one_file(self):
+    def test_the_policy_allows_only_the_starting_page_and_handoff_file(self):
         import json
         with open(self.POLICY) as f:
             pol = json.load(f)
         files = [e for e in pol["URLAllowlist"] if e.startswith("file:")]
-        self.assertEqual(files, ["file://" + k.STARTING_PAGE])
+        self.assertEqual(files, ["file://" + k.STARTING_PAGE, "file:///run/onemind-session/handoff/start.html"])
         self.assertIn("file://*", pol["URLBlocklist"])
 
     def test_the_page_asks_the_local_gateway_until_it_answers(self):
@@ -425,13 +464,61 @@ class Wiring(unittest.TestCase):
             steps = [l.split("=", 1)[1] for l in f.read().splitlines() if l.startswith("ExecStart=")]
         with open(os.path.join(desk, "etc", "greetd", "config.toml")) as f:
             runfile = re.search(r'^runfile = "(/run/[^"]+)"$', f.read(), re.M).group(1)
+        with open(os.path.join(desk, "usr", "lib", "tmpfiles.d", "onemind-desktop.conf")) as f:
+            self.assertIn("d /data/onemind/kiosk/.restart-stage 0700 onemind onemind -", f.read())
         self.assertEqual(steps[0], "")                                   # replaces the base unit's single restart
-        order = [next(i for i, s in enumerate(steps) if want in s) for want in (
-            "systemctl stop greetd.service", "loginctl terminate-user onemind-kiosk", "loginctl show-user onemind-kiosk",
-            "rm -f " + runfile, "systemctl restart greetd.service onemind-screen.service onemind-kiosk.service")]
-        self.assertEqual(order, sorted(order))
-        self.assertTrue(steps[order[1]].startswith("-"))                 # no session left is not a failure
-        self.assertIn("timeout 10 ", steps[order[2]])                     # the wait is bounded
+        self.assertEqual(runfile, "/run/greetd.run")
+        self.assertEqual(steps[1:], ["/usr/bin/python3 -I /usr/lib/onemind/onemind_desktop_lifecycle.py --restart-screen"])
+
+    def test_strict_restart_drains_the_slice_and_starts_greetd_without_waiting_for_kiosk(self):
+        import runpy
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+
+        source = Path(ROOT) / "os/rootfs/layers/desktop-pc/usr/lib/onemind/onemind_desktop_lifecycle.py"
+        restart = runpy.run_path(str(source))["restart_screen"]
+        for mode in ("terminated", "killed", "still_populated"):
+            with self.subTest(mode=mode), TemporaryDirectory() as folder:
+                root = Path(folder)
+                runfile, events = root / "greetd.run", root / "cgroup.events"
+                runfile.touch()
+                events.write_text("populated 1\n")
+                seconds, calls = [0.0], []
+                left = {"dbus-file-manager", "ignores-term"}
+                drain = mode != "still_populated"
+
+                def run(argv, **_kwargs):
+                    calls.append(argv)
+                    if "show" in argv:
+                        state = "inactive" if not left or mode == "still_populated" else "active"
+                        return SimpleNamespace(returncode=0, stdout=state + "\n")
+                    if "terminate-user" in argv:
+                        left.discard("dbus-file-manager")
+                        if mode == "terminated":
+                            left.clear()
+                            events.unlink()
+                    if "kill-user" in argv:
+                        if drain:
+                            left.clear()
+                            events.write_text("populated 0\n")
+                    if "restart" in argv:
+                        self.assertEqual(runfile.exists(), not drain)
+                        self.assertEqual(left, set() if drain else {"ignores-term"})
+                    return SimpleNamespace(returncode=0)
+
+                def sleep(delay):
+                    seconds[0] += delay
+
+                self.assertEqual(restart(run, lambda: seconds[0], sleep, runfile, events), 0 if drain else 1)
+                self.assertEqual(calls[:2], [["/usr/bin/systemctl", "stop", "greetd.service"],
+                                             ["/usr/bin/loginctl", "terminate-user", "onemind-kiosk"]])
+                kill = ["/usr/bin/loginctl", "kill-user", "--signal=SIGKILL", "onemind-kiosk"]
+                self.assertEqual(calls.count(kill), int(mode != "terminated"))
+                self.assertEqual(seconds[0], {"terminated": 0, "killed": 10, "still_populated": 20}[mode])
+                self.assertEqual([call for call in calls if "restart" in call], [[
+                    "/usr/bin/systemctl", "restart", "greetd.service", "onemind-screen.service", "onemind-kiosk.service",
+                ]])
 
     def test_text_screen_steps_aside_only_when_kiosk_is_on(self):
         self.assertIn("ConditionPathExists=!" + k.FLAG, read("systemd", "system", "onemind-screen.service"))

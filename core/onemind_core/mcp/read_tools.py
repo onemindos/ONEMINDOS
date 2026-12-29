@@ -29,7 +29,7 @@ from ..builtin_apps.studio.templates import templates as studio_templates
 from ..builtin_apps.calculator import evaluate
 from ..errors import ApiError
 from ..geo.map_packs import PACK_ID_PATTERN
-from ..monitoring.redact import Redactor
+from ..monitoring.redact import Redactor, redact_text
 from ..surfaces.core import AREA_PAGE_MAX, AREA_TOOLS, LOG_LINES_MAX, LOG_TAIL_ASK_MAX
 from ..work.access import current_delegated_reader
 from .tools import INVALID_PARAMS, RpcError, _source, refusal, result
@@ -48,11 +48,6 @@ _CURSOR = re.compile(r"^[0-9]{1,9}$")
 
 
 # ---- redaction and caps --------------------------------------------------------------------------
-
-def redact_text(text: str) -> str:
-    r = Redactor()  # line by line, so a PEM block spread over lines is redacted whole
-    return "\n".join(r.line(x) for x in text.split("\n"))
-
 
 def redact(value: Any, key: str = "", depth: int = 0) -> Any:
     """value with every secret-looking field and string redacted; the shape is kept."""

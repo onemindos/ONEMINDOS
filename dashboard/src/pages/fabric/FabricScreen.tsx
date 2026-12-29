@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Card, Icon, PageHeader } from '@onemind/ui';
+import { Icon } from '@onemind/ui';
 import { useId } from 'react';
 import { useHub } from '../../data/hub';
 import { formatDate, formatNumber } from '../../i18n';
@@ -7,21 +7,12 @@ import { useGateway } from '../../lib/gateway';
 import { usePoll } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
 import { MODE_LABELS, useHubMode } from '../../shell/modes/hubMode';
-import { useSpacesDesktop } from '../../shell/spacesDesktop';
 import { connectedNodes, GROUPS, shownOrigins, type Origin, type WireEvent } from './model';
 import { useFabricWire, WIRE_LIMIT } from './useFabricWire';
 import './fabric.css';
 
+/** Live events, a part of Fabric. It reads the hub's event stream, so it needs no desktop of a certain kind. */
 export function FabricScreen() {
-  const { enabled } = useSpacesDesktop();
-  if (!enabled) return <div className="dash-stack">
-    <PageHeader title="Fabric" />
-    <Card><p>Turn on the Spaces desktop to open NATS Fabric.</p><a href="/settings/desktop">Desktop settings</a></Card>
-  </div>;
-  return <FabricPanel />;
-}
-
-function FabricPanel() {
   const title = useId();
   const wireTitle = useId();
   const { token, api, mock } = useSignedIn();
@@ -49,10 +40,11 @@ function FabricPanel() {
   return <section className="fabric-panel" aria-labelledby={title}>
     <div className="fabric-heading">
       <Icon name="hub" size={24} />
-      <div><h1 id={title}>NATS Fabric</h1><p role="status">{status}</p></div>
+      <div><h1 id={title}>Live events</h1><p role="status">{status}</p></div>
     </div>
     <dl className="fabric-stats">
-      <div><dt>Hub mode</dt><dd>{modeName ? `${modeName}${modeStale ? ' · last reported' : ''}` : mode?.loading ? 'Reading…' : 'Unavailable'}</dd></div>
+      {/* The classic desktop does not read the hub's mode, so it says nothing about it. */}
+      {mode && <div><dt>Hub mode</dt><dd>{modeName ? `${modeName}${modeStale ? ' · last reported' : ''}` : mode.loading ? 'Reading…' : 'Unavailable'}</dd></div>}
       <div><dt>Events received in this view</dt><dd>{wire.stream === 'received' || recent ? formatNumber(wire.count) : 'Unavailable'}</dd></div>
       <div><dt>Linked nodes</dt><dd>{fabric ? formatNumber(nodes.length) : 'Unavailable'}</dd></div>
       <div><dt>Types in recent events</dt><dd>{recent ? formatNumber(new Set(wire.rows.map(row => row.type)).size) : 'Unavailable'}</dd></div>

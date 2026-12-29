@@ -4,11 +4,14 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { HttpApi } from '../api/client';
 import { MockApi } from '../api/mock';
 import { SessionProvider } from '../session';
+import { withClassicDesktop } from '../test/spacesHub';
+
+afterEach(() => vi.unstubAllGlobals());
 
 const action = (key: string) => ({ id: 'act_rename', type: 'instance.rename', state: 'awaiting_approval', params: { name: 'kitchen' }, idempotency_key: key, expires_at: '2099-01-01T00:00:00Z' });
 
@@ -23,6 +26,7 @@ function setup(role: 'owner' | 'adult', answer?: (init: RequestInit) => Response
     }),
   });
   const api = Object.assign(new MockApi('owner-demo'), { renameInstance: http.renameInstance.bind(http) });
+  vi.stubGlobal('fetch', withClassicDesktop(async () => Response.json({}, { status: 404 })));
   window.sessionStorage.setItem('onemind.token', 'owner-demo');
   render(<MemoryRouter initialEntries={['/settings/about']}><SessionProvider deps={{ mock: false, makeApi: () => api, knownPrincipal: () => ({ id: 'test-p', kind: 'person', role }) }}><App mock={false} /></SessionProvider></MemoryRouter>);
   return calls;

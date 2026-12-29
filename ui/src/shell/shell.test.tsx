@@ -118,6 +118,13 @@ describe('palette logic', () => {
     expect(parseQuery('@pi')).toEqual({ scope: 'nodes', text: 'pi' });
     expect(parseQuery('#media')).toEqual({ scope: 'category', text: 'media' });
   });
+  it('offers a stopped app as itself: no install, and no restart', () => {
+    const ids = (status: PaletteApp['status']) => buildCommands({ now: NOW, apps: [{ ...apps[0]!, status }], nodes: [], pending: [], canApprove: true }).map((c) => c.id);
+    expect(ids('running')).toContain('req:restart:home-assistant');
+    expect(ids('stopped')).toContain('app:home-assistant');
+    expect(ids('stopped')).not.toContain('req:restart:home-assistant');
+    expect(ids('stopped')).not.toContain('req:install:home-assistant');
+  });
   it('ranks prefix over in-order letters and needs every word to match', () => {
     const c: PaletteCommand = { id: 'x', group: 'Apps', title: 'Home Assistant', icon: 'home' };
     expect(scoreCommand(c, 'home')).toBeGreaterThan(scoreCommand(c, 'hmast'));
@@ -229,6 +236,23 @@ describe('CommandPalette', () => {
     await user.keyboard('{Enter}');
     expect(onRun).toHaveBeenCalledWith(expect.objectContaining({ id: 'req:install:immich' }));
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('opens Apps by keyboard with its canonical name and shared icon', async () => {
+    const onRun = vi.fn();
+    const user = userEvent.setup();
+    const data = { now: 0, apps: [], nodes: [], pending: [], canApprove: false };
+    const commands = buildCommands({ ...data, appsHref: '/spaces-apps' });
+    render(<CommandPalette open onClose={() => {}} commands={commands} onRun={onRun} />);
+    const search = screen.getByRole('combobox');
+    await user.type(search, 'apps');
+    const apps = screen.getByRole('option', { name: 'Apps' });
+    expect(apps.querySelector('[data-hue="apps"] svg')).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Market' }).querySelector('[data-hue="market"] svg')).toBeInTheDocument();
+    expect(search).toHaveAttribute('aria-activedescendant', apps.id);
+    await user.keyboard('{Enter}');
+    expect(onRun).toHaveBeenCalledWith(expect.objectContaining({ title: 'Apps', href: '/spaces-apps' }));
+    expect(buildCommands({ ...data, appsHref: null }).map(command => command.id)).not.toContain('go:apps');
   });
 
   it('does not run a blocked option; it reads the reason instead', async () => {

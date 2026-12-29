@@ -302,7 +302,7 @@ func PlanProtect(disks []Disk, m *Mirror, device string, o PlanOptions) Plan {
 	o.Mount = m.Mount
 	o.defaults()
 	p := Plan{Kind: "protect", Mount: m.Mount}
-	mounted := m.State != StateUnavailable
+	mounted := m.BtrfsMounted()
 	p.Checks = append(p.Checks, Check{ID: "set-mounted", OK: mounted, Detail: m.Mount + " " + string(m.State) + reasons(m.Reasons)})
 	missing := 0
 	var allocated uint64
@@ -399,7 +399,7 @@ func PlanRepair(m *Mirror) Plan {
 	}
 	p.DataProfile, p.MetaProfile = profilesFor(len(m.Members))
 	p.Checks = append(p.Checks,
-		Check{ID: "set-mounted", OK: m.State != StateUnavailable, Detail: string(m.State)},
+		Check{ID: "set-mounted", OK: m.BtrfsMounted(), Detail: string(m.State)},
 		Check{ID: "all-members-present", OK: missing == 0, Detail: fmt.Sprintf("%d missing: reconnect it and remount (replace comes with STOR-4)", missing)},
 		Check{ID: "no-parity-raid", OK: m.State != StateUnsupported, Detail: string(m.State)},
 	)
