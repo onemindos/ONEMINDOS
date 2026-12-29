@@ -30,7 +30,7 @@ function memoryHub() {
     session: null as null | { csrf: string; person: string; locked: boolean; seen: number; idle?: boolean },
     desktop: false, // answer the real page's own reads: first-run setup is done, and this small hub has none of the rest
     onScreen: false, // the browser is the box's own: 10 minutes without a request lock the sign-in (ScreenLock.refuse_if_locked)
-    hold: null as null | { path: string; until: Promise<void> },
+    hold: null as null | { path: string; until: Promise<void>; snapshot?: boolean },
     signIn(person = 'u-owner') {
       hub.session = { csrf: `csrf-${++hub.n}`, person, locked: false, seen: Date.now() };
       document.cookie = `onemind_csrf=${hub.session.csrf}; path=/`;
@@ -79,7 +79,12 @@ function memoryHub() {
     hub.sent.push({ method, path, csrf: headers.get('OneMind-CSRF'), auth: headers.get('Authorization'), body: typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body });
     if (hub.down) throw new TypeError('Failed to fetch');
     if (hub.silent === path) return new Promise<Response>(() => {}); // no answer, for ever
-    if (hub.hold?.path === path) await hub.hold.until;
+    if (hub.hold?.path === path) {
+      const held = hub.hold;
+      const response = held.snapshot ? answer(method, path, headers) : undefined;
+      await held.until;
+      if (response) return response;
+    }
     return answer(method, path, headers);
   }));
   return hub;
@@ -340,11 +345,15 @@ describe('the box\'s screen lock', () => {
   it('replaces the screen session when the unlock belongs to a different person', async () => {
     await signedIn();
     const before = current?.key;
-    hub.screenLocked = true;
     act(heardScreenLocked);
     expect(ctx.waiting).toBe('screen_locked');
+    let release!: () => void;
+    hub.hold = { path: '/v1/me', until: new Promise<void>(resolve => { release = resolve; }), snapshot: true };
+    await settle(3_000); // The previous person's successful answer is delayed in transit.
     hub.signIn('u-second');
-    hub.screenLocked = false;
+    hub.hold = null;
+    await act(async () => release());
+    expect(ctx.waiting).toBe('screen_locked');
     await settle(3_000);
     expect(current?.person).toBe('u-second');
     expect(current?.key).not.toBe(before);
