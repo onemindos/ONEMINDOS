@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import type { components } from '@onemind/sdk';
 import { Button, Card } from '@onemind/ui';
@@ -13,6 +13,8 @@ import { href } from '../shell/routes';
 
 const APP_ID = 'ollama';
 const SOURCE = 'https://github.com/ollama/ollama';
+// checked_at can lead hub.now: the Date header drops up to 1 s and the page clock ticks once a second.
+const CLOCK_ROUNDING_MS = 2_000;
 // GET /v1/apps/{id} §12.15 reports health and placement from the same live pod read.
 type AppHealth = { health?: { state?: string; checked_at?: string | null; observed_node_id?: string } };
 type Placement = components['schemas']['AppPlacement'];
@@ -75,7 +77,7 @@ function LocalModel({ app }: { app: CatalogApp }) {
   const observation = !observed.error ? observed.data?.health : undefined;
   const onThisHub = !!hubID && observation?.observed_node_id === hubID;
   const age = hub.now - Date.parse(observation?.checked_at ?? '');
-  const fresh = age >= 0 && age <= POLL_MS * 2;
+  const fresh = age >= -CLOCK_ROUNDING_MS && age <= POLL_MS * 2;
   const health = app.status === 'installed' && onThisHub && machineOnline && fresh ? observation?.state : 'unknown';
   const fitText = fit?.verdict === 'yes' ? 'Fits this hub'
     : fit?.verdict === 'yes-but-slow' ? 'Fits with limits'
@@ -127,25 +129,25 @@ export function SettingsOptionalFeatures() {
   const { mock } = useSignedIn();
   const { reload } = hub.apps;
   const [checking, setChecking] = useState(true);
+  const version = useRef(0);
+  const refresh = useCallback(() => {
+    const check = ++version.current;
+    setChecking(true);
+    void reload().then(() => {
+      if (check === version.current) setChecking(false);
+    });
+  }, [reload]);
   useEffect(() => {
     if (mock) return;
-    let version = 0;
-    const refresh = () => {
-      const check = ++version;
-      setChecking(true);
-      void reload().then(() => {
-        if (check === version) setChecking(false);
-      });
-    };
     refresh();
     window.addEventListener('offline', refresh);
     window.addEventListener('online', refresh);
     return () => {
-      version += 1;
+      version.current += 1;
       window.removeEventListener('offline', refresh);
       window.removeEventListener('online', refresh);
     };
-  }, [mock, reload]);
+  }, [mock, refresh]);
 
   const app = hub.apps.data?.find(a => a.id === APP_ID && a.source === SOURCE && !a.custom_source);
   const hidden = mock || checking || hub.apps.error;
@@ -163,7 +165,7 @@ export function SettingsOptionalFeatures() {
     {app && !hidden ? <LocalModel app={app} /> : <Card title="Local model support" level={3}>
       <p role="status">{catalogStatus}</p>
       <UnavailableActions reason="Lifecycle actions require a verified catalog and machine target" />
-      {!mock && <Button onClick={() => void reload()}>Check catalog again</Button>}
+      {!mock && <Button onClick={refresh}>Check catalog again</Button>}
     </Card>}
     <Planned title="Video engine (MediaMTX)" reason="This page has no supported video engine provider." />
     <Planned title="Device integrations" reason="This page has no supported device integration provider."
