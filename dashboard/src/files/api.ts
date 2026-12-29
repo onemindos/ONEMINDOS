@@ -139,8 +139,8 @@ export class FilesApi {
     this.sdk = new OneMind({ baseUrl: window.location.origin, token, retries: 1, fetch: (...a) => this.fetchImpl(...a), stepUp: getPasskey, stepUpVerification: askVerification, boxCode: askBoxCode });
   }
   private async get(path: string) { try { return await this.sdk.call<unknown>({ method: 'GET', path }); } catch (e) { throw toApiError(e); } }
-  private async post<T = unknown>(path: string, body: unknown, key?: string) {
-    try { return await this.sdk.call<T>({ method: 'POST', path, body, retry: key !== undefined, headers: key ? { 'Idempotency-Key': key } : undefined }); } catch (e) { throw toApiError(e); }
+  private async post<T = unknown>(path: string, body: unknown, key?: string, timeoutMs?: number) {
+    try { return await this.sdk.call<T>({ method: 'POST', path, body, retry: key !== undefined, headers: key ? { 'Idempotency-Key': key } : undefined, timeoutMs }); } catch (e) { throw toApiError(e); }
   }
   private auth = (extra: Record<string, string> = {}) => ({ ...bearer(this.token), [PROTOCOL_HEADER]: String(PROTOCOL_VERSION), ...extra });
 
@@ -288,7 +288,9 @@ export class FilesApi {
     return obj(await this.post(P.ops, { op: 'restore_version', root, path, version }), 'restored file') as unknown as Entry & { root: string; restored_from: string };
   }
   async smallerCopies(body: components['schemas']['PrepareSmallerCopiesOp'] | components['schemas']['RunSmallerCopyOp'] | components['schemas']['CancelSmallerCopiesOp']): Promise<SmallerCopyPlan> {
-    const { id, root, folder, max_edge, cancelled, items } = obj(await this.post(P.ops, body), 'copy plan');
+    // The socket-activated media unit has a 60 s runtime cap. Leave time for the gateway's receipt.
+    const timeoutMs = body.op === 'run_smaller_copy' ? 65_000 : undefined;
+    const { id, root, folder, max_edge, cancelled, items } = obj(await this.post(P.ops, body, undefined, timeoutMs), 'copy plan');
     if (!str(id) || !str(root) || !str(folder) || typeof max_edge !== 'number' || typeof cancelled !== 'boolean') {
       throw new Error('The hub returned an invalid copy plan.');
     }

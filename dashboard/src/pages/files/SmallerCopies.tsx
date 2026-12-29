@@ -20,6 +20,7 @@ export function SmallerCopies({ api, space, folder, entries, close, refresh }: {
   const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState('');
   const [blocked, setBlocked] = useState(false);
+  const [unconfirmed, setUnconfirmed] = useState<number>();
   const stop = useRef(false);
   const active = useRef(false);
   const transportFailures = useRef(new Set<number>());
@@ -54,11 +55,15 @@ export function SmallerCopies({ api, space, folder, entries, close, refresh }: {
         try {
           const result = await api.smallerCopies({ op: 'run_smaller_copy', plan_id: plan.id, index });
           accept(result);
+          setUnconfirmed(undefined);
           if (result.cancelled || result.items[index]?.retryable) break;
         } catch (cause) {
+          const lostReply = cause instanceof ApiError && cause.status === 0;
+          if (lostReply) setUnconfirmed(index);
           if (!stop.current) {
-            reportError(cause);
-            if (!(cause instanceof ApiError && (cause.status === 503 || cause.code === 'network')) || transportFailures.current.has(index)) {
+            if (lostReply) setError('The box did not confirm this copy. It may already be saved.');
+            else reportError(cause);
+            if (!(cause instanceof ApiError && (lostReply || cause.status === 503 || cause.code === 'network')) || transportFailures.current.has(index)) {
               setBlocked(true);
             }
             transportFailures.current.add(index);
@@ -81,20 +86,22 @@ export function SmallerCopies({ api, space, folder, entries, close, refresh }: {
   const uncertain = plan?.items.filter(item => item.state === 'uncertain').length ?? 0;
   const remaining = plan?.items.some(actionable);
   const canRun = plan && !plan.cancelled && remaining && !stop.current && !blocked;
-  const count = plan && `${copied} of ${plan.items.length} saved.${uncertain ? ` ${uncertain} could not be verified.` : ''}`;
+  const missingReceipt = plan && !plan.cancelled ? unconfirmed : undefined;
+  const count = plan && `${copied} of ${plan.items.length} ${missingReceipt === undefined ? 'saved.' : 'confirmed saved.'}${uncertain ? ` ${uncertain} could not be verified.` : ''}`;
   const edge = plan?.max_edge ?? 1280;
   return <Dialog open title="Make smaller copies" onClose={() => { if (!busy && !cancelling) close(); }}
     description={`Save JPEG copies up to ${edge} pixels on their longest edge beside the originals. Each JPEG or PNG source needs an edge longer than ${edge} pixels.`}
     actions={<>
       {!busy && !cancelling && <Button variant="secondary" onClick={close}>{plan ? 'Done' : 'Close'}</Button>}
       {!plan && <Button disabled={busy} onClick={() => void prepare()}>Review copies</Button>}
-      {canRun && !busy && !cancelling && <Button onClick={() => void run()}>{plan.items.some(item => item.retryable) || error ? 'Retry copies' : 'Make copies'}</Button>}
-      {plan && (busy || cancelling) && !plan.cancelled && !stop.current &&
+      {canRun && !busy && !cancelling && <Button onClick={() => void run()}>{missingReceipt !== undefined ? 'Recheck copy' : plan.items.some(item => item.retryable) || error ? 'Retry copies' : 'Make copies'}</Button>}
+      {plan && (busy || cancelling || missingReceipt !== undefined) && !plan.cancelled && !stop.current &&
         <Button variant="secondary" onClick={() => void cancel()}>Cancel copies</Button>}
     </>}>
     <p style={{ overflowWrap: 'anywhere' }}><strong>Destination</strong> {space.name} <bdi>{plan?.folder ?? folder}</bdi></p>
-    <ul style={{ overflowWrap: 'anywhere' }}>{plan ? plan.items.map(item => <li key={item.source}>
+    <ul style={{ overflowWrap: 'anywhere' }}>{plan ? plan.items.map((item, index) => <li key={item.source}>
       <bdi>{item.destination}</bdi> {item.state === 'copied' && '· Saved'} {item.message && `· ${item.message}`}
+      {index === missingReceipt && ' · Awaiting confirmation. Check the destination if the box cannot confirm.'}
     </li>) : entries.map(entry => <li key={entry.path}><bdi>{entry.name}</bdi></li>)}</ul>
     {plan && <p role="status">{cancelling ? `Cancelling… ${count}` : plan.cancelled ? `Cancelled. ${count}` :
       busy ? `${stop.current ? 'Waiting for the current copy.' : 'Making copies.'} ${count}` : count}</p>}
