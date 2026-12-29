@@ -7,7 +7,7 @@ import type { components } from '@onemind/sdk';
 import { App } from '../App';
 import { DEMO_TOKENS } from '../api/fixtures';
 import { MockApi } from '../api/mock';
-import { SessionProvider } from '../session';
+import { SessionProvider, useSession } from '../session';
 import { seriousViolations } from '../test/helpers';
 import { withClassicDesktop } from '../test/spacesHub';
 
@@ -31,11 +31,16 @@ function delayedResponse() {
   return { promise, resolve };
 }
 
+function SignInAsAdult() {
+  const { signIn } = useSession();
+  return <button onClick={() => void signIn('adult-demo')}>Test: sign in as adult</button>;
+}
+
 function mount(route: (path: string) => Response | Promise<Response>, mock = false) {
   const fetch = vi.fn(async (url: string | URL | Request) => route(new URL(String(url)).pathname));
   vi.stubGlobal('fetch', withClassicDesktop(fetch));
   window.sessionStorage.setItem('onemind.token', 'owner-demo');
-  const utils = render(<MemoryRouter initialEntries={['/usage']}><SessionProvider deps={{ mock, makeApi: () => new MockApi('owner-demo'), knownPrincipal: () => DEMO_TOKENS['owner-demo'] }}><App mock={mock} /></SessionProvider></MemoryRouter>);
+  const utils = render(<MemoryRouter initialEntries={['/usage']}><SessionProvider deps={{ mock, makeApi: () => new MockApi('owner-demo'), knownPrincipal: token => DEMO_TOKENS[token] }}><App mock={mock} /><SignInAsAdult /></SessionProvider></MemoryRouter>);
   return { fetch, ...utils };
 }
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -178,6 +183,105 @@ it('clears machine and app details on access loss, including through a failed re
   await user.click(refresh);
   expect(await win.findByText('No machines have reported yet')).toBeInTheDocument();
   expect(win.getByText('No app measurements to show for this account.')).toBeInTheDocument();
+});
+
+it('counts a slow answer from when it was asked for, so an old report is stale on arrival and keeps aging', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'performance', 'setInterval', 'clearInterval'] });
+  vi.setSystemTime(new Date('2026-12-29T10:17:00Z'));
+  const slow = delayedResponse();
+  const next = delayedResponse();
+  const answers = [slow.promise, next.promise];
+  const { fetch } = mount(p => p === '/v1/usage' ? answers.shift() ?? new Promise<Response>(() => {}) : response({}));
+  const win = within(await screen.findByRole('region', { name: 'Live usage' }));
+  expect(fetch.mock.calls.filter(([u]) => new URL(String(u)).pathname === '/v1/usage')).toHaveLength(1);
+  await act(async () => { await vi.advanceTimersByTimeAsync(9_000); });
+  await act(async () => slow.resolve(response({
+    ...live, at: '2026-11-20T10:00:25Z', nodes: [{ ...busy, age_s: 25 }],
+  })));
+  const card = within(await win.findByRole('article', { name: 'beelink' }));
+  expect(card.getByText(/34s ago/)).toBeInTheDocument();
+  expect(card.getByText('Stale')).toBeInTheDocument();
+  expect(card.queryByText('Online')).not.toBeInTheDocument();
+  expect(win.getByText(/App measurements are out of date/)).toBeInTheDocument();
+  await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+  expect(card.getByText(/36s ago/)).toBeInTheDocument();
+  expect(card.getByText('Stale')).toBeInTheDocument();
+  // The second request left at 5 s and arrives at 11 s: its new report counts from 5 s.
+  await act(async () => next.resolve(response({
+    ...live, at: '2026-11-20T10:00:30Z', nodes: [{ ...busy, last_seen: '2026-11-20T10:00:29Z', age_s: 1 }],
+  })));
+  expect(await card.findByText('Online')).toBeInTheDocument();
+  expect(card.getByText(/7s ago/)).toBeInTheDocument();
+});
+
+it('ignores an older answer that arrives after a newer selection and its readings', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const older = delayedResponse();
+  let next: Response | Promise<Response> = response(live);
+  mount(p => p !== '/v1/usage' ? response({}) : Promise.resolve(next).then(result => result.clone()));
+  const win = within(await screen.findByRole('region', { name: 'Live usage' }));
+  const user = userEvent.setup();
+  const picker = await win.findByRole('combobox', { name: 'Machine' });
+  next = older.promise;
+  await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+  await user.selectOptions(picker, 'n2');
+  next = response({ ...live, nodes: [busy, { ...staleNode, mem_used_mb: 3072 }] });
+  await user.click(win.getByRole('button', { name: 'Refresh usage' }));
+  expect(await win.findByText('3.0 GiB of 4.0 GiB used')).toBeInTheDocument();
+  await act(async () => { older.resolve(response({ ...live, nodes: [busy] })); await older.promise; });
+  expect(picker).toHaveValue('n2');
+  expect(win.getByText('3.0 GiB of 4.0 GiB used')).toBeInTheDocument();
+  expect(win.queryByRole('article', { name: 'beelink' })).not.toBeInTheDocument();
+});
+
+it.each([
+  { id: 'n1', name: 'beelink', other: 'pi5', back: [staleNode, busy] },
+  { id: 'n2', name: 'pi5', other: 'beelink', back: [busy, staleNode] },
+])('keeps machine $id selected through a denial and recovery, with no readings while denied or missing', async ({ id, name, other, back }) => {
+  let reading = response(live);
+  mount(p => p === '/v1/usage' ? reading.clone() : response({}));
+  const win = within(await screen.findByRole('region', { name: 'Live usage' }));
+  const user = userEvent.setup();
+  const refresh = win.getByRole('button', { name: 'Refresh usage' });
+  const picker = await win.findByRole('combobox', { name: 'Machine' });
+  if (id !== 'n1') await user.selectOptions(picker, id);
+  reading = response({ error: 'permission_denied' }, 403);
+  await user.click(refresh);
+  expect(await win.findByText(/measurements are unavailable for this account/)).toBeInTheDocument();
+  expect(win.queryByRole('combobox')).not.toBeInTheDocument();
+  expect(win.queryByRole('article')).not.toBeInTheDocument();
+  expect(win.queryByRole('meter')).not.toBeInTheDocument();
+
+  reading = response({ ...live, nodes: back.filter(n => n.node_id !== id) });
+  await user.click(refresh);
+  expect(await win.findByText('No readings for the selected machine.')).toBeInTheDocument();
+  expect(win.queryByRole('article')).not.toBeInTheDocument();
+  expect(win.queryByRole('meter')).not.toBeInTheDocument();
+
+  reading = response({ ...live, nodes: back });
+  await user.click(refresh);
+  expect(await win.findByRole('article', { name })).toBeInTheDocument();
+  expect(win.getByRole('combobox', { name: 'Machine' })).toHaveValue(id);
+  expect(win.queryByRole('article', { name: other })).not.toBeInTheDocument();
+});
+
+it('starts a new selection when another person signs in, and drops an answer the previous one asked for', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const previous = delayedResponse();
+  let next: Response | Promise<Response> = response(live);
+  mount(p => p !== '/v1/usage' ? response({}) : Promise.resolve(next).then(result => result.clone()));
+  const user = userEvent.setup();
+  await user.selectOptions(await screen.findByRole('combobox', { name: 'Machine' }), 'n2');
+  expect(await screen.findByRole('article', { name: 'pi5' })).toBeInTheDocument();
+  next = previous.promise;
+  await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+  next = response(live);
+  await user.click(screen.getByRole('button', { name: 'Test: sign in as adult' }));
+  expect(await screen.findByRole('article', { name: 'beelink' })).toBeInTheDocument();
+  expect(screen.getByRole('combobox', { name: 'Machine' })).toHaveValue('n1');
+  await act(async () => { previous.resolve(response({ ...live, nodes: [staleNode] })); await previous.promise; });
+  expect(screen.getByRole('combobox', { name: 'Machine' })).toHaveValue('n1');
+  expect(screen.getByRole('article', { name: 'beelink' })).toBeInTheDocument();
 });
 
 it('opens from the menu bar', async () => {

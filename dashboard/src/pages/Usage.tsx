@@ -42,14 +42,14 @@ export function Usage() {
   );
 }
 
-function MachineCard({ n, hubNow, fetchedAt, now, failed }: {
-  n: UsageNode; hubNow: number; fetchedAt: number; now: number; failed: boolean;
+function MachineCard({ n, hubNow, askedAt, now, failed }: {
+  n: UsageNode; hubNow: number; askedAt: number; now: number; failed: boolean;
 }) {
   const age = secondsSince(n.last_seen, hubNow);
   const reported = age !== null && Number.isFinite(hubNow);
   const server: NodeStatus = n.status === 'offline' ? 'offline' : n.status === 'online' && !n.stale ? 'online' : 'stale';
   const status = reported ? effectiveStatus(server, n.last_seen, now, {
-    fetchedAt, hubOffsetMs: hubNow - now,
+    fetchedAt: askedAt, hubOffsetMs: hubNow - now,
   }) : server === 'offline' ? 'offline' : 'stale';
   const freshness = failed && status === 'online' ? 'stale' : FRESH[status];
   const notLive = freshness !== 'live';
@@ -96,9 +96,12 @@ const COLUMNS: Column<UsageApp>[] = [
 
 function LiveUsage({ token }: { token: string }) {
   const client = useGateway(token);
-  const res = usePoll<Usage | null>(async () => {
+  const res = usePoll<{ usage: Usage; askedAt: number } | null>(async () => {
+    // The hub stamps `at` some time after this and the answer can be slow, so ages count from the
+    // request: a reading may look older than it is, never newer.
+    const askedAt = steadyNow();
     try {
-      return await viaSdk(() => client.call<Usage>({ method: 'GET', path: '/v1/usage' }));
+      return { usage: await viaSdk(() => client.call<Usage>({ method: 'GET', path: '/v1/usage' })), askedAt };
     } catch (e) {
       // A denial supersedes the last authorized reading. Keep it cleared even
       // if the next request cannot reach the hub.
@@ -106,6 +109,10 @@ function LiveUsage({ token }: { token: string }) {
       throw e;
     }
   }, USAGE_REFRESH_MS);
+  // Kept here, not with the readings, so a denial clears what is shown but not which machine was chosen.
+  // LiveUsage has a key per sign-in, so another person starts again.
+  const [selected, setSelected] = useState<string>();
+  if (selected === undefined && res.data) setSelected(res.data.usage.nodes[0]?.node_id ?? '');
   const [refreshing, setRefreshing] = useState(false);
   const [refreshed, setRefreshed] = useState(false);
   async function refresh() {
@@ -122,22 +129,22 @@ function LiveUsage({ token }: { token: string }) {
         {refreshing ? 'Refreshing usage…' : refreshed && res.data && !res.error ? 'Usage refreshed.' : ''}
       </p>
       <Load res={res} what="Loading live usage">
-        {(u) => u && res.error?.status !== 401 ? (
-          <UsageReadings usage={u} fetchedAt={res.asked.fetchedAt} failed={!!res.error} />
+        {(answer) => answer && res.error?.status !== 401 ? (
+          <UsageReadings {...answer} failed={!!res.error} selected={selected ?? ''} onSelect={setSelected} />
         ) : <p role="status">Usage measurements are unavailable for this account.</p>}
       </Load>
     </div>
   );
 }
 
-function UsageReadings({ usage, fetchedAt, failed }: { usage: Usage; fetchedAt?: number; failed: boolean }) {
+function UsageReadings({ usage, askedAt, failed, selected, onSelect }: {
+  usage: Usage; askedAt: number; failed: boolean; selected: string; onSelect: (nodeId: string) => void;
+}) {
   const { nodes, apps } = usage;
-  const [selected, setSelected] = useState(() => nodes[0]?.node_id ?? '');
   const node = nodes.find(n => n.node_id === selected);
   useNow();
   const now = steadyNow();
-  const received = fetchedAt ?? now;
-  const hubNow = Date.parse(usage.at) + Math.max(0, now - received);
+  const hubNow = Date.parse(usage.at) + Math.max(0, now - askedAt);
   const sampled = apps.sampled_at && Number.isFinite(hubNow) ? secondsSince(apps.sampled_at, hubNow) : null;
   const appsStale = failed || apps.stale || sampled === null || sampled >= STALE_AFTER_S;
   return (
@@ -145,17 +152,19 @@ function UsageReadings({ usage, fetchedAt, failed }: { usage: Usage; fetchedAt?:
       {failed && <p className="om-note om-tone-warn" role="status">Could not refresh usage. Showing the last hub response.</p>}
       {nodes.length > 0 && (
         <label>Machine{' '}
-          <select value={selected} onChange={event => setSelected(event.currentTarget.value)}>
+          <select value={selected} onChange={event => onSelect(event.currentTarget.value)}>
             {!node && <option value={selected} disabled>{selected ? 'Selected machine unavailable' : 'Choose a machine'}</option>}
             {nodes.map(n => <option key={n.node_id} value={n.node_id}>{n.hostname ? `${n.hostname} (${n.node_id})` : n.node_id}</option>)}
           </select>
         </label>
       )}
-      {node ? <MachineCard n={node} hubNow={hubNow} fetchedAt={received} now={now} failed={failed} />
-        : selected ? <p role="status">No readings for the selected machine.</p>
-        : !nodes.length ? <EmptyState icon="nodes" title="No machines have reported yet">
+      {node ? <MachineCard n={node} hubNow={hubNow} askedAt={askedAt} now={now} failed={failed} />
+        : selected ? <p role="status">No readings for the selected machine.</p> : null}
+      {!nodes.length && (
+        <EmptyState icon="nodes" title="No machines have reported yet">
           <p>The hub lists a machine after its first heartbeat.</p>
-        </EmptyState> : null}
+        </EmptyState>
+      )}
       <Card title="Apps across machines" subtitle="Usage reported by the app runtime, summed across machines.">
         {apps.source !== 'kubernetes' ? <p role="status">No per-app measurements are available from the app runtime.</p> : (
           <>
