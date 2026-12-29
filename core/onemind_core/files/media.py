@@ -165,6 +165,7 @@ class MediaTools:
                 except OSError:
                     pass
                 total = 0
+                reset = False
                 try:
                     while block := s.recv(CHUNK):
                         total += len(block)
@@ -174,9 +175,14 @@ class MediaTools:
                 except TimeoutError:
                     raise MediaUnavailable("the media sandbox took too long") from None
                 except ConnectionResetError:
-                    pass
+                    reset = True
             out.seek(0)
-            if out.read(3) != b"OK\n":
+            status = out.read(3)
+            if header == "smaller-copy" and (not status or reset):
+                if status == b"ERR" and total == 4 and out.read(1) == b"\n":
+                    raise MediaRefused("this file could not be read as media")
+                raise MediaUnavailable("the image service closed before completing its response")
+            if status != b"OK\n":
                 raise MediaRefused("this file could not be read as media")
             rest = tempfile.TemporaryFile()
             while block := out.read(CHUNK):

@@ -138,7 +138,8 @@ class SmallerCopies:
             if plan.cancelled or (item.result and not item.result.get("retryable")):
                 return plan.view()
             if not self.worker.acquire(blocking=False):
-                raise FilesError(429, "rate_limited", "An image copy is running. Wait for it to finish and retry.")
+                raise FilesError(503, "unavailable", "The image worker is busy. Wait for it to finish and retry.",
+                                 reason="image_worker_busy")
             plan.running = True
             item.attempts += 1
         failure = None
