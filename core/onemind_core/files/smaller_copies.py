@@ -205,7 +205,21 @@ class SmallerCopies:
                 dst = self.files.target(p, plan.root, paths.join(plan.folder), "write")
                 with self.files._space(dst.root) as space, paths.dir_at(space, dst.parts) as dest:
                     self._check_destination(plan, item, dest)
-                    self._publish(dst.root, dest, src, item, data)
+                    self._publish(dst.root, dest, src, item, data,
+                                  lambda: self._confirm(plan, item, authenticate))
+
+    def _confirm(self, plan: Plan, item: Item, authenticate: Callable[[], Principal]) -> None:
+        """Repeat every check just before the link: waiting for the locks and staging the bytes both take time.
+
+        Runs under self.lock and the Files lock. Sign-in may then take its own locks, and never the other way round:
+        nothing that holds a sign-in lock asks for the Files lock."""
+        p = authenticate()
+        self._get(p, plan.id)
+        with self.files.open_file(p, plan.root, item.source, "smaller_copy") as (src, _, __):
+            self._unchanged(src, item)
+        dst = self.files.target(p, plan.root, paths.join(plan.folder), "write")
+        with self.files._space(dst.root) as space, paths.dir_at(space, dst.parts) as dest:
+            self._check_destination(plan, item, dest)
 
     @staticmethod
     def _check_destination(plan: Plan, item: Item, dest: int) -> None:
@@ -214,7 +228,7 @@ class SmallerCopies:
         if paths.exists_at(dest, item.name):
             raise conflict("A copy name is already taken. Refresh the destination.", "exists")
 
-    def _publish(self, root: Root, dest: int, src: int, item: Item, data: bytes) -> None:
+    def _publish(self, root: Root, dest: int, src: int, item: Item, data: bytes, confirm: Callable[[], None]) -> None:
         self.files.check_space(root, len(data))
         with self.files._system(RESTORE_DIR) as work:
             name = new_id("rst")
@@ -226,6 +240,7 @@ class SmallerCopies:
                     os.fsync(staged.fileno())
                     written = os.fstat(staged.fileno())
                 self._unchanged(src, item)
+                confirm()
                 try:
                     os.link(name, item.name, src_dir_fd=work, dst_dir_fd=dest, follow_symlinks=False)
                 except FileExistsError:
