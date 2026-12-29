@@ -2692,7 +2692,7 @@ def f44(vm):
     record("F44", all(checks.values()), f"checks={checks} facts={got}" + (f" after_a_slow_start={look}" if look else ""))
 
 
-# F68 (CRITERIA-FIRSTBOOT.md section 49): the desktop bar is decluttered, its icons are on the image and its launchers
+# F68 (CRITERIA-FIRSTBOOT.md sections 49 and 75): the desktop bar is decluttered, its icons are on the image and its launchers
 # run packaged tools. Runs right after F44 on the same boot; reads only.
 F68_PROBE = r"""
 python3 - <<'PY'
@@ -2704,8 +2704,9 @@ mods = []
 for key in ("modules-left", "modules-center", "modules-right"):
     for m in bar[key]:
         mods += bar[m]["modules"] if m.startswith("group/") else [m]
-want = ["image#dashboard", "wlr/taskbar", "image#apps", "image#files", "image#terminal", "image#browser", "network", "image#alerts", "clock", "image#session"]
-print("A=" + ("ok" if mods == want and not {"battery", "wireplumber", "custom/local"} & set(mods) else "bad"))
+want = ["image#dashboard", "wlr/taskbar", "image#apps", "image#files", "image#terminal", "image#browser", "network", "image#alerts", "custom/controls", "custom/stop", "clock", "image#session"]
+print("A=" + ("ok" if mods == want and bar.get("layer") == "top" and bar.get("exclusive") is True
+             and not {"battery", "wireplumber", "custom/local"} & set(mods) else "bad"))
 images = [bar[m] for m in mods if m.startswith("image#")]
 icons = Path("/usr/share/onemind/icons")
 good = True
@@ -2721,8 +2722,11 @@ for m in images:
 lic = (icons / "LICENSE").read_text() if (icons / "LICENSE").exists() else ""
 print("B=" + ("ok" if good and "MIT License" in lic and "Phosphor" in lic else "bad"))
 cmds = [m["on-click"].split()[0] for m in images]
+launcher = "/usr/lib/onemind/onemind-desktop"
+panels = all(bar[f"custom/{target}"]["on-click"].split() == [launcher, "panel", target]
+             for target in ("controls", "stop"))
 entry = re.search(r"(?m)^Exec=(\S+)", Path("/usr/local/share/applications/onemind-dashboard.desktop").read_text())
-print("C=" + ("ok" if all(os.access(c, os.X_OK) for c in cmds) and entry and os.access(entry.group(1), os.X_OK) else "bad"))
+print("C=" + ("ok" if panels and all(os.access(c, os.X_OK) for c in [*cmds, launcher]) and entry and os.access(entry.group(1), os.X_OK) else "bad"))
 PY
 s=$SECONDS; until pgrep -u onemind-kiosk -f '/usr/bin/waybar -c /etc/xdg/waybar/onemind.conf' >/dev/null || [ $((SECONDS - s)) -ge 30 ]; do sleep 1; done
 pgrep -u onemind-kiosk -f '/usr/bin/waybar -c /etc/xdg/waybar/onemind.conf' >/dev/null && echo D=ok || echo D=bad

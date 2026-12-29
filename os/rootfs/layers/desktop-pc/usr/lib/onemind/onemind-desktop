@@ -28,6 +28,7 @@ import onemind_screen_handoff as handoff  # noqa: E402
 # which the box's own bar runs (etc/xdg/waybar/onemind.conf).
 OPEN = {"launchpad": "?kiosk=1&open=launchpad", "approvals": "approvals?kiosk=1", "spaces": "spaces?kiosk=1",
         "sign-out": "?kiosk=1&open=sign-out"}
+PANELS = {"controls": "desktop-panel", "stop": "desktop-stop"}
 
 
 def open_url(target: str) -> str:
@@ -504,6 +505,28 @@ def browser_args(profile: Path, kiosk: bool, url: str = KIOSK_URL) -> list[str]:
             "--password-store=basic", f"--user-data-dir={profile}", *mode]
 
 
+def open_panel(target: str, env: dict[str, str], run=subprocess.run) -> int:
+    """Hand a fixed, display-only address to this seat's existing signed-in browser."""
+    if target not in PANELS or env.get("ONEMIND_DESKTOP_MODE") != "desktop":
+        return 1
+    generation = require_live(env)
+    profile = Path(env["ONEMIND_DESKTOP_PROFILE"])
+    path = PANELS[target]
+    try:
+        with seat_operation(env):
+            if (not matches_launch(env, generation) or not handoff.end_is_clear(env["ONEMIND_SCREEN_READY"])
+                    or not profile_browsers(profile) or not has_window("dashboard", env, "find")):
+                return 1
+            action = ["/usr/bin/wlrctl", "toplevel", "focus", f"app_id:chrome-localhost__{path}-Default"]
+            if run(action, env=env, timeout=1, capture_output=True).returncode == 0:
+                return 0
+            address = KIOSK_URL.split("?", 1)[0] + path
+            args = [arg for arg in browser_args(profile, kiosk=False, url=address) if arg != "--start-maximized"]
+            return run(args, env=env, timeout=4, capture_output=True).returncode
+    except (OSError, subprocess.TimeoutExpired):
+        return 1
+
+
 FALLBACK_URL = KIOSK_URL.split("/?", 1)[0] + "/?kiosk=1&desktop-fallback=1"
 
 
@@ -858,6 +881,8 @@ def main() -> int:
     if os.geteuid() == 0:
         raise SystemExit("OneMind Desktop needs an unprivileged console login")
     mode = sys.argv[1:] or ["desktop"]
+    if mode[:1] == ["panel"] and len(mode) == 2:
+        return open_panel(mode[1], dict(os.environ))
     if mode[:1] == ["check-launch"] and len(mode) == 4:
         return check_launch(dict(os.environ), *mode[1:])
     if mode[:1] == ["open"] and len(mode) == 2:
@@ -913,7 +938,7 @@ def main() -> int:
     if mode == ["program-request"]:
         return program_request(dict(os.environ))
     if mode not in (["desktop"], ["kiosk"]):
-        raise SystemExit("Usage: onemind-desktop [kiosk] | open <id> | browser [URL...] | terminal | files [FOLDER...]"
+        raise SystemExit("Usage: onemind-desktop [kiosk] | open <id> | panel controls|stop | browser [URL...] | terminal | files [FOLDER...]"
                          " | launcher | app APP_ID | run COMMAND... | launch-request"
                          " | program-request | offer-programs")
     # Keep the logind-provided runtime directory for its Wayland and user-bus sockets. Without one there is no logind

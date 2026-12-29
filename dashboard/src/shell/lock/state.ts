@@ -59,6 +59,8 @@ function screenMarker(key: string, parameter: string) {
 
 // These are launch hints. Every protected request still needs independent gateway verification.
 const desktopHint = () => screenMarker(desktopMarker, 'desktop');
+/** The managed desktop's browser handoff. This remains only a hint for layout and lock readback. */
+export const onManagedDesktop = desktopHint;
 export const desktopArrivalHint = () => localScreenHost() && new URLSearchParams(window.location.search).get('desktop') === '1';
 export async function confirmDesktopArrival(): Promise<boolean> {
   try {

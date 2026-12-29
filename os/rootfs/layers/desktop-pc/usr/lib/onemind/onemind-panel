@@ -1,6 +1,6 @@
 #!/usr/bin/python3 -I
 # SPDX-License-Identifier: Apache-2.0
-"""Keep Waybar away while a OneMind window, which has the bar inside it, is there; show it in every other case.
+"""Keep the desktop's one Waybar running for the lifetime of the compositor.
 
 This program ends with the desktop session and never before. When a question is not answered or a helper is lost, the bar
 stays as it is and the question is asked again."""
@@ -198,7 +198,27 @@ def follow_desktop(session):
 def main():
     with socket.socket(socket.AF_UNIX) as session:
         session.connect(str(Path(os.environ["XDG_RUNTIME_DIR"], os.environ["WAYLAND_DISPLAY"])))
-        follow_desktop(session)
+        if sys.argv[1:] == ["--permanent"]:
+            follow_permanent(session)
+        else:
+            follow_desktop(session)
+
+
+def follow_permanent(session):
+    """One process covers current and newly connected outputs. Retry a failed bar without ending the seat."""
+    bar = None
+    restart_delay = 1
+    try:
+        while not session_over(session):
+            bar = attempt(subprocess.Popen, BAR_SHOWN)
+            if bar is not None:
+                attempt(watch_change, session, bar, None, [])
+            stop(bar)
+            if session_over(session, restart_delay):
+                break
+            restart_delay = min(restart_delay * 2, LONGEST_PAUSE)
+    finally:
+        stop(bar)
 
 
 if __name__ == "__main__":

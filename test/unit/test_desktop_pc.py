@@ -52,6 +52,32 @@ class Desktop(unittest.TestCase):
             self.assertIn("--disable-background-networking", command)
             self.assertNotIn("--no-sandbox", command)
 
+    def test_panel_opens_only_fixed_window_in_current_live_profile(self):
+        from contextlib import nullcontext
+
+        open_panel = self.launcher["open_panel"]
+        env = {"ONEMIND_DESKTOP_MODE": "desktop", "ONEMIND_DESKTOP_PROFILE": "/existing/profile",
+               "ONEMIND_SCREEN_READY": "/existing/screen-ready"}
+        run = Mock(side_effect=[subprocess.CompletedProcess([], 1), subprocess.CompletedProcess([], 0)])
+        with patch.dict(open_panel.__globals__, {
+            "require_live": Mock(return_value="current"), "matches_launch": Mock(return_value=True),
+            "seat_operation": lambda _env: nullcontext(), "profile_browsers": Mock(return_value=[123]),
+            "has_window": Mock(return_value=True),
+        }), patch.object(open_panel.__globals__["handoff"], "end_is_clear", return_value=True):
+            self.assertEqual(open_panel("https://example.test", env, run), 1)
+            run.assert_not_called()
+            self.assertEqual(open_panel("controls", env, run), 0)
+            focus, browser = (call.args[0] for call in run.call_args_list)
+            self.assertEqual(focus, ["/usr/bin/wlrctl", "toplevel", "focus", "app_id:chrome-localhost__desktop-panel-Default"])
+            self.assertIn("--app=http://localhost:8080/desktop-panel", browser)
+            self.assertIn("--user-data-dir=/existing/profile", browser)
+            self.assertIn("--incognito", browser)
+            self.assertNotIn("--start-maximized", browser)
+            run.reset_mock()
+            open_panel.__globals__["matches_launch"].return_value = False
+            self.assertEqual(open_panel("stop", env, run), 1)
+            run.assert_not_called()
+
     def test_dashboard_fallback_requires_a_confirmed_failed_desktop_handoff(self):
         fallback = self.launcher["dashboard_fallback"]
         self.assertFalse(fallback({}))
@@ -462,13 +488,17 @@ class EverydayApps(unittest.TestCase):
         for key in ("modules-left", "modules-center", "modules-right"):
             for module in bar[key]:
                 shown += bar[module]["modules"] if module.startswith("group/") else [module]
-        # Only what matters: launchers, running windows, network, alerts, time, sign out. No battery, sound, "Local".
+        # Control Centre and STOP are the only added targets. They open existing signed-in screens.
         self.assertEqual(shown, ["image#dashboard", "wlr/taskbar", "image#apps", "image#files", "image#terminal",
-                                 "image#browser", "network", "image#alerts", "clock", "image#session"])
+                                 "image#browser", "network", "image#alerts", "custom/controls", "custom/stop",
+                                 "clock", "image#session"])
+        self.assertEqual(bar["layer"], "top")
+        self.assertIs(bar["exclusive"], True)
         for gone in ("battery", "wireplumber", "custom/local", "custom/onemind"):
             self.assertNotIn(gone, shown)
             self.assertNotIn(f'"{gone}"', text)
-        self.assertLessEqual(len(shown), 10)
+        for target in ("controls", "stop"):
+            self.assertEqual(bar[f"custom/{target}"]["on-click"], f"/usr/lib/onemind/onemind-desktop panel {target}")
         commands = {name: bar[name]["on-click"] for name in shown if name.startswith("image#")}
         self.assertEqual(commands["image#dashboard"], "/usr/lib/onemind/onemind-desktop dashboard")
         self.assertEqual(commands["image#apps"], "/usr/lib/onemind/onemind-desktop launcher")
@@ -1497,11 +1527,19 @@ class DesktopPanel(unittest.TestCase):
     def test_labwc_has_one_rule_for_each_name_of_the_dashboards_window(self):
         lists = self.launcher_names()
         rules = ElementTree.parse(LAYER / "etc/xdg/onemind-labwc/rc.xml").getroot().find("windowRules")
-        ours = [rule for rule in rules if rule.get("identifier") != "onemind-dashboard"]
+        panel_names = ["chrome-localhost__desktop-panel-Default", "chrome-localhost__desktop-stop-Default"]
+        ours = [rule for rule in rules if rule.get("identifier") not in ["onemind-dashboard", *panel_names]]
         self.assertEqual([rule.attrib for rule in ours],
                          [{"identifier": name, "type": "normal", "serverDecoration": "no"} for name in lists])
         self.assertEqual([[action.attrib for action in rule] for rule in ours], [[{"name": "Maximize"}]] * len(lists))
         self.assertFalse([name for name in lists if set(name) & set("*?[\\")])    # labwc reads the name as a shell pattern
+        panels = [rule for rule in rules if rule.get("identifier") in panel_names]
+        self.assertEqual([rule.attrib for rule in panels],
+                         [{"identifier": name, "serverDecoration": "no", "fixedPosition": "yes"} for name in panel_names])
+        for rule in panels:
+            self.assertEqual([action.attrib for action in rule], [
+                {"name": "AutoPlace", "policy": "cursor"}, {"name": "SnapToRegion", "region": "onemind-control-centre"},
+            ])
 
     def in_front(self, argv, **_):
         return self.answer(self.matches(argv, self.launcher_names()[0], "OneMind", True))

@@ -34,7 +34,7 @@ import { useSpacesDesktop } from './spacesDesktop';
 import { DiscProvider } from './disc/DiscProvider';
 import { Ambient } from './ambient/Ambient';
 import { ambientEnabled } from './ambient/ambientRules';
-import { askSeatBeforeSignOut, inKiosk } from './lock/state';
+import { askSeatBeforeSignOut, inKiosk, onManagedDesktop } from './lock/state';
 import { RunBar, type WaitingRequest } from './RunBar';
 import { FleetCountsView, NeedsYouChip, type FleetCounts } from './StatusStrip';
 import { overlayOpen } from './overlay';
@@ -223,7 +223,7 @@ function PersonMenu({ person, displayName, demo, onConsoleView, onSignOut, onLoc
 export function DesktopShell(props: DesktopShellProps) {
   // Only the Spaces desktop shows what the box's own screen has, so only it asks.
   const content = <DesktopShellContent {...props} />;
-  const live = props.menuBar && !props.demo;
+  const live = !props.demo && (props.menuBar || inKiosk());
   return <SpacesController><WindowNamesProvider><BarProvider>
     {live ? <NeedsYouProvider><BoxScreenProvider>{content}</BoxScreenProvider></NeedsYouProvider> : content}
   </BarProvider></WindowNamesProvider></SpacesController>;
@@ -246,6 +246,7 @@ function DesktopShellContent(props: DesktopShellProps) {
   // behind it. The demo has no box that keeps a person's Home, so there Home stays the desktop.
   const nav = useMemo(() => demo ? screens : screens.map(item => item.id === 'home' ? { ...item, href: '/home' } : item), [demo, screens]);
   const box = useBoxScreen();
+  const hasNativeBar = !demo && (onManagedDesktop() || (inKiosk() && !!box?.programs.length));
   const atBox = Boolean(box);
   const readProgramCount = useScreenProgramCount();
   const [signOutCount, setSignOutCount] = useState<number | 'unknown' | null>(null);
@@ -420,7 +421,7 @@ function DesktopShellContent(props: DesktopShellProps) {
       </a>
       <EdgeSwipes onCommand={gesture} />
       <div ref={barRef} className="dsk-stop-header">
-      <header className={props.menuBar ? 'dsk-bar dsk-preview-bar' : 'dsk-bar'}>
+      <header hidden={hasNativeBar} className={props.menuBar ? 'dsk-bar dsk-preview-bar' : 'dsk-bar'}>
         {props.menuBar ? (
           <PreviewMenuBar
             workspace={wm.workspace}

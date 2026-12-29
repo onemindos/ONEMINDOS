@@ -25,6 +25,7 @@ import { inKiosk, useDesktopFallback, useNativeScreenCover, useSigningOut } from
 import { KioskKeyboard } from './shell/keyboard/KioskKeyboard';
 import { KioskScreenCode } from './shell/KioskScreenCode';
 import { DevLayerBanner } from './components/DevLayerBanner';
+import { nativePanel, NativePanelFrame } from './shell/nativePanel';
 
 const IdentitySetup = lazy(() => import('./pages/IdentitySetup').then(({ IdentitySetup }) => ({ default: IdentitySetup })));
 
@@ -137,6 +138,9 @@ export function App({ mock, invite: opened }: { mock: boolean; invite?: string }
     if (!session || session.person !== last.current) document.documentElement.removeAttribute('data-theme');
     last.current = session?.person;
   }, [locked, session]);
+  if (!mock && nativePanel(window.location.pathname) && (!session || locked || waiting)) {
+    return <NativePanelFrame title="OneMind"><p>Sign in on this screen to open this panel.</p></NativePanelFrame>;
+  }
   return (
     <LocaleProvider person={session?.person ?? null}>
       <ErrorBoundary>

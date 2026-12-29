@@ -22,7 +22,7 @@
 # WO-75: the box's own browser, terminal and files, opened from OneMind's dock on this screen; then tell the gateway
 # which of them this screen can open.
 /usr/bin/systemctl --user start onemind-desktop-program.path && /usr/lib/onemind/onemind-desktop offer-programs || true
-/usr/lib/onemind/onemind-panel &
+/usr/lib/onemind/onemind-panel --permanent &
 /usr/bin/mako --config /etc/xdg/mako/onemind.conf &
 /usr/lib/onemind/onemind-desktop dashboard --supervise &
 /usr/lib/onemind/onemind-lisgd &
