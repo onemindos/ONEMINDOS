@@ -54,6 +54,56 @@ class F11GatewayOrder(unittest.TestCase):
             self.assertEqual(summary["phases"]["gateway_exec_ms"], 18)
 
 
+class F11LifespanEvidence(unittest.TestCase):
+    unit = "onemind-gateway.service"
+    begin = "Waiting for application startup."
+    end = "Application startup complete."
+
+    def observe(self, entries, *, apply_grep=True):
+        def check_output(argv, **kwargs):
+            if argv[0] == "systemctl":
+                return b"1008000" if argv[-1] == self.unit else b"1004000"
+            self.assertEqual(argv[:6], ["journalctl", "-b", "-u", self.unit, "-n", "4"])
+            self.assertEqual(argv[7:], ["--output=json", "--output-fields=MESSAGE", "--no-pager"])
+            self.assertEqual(kwargs, {"stderr": subprocess.DEVNULL, "timeout": 5})
+            # Model journalctl's MESSAGE filter. Translate PCRE2's strict end for Python < 3.14.
+            pattern = argv[6].removeprefix("--grep=").replace(r"\z", r"\Z")
+            return "\n".join(
+                json.dumps({"MESSAGE": message, "__MONOTONIC_TIMESTAMP": str(stamp)})
+                for unit, stamp, message in entries
+                if unit == argv[3] and (not apply_grep or re.search(pattern, message))
+            ).encode()
+
+        probe = load_firstboot().F11_PY
+        with unittest.mock.patch("subprocess.check_output", side_effect=check_output), \
+             unittest.mock.patch("time.time", side_effect=[0, 180]), \
+             unittest.mock.patch("time.monotonic_ns", return_value=1_000_000_000), \
+             unittest.mock.patch("socket.create_connection") as connect, \
+             contextlib.redirect_stdout(io.StringIO()) as stream:
+            exec(probe, {})
+        connect.assert_not_called()
+        self.assertNotIn("synthetic-secret", stream.getvalue())
+        return json.loads(stream.getvalue().removeprefix("RESULT "))["phases"]
+
+    def test_reports_both_phases_with_or_without_uvicorn_prefix(self):
+        for prefix in ("INFO:     ", ""):
+            with self.subTest(prefix=prefix):
+                phases = self.observe([(self.unit, 1_020_000, prefix + self.begin),
+                                       (self.unit, 1_030_000, prefix + self.end)])
+                self.assertEqual(phases, {"first_response_ms": None, "page_ready_ms": 4,
+                                          "gateway_exec_ms": 8, "lifespan_begin_ms": 20, "lifespan_end_ms": 30})
+
+    def test_ignores_other_units_suffixes_and_unrelated_messages(self):
+        entries = [("other.service", 1_015_000, self.begin),
+                   (self.unit, 1_020_000, "INFO:     " + self.begin + " synthetic-secret"),
+                   (self.unit, 1_030_000, self.end + "\n"),
+                   (self.unit, 1_040_000, "INFO:     Unrelated message synthetic-secret")]
+        for apply_grep in (True, False):
+            with self.subTest(apply_grep=apply_grep):
+                self.assertEqual(self.observe(entries, apply_grep=apply_grep),
+                                 {"first_response_ms": None, "page_ready_ms": 4, "gateway_exec_ms": 8})
+
+
 class F24FirmwareEvidence(unittest.TestCase):
     def setUp(self):
         self.fb = load_firstboot()

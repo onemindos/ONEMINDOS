@@ -461,11 +461,12 @@ def f10(vm, token):
 
 # F11's probe, run in the guest (section 7): connect to :443 every 100 ms; the first answer from the gateway itself ends it.
 F11_PY = r'''
-import json, socket, ssl, subprocess, sys, time
+import json, re, socket, ssl, subprocess, sys, time
 ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
 t0, ev, ok_once, bad = time.time(), [], False, []
 probe_start_us = time.monotonic_ns() // 1000
 first_response_ms = None
+lifespan_message = r"(?:INFO:[ \t]+)?(Waiting for application startup|Application startup complete)[.]"
 
 def report(seconds):
     # Collect only timestamps, after measuring the first gateway 200 (or the probe deadline).
@@ -485,15 +486,19 @@ def report(seconds):
     try:
         journal = subprocess.check_output(
             ["journalctl", "-b", "-u", "onemind-gateway.service", "-n", "4",
-             "--grep=^(Waiting for application startup|Application startup complete)[.]$",
+             rf"--grep=\A{lifespan_message}\z",
              "--output=json", "--output-fields=MESSAGE", "--no-pager"],
             stderr=subprocess.DEVNULL, timeout=5)
         for line in journal.splitlines():
             entry = json.loads(line)
+            message = entry.get("MESSAGE")
+            match = re.fullmatch(lifespan_message, message) if isinstance(message, str) else None
+            if not match:
+                continue
             stamp = int(entry["__MONOTONIC_TIMESTAMP"])
             offset_ms = round((stamp - probe_start_us) / 1000)
             if "gateway_exec_ms" in phases and offset_ms >= phases["gateway_exec_ms"]:
-                phase = ("lifespan_begin_ms" if entry["MESSAGE"] == "Waiting for application startup."
+                phase = ("lifespan_begin_ms" if match[1] == "Waiting for application startup"
                          else "lifespan_end_ms")
                 phases[phase] = offset_ms
     except (OSError, ValueError, KeyError, subprocess.SubprocessError):
