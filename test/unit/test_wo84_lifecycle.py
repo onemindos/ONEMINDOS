@@ -19,8 +19,9 @@ LIVE = {"state": "live", "owner": True, "launch_generation": OLD}
 
 
 class Lifecycle(unittest.TestCase):
-    def thunar_manager(self, *answers, control_group="", kill_mode="control-group"):
-        manager = f"/user.slice/user-{os.getuid()}.slice/user@{os.getuid()}.service"
+    def thunar_manager(self, *answers, control_group="", kill_mode="control-group", uid=None, apps=b"", jobs=b""):
+        uid = os.getuid() if uid is None else uid
+        manager = f"/user.slice/user-{uid}.slice/user@{uid}.service"
         root = self.directory / "cgroups"
         parent = root / manager.lstrip("/")
         parent.mkdir(parents=True, exist_ok=True)
@@ -30,6 +31,8 @@ class Lifecycle(unittest.TestCase):
             Mock(returncode=0, stdout=f"{manager}\n"),
             Mock(returncode=0, stdout=f"KillMode={kill_mode}\nSlice=app.slice\nControlGroup={control_group}\n"),
             *answers,
+            Mock(returncode=0, stdout=apps, stderr=b""),
+            Mock(returncode=0, stdout=jobs),
         ])
         return root, group, run
 
@@ -68,6 +71,8 @@ class Lifecycle(unittest.TestCase):
         read = [*unit, "show", "--property=ActiveState", "--value", "thunar.service"]
         self.assertEqual([call.args[0] for call in run.call_args_list[2:]], [
             read, [*unit, "stop", "thunar.service"], read, self.code["DISCONNECT"],
+            ["/usr/bin/flatpak", "list", "--app", "--columns=application"],
+            [*unit, "list-jobs", "--no-legend", "--no-pager"],
         ])
 
     def test_failed_sign_out_asks_native_restart_only_when_its_deadline_passes(self):
@@ -238,6 +243,8 @@ class Lifecycle(unittest.TestCase):
             ["/usr/bin/systemctl", "--user", "stop", scope, "thunar.service"],
             ["/usr/bin/systemctl", "--user", "show", "--property=ActiveState", "--value", scope, "thunar.service"],
             self.code["DISCONNECT"],
+            ["/usr/bin/flatpak", "list", "--app", "--columns=application"],
+            ["/usr/bin/systemctl", "--user", "list-jobs", "--no-legend", "--no-pager"],
         ])
 
     def test_teardown_stops_the_slice_even_if_the_manager_reports_it_inactive(self):
@@ -272,7 +279,72 @@ class Lifecycle(unittest.TestCase):
         (group / "last-observed-pid").write_text("965\n")
         (group / "cgroup.events").write_text("populated 0\n")
         self.assertTrue(self.code["cleanup_managed_work"](self.directory, self.env, run, root))
-        self.assertEqual(run.call_args.args[0], self.code["DISCONNECT"])
+        self.assertIn(self.code["DISCONNECT"], [call.args[0] for call in run.call_args_list])
+
+    def test_clean_receipt_requires_no_installed_flatpak_or_pending_user_manager_job(self):
+        quiet = Mock(returncode=0, stdout=b"inactive\n")
+        for options in ({"apps": b"org.example.Office\n"}, {"jobs": b"123 synthetic.scope start waiting\n"}):
+            with self.subTest(options=options):
+                root, _, run = self.thunar_manager(quiet, Mock(returncode=0), quiet, Mock(returncode=0), **options)
+                self.assertFalse(self.code["cleanup_managed_work"](self.directory, self.env, run, root))
+
+    def test_late_escaped_scope_blocks_receipt_without_stopping_the_sibling(self):
+        quiet = Mock(returncode=0, stdout=b"inactive\n\ninactive\n")
+        self.write("managed-app-scope", OLD)
+        root, thunar, run = self.thunar_manager(quiet, Mock(returncode=0), quiet, Mock(returncode=0))
+        sibling = thunar.with_name("app-flatpak-org.example.Office-synthetic.scope")
+        unrelated = root / "other-uid/app.slice/app-flatpak-org.example.Office-synthetic.scope"
+        unrelated.mkdir(parents=True)
+        (unrelated / "cgroup.events").write_text("populated 1\n")
+
+        def disconnect_reactivates(*args, **kwargs):
+            sibling.mkdir(parents=True)
+            (sibling / "cgroup.events").write_text("populated 1\n")
+            return Mock(returncode=0)
+
+        answers = run.side_effect
+        prefix = [next(answers) for _ in range(5)]
+        run.side_effect = lambda argv, **kwargs: (disconnect_reactivates() if argv == self.code["DISCONNECT"]
+                                                  else next(prefix_iter, Mock(returncode=0, stdout=b"", stderr=b"")))
+        prefix_iter = iter(prefix)
+        cleanup = lambda directory, env: self.code["cleanup_managed_work"](directory, env, run, root)
+        self.code["SeatEnd"](self.env).observe({"state": "ended", "end": NEW}, Mock(return_value=True), cleanup)
+        self.assertIsNone(self.read("desktop-end-complete"))
+        self.assertEqual(self.read("desktop-ending"), NEW)
+        self.assertEqual([call.args[0][3:] for call in run.call_args_list if call.args[0][2:3] == ["stop"]],
+                         [[f"onemind-seat-{OLD}.slice", "thunar.service"]])
+        self.assertEqual((unrelated / "cgroup.events").read_text(), "populated 1\n")
+
+    def test_wrong_user_manager_blocks_cleanup_before_any_stop(self):
+        root, _, run = self.thunar_manager(uid=os.getuid() + 1)
+        self.assertFalse(self.code["cleanup_managed_work"](self.directory, self.env, run, root))
+        self.assertEqual(run.call_count, 1)
+
+    def test_no_flatpak_binary_still_requires_empty_managed_group_and_jobs(self):
+        jobs = Mock(returncode=0, stdout=b"")
+
+        def run(argv, **kwargs):
+            if argv[0] == "/usr/bin/flatpak":
+                raise FileNotFoundError
+            return jobs
+
+        root, thunar, _ = self.thunar_manager()
+        parent = thunar.parent.parent
+        self.assertTrue(self.code["desktop_quiescent"](parent, OLD, self.env, run))
+        group = parent / "onemind.slice/onemind-seat.slice" / f"onemind-seat-{OLD}.slice"
+        group.mkdir(parents=True)
+        (group / "cgroup.events").write_text("populated 1\n")
+        self.assertFalse(self.code["desktop_quiescent"](parent, OLD, self.env, run))
+
+    def test_proven_recovery_finishes_end_without_restarting_or_cleaning_the_new_manager(self):
+        cover, restart, cleanup = Mock(return_value=True), Mock(), Mock()
+        ended = {"state": "ended", "end": NEW}
+        seat = self.code["SeatEnd"](self.env, restart=restart)
+        with patch.dict(self.code["SeatEnd"].observe.__globals__, recovered_seat=Mock(return_value=True)):
+            seat.observe(ended, cover, cleanup)
+        restart.assert_not_called()
+        cleanup.assert_not_called()
+        self.assertEqual(self.read("desktop-end-complete"), NEW)
 
     def test_thunar_with_unreadable_membership_or_wrong_kill_mode_blocks_cleanup(self):
         inactive = Mock(returncode=0, stdout=b"inactive\n")

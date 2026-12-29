@@ -471,6 +471,7 @@ class Wiring(unittest.TestCase):
         self.assertEqual(steps[1:], ["/usr/bin/python3 -I /usr/lib/onemind/onemind_desktop_lifecycle.py --restart-screen"])
 
     def test_strict_restart_drains_the_slice_and_starts_greetd_without_waiting_for_kiosk(self):
+        import hashlib
         import runpy
         from pathlib import Path
         from tempfile import TemporaryDirectory
@@ -482,6 +483,9 @@ class Wiring(unittest.TestCase):
             with self.subTest(mode=mode), TemporaryDirectory() as folder:
                 root = Path(folder)
                 runfile, events = root / "greetd.run", root / "cgroup.events"
+                request, receipt = root / "restart", root / "recovered"
+                nonce = "a" * 32
+                request.write_text(nonce)
                 runfile.touch()
                 events.write_text("populated 1\n")
                 seconds, calls = [0.0], []
@@ -505,12 +509,16 @@ class Wiring(unittest.TestCase):
                     if "restart" in argv:
                         self.assertEqual(runfile.exists(), not drain)
                         self.assertEqual(left, set() if drain else {"ignores-term"})
+                        self.assertEqual(receipt.exists(), drain)
+                        if drain:
+                            self.assertEqual(receipt.read_text(), hashlib.sha256(nonce.encode()).hexdigest())
                     return SimpleNamespace(returncode=0)
 
                 def sleep(delay):
                     seconds[0] += delay
 
-                self.assertEqual(restart(run, lambda: seconds[0], sleep, runfile, events), 0 if drain else 1)
+                self.assertEqual(restart(run, lambda: seconds[0], sleep, runfile, events, request, receipt),
+                                 0 if drain else 1)
                 self.assertEqual(calls[:2], [["/usr/bin/systemctl", "stop", "greetd.service"],
                                              ["/usr/bin/loginctl", "terminate-user", "onemind-kiosk"]])
                 kill = ["/usr/bin/loginctl", "kill-user", "--signal=SIGKILL", "onemind-kiosk"]
