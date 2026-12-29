@@ -6,14 +6,16 @@ import { expect, it, vi } from 'vitest';
 import { BarProvider } from './bar/barItem';
 import { NotificationItem } from './bar/NotificationItem';
 import { NeedsYouProvider } from './NeedsYou';
+import { steadyNow } from '../lib/steadyClock';
 
 const signOut = vi.fn();
+const api = { alerts: async () => [] };
 vi.mock('../session', () => ({
-  useSignedIn: () => ({ api: { alerts: async () => [] } }),
+  useSignedIn: () => ({ api, person: 'fixture', principal: { id: 'fixture' } }),
   useSession: () => ({ signOut }),
 }));
 vi.mock('../data/hub', () => ({
-  useHub: () => ({ actions: { data: [] }, actionList: [] }),
+  useHub: () => ({ actions: { data: [], asked: { fetchedAt: steadyNow() } }, actionList: [] }),
 }));
 
 it('keeps other notifications and the read controls beside what needs the person, in one panel', async () => {

@@ -10,6 +10,7 @@ import { Group, Row } from './parts';
 
 export interface Notices {
   items: readonly ShellNotification[];
+  privateHidden?: boolean;
   /** Messages about something that already stands under "Needs you". */
   covered: ReadonlySet<string>;
   state: 'ready' | 'stale' | 'offline';
@@ -39,7 +40,8 @@ export function NotificationItem({ now, timeZone, notices }: { now: number; time
     <time dateTime={at.toISOString()}><span className="bar-day">{day}</span> {time}</time>
     {total > 0 && <span className="bar-count" aria-hidden="true">{total > 99 ? '99+' : total}</span>}
   </>}>
-    {() => <Centre day={formatDate(at, { weekday: 'long', month: 'long', day: 'numeric', timeZone })} now={now} notices={notices} hasNeeds={!!needs} />}
+    {() => notices.privateHidden ? <p className="bar-text" role="status">Notifications are hidden until OneMind can refresh them.</p>
+      : <Centre day={formatDate(at, { weekday: 'long', month: 'long', day: 'numeric', timeZone })} now={now} notices={notices} hasNeeds={!!needs} />}
   </BarItem>;
 }
 

@@ -68,7 +68,7 @@ export interface OneMindApi extends WiringApi {
   /** Installed plugins. Absent on the mock gateway and test doubles. */
   plugins?(): Promise<PluginInfo[]>;
   /** One call for the bell's unread state. Absent on the mock gateway and test doubles. */
-  notificationSummary?(): Promise<NotificationSummary>;
+  notificationSummary?(signal?: AbortSignal): Promise<NotificationSummary>;
   pluginSigningKeys?(): Promise<components["schemas"]["SigningKeys"]>;
   requestPluginSigningKey?(body: PluginKeyInput): Promise<components["schemas"]["Action"]>;
   revokePluginSigningKey?(keyId: string, body: PluginKeyRevokeInput): Promise<components["schemas"]["Action"]>;
@@ -328,7 +328,7 @@ export class HttpApi implements OneMindApi {
    * `shape` is what a 2xx body must be. Anything else (an HTML page from a proxy
    * or SPA fallback, an empty body, the wrong JSON type) is an error, not data.
    */
-  private async req<T>(method: string, path: string, body?: unknown, shape: 'object' | 'array' | 'text' = 'object', stepUpGrant?: string, csrf?: string): Promise<T> {
+  private async req<T>(method: string, path: string, body?: unknown, shape: 'object' | 'array' | 'text' = 'object', stepUpGrant?: string, csrf?: string, signal?: AbortSignal): Promise<T> {
     let res: Response;
     try {
       // The SDK's JSON-only call cannot decode text/plain logs; reuse its authenticated
@@ -336,6 +336,7 @@ export class HttpApi implements OneMindApi {
       const fetchFn = shape === 'text' ? this.sdk.fetchImpl : this.fetchFn;
       res = await fetchFn(shape === 'text' ? this.sdk.baseUrl + path : this.base + path, {
         method,
+        ...(signal ? { signal, cache: 'no-store' } : {}),
         headers: {
           Accept: shape === 'text' ? 'text/plain' : 'application/json',
           ...bearer(this.token),
@@ -801,11 +802,12 @@ export class HttpApi implements OneMindApi {
   async revokeToken(id: string) {
     await this.req<void>('DELETE', `/v1/tokens/${encodeURIComponent(id)}`);
   }
-  notifications(o: { unread?: boolean; limit?: number } = {}) {
+  notifications(o: { unread?: boolean; limit?: number; signal?: AbortSignal } = {}) {
     const q = new URLSearchParams();
     if (o.unread) q.set('unread', 'true');
     q.set('limit', String(o.limit ?? 100));
-    return this.sharedRead(`notifications?${q}`, 2000, () => this.req<W.NotificationItem[]>('GET', `/v1/notifications?${q}`, undefined, 'array'));
+    const read = () => this.req<W.NotificationItem[]>('GET', `/v1/notifications?${q}`, undefined, 'array', undefined, undefined, o.signal);
+    return o.signal ? read() : this.sharedRead(`notifications?${q}`, 2000, read);
   }
   markRead(id: string) {
     return this.req<W.NotificationItem>('POST', `/v1/notifications/${encodeURIComponent(id)}/read`, {});
@@ -813,7 +815,10 @@ export class HttpApi implements OneMindApi {
   markAllRead() {
     return this.req<{ marked: number }>('POST', '/v1/notifications/read-all', {});
   }
-  notificationSummary() { return this.sdkCall<NotificationSummary>('GET', '/v1/notifications/summary'); }
+  notificationSummary(signal?: AbortSignal) {
+    return signal ? this.req<NotificationSummary>('GET', '/v1/notifications/summary', undefined, 'object', undefined, undefined, signal)
+      : this.sdkCall<NotificationSummary>('GET', '/v1/notifications/summary');
+  }
   channels() {
     return this.req<W.ChannelInfo[]>('GET', '/v1/notifications/channels', undefined, 'array');
   }
@@ -829,8 +834,8 @@ export class HttpApi implements OneMindApi {
   monitoring() {
     return this.req<W.MonitoringSummary>('GET', '/v1/monitoring/summary');
   }
-  alerts(state = 'open') {
-    return this.req<W.AlertInfo[]>('GET', `/v1/alerts?state=${encodeURIComponent(state)}`, undefined, 'array');
+  alerts(state = 'open', signal?: AbortSignal) {
+    return this.req<W.AlertInfo[]>('GET', `/v1/alerts?state=${encodeURIComponent(state)}`, undefined, 'array', undefined, undefined, signal);
   }
   ackAlert(id: string) {
     return this.req<W.AlertInfo>('POST', `/v1/alerts/${encodeURIComponent(id)}/ack`, {});

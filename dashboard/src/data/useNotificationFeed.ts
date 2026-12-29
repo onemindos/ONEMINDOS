@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
+import { useNotificationScope } from './notificationPrivacy';
 
 export const POLL_FALLBACK_MS = 30_000;
 /** While the stream is up it is the trigger; this slow poll covers a missed event or a proxy that buffers the stream. */
@@ -30,14 +31,15 @@ export function summaryKey(s: { unread: number; latest_created_at?: string | nul
   return s ? `${s.unread}|${s.latest_created_at ?? ''}|${s.last_read_at ?? ''}` : '';
 }
 
-export function useNotificationFeed() {
-  const { api, principal } = useSignedIn();
+export function useNotificationFeed(available = true) {
+  const { api } = useSignedIn();
+  const scope = useNotificationScope(available);
   const [live, setLive] = useState(false);
   const every = live ? POLL_LIVE_MS : POLL_FALLBACK_MS;
   // Guests cannot read alerts (403); a failed list is simply absent, never an error banner.
-  const notes = usePoll(() => api.notifications({ limit: 100 }), every);
-  const summary = usePoll(() => (api.notificationSummary ? api.notificationSummary() : Promise.resolve(undefined)), every);
-  const alerts = usePoll(() => api.alerts('open'), every);
+  const notes = usePoll(() => api.notifications({ limit: 100, signal: scope ?? undefined }), every, scope);
+  const summary = usePoll(() => (api.notificationSummary ? api.notificationSummary(scope ?? undefined) : Promise.resolve(undefined)), every, scope);
+  const alerts = usePoll(() => api.alerts('open', scope ?? undefined), every, scope);
   const reloads = useRef({ notes: notes.reload, summary: summary.reload, alerts: alerts.reload });
   reloads.current = { notes: notes.reload, summary: summary.reload, alerts: alerts.reload };
   const hasSummary = useRef(false);
@@ -54,7 +56,7 @@ export function useNotificationFeed() {
   }, [key]);
 
   useEffect(() => {
-    if (!api.watchEvents) return;
+    if (!scope || !api.watchEvents) return;
     const ctrl = new AbortController();
     const timers: { inbox?: number; alerts?: number } = {};
     const later = (which: 'inbox' | 'alerts', ms: number, run: () => void) => {
@@ -65,26 +67,36 @@ export function useNotificationFeed() {
       }, ms);
     };
     const onEvent = (type: string) => {
+      if (ctrl.signal.aborted || scope.aborted) return;
+      if (type === 'stream.reset') void reloads.current.notes();
       const stale = staleBy(type);
       // The cheap summary call first: when it moved, the effect above pulls the list. A hub
       // without the summary route gets the list straight away.
-      if (stale?.inbox) later('inbox', INBOX_BURST_MS, () => void (hasSummary.current ? reloads.current.summary() : reloads.current.notes()));
+      if (stale?.inbox) later('inbox', INBOX_BURST_MS, () => {
+        if (!hasSummary.current && type !== 'stream.reset') void reloads.current.notes();
+        if (hasSummary.current) void reloads.current.summary();
+      });
       if (stale?.alerts) later('alerts', ALERT_BURST_MS, () => void reloads.current.alerts());
     };
     setLive(true);
-    api.watchEvents(onEvent, ctrl.signal).then(
-      () => setLive(false),
-      () => setLive(false),
-    );
+    const disconnected = () => {
+      if (ctrl.signal.aborted) return;
+      setLive(false);
+      void reloads.current.notes();
+      void reloads.current.summary();
+      void reloads.current.alerts();
+    };
+    api.watchEvents(onEvent, ctrl.signal).then(disconnected, disconnected);
     return () => {
       ctrl.abort();
       window.clearTimeout(timers.inbox);
       window.clearTimeout(timers.alerts);
       setLive(false);
     };
-  }, [api, principal?.id]);
+  }, [api, scope]);
 
   return {
+    scope,
     notifications: notes.data,
     alerts: alerts.data,
     alertsKnown: alerts.data !== undefined && !alerts.error,

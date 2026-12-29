@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Installed as a session-bus descriptor by the PC image build.
+[D-BUS Service]
+Name=org.freedesktop.Notifications
+Exec=/usr/bin/mako --config /etc/xdg/mako/onemind.conf

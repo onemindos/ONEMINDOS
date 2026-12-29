@@ -24,6 +24,8 @@ import {
 } from '@onemind/ui';
 import { ALERT_PREFIX, answered, isServerId, mergeNotifications, SERVER_PREFIX } from '../data/notificationFeed';
 import { useNotificationFeed } from '../data/useNotificationFeed';
+import { notificationHubAvailable, useNotificationLockRequest } from '../data/notificationPrivacy';
+import { steadyNow } from '../lib/steadyClock';
 import { useDownloadToasts } from '../data/useDownloadToasts';
 import { FilesApi } from '../files/api';
 import { useTipSearch } from '../data/useTipSearch';
@@ -160,7 +162,9 @@ function ShellContent({ children }: { children: ReactNode }) {
   const nodes = hub.nodes.data ?? [];
   const apps = hub.apps.data ?? [];
   const pending = hub.actionList.filter((a) => a.state === 'awaiting_approval');
-  const feed = useNotificationFeed();
+  const feed = useNotificationFeed(notificationHubAvailable(hub));
+  const grantReadback = useMemo(() => feed.scope ? steadyNow() : Infinity, [feed.scope]);
+  const setNotificationLockPending = useNotificationLockRequest();
   const toast = useToast();
   // #693, WO-98: a download that reached Files, is held or waits for room shows once as a message with its buttons.
   const filesApi = useMemo(() => new FilesApi(token), [token]);
@@ -168,11 +172,18 @@ function ShellContent({ children }: { children: ReactNode }) {
     me: signedInAccount?.id ?? principal?.id, place: (id) => filesApi.downloadPlace(id), show: toast.show, dismiss: toast.dismiss,
     // The same address again (a second "Show" while somebody browsed on) has to start again, so it is made different.
     go: (to) => navigate(to === location.pathname + location.search ? `${to}&again=${Date.now()}` : to),
-  });
+  }, feed.notifications === undefined ? null : feed.scope);
+  const recentActions = !hub.actions.error && (hub.actions.asked.fetchedAt ?? 0) >= grantReadback;
+  const recentNodes = !hub.nodes.error && (hub.nodes.asked.fetchedAt ?? 0) >= grantReadback;
   const notifications = useMemo(
-    () => answered(mergeNotifications(feed.notifications, feed.alerts, notificationsFrom(hub.actionList, nodes.map((n) => ({ ...n, status: hub.nodeStatus(n) })), hub.appName, read), read), hub.actions.data, hub.actions.fetchedAt),
+    () => {
+      const actions = mock ? hub.actionList : recentActions ? hub.actions.data ?? [] : [];
+      const machines = mock || recentNodes ? nodes.map((n) => ({ ...n, status: hub.nodeStatus(n) })) : [];
+      const derived = notificationsFrom(actions, machines, hub.appName, read);
+      return answered(mergeNotifications(feed.notifications, feed.alerts, derived, read), hub.actions.data, hub.actions.fetchedAt);
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [feed.notifications, feed.alerts, hub.actionList, hub.nodes.data, hub.appName, read, hub.now - (hub.now % 10_000)],
+    [feed.notifications, feed.alerts, mock, recentActions, recentNodes, hub.actionList, hub.nodes.data, hub.appName, read, hub.now - (hub.now % 10_000)],
   );
   // Read state: a hub notification is also marked read on the hub (it follows the person to every
   // device; the hub has no "unread", so un-reading is this browser only). Alerts and derived facts
@@ -253,7 +264,9 @@ function ShellContent({ children }: { children: ReactNode }) {
   const nativeIdle = useNativeIdle(preference, !!knownPerson && canLock && !mock && !token && (!waitingFor || waitingFor === 'screen_locked'));
   const lockNow = () => {
     if (!nativeIdle) return lockPage();
-    void requestNativeScreenLock().then((locked) => { if (!locked) lockPage(); }, lockPage);
+    setNotificationLockPending(true);
+    void requestNativeScreenLock().then((locked) => { if (!locked) lockPage(); }, lockPage)
+      .finally(() => setNotificationLockPending(false));
   };
   useIdleLock(canLock && knownPerson && !waitingFor && !nativeIdle ? idle : 0, lockPage, !mock && !token && !waitingFor);
   const previewMenu = layout === 'desktop' && spacesOn;
@@ -270,10 +283,10 @@ function ShellContent({ children }: { children: ReactNode }) {
   const alertsHref = showsNav('alerts', view, role) ? href.alerts : undefined;
   const menuBar: BarFacts | undefined = previewMenu ? {
     viewChoice, onViewChoice: setViewChoice,
-    notices: { items: notifications, covered: mock ? new Set() : covered, state: reportState, ageSeconds: hub.ageS, alertsHref, onRetry: hub.reloadAll, onOpen: openNotice, onSetRead: markRead },
+    notices: { items: notifications, privateHidden: !feed.scope, covered: mock ? new Set() : covered, state: reportState, ageSeconds: hub.ageS, alertsHref, onRetry: hub.reloadAll, onOpen: openNotice, onSetRead: markRead },
   } : undefined;
   const controlCentre = <QuickSettings role={role} view={view} viewChoice={viewChoice} onViewChoice={setViewChoice} />;
-  const bell = (
+  const bell = feed.scope ? (
     <NotificationBell
       items={notifications}
       now={hub.now}
@@ -287,7 +300,7 @@ function ShellContent({ children }: { children: ReactNode }) {
       alertsHref={alertsHref}
       settingsHref={href.setting('notifications')}
     />
-  );
+  ) : undefined;
   const account = (
     <>
       <span className="dash-hide-compact">
