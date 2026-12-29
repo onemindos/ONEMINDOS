@@ -49,6 +49,7 @@ class WiFiChange(BaseModel):
 class WiFiView(BaseModel):
     available: bool = False
     can_join: bool = False
+    scan_fresh: bool | None = None
     message: str | None = None
     networks: list[WiFiNetwork] = Field(default_factory=list)
     change: WiFiChange | None = None
@@ -97,6 +98,8 @@ class WiFiService:
         view = self.view()
         if not view.can_join:
             raise ApiError(409, "conflict", view.message or "Wi-Fi cannot be changed here.", reason="wifi_unavailable")
+        if view.change is not None and view.change.result in ("pending_confirmation", "recovering"):
+            raise ApiError(409, "conflict", "Wait for the current Wi-Fi trial to finish.", reason="change_pending")
         key = (req.interface, req.ap, req.name, req.security)
         found = next((n for n in view.networks if (n.interface, n.ap, n.name, n.security) == key), None)
         if found is None:

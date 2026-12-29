@@ -134,7 +134,8 @@ export function WiFiConnections({ client }: { client: OneMind }) {
     setScanning(true);
     setScanError('');
     try {
-      await client.network.wifi(true);
+      const scanned = await client.network.wifi(true);
+      if (scanned.scan_fresh === false) setScanError('No fresh scan arrived in time. Showing the last results.');
       await view.reload();
     } catch (error) {
       setScanError(message(error));
@@ -147,7 +148,7 @@ export function WiFiConnections({ client }: { client: OneMind }) {
     <Card as="article" title="Connections">
       <p>Find and join a Wi-Fi network for this box.</p>
       <Button disabled={scanning} onClick={() => void scan()}>Look for networks</Button>{' '}
-      <Button onClick={() => void view.reload()}>Refresh connections</Button>
+      <Button onClick={() => void view.reload()}>Refresh Wi-Fi status</Button>
       {scanError && <p role="alert">{scanError}</p>}
       {view.loading && <p role="status">Reading connections…</p>}
       {view.error && <p role="alert">{message(view.error)}</p>}

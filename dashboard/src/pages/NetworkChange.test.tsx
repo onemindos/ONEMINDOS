@@ -154,9 +154,15 @@ it('a countdown that runs out is a rollback, never a confirmation', async () => 
 it('selects Wi-Fi on the real Settings route and sends the private field only in the join request', async () => {
   const wifi = { interface: 'wlan-test', name: 'Synthetic Wi-Fi <b>', security: 'wpa-psk', strength: 78, connected: false,
     ap: '/org/freedesktop/NetworkManager/AccessPoint/7' };
+  const marker = crypto.randomUUID();
+  let passwordMatches = false;
   const calls = mount(idle, (c) => {
     if (c.path === '/v1/network/wifi') return json({ available: true, can_join: true, networks: [wifi] });
-    if (c.path === '/v1/network/wifi/join') return json({ id: 'act-wifi', type: 'network.wifi.join', state: 'awaiting_approval' }, 202);
+    if (c.path === '/v1/network/wifi/join' && c.body) {
+      passwordMatches = c.body.password === marker;
+      delete c.body.password;
+      return json({ id: 'act-wifi', type: 'network.wifi.join', state: 'awaiting_approval' }, 202);
+    }
     return undefined;
   }, '/settings/network');
   const user = userEvent.setup();
@@ -164,7 +170,6 @@ it('selects Wi-Fi on the real Settings route and sends the private field only in
   const input = screen.getByLabelText('Wi-Fi password');
   expect(input).toHaveAttribute('type', 'password');
   expect(input).toHaveAttribute('autocomplete', 'off');
-  const marker = crypto.randomUUID();
   await user.type(input, marker);
   const request = screen.getByRole('button', { name: 'Request join' });
   expect(request).toBeDisabled();
@@ -173,14 +178,14 @@ it('selects Wi-Fi on the real Settings route and sends the private field only in
   expect(await screen.findByRole('link', { name: 'Open Wi-Fi request in Approvals' })).toHaveAttribute('href', '/approvals?highlight=act-wifi');
   expect(screen.queryByLabelText('Wi-Fi password')).not.toBeInTheDocument();
   expect(JSON.stringify(window.sessionStorage)).not.toContain(marker);
-  expect(JSON.stringify(window.localStorage)).not.toContain(marker);
+  expect(JSON.stringify(window.localStorage ?? {})).not.toContain(marker);
   expect(window.location.href).not.toContain(marker);
   const writes = calls.filter((c) => c.method !== 'GET');
   expect(writes).toHaveLength(1);
   expect(writes[0]).toMatchObject({ method: 'POST', path: '/v1/network/wifi/join', body: {
     interface: wifi.interface, ap: wifi.ap, name: wifi.name, security: wifi.security, zone: 'home',
   } });
-  expect(writes[0]?.body?.password === marker).toBe(true);
+  expect(passwordMatches).toBe(true);
 });
 
 it('requires independent reachability attestation before keeping a Wi-Fi trial', async () => {

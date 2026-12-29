@@ -161,7 +161,7 @@ func TestWiFiTrialReadbackAndReconnect(t *testing.T) {
 	m, f, req := newWiFiFixture(t)
 	ctx := context.Background()
 	view := m.WiFi(ctx, true)
-	if f.scan != 1 || view.Message != "" || !view.CanJoin || len(view.Networks) != 1 || view.Networks[0].Name != req.Name {
+	if f.scan != 1 || view.ScanFresh == nil || !*view.ScanFresh || !view.CanJoin || len(view.Networks) != 1 || view.Networks[0].Name != req.Name {
 		t.Fatalf("unexpected discovery: %+v", view)
 	}
 	first, err := m.JoinWiFi(ctx, req)

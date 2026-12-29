@@ -91,12 +91,12 @@ def test_owner_passkey_wifi_and_independent_gateway_readback(settings, clock, wi
         "identity": IdentitySettings(rp_id=RP_ID, origins=(ORIGIN,), cookie_secure=False),
         "net": NetSettings(host_socket=Path(wifi_host.path)),
     })
-    with TestClient(create_app(configured, clock=clock), base_url=ORIGIN, client=("127.0.0.1", 50000)) as c:
+    with TestClient(create_app(configured, clock=clock), base_url=ORIGIN, client=LOCAL_PEER) as c:
         setup_owner(c, username="owner-fixture")
         key = SoftAuthenticator()
         register_passkey(c, key)
         assert c.get(PATH + "?scan=true").json()["networks"][0]["name"] == NETWORK["name"]
-        response = c.post(PATH + "/join", headers=csrf(c), json={**JOIN, "password": wifi_host.password})
+        response = c.post("https://localhost" + PATH + "/join", headers=csrf(c), json={**JOIN, "password": wifi_host.password})
         assert response.status_code == 202, response.text
         action = response.json()
         assert "password" not in action["params"] and wifi_host.password not in response.text

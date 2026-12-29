@@ -41712,6 +41712,17 @@
             },
             "title": "Networks",
             "type": "array"
+          },
+          "scan_fresh": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Fresh"
           }
         },
         "title": "WiFiView",

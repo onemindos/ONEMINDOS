@@ -50,6 +50,7 @@ type WiFiChange struct {
 type WiFiView struct {
 	Available bool          `json:"available"`
 	CanJoin   bool          `json:"can_join"`
+	ScanFresh *bool         `json:"scan_fresh,omitempty"`
 	Message   string        `json:"message,omitempty"`
 	Networks  []WiFiNetwork `json:"networks"`
 	Change    *WiFiChange   `json:"change,omitempty"`
@@ -208,8 +209,11 @@ func (m *Manager) WiFi(ctx context.Context, scan bool) WiFiView {
 		if !ok {
 			continue
 		}
-		if scan && !nm.scan(path) {
-			view.Message = "No fresh scan arrived in time. Showing the last results."
+		if scan {
+			fresh := nm.scan(path)
+			if view.ScanFresh == nil || !fresh {
+				view.ScanFresh = &fresh
+			}
 		}
 		aps, _ := nmRead[[]dbus.ObjectPath](nm, path, nmWireless, "AccessPoints")
 		active, _ := nmRead[dbus.ObjectPath](nm, path, nmWireless, "ActiveAccessPoint")

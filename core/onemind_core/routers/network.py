@@ -93,7 +93,7 @@ def network_step_up(gw: Gateway):
         if proof_missing or not identity_present:
             gw.events.publish_event(
                 "auth", "step_up.required",
-                {"attempted": "approve", "action_id": action_id, "type": NET_ACTION, "reason": "network_change_needs_passkey"},
+                {"attempted": "approve", "action_id": action_id, "type": action["type"], "reason": "network_change_needs_passkey"},
                 principal=p.as_dict(), severity="warning", action_id=action_id)
             raise ApiError(401, "unauthenticated", "a network change needs your passkey: register one, then approve with it",
                            reason="step_up_required")
