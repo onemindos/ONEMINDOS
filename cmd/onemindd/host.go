@@ -78,8 +78,8 @@ func runHost(args []string) int {
 	log := newLogger()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	nm := &netset.Manager{Run: netset.ExecRunner{}, BootID: host.BootID(), Log: log} // wired address changes with rollback (P-08)
-	units := &svcregistry.Reader{Version: version.Version}                           // service cards, logs and approved restarts (#623, #636)
+	nm := &netset.Manager{Run: netset.ExecRunner{}, BootID: host.BootID(), Log: log, WiFiProtected: wifiProtected} // wired address changes with rollback (P-08)
+	units := &svcregistry.Reader{Version: version.Version}                                                         // service cards, logs and approved restarts (#623, #636)
 	engine := &host.UpdateEngine{ConfigPath: *conf, Log: log}
 	svc := &host.Service{Power: host.Systemd{}, OS: engine, Update: engine,
 		Roll:   &host.SlotRollback{ConfigPath: *conf},
@@ -93,7 +93,7 @@ func runHost(args []string) int {
 		SMB:     &smb.Manager{P: smb.DefaultPaths(), Run: smb.ExecRunner{}},
 		SSH:     &ownerssh.Manager{Run: ownerssh.ExecRunner{}},
 		Flatpak: flatpak.NewDefault(),
-		Net:     nm}
+		Net:     nm, WiFi: nm}
 	if st, err := host.OpenStore(*journal); err != nil {
 		log.Error("host journal unavailable: status only, every action refused", "dir", *journal, "err", err)
 	} else {
@@ -309,4 +309,31 @@ func reloadOwnerFirewall(ctx context.Context) error {
 		return fmt.Errorf("systemctl restart onemind-firewall-owner.service: %w: %s", err, out)
 	}
 	return nil
+}
+
+// wifiProtected reads the active rules through the existing unprivileged firewall socket.
+func wifiProtected(ctx context.Context) bool {
+	collector := firewall.Collector{Run: firewall.SocketReader(firewallReadSocket)}
+	view, err := collector.Collect(ctx)
+	if err != nil || view.Host == nil {
+		return false
+	}
+	if _, err := os.Stat("/usr/lib/NetworkManager/dispatcher.d/pre-up.d/10-onemind-away"); err != nil {
+		return false
+	}
+	for _, chain := range view.Host.Chains {
+		if chain.Name != "away" || chain.Hook != "prerouting" {
+			continue
+		}
+		for _, rule := range chain.Rules {
+			if rule.Verdict == "drop" {
+				for _, set := range view.Host.Sets {
+					if set.Name == "home_cards" {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
 }

@@ -194,11 +194,14 @@ func (ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byte,
 
 // Manager applies and confirms changes. One change at a time, box-wide.
 type Manager struct {
-	Run       Runner
-	StatePath string // default DefaultState
-	BootID    string
-	Now       func() time.Time
-	Log       *slog.Logger
+	Run           Runner
+	StatePath     string // default DefaultState
+	BootID        string
+	Now           func() time.Time
+	Log           *slog.Logger
+	WiFiProtected func(context.Context) bool
+	wifi          *wifiTrial
+	wifiDial      func(context.Context) (nmWiFi, error)
 
 	mu sync.Mutex
 }
@@ -524,6 +527,16 @@ func (m *Manager) Apply(ctx context.Context, iface string, c Config) (Status, er
 	if st.Pending != nil {
 		return Status{}, refuse("change_pending", "the change to %s is still waiting for confirmation (until %s)", st.Pending.Interface, st.Pending.Deadline.Format(time.RFC3339))
 	}
+	flags := checkpointFlags
+	if m.WiFiProtected != nil {
+		// A host restart can lose the in-memory Wi-Fi trial while its NetworkManager timer
+		// still runs. Never use DESTROY_ALL to discard that recovery path.
+		out, err := m.Run.Run(ctx, "busctl", "--system", "get-property", nmBus, nmPath, nmBus, "Checkpoints")
+		if err != nil || strings.TrimSpace(string(out)) != "ao 0" {
+			return Status{}, refuse("change_pending", "Wait for the current network change to finish.")
+		}
+		flags = "0"
+	}
 	con, err := m.wiredConnection(ctx, iface)
 	if err != nil {
 		return Status{}, err
@@ -545,7 +558,7 @@ func (m *Manager) Apply(ctx context.Context, iface string, c Config) (Status, er
 		return Status{}, refuse("unknown_interface", "NetworkManager does not know an interface called %s", iface)
 	}
 	cp, err := m.Run.Run(ctx, "busctl", "--system", "call", nmBus, nmPath, nmBus, "CheckpointCreate", "aouu",
-		"1", string(dm[1]), strconv.Itoa(c.RollbackSeconds), checkpointFlags)
+		"1", string(dm[1]), strconv.Itoa(c.RollbackSeconds), flags)
 	cm := checkpointRe.FindSubmatch(cp)
 	if err != nil || cm == nil {
 		m.log().Error("network change: NetworkManager would not take a checkpoint", "interface", iface, "err", err, "reply", string(cp))

@@ -23,17 +23,19 @@ const json = (v: unknown, code = 200) => new Response(JSON.stringify(v), { statu
 
 type Call = { method: string; path: string; body: Record<string, unknown> | null };
 
-function mount(changes: unknown | (() => unknown), answer: (c: Call) => Response | undefined = () => undefined) {
+function mount(changes: unknown | (() => unknown), answer: (c: Call) => Response | undefined = () => undefined, entry = '/network') {
   const calls: Call[] = [];
   const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const call: Call = { method: init?.method ?? 'GET', path: new URL(String(url)).pathname, body: init?.body ? JSON.parse(String(init.body)) : null };
     calls.push(call);
     if (call.method === 'GET' && call.path === '/v1/network') return json({ ...base, changes: typeof changes === 'function' ? (changes as () => unknown)() : changes });
-    return answer(call) ?? json({ error: 'not_found', message: 'unexpected call' }, 404);
+    return answer(call) ?? (call.method === 'GET' && call.path === '/v1/network/wifi'
+      ? json({ available: false, can_join: false, networks: [] })
+      : json({ error: 'not_found', message: 'unexpected call' }, 404));
   });
   vi.stubGlobal('fetch', withClassicDesktop(fetch));
   window.sessionStorage.setItem('onemind.token', 'owner-demo');
-  render(<MemoryRouter initialEntries={['/network']}><SessionProvider deps={{ mock: false, makeApi: () => new MockApi('owner-demo'), knownPrincipal: () => DEMO_TOKENS['owner-demo'] }}><App mock={false} /></SessionProvider></MemoryRouter>);
+  render(<MemoryRouter initialEntries={[entry]}><SessionProvider deps={{ mock: false, makeApi: () => new MockApi('owner-demo'), knownPrincipal: () => DEMO_TOKENS['owner-demo'] }}><App mock={false} /></SessionProvider></MemoryRouter>);
   return calls;
 }
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
@@ -146,4 +148,61 @@ it('a countdown that runs out is a rollback, never a confirmation', async () => 
   expect(await screen.findByText(/was not confirmed in time, so the box went back to its old settings/)).toBeInTheDocument();
   expect(screen.queryByText(/Confirmed\. The change stays/)).not.toBeInTheDocument();
   expect(calls.some((c) => c.method === 'POST')).toBe(false);
+});
+
+
+it('selects Wi-Fi on the real Settings route and sends the private field only in the join request', async () => {
+  const wifi = { interface: 'wlan-test', name: 'Synthetic Wi-Fi <b>', security: 'wpa-psk', strength: 78, connected: false,
+    ap: '/org/freedesktop/NetworkManager/AccessPoint/7' };
+  const calls = mount(idle, (c) => {
+    if (c.path === '/v1/network/wifi') return json({ available: true, can_join: true, networks: [wifi] });
+    if (c.path === '/v1/network/wifi/join') return json({ id: 'act-wifi', type: 'network.wifi.join', state: 'awaiting_approval' }, 202);
+    return undefined;
+  }, '/settings/network');
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'Select Synthetic Wi-Fi <b>' }));
+  const input = screen.getByLabelText('Wi-Fi password');
+  expect(input).toHaveAttribute('type', 'password');
+  expect(input).toHaveAttribute('autocomplete', 'off');
+  const marker = crypto.randomUUID();
+  await user.type(input, marker);
+  const request = screen.getByRole('button', { name: 'Request join' });
+  expect(request).toBeDisabled();
+  await user.selectOptions(screen.getByLabelText('Where are you connecting?'), 'home');
+  await user.click(request);
+  expect(await screen.findByRole('link', { name: 'Open Wi-Fi request in Approvals' })).toHaveAttribute('href', '/approvals?highlight=act-wifi');
+  expect(screen.queryByLabelText('Wi-Fi password')).not.toBeInTheDocument();
+  expect(JSON.stringify(window.sessionStorage)).not.toContain(marker);
+  expect(JSON.stringify(window.localStorage)).not.toContain(marker);
+  expect(window.location.href).not.toContain(marker);
+  const writes = calls.filter((c) => c.method !== 'GET');
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({ method: 'POST', path: '/v1/network/wifi/join', body: {
+    interface: wifi.interface, ap: wifi.ap, name: wifi.name, security: wifi.security, zone: 'home',
+  } });
+  expect(writes[0]?.body?.password === marker).toBe(true);
+});
+
+it('requires independent reachability attestation before keeping a Wi-Fi trial', async () => {
+  const pending = { action_id: 'act-wifi', name: 'Fixture Network', zone: 'home', interface: 'wlan-test',
+    address: '192.0.2.31', deadline: new Date(Date.now() + 90_000).toISOString(), result: 'pending_confirmation' };
+  let result = pending.result;
+  const calls = mount(idle, (c) => {
+    if (c.path === '/v1/network/wifi') return json({ available: true, can_join: true, networks: [], change: { ...pending, result } });
+    if (c.path === '/v1/network/wifi/keep') {
+      result = 'connected';
+      return json({ ...pending, result });
+    }
+    return undefined;
+  });
+  const user = userEvent.setup();
+  const keep = await screen.findByRole('button', { name: 'Keep Wi-Fi connection' });
+  expect(keep).toBeDisabled();
+  expect(screen.getByText('192.0.2.31')).toBeVisible();
+  await user.click(screen.getByRole('checkbox', { name: 'I verified the hub from another device.' }));
+  await user.click(keep);
+  expect(await screen.findByText(/^Connected\. The saved profile/)).toBeVisible();
+  expect(calls.filter((c) => c.method !== 'GET')).toEqual([{
+    method: 'POST', path: '/v1/network/wifi/keep', body: { action_id: 'act-wifi', verified_reachable: true },
+  }]);
 });
