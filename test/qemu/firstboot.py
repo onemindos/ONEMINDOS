@@ -2704,7 +2704,7 @@ mods = []
 for key in ("modules-left", "modules-center", "modules-right"):
     for m in bar[key]:
         mods += bar[m]["modules"] if m.startswith("group/") else [m]
-want = ["image#dashboard", "wlr/taskbar", "image#apps", "image#files", "image#terminal", "image#browser", "network", "image#alerts", "custom/controls", "custom/stop", "clock", "image#session"]
+want = ["image#dashboard", "wlr/taskbar", "image#apps", "image#files", "image#terminal", "image#browser", "network", "image#alerts", "custom/controls", "custom/stop", "custom/lock", "clock", "image#session"]
 print("A=" + ("ok" if mods == want and bar.get("layer") == "top" and bar.get("exclusive") is True
              and not {"battery", "wireplumber", "custom/local"} & set(mods) else "bad"))
 images = [bar[m] for m in mods if m.startswith("image#")]
@@ -2725,8 +2725,10 @@ cmds = [m["on-click"].split()[0] for m in images]
 launcher = "/usr/lib/onemind/onemind-desktop"
 panels = all(bar[f"custom/{target}"]["on-click"].split() == [launcher, "panel", target]
              for target in ("controls", "stop"))
+seat = (bar["custom/lock"]["on-click"].split() == [launcher, "lock"]
+        and bar["image#session"]["on-click"].split() == [launcher, "open", "sign-out"])
 entry = re.search(r"(?m)^Exec=(\S+)", Path("/usr/local/share/applications/onemind-dashboard.desktop").read_text())
-print("C=" + ("ok" if panels and all(os.access(c, os.X_OK) for c in [*cmds, launcher]) and entry and os.access(entry.group(1), os.X_OK) else "bad"))
+print("C=" + ("ok" if panels and seat and all(os.access(c, os.X_OK) for c in [*cmds, launcher]) and entry and os.access(entry.group(1), os.X_OK) else "bad"))
 PY
 s=$SECONDS; until pgrep -u onemind-kiosk -f '/usr/bin/waybar -c /etc/xdg/waybar/onemind.conf' >/dev/null || [ $((SECONDS - s)) -ge 30 ]; do sleep 1; done
 pgrep -u onemind-kiosk -f '/usr/bin/waybar -c /etc/xdg/waybar/onemind.conf' >/dev/null && echo D=ok || echo D=bad

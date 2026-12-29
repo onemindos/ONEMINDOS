@@ -79,6 +79,7 @@ class Desktop(unittest.TestCase):
             self.assertNotIn("--start-maximized", chromium)
             run.reset_mock()
             run.side_effect = None
+            run.return_value = subprocess.CompletedProcess([], 0)
             self.assertEqual(request_surface("sign-out", env), 0)
             show_surface(profile, browser, env, run)
             self.assertIn("--app=http://localhost:8080/?kiosk=1&open=sign-out&waybar=1", run.call_args.args[0])
@@ -86,6 +87,68 @@ class Desktop(unittest.TestCase):
             self.assertEqual(request_surface("stop", env), 0)
             show_surface.__globals__["matches_launch"].return_value = False
             show_surface(profile, browser, env, run)
+            run.assert_not_called()
+
+    def test_panel_does_not_retry_after_uncertain_focus_or_replay_after_browser_close(self):
+        from contextlib import nullcontext
+
+        show = self.launcher["show_surface"]
+        ready = {"ONEMIND_SCREEN_READY": "/existing/screen-ready"}
+        for problem in ("timeout", "socket error", "browser closed"):
+            with self.subTest(problem=problem), tempfile.TemporaryDirectory() as directory:
+                folder = Path(directory)
+                browser = Mock()
+                browser.poll.return_value = None
+                request = folder / "surface-stop"
+                request.write_text(GENERATION)
+
+                def respond(command, **_):
+                    if command[0] == "/usr/bin/wlrctl":
+                        if problem == "timeout":
+                            raise subprocess.TimeoutExpired(command, 1)
+                        if problem == "socket error":
+                            return subprocess.CompletedProcess(command, 1, stderr=b"no answer")
+                        return subprocess.CompletedProcess(command, 1)
+                    if command[0] == "/usr/bin/chromium":
+                        browser.poll.return_value = 0
+                        return subprocess.CompletedProcess(command, 1)
+                    return subprocess.CompletedProcess(command, 0)
+
+                run = Mock(side_effect=respond)
+                with patch.dict(show.__globals__, seat_operation=lambda _env: nullcontext(folder),
+                                matches_launch=Mock(return_value=True)), \
+                        patch.object(show.__globals__["handoff"], "end_is_clear", return_value=True):
+                    show(folder / "browser", browser, ready, run)
+                self.assertFalse(request.exists())
+                commands = [call.args[0][0] for call in run.call_args_list]
+                recovery = folder / "dashboard-open-request"
+                if problem == "browser closed":
+                    self.assertEqual(commands, ["/usr/bin/wlrctl", "/usr/bin/chromium"])
+                    self.assertEqual(recovery.read_text(), GENERATION)
+                else:
+                    self.assertEqual(commands, ["/usr/bin/wlrctl", "/usr/bin/notify-send"])
+                    self.assertFalse(recovery.exists())
+
+    def test_waybar_lock_uses_only_the_current_ready_seat(self):
+        from contextlib import nullcontext
+
+        main = self.launcher["main"]
+        guards = main.__globals__
+        run = Mock(return_value=subprocess.CompletedProcess([], 0))
+        env = {"ONEMIND_DESKTOP_MODE": "desktop", "ONEMIND_SCREEN_READY": "/existing/screen-ready"}
+        with patch.object(sys, "argv", [str(LAUNCHER), "lock"]), patch.dict(os.environ, env), \
+                patch("os.geteuid", return_value=965), patch("subprocess.run", run), \
+                patch.dict(guards, require_live=Mock(return_value=GENERATION), matches_launch=Mock(return_value=True),
+                           seat_operation=lambda _env: nullcontext()), \
+                patch.object(guards["handoff"], "end_is_clear", return_value=True) as no_end:
+            self.assertEqual(main(), 0)
+            self.assertEqual(run.call_args.args[0], ["/usr/lib/onemind/onemind-display", "lock"])
+            run.reset_mock()
+            guards["matches_launch"].return_value = False
+            self.assertEqual(main(), 1)
+            guards["matches_launch"].return_value = True
+            no_end.return_value = False
+            self.assertEqual(main(), 1)
             run.assert_not_called()
 
     def test_permanent_bar_resets_backoff_after_a_healthy_run(self):
@@ -518,10 +581,10 @@ class EverydayApps(unittest.TestCase):
         for key in ("modules-left", "modules-center", "modules-right"):
             for module in bar[key]:
                 shown += bar[module]["modules"] if module.startswith("group/") else [module]
-        # Control Centre and STOP are the only added targets. They open existing signed-in screens.
+        # The new targets use existing signed-in screens and the native lock.
         self.assertEqual(shown, ["image#dashboard", "wlr/taskbar", "image#apps", "image#files", "image#terminal",
                                  "image#browser", "network", "image#alerts", "custom/controls", "custom/stop",
-                                 "clock", "image#session"])
+                                 "custom/lock", "clock", "image#session"])
         self.assertEqual(bar["layer"], "top")
         self.assertIs(bar["exclusive"], True)
         for gone in ("battery", "wireplumber", "custom/local", "custom/onemind"):
@@ -529,10 +592,11 @@ class EverydayApps(unittest.TestCase):
             self.assertNotIn(f'"{gone}"', text)
         for target in ("controls", "stop"):
             self.assertEqual(bar[f"custom/{target}"]["on-click"], f"/usr/lib/onemind/onemind-desktop panel {target}")
+        self.assertEqual(bar["custom/lock"]["on-click"], "/usr/lib/onemind/onemind-desktop lock")
         commands = {name: bar[name]["on-click"] for name in shown if name.startswith("image#")}
         self.assertEqual(commands["image#dashboard"], "/usr/lib/onemind/onemind-desktop dashboard")
         self.assertEqual(commands["image#apps"], "/usr/lib/onemind/onemind-desktop launcher")
-        self.assertEqual(commands["image#session"], "/usr/lib/onemind/onemind-desktop panel sign-out")
+        self.assertEqual(commands["image#session"], "/usr/lib/onemind/onemind-desktop open sign-out")
         self.assertEqual(commands["image#alerts"], "/usr/bin/makoctl restore")
         # Debian-native tools only: every command runs a packaged binary or OneMind's own launcher.
         packages = (ROOT / "os/boards/x86_64-efi/packages-debian.txt").read_text()

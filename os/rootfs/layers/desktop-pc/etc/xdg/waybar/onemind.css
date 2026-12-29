@@ -2,9 +2,9 @@
 * { font-family: "Inter"; font-size: 12px; }
 window#waybar { background: #132229; color: #eaf5f3; border-bottom: 1px solid #2d464f; }
 #network, #clock { padding: 0 8px; }
-#custom-controls, #custom-stop { min-width: 48px; padding: 0 8px; margin: 3px 2px; border-radius: 6px; }
-#custom-controls { background: #2b3334; }
-#custom-controls:hover { background: #394545; }
+#custom-controls, #custom-stop, #custom-lock { min-width: 48px; padding: 0 8px; margin: 3px 2px; border-radius: 6px; }
+#custom-controls, #custom-lock { background: #2b3334; }
+#custom-controls:hover, #custom-lock:hover { background: #394545; }
 #custom-stop { background: #148674; color: white; font-weight: bold; }
 #custom-stop:hover { background: #0f7062; }
 /* Inter's digits differ in width ("1" is narrow); equal-width digits keep the bar still when the minute changes. */

@@ -497,6 +497,11 @@ def seed_home(home: Path, config: Path, box: str) -> None:
     bookmarks.write_text("".join(line + "\n" for line in lines))
 
 
+def managed_dashboard_url(address: str) -> str:
+    # The starting page carries its fixed next path as an encoded query value.
+    return address + ("%26waybar%3D1" if address.startswith("file:") else "&waybar=1")
+
+
 def browser_args(profile: Path, kiosk: bool, url: str = KIOSK_URL) -> list[str]:
     mode = ["--kiosk", url] if kiosk else [
         f"--app={url}", "--class=onemind-dashboard", "--start-maximized",
@@ -539,18 +544,33 @@ def show_surface(profile: Path, browser, env: dict[str, str], run=subprocess.run
                 if browser.poll() is not None:
                     write_marker(folder / "dashboard-open-request", generation)
                     return
-                if target not in PANELS:
-                    address = open_url(target) + "&waybar=1"
-                    run(browser_args(profile, kiosk=False, url=address), env=env, timeout=4, capture_output=True)
-                    return
-                path = PANELS[target]
-                focus = ["/usr/bin/wlrctl", "toplevel", "focus", f"app_id:chrome-localhost__{path}-Default"]
-                if run(focus, env=env, timeout=1, capture_output=True).returncode != 0:
-                    address = KIOSK_URL.split("?", 1)[0] + path
-                    args = [arg for arg in browser_args(profile, kiosk=False, url=address) if arg != "--start-maximized"]
-                    run(args, env=env, timeout=4, capture_output=True)
+                command = browser_args(profile, kiosk=False, url=managed_dashboard_url(open_url(target))) if target not in PANELS else None
+                try:
+                    if command is None:
+                        path = PANELS[target]
+                        focus = ["/usr/bin/wlrctl", "toplevel", "focus", f"app_id:chrome-localhost__{path}-Default"]
+                        found = run(focus, env=env, timeout=1, capture_output=True)
+                        if found.returncode == 1 and not found.stderr:
+                            address = KIOSK_URL.split("?", 1)[0] + path
+                            command = [arg for arg in browser_args(profile, kiosk=False, url=address)
+                                       if arg != "--start-maximized"]
+                        elif found.returncode != 0:
+                            raise subprocess.SubprocessError("the compositor did not answer")
+                    if command is not None and browser.poll() is None:
+                        if run(command, env=env, timeout=4, capture_output=True).returncode:
+                            raise subprocess.SubprocessError("the browser refused the address")
+                except (OSError, subprocess.SubprocessError):
+                    if browser.poll() is None:
+                        try:
+                            run(["/usr/bin/notify-send", "--app-name=OneMind", "OneMind did not open",
+                                 "Open OneMind from the strip and try again."], env=env, timeout=1, capture_output=True)
+                        except (OSError, subprocess.SubprocessError):
+                            print("OneMind did not open; try again from the strip", file=sys.stderr)
+                if browser.poll() is not None:
+                    # Reopen only the dashboard, behind its usual lock. Never replay a panel request.
+                    write_marker(folder / "dashboard-open-request", generation)
                 return
-        except (OSError, ValueError, subprocess.TimeoutExpired):
+        except (OSError, ValueError):
             return
 
 
@@ -591,7 +611,7 @@ def open_behind_lock(browser, profile, env, start=subprocess.Popen, lock=bring_l
     behind the lock; the sign-in there then opens the signed-in one, as after a start of the box."""
     (profile.parent / "dashboard-profile-tag").unlink(missing_ok=True)   # the lock must not take the new one for the old
     if lock(env):
-        return start(browser_args(profile, kiosk=False, url=KIOSK_URL))
+        return start(browser_args(profile, kiosk=False, url=managed_dashboard_url(KIOSK_URL)))
     try:
         start(NO_LOCK)
     except OSError as exc:
@@ -642,13 +662,17 @@ def reopen_dashboard(request, browser, profile, env, start=subprocess.Popen, loc
                 if there or not opening:
                     request.unlink()
                 if not there and not opening:
-                    start(browser_args(profile, kiosk=False, url=KIOSK_URL))   # handed to the browser that runs
+                    start(browser_args(profile, kiosk=False, url=managed_dashboard_url(KIOSK_URL)))   # handed to the browser that runs
                 return browser
             request.unlink()
             if browser.poll() is None or not matches_launch(env, generation):
                 return browser
             if not matches_launch(env, generation):
                 return browser
+            if late := profile_browsers(profile):
+                stop_browsers(late, lambda: profile_browsers(profile))
+                if profile_browsers(profile):
+                    return browser
         # Not under the seat's lock file: the lock may take a while, and the end of the seat must not wait for it.
         return open_behind_lock(browser, profile, env, start, lock)
     except (OSError, UnicodeError, ValueError, subprocess.SubprocessError):
@@ -663,7 +687,7 @@ def dashboard(profile: Path) -> int:
             fcntl.flock(hold, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return 0
-        browser = subprocess.Popen(browser_args(profile, kiosk=False, url=start_url(wait_for_gateway())))
+        browser = subprocess.Popen(browser_args(profile, kiosk=False, url=managed_dashboard_url(start_url(wait_for_gateway()))))
         launched = None
         initial = None
         expected = None
@@ -711,7 +735,7 @@ def dashboard(profile: Path) -> int:
                     continue
                 if switching:
                     switching = False
-                    browser = subprocess.Popen(browser_args(profile, kiosk=False, url=KIOSK_URL))
+                    browser = subprocess.Popen(browser_args(profile, kiosk=False, url=managed_dashboard_url(KIOSK_URL)))
                 if browser is not newest:
                     newest, opened = browser, time.monotonic()
                 request = profile.parent / "dashboard-open-request"
@@ -773,7 +797,7 @@ def dashboard(profile: Path) -> int:
                         confirmed = sid
                 if not fallback_shown and dashboard_fallback(state) and not safe:
                     # Keep any existing ordinary dashboard intact. This opens an authentication surface only.
-                    window = subprocess.Popen(browser_args(profile, kiosk=False, url=FALLBACK_URL))
+                    window = subprocess.Popen(browser_args(profile, kiosk=False, url=managed_dashboard_url(FALLBACK_URL)))
                     if browser.poll() is not None:
                         browser = window
                     fallback_shown = True
@@ -911,11 +935,25 @@ def main() -> int:
     mode = sys.argv[1:] or ["desktop"]
     if mode[:1] == ["panel"] and len(mode) == 2:
         return request_surface(mode[1], dict(os.environ))
+    if mode == ["lock"]:
+        env = dict(os.environ)
+        if env.get("ONEMIND_DESKTOP_MODE") != "desktop":
+            return 1
+        generation = require_live(env)
+        try:
+            with seat_operation(env):
+                if not matches_launch(env, generation) or not handoff.end_is_clear(env["ONEMIND_SCREEN_READY"]):
+                    return 1
+                return subprocess.run(LOCK, env=env, timeout=LOCK_WAIT_S).returncode
+        except (OSError, subprocess.TimeoutExpired):
+            return 1
     if mode[:1] == ["check-launch"] and len(mode) == 4:
         return check_launch(dict(os.environ), *mode[1:])
     if mode[:1] == ["open"] and len(mode) == 2:
         env, address = dict(os.environ), open_url(mode[1])
         desktop = env.get("ONEMIND_DESKTOP_MODE") == "desktop"
+        if desktop and mode[1] == "sign-out":
+            return request_surface("sign-out", env)
         generation = require_live(env) if desktop else None
         if not handoff.end_is_clear(env.get("ONEMIND_SCREEN_READY", "/nonexistent")):
             return 1
@@ -923,7 +961,7 @@ def main() -> int:
             return ask_for_window(env, generation, focus=False)
         # The browser already runs in this session with this profile: Chromium hands the address to it.
         args = browser_args(Path(os.environ["ONEMIND_DESKTOP_PROFILE"]),
-                            os.environ.get("ONEMIND_DESKTOP_MODE") == "kiosk", address)
+                            os.environ.get("ONEMIND_DESKTOP_MODE") == "kiosk", managed_dashboard_url(address) if desktop else address)
         os.execv(args[0], args)
     if mode == ["dashboard"]:
         env = dict(os.environ)

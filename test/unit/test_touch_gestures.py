@@ -138,7 +138,7 @@ class OpenCommand(unittest.TestCase):
             if mode == "kiosk":
                 self.assertEqual(args[-2:], ["--kiosk", url])
             else:
-                self.assertIn(f"--app={url}", args)
+                self.assertIn(f"--app={url}&waybar=1", args)
 
     def test_a_locked_desktop_opens_nothing(self):
         main = self.desktop["main"]
