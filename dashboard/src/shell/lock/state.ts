@@ -63,10 +63,17 @@ const desktopHint = () => screenMarker(desktopMarker, 'desktop');
 /** Both the native handoff and separately opened desktop commands can use the on-box strip. Layout only. */
 export const onManagedDesktop = () => desktopHint() || screenMarker(waybarMarker, 'waybar');
 export const desktopArrivalHint = () => localScreenHost() && new URLSearchParams(window.location.search).get('desktop') === '1';
-function verifiedIdleUntil(data: { lease_ms?: number; idle_seconds?: number } | null, started: number, limit?: IdleMinutes) {
+/** The fixed Waybar launch, used only to select read-only lease verification and confirmation. */
+export function isWaybarSignOut(path: string, search: string): boolean {
+  const query = new URLSearchParams(search);
+  return localScreenHost() && path === '/' && query.get('kiosk') === '1'
+    && query.get('open') === 'sign-out' && query.get('waybar') === '1';
+}
+
+function verifiedIdleUntil(data: { lease_ms?: number; idle_seconds?: number; covered?: boolean } | null, started: number, limit?: IdleMinutes) {
   const ms = data?.lease_ms;
   const seconds = data?.idle_seconds;
-  if (limit !== undefined && (typeof seconds !== 'number' || seconds <= 0 || (limit > 0 && seconds > limit * 60))) return 0;
+  if (limit !== undefined && (data?.covered !== false || typeof seconds !== 'number' || seconds <= 0 || (limit > 0 && seconds > limit * 60))) return 0;
   return typeof ms === 'number' && ms > 0 && ms <= 7000 && performance.now() < started + ms ? started + ms : 0;
 }
 

@@ -16,7 +16,7 @@ import {
 import { tellHub } from './lib/tellHub';
 import { t } from './i18n';
 import { nativePanel } from './shell/nativePanel';
-import { confirmDesktopArrival, desktopArrivalHint, heardLockTakesOver, lockTakesOver, onBoxScreen, readIdleLock, readLock, saveLock } from './shell/lock/state';
+import { confirmDesktopArrival, desktopArrivalHint, heardLockTakesOver, isWaybarSignOut, lockTakesOver, onBoxScreen, readIdleLock, readLock, saveLock } from './shell/lock/state';
 
 /**
  * Can the signed-in principal approve or deny?
@@ -322,21 +322,25 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
     for (let wait = 1000; ; wait = Math.min(LONGEST_WAIT_MS, wait * 2)) {
       const { api } = build('', deps);
       try {
+        const csrf = csrfToken();
         const me = await api.me();
         if (epoch !== authEpoch.current) return;
         const p = principalFromMe(me.principal);
         if (unlocked) writeLastUse(Date.now()); // somebody just gave a password at the box's screen
         const idle = readIdleLock(p?.kind === 'person' ? p.id : undefined, p?.role === 'owner');
-        const detached = nativePanel(window.location.pathname);
-        let nativeIdleUntil = 0;
-        if (freshDesktop.current || (detached && !usedWithin(idle))) {
-          const arrival = await confirmDesktopArrival(detached ? idle : undefined);
+        const { pathname, search } = window.location;
+        const waybarSignOut = isWaybarSignOut(pathname, search);
+        const readOnlyIdle = Boolean(nativePanel(pathname)) || waybarSignOut;
+        let nativeIdleUntil: number | undefined;
+        if (freshDesktop.current || (readOnlyIdle && !usedWithin(idle))) {
+          const arrival = await confirmDesktopArrival(readOnlyIdle ? idle : undefined);
           if (epoch !== authEpoch.current) return;
+          if (waybarSignOut && csrf !== csrfToken()) continue; // a lease for the new cookie cannot authorize the previous person
           if (freshDesktop.current && arrival.fresh) writeLastUse(Date.now());
           freshDesktop.current = false;
           nativeIdleUntil = arrival.idleUntil;
         }
-        if (!usedWithin(idle) && performance.now() >= nativeIdleUntil) return closeUnseen(false, me.principal);
+        if (!usedWithin(idle) && performance.now() >= (nativeIdleUntil ?? 0)) return closeUnseen(false, me.principal);
         if (sessionRef.current?.person === me.principal.id) return setWaiting(null); // the same person signed in again elsewhere
         return show({ ...buildBrowser(api, me, deps.mock), nativeIdleUntil });
       } catch (e) {

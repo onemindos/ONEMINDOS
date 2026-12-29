@@ -34,7 +34,8 @@ import { useSpacesDesktop } from './spacesDesktop';
 import { DiscProvider } from './disc/DiscProvider';
 import { Ambient } from './ambient/Ambient';
 import { ambientEnabled } from './ambient/ambientRules';
-import { askSeatBeforeSignOut, inKiosk, onManagedDesktop } from './lock/state';
+import { csrfToken } from '../lib/browserSession';
+import { askSeatBeforeSignOut, inKiosk, isWaybarSignOut, onManagedDesktop } from './lock/state';
 import { RunBar, type WaitingRequest } from './RunBar';
 import { FleetCountsView, NeedsYouChip, type FleetCounts } from './StatusStrip';
 import { overlayOpen } from './overlay';
@@ -253,23 +254,31 @@ function DesktopShellContent(props: DesktopShellProps) {
   const readProgramCount = useScreenProgramCount();
   const [signOutCount, setSignOutCount] = useState<number | 'unknown' | null>(null);
   const askingToSignOut = useRef(false);
+  const waybarSignOutCsrf = useRef<string | undefined>(undefined);
   const active = useRef(false);
   useEffect(() => {
     active.current = true;
     return () => { active.current = false; };
   }, []);
-  const askToSignOut = async () => {
+  const askToSignOut = async (alwaysConfirm = false) => {
     if (askingToSignOut.current) return;
+    const csrf = alwaysConfirm ? csrfToken() : undefined;
+    if (csrf === '') return;
+    waybarSignOutCsrf.current = csrf;
     askingToSignOut.current = true;
     if (!atBox) {
       onSignOut();
       return;
     }
     // Asked together, so the sign-out that needs no question is not later for it.
-    const seat = askSeatBeforeSignOut();
+    const seat = alwaysConfirm ? undefined : askSeatBeforeSignOut();
     const count = await readProgramCount();
+    if (csrf !== undefined && csrfToken() !== csrf) {
+      askingToSignOut.current = false;
+      return;
+    }
     // Only a clear 0 leaves without a question: no answer may be a program with unsaved work.
-    if (count === 0) {
+    if (count === 0 && !alwaysConfirm) {
       await seat;
       onSignOut(); // also when this page has gone meanwhile: the person asked for it
     } else if (active.current) setSignOutCount(count ?? 'unknown');
@@ -278,8 +287,12 @@ function DesktopShellContent(props: DesktopShellProps) {
    *  gone and `askingToSignOut` stays set, so a second press while this waits does nothing. */
   const confirmSignOut = async () => {
     setSignOutCount(null);
-    await askSeatBeforeSignOut();
-    onSignOut();
+    const csrf = waybarSignOutCsrf.current;
+    if (csrf === undefined || csrfToken() === csrf) {
+      await askSeatBeforeSignOut();
+      if (csrf === undefined || csrfToken() === csrf) return onSignOut();
+    }
+    askingToSignOut.current = false;
   };
   const cancelSignOut = () => {
     askingToSignOut.current = false;
@@ -350,7 +363,7 @@ function DesktopShellContent(props: DesktopShellProps) {
     void navigate('/');
   }
   const consoleView = wm.narrow ? onConsoleView : undefined;
-  const account = <PersonMenu person={person} displayName={displayName} demo={demo} onConsoleView={consoleView} onSignOut={askToSignOut} onLock={onLock} usageHref={nav.some((n) => n.id === 'usage') ? '/usage' : undefined} />;
+  const account = <PersonMenu person={person} displayName={displayName} demo={demo} onConsoleView={consoleView} onSignOut={() => void askToSignOut()} onLock={onLock} usageHref={nav.some((n) => n.id === 'usage') ? '/usage' : undefined} />;
 
   // The window starts under the menu bar, which can wrap on phones: track its height.
   useEffect(() => {
@@ -378,7 +391,7 @@ function DesktopShellContent(props: DesktopShellProps) {
 
   useEffect(() => {
     if (openParam !== 'sign-out' || !atBox) return;
-    askToSignOut();
+    void askToSignOut(isWaybarSignOut(location.pathname, location.search));
     const next = new URLSearchParams(location.search);
     next.delete('open');
     navigate({ pathname: location.pathname, search: [...next].length ? `?${next}` : '' }, { replace: true });
@@ -420,7 +433,7 @@ function DesktopShellContent(props: DesktopShellProps) {
       onConsoleView={consoleView}
       onLock={onLock}
       onSwitchPerson={props.onSwitchPerson}
-      onSignOut={askToSignOut}
+      onSignOut={() => void askToSignOut()}
       demo={demo}
       canStop={props.canStop}
       onSearch={onSearch}

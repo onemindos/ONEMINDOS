@@ -14,7 +14,7 @@ import { SessionProvider } from '../session';
 import { saveIdleLock } from '../shell/lock/state';
 
 interface Sent { method: string; path: string; body: Record<string, unknown> }
-type Answer = Response | (() => Response) | 'down';
+type Answer = Response | (() => Response | Promise<Response>) | 'down';
 const no = (status: number, error: string, reason?: string, message = 'the hub said no', headers?: Record<string, string>) =>
   Response.json({ error, message, ...(reason ? { reason } : {}) }, { status, headers });
 
@@ -98,6 +98,91 @@ function openPanel(path: string, probe?: React.ReactNode) {
 
 const nativeIdlePath = '/v1/auth/screen/handoff/idle';
 const activeSeat = () => Response.json({ fresh: false, lease_ms: 7000, covered: false, idle_seconds: 300 });
+
+const waybarSignOut = '/?kiosk=1&open=sign-out&waybar=1';
+const screenPath = '/v1/instance/screen';
+
+function openWaybarSignOut(count?: number) {
+  hub.answers[screenPath] = [
+    Response.json({ programs: ['files'], battery: null, network: null }),
+    count === undefined ? no(503, 'unavailable') : Response.json({ open_program_count: count }),
+  ];
+  return openPanel(waybarSignOut);
+}
+
+it.each([1, 0, undefined])('confirms Waybar sign-out on a watched native seat after stale web input (count %s)', async count => {
+  hub.answers[nativeIdlePath] = Array.from({ length: 6 }, activeSeat);
+  const last = openWaybarSignOut(count);
+  const dialog = await screen.findByRole('dialog', { name: 'Sign out of this screen?' });
+  expect(dialog).toBeVisible();
+  expect(of(nativeIdlePath).length).toBeGreaterThan(0);
+  expect(of(nativeIdlePath).every(request => request.body.arrival === true && request.body.minutes === 0)).toBe(true);
+  expect(of('/v1/auth/session/lock')).toHaveLength(0);
+  expect(of('/v1/auth/logout')).toHaveLength(0);
+  expect(readLastUse()).toBe(last);
+  fireEvent.keyDown(dialog, { key: 'Escape' });
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  expect(of('/v1/auth/logout')).toHaveLength(0);
+});
+
+it.each([
+  ['expired', () => Response.json({ lease_ms: 0, covered: false, idle_seconds: 300 })],
+  ['wrong user', () => no(404, 'not_found')],
+  ['covered', () => Response.json({ lease_ms: 7000, covered: true })],
+  ['switching', () => no(404, 'not_found')],
+  ['ended', () => no(401, 'unauthenticated')],
+  ['unacknowledged', () => Response.json({ lease_ms: 0, covered: false })],
+  ['ordinary web peer', () => no(404, 'not_found')],
+  ['looser policy', () => Response.json({ lease_ms: 7000, covered: false, idle_seconds: 3600 })],
+] as const)('keeps stale Waybar sign-out closed when native verification is %s', async (_, verify) => {
+  hub.answers[nativeIdlePath] = [verify];
+  openWaybarSignOut(1);
+  await waitFor(() => expect(of('/v1/auth/session/lock')).toHaveLength(1));
+  expect(screen.queryByRole('dialog', { name: 'Sign out of this screen?' })).toBeNull();
+  expect(of('/v1/auth/logout')).toHaveLength(0);
+  expect(of(screenPath)).toHaveLength(0);
+});
+
+it.each(['/?kiosk=1&waybar=1', '/?kiosk=1&open=launchpad&waybar=1', '/settings?kiosk=1&open=sign-out&waybar=1'])(
+  'does not seek a native lease for another dashboard address (%s)', async address => {
+    hub.answers[nativeIdlePath] = [activeSeat];
+    openPanel(address);
+    await waitFor(() => expect(of('/v1/auth/session/lock')).toHaveLength(1));
+    expect(of(nativeIdlePath)).toHaveLength(0);
+  },
+);
+
+it('ends the Waybar session only after explicit confirmation', async () => {
+  hub.answers[nativeIdlePath] = Array.from({ length: 6 }, activeSeat);
+  openWaybarSignOut(1);
+  const dialog = await screen.findByRole('dialog', { name: 'Sign out of this screen?' });
+  expect(of('/v1/auth/logout')).toHaveLength(0);
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Sign out' }));
+  await waitFor(() => expect(of('/v1/auth/logout')).toHaveLength(1));
+  expect(hub.signedIn).toBe(false);
+});
+
+it.each(['before confirmation', 'during the final seat check'])(
+  'does not sign out the replacement browser session when the cookie changes %s', async when => {
+    let finish!: (answer: Response) => void;
+    const delayed = new Promise<Response>(resolve => { finish = resolve; });
+    hub.answers[nativeIdlePath] = [activeSeat, activeSeat, () => delayed];
+    openWaybarSignOut(1);
+    const dialog = await screen.findByRole('dialog', { name: 'Sign out of this screen?' });
+    const confirm = () => fireEvent.click(within(dialog).getByRole('button', { name: 'Sign out' }));
+    if (when === 'during the final seat check') {
+      await waitFor(() => expect(of(nativeIdlePath)).toHaveLength(2));
+      confirm();
+      await waitFor(() => expect(of(nativeIdlePath)).toHaveLength(3));
+    }
+    document.cookie = 'onemind_csrf=new-synthetic-session; path=/';
+    if (when === 'before confirmation') confirm();
+    await act(async () => finish(activeSeat()));
+    expect(screen.queryByRole('dialog', { name: 'Sign out of this screen?' })).toBeNull();
+    expect(of('/v1/auth/logout')).toHaveLength(0);
+    expect(hub.signedIn).toBe(true);
+  },
+);
 
 it.each([['/desktop-panel', 'Control centre'], ['/desktop-stop', 'Stop']])(
   'opens %s after 16 minutes of web inactivity when the local seat still owns the idle policy', async (path, heading) => {
