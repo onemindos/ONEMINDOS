@@ -140,13 +140,35 @@ def test_fixture_cycle_preserves_data_and_stays_stopped_after_gateway_reopen(set
         assert workload.read()[2:] == (3, 0, "written while running")
 
 
-@pytest.mark.parametrize("change", ["machine", "revision"])
+def test_owner_stop_holds_overlapping_fixture_requests(client, clock, workload):
+    workload.register(client)
+    first = filed(request(client, clock, "first"))
+    second = filed(request(client, clock, "second"))
+    hold = client.post("/v1/stop", headers={**OWNER_BOUND, "Idempotency-Key": "hold"}, json={
+        "scope": {"kind": "everything"}, "level": "pause", "duration": "15m",
+    })
+    assert hold.status_code == 200, hold.text
+    assert owner_approve(client, first["id"]).json()["reason"] == "stop_active"
+    assert workload.read() == INITIAL
+    clock.advance(901)
+    # The original proposals expire in 600 seconds. Two fresh proposals still share one revision.
+    first = filed(request(client, clock, "after-hold-first"))
+    second = filed(request(client, clock, "after-hold-second"))
+    assert owner_approve(client, first["id"]).json()["state"] == "succeeded"
+    assert owner_approve(client, second["id"]).status_code == 409
+    assert workload.read() == (INITIAL[0], INITIAL[1], 2, 1, INITIAL[4])
+
+
+@pytest.mark.parametrize("change", ["machine", "revision", "away_and_back"])
 @pytest.mark.parametrize("phase", ["before_approval", "at_execute"])
 def test_fixture_consent_refuses_target_drift_and_read_act_race(client, clock, workload, change, phase):
     def drift():
         with workload.connect() as db:
             if change == "machine":
                 db.execute("UPDATE workload SET machine = ?", ("isolated-machine-b",))
+            elif change == "away_and_back":
+                db.execute("UPDATE workload SET machine = ?, revision = revision + 1", ("isolated-machine-b",))
+                db.execute("UPDATE workload SET machine = ?, revision = revision + 1", (INITIAL[0],))
             else:
                 db.execute("UPDATE workload SET revision = revision + 1")
 

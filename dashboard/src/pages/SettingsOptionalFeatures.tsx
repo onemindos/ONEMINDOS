@@ -13,7 +13,8 @@ import { href } from '../shell/routes';
 
 const APP_ID = 'ollama';
 const SOURCE = 'https://github.com/ollama/ollama';
-type AppState = components['schemas']['AppStateView'];
+// GET /v1/apps/{id} §12.15 reports health and placement from the same live pod read.
+type AppHealth = { health?: { state?: string; checked_at?: string | null; observed_node_id?: string } };
 type Placement = components['schemas']['AppPlacement'];
 
 function UnavailableActions({ reason }: { reason: string }) {
@@ -40,14 +41,26 @@ function LocalModel({ app }: { app: CatalogApp }) {
   const report = usePoll(() => viaSdk(() => gateway.call<Placement>({
     method: 'GET', path: '/v1/apps/ollama/placement',
   })), POLL_MS);
-  const observed = usePoll(() => viaSdk(() => gateway.call<AppState>({
-    method: 'GET', path: '/v1/app-state',
+  const observed = usePoll(() => viaSdk(() => gateway.call<AppHealth>({
+    method: 'GET', path: '/v1/apps/ollama',
   })), POLL_MS);
   const request = hub.actionList.find(a => a.params.app_id === APP_ID && a.type.startsWith('app.'));
   const completion = request && !isActive(request) ? request.id : undefined;
   const refreshApp = hub.apps.reload;
   const refreshPlacement = report.reload;
   const refreshObserved = observed.reload;
+  useEffect(() => {
+    const refresh = () => {
+      void refreshPlacement();
+      void refreshObserved();
+    };
+    window.addEventListener('offline', refresh);
+    window.addEventListener('online', refresh);
+    return () => {
+      window.removeEventListener('offline', refresh);
+      window.removeEventListener('online', refresh);
+    };
+  }, [refreshPlacement, refreshObserved]);
   useEffect(() => {
     if (!completion) return;
     void refreshApp();
@@ -59,9 +72,11 @@ function LocalModel({ app }: { app: CatalogApp }) {
   const machine = hub.nodes.data?.find(n => n.node_id === hubID);
   const machineOnline = !!machine && hub.nodeStatus(machine) === 'online';
   const fit = machineOnline && !report.error ? report.data?.fit?.nodes.find(n => n.node_id === hubID) : undefined;
-  const row = !observed.error ? observed.data?.items.find(item => item.app === APP_ID) : undefined;
-  const onThisHub = !!hubID && row?.node === hubID;
-  const health = app.status === 'installed' && row && onThisHub && machineOnline ? row.state : 'unknown';
+  const observation = !observed.error ? observed.data?.health : undefined;
+  const onThisHub = !!hubID && observation?.observed_node_id === hubID;
+  const age = hub.now - Date.parse(observation?.checked_at ?? '');
+  const fresh = age >= 0 && age <= POLL_MS * 2;
+  const health = app.status === 'installed' && onThisHub && machineOnline && fresh ? observation?.state : 'unknown';
   const fitText = fit?.verdict === 'yes' ? 'Fits this hub'
     : fit?.verdict === 'yes-but-slow' ? 'Fits with limits'
     : fit?.verdict === 'not-on-this-machine' ? 'Unsupported on this hub' : 'Unknown';
@@ -80,19 +95,25 @@ function LocalModel({ app }: { app: CatalogApp }) {
       <dt>Hardware fit</dt><dd>{fitText}{fit?.reasons.length ? ` · ${fit.reasons.join(' ')}` : ''}</dd>
       <dt>Permissions and exposure</dt><dd>Current access and exposure on this machine are unknown. No access can be granted here.</dd>
       <dt>Startup</dt><dd>{app.status === 'stopped' ? 'Stopped in Market. Startup after reboot has not been verified.' : 'Startup after reboot is unknown.'}</dd>
-      <dt>Last reported health on this hub</dt><dd>{health === 'running' ? 'Workload running according to the gateway'
-        : health === 'starting' ? 'Starting' : health === 'needs_attention' ? 'Needs attention' : 'Unknown'}</dd>
+      <dt>Workload health on this hub</dt><dd>{health === 'healthy' ? 'Workload ready'
+        : health === 'starting' ? 'Starting' : health === 'unhealthy' ? 'Needs attention'
+        : observed.loading ? 'Checking workload health…'
+        : observed.error?.status === 403 ? 'Access denied'
+        : onThisHub && age > POLL_MS * 2 ? `Unknown. Last observation was ${Math.floor(age / 1000)} seconds ago.` : 'Unknown'}</dd>
     </dl>
-    {app.status === 'installed' && row?.node && !onThisHub && <p>The gateway reports this workload on a different machine.</p>}
+    {app.status === 'installed' && fresh && observation?.observed_node_id && !onThisHub && <p>The gateway observed this workload on a different machine.</p>}
     {(report.error || observed.error) && <p role="status">Machine fit or health could not be refreshed. <Button onClick={() => {
       void refreshPlacement();
       void refreshObserved();
     }}>Check machine again</Button></p>}
     {request && !hub.actions.error && <p>Latest request <Link to={href.approval(request.id)}>{request.state.replaceAll('_', ' ')}</Link></p>}
-    <UnavailableActions reason={report.error || report.data?.targeted_lifecycle !== 'unsupported'
-      ? 'Machine-scoped lifecycle support could not be verified'
-      : 'The provider cannot bind start or stop to a single machine'} />
-    <p>Market handles installation and app lifecycle requests. Review the package and target before requesting a change.</p>
+    <fieldset disabled>
+      <legend>{report.error || report.data?.targeted_lifecycle !== 'unsupported'
+        ? 'Machine-scoped lifecycle support could not be verified'
+        : 'The provider cannot bind these actions to a single machine'}</legend>
+      <Button>Start</Button>{' '}<Button>Stop</Button>{' '}<Button>Restart</Button>{' '}<Button>Remove</Button>
+    </fieldset>
+    <p>Review installation, updates and available permission controls through Market.</p>
     <Link to={href.app(APP_ID)}>Review Ollama in Market</Link>
   </Card>;
 }
@@ -105,40 +126,35 @@ export function SettingsOptionalFeatures() {
   const hub = useHub();
   const { mock } = useSignedIn();
   const { reload } = hub.apps;
-  const [connection, setConnection] = useState<'online' | 'offline' | 'checking'>(() =>
-    navigator.onLine ? 'checking' : 'offline');
+  const [checking, setChecking] = useState(true);
   useEffect(() => {
     if (mock) return;
     let version = 0;
-    const offline = () => {
-      version += 1;
-      setConnection('offline');
-      void reload();
-    };
-    const online = () => {
+    const refresh = () => {
       const check = ++version;
-      setConnection('checking');
+      setChecking(true);
       void reload().then(() => {
-        if (check === version) setConnection('online');
+        if (check === version) setChecking(false);
       });
     };
-    if (navigator.onLine) online();
-    window.addEventListener('offline', offline);
-    window.addEventListener('online', online);
+    refresh();
+    window.addEventListener('offline', refresh);
+    window.addEventListener('online', refresh);
     return () => {
       version += 1;
-      window.removeEventListener('offline', offline);
-      window.removeEventListener('online', online);
+      window.removeEventListener('offline', refresh);
+      window.removeEventListener('online', refresh);
     };
   }, [mock, reload]);
 
   const app = hub.apps.data?.find(a => a.id === APP_ID && a.source === SOURCE && !a.custom_source);
-  const hidden = mock || connection !== 'online' || hub.apps.error || hub.freshness === 'offline' || hub.freshness === 'stale';
+  const hidden = mock || checking || hub.apps.error;
   const catalogStatus = mock ? 'Unknown. Connect to a gateway to check its catalog.'
-    : connection === 'offline' || hub.freshness === 'offline' || hub.apps.error?.status === 0 ? 'Offline. Reconnect to the gateway and try again.'
+    : checking || hub.apps.loading ? 'Checking the gateway catalog…'
+    : hub.apps.error?.status === 0 ? 'Gateway unreachable. Reconnect to the gateway and try again.'
     : hub.apps.error?.status === 403 ? 'Access denied. Ask the owner to check the catalog.'
-    : hub.apps.error || hub.freshness === 'stale' ? 'Unknown. The gateway catalog could not be refreshed.'
-    : connection === 'checking' || hub.apps.loading ? 'Checking the gateway catalog…' : 'Unavailable. This gateway did not offer the approved Ollama entry.';
+    : hub.apps.error ? 'Unknown. The gateway catalog could not be refreshed.'
+    : 'Unavailable. This gateway did not offer the approved Ollama entry.';
 
   return <div className="dash-stack">
     <h2>Optional Features</h2>
