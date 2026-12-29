@@ -1059,3 +1059,7 @@ A browser that stays on the starting page is a FAIL in both. No time limit, no o
 ## 75. Amendment (2026-12-29): F68 checks the permanent desktop bar (W10)
 
 The separate browser strip still serves web clients. On the box's managed desktop the Debian strip now provides direct access to Control Centre and STOP. F68 (a) requires the existing order with `custom/controls` and `custom/stop` immediately after `image#alerts`, a top layer, and an exclusive work-area reservation. F68 (c) also checks that both custom click commands run the existing desktop launcher, with exactly `panel controls` and `panel stop` respectively. The previous executable, icon, running-process and package checks still apply. This probe reads configuration and the process table without opening the panels or issuing STOP.
+
+## 76. Amendment (2026-12-29): F68 includes the native Lock entry (W10)
+
+F68 (a) also requires `custom/lock` directly after `custom/stop`. F68 (c) requires `onemind-desktop lock` for that entry and the existing `onemind-desktop open sign-out` for the session entry. The probe only reads both commands. It keeps every check in section 75.
