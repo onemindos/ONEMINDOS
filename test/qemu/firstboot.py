@@ -461,9 +461,46 @@ def f10(vm, token):
 
 # F11's probe, run in the guest (section 7): connect to :443 every 100 ms; the first answer from the gateway itself ends it.
 F11_PY = r'''
-import json, socket, ssl, sys, time
+import json, socket, ssl, subprocess, sys, time
 ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
 t0, ev, ok_once, bad = time.time(), [], False, []
+probe_start_us = time.monotonic_ns() // 1000
+first_response_ms = None
+
+def report(seconds):
+    # Collect only timestamps, after measuring the first gateway 200 (or the probe deadline).
+    phases = {"first_response_ms": first_response_ms}
+    for unit, prop, phase in (
+        ("onemind-starting", "ActiveEnterTimestampMonotonic", "page_ready_ms"),
+        ("onemind-gateway", "ExecMainStartTimestampMonotonic", "gateway_exec_ms"),
+    ):
+        try:
+            value = int(subprocess.check_output(
+                ["systemctl", "show", "--value", "-p", prop, unit + ".service"],
+                stderr=subprocess.DEVNULL, timeout=5))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            continue
+        if value:
+            phases[phase] = round((value - probe_start_us) / 1000)
+    try:
+        journal = subprocess.check_output(
+            ["journalctl", "-b", "-u", "onemind-gateway.service", "-n", "4",
+             "--grep=^(Waiting for application startup|Application startup complete)[.]$",
+             "--output=json", "--output-fields=MESSAGE", "--no-pager"],
+            stderr=subprocess.DEVNULL, timeout=5)
+        for line in journal.splitlines():
+            entry = json.loads(line)
+            stamp = int(entry["__MONOTONIC_TIMESTAMP"])
+            offset_ms = round((stamp - probe_start_us) / 1000)
+            if "gateway_exec_ms" in phases and offset_ms >= phases["gateway_exec_ms"]:
+                phase = ("lifespan_begin_ms" if entry["MESSAGE"] == "Waiting for application startup."
+                         else "lifespan_end_ms")
+                phases[phase] = offset_ms
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        pass
+    print("RESULT " + json.dumps({"seconds": seconds, "page_seen": "page" in ev,
+                                  "first": ev[0] if ev else None, "bad": bad, "n": len(ev), "phases": phases}))
+
 while time.time() - t0 < 180:
     try:
         raw = socket.create_connection(("127.0.0.1", 443), 3)
@@ -478,37 +515,42 @@ while time.time() - t0 < 180:
         head = buf.split(b"\r\n\r\n")[0].decode("latin-1")
         code = head.split(" ")[1] if head.startswith("HTTP/") else "?"
         marker = "x-onemind-starting: 1" in head.lower()
+        if not ev:
+            first_response_ms = (time.monotonic_ns() // 1000 - probe_start_us) // 1000
         ev.append("page" if marker else "gw")
         if marker and code != "503": bad.append("marker-status-" + code)
         if not marker and code == "200":
-            print("RESULT " + json.dumps({"seconds": round(time.time() - t0, 1), "page_seen": "page" in ev, "first": ev[0],
-                                          "bad": bad, "n": len(ev)})); sys.exit(0)
+            report(round(time.time() - t0, 1)); sys.exit(0)
     except (ConnectionRefusedError, ConnectionResetError, socket.timeout, ssl.SSLError, OSError) as e:
         if ok_once: bad.append(type(e).__name__)
     time.sleep(0.1)
-print("RESULT " + json.dumps({"seconds": None, "page_seen": "page" in ev, "first": ev[0] if ev else None, "bad": bad, "n": len(ev)}))
+report(None)
 '''
 
 
 def f11(vm, results_dir):
     """The starting page holds :443 while the gateway starts, then hands over with no refused connection (section 7)."""
-    unit = "/usr/lib/systemd/system/onemind-gateway.service"
-    _, out = vm.run(f"grep -E '^(After|Wants|Requires)=' {unit}; echo ---; "
+    _, out = vm.run("systemctl show --all -p After -p Wants -p Requires onemind-gateway.service; "
                     "systemctl stop onemind-gateway.service onemind-starting.service; "
                     "cat > /run/f10.py <<'PYEOF'\n" + F11_PY + "\nPYEOF\n"
                     "systemctl start --no-block onemind-starting.service; sleep 1; systemctl start --no-block onemind-gateway.service; "
                     f"{PY} -I /run/f10.py; rm -f /run/f10.py", 300)
-    order = out.split("---")[0]
+    # Serial includes the typed command. Only complete systemctl property lines are evidence.
+    order = dict(re.findall(r"^(After|Wants|Requires)=([^\r\n]*)\r?$", out, re.M))
     m = re.findall(r"^RESULT (\{.*\})\s*$", out, re.M)
     r = json.loads(m[-1]) if m else {}
     sec = r.get("seconds")
     budget = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "perf", "budget.json")))
     limit = budget.get("time_to_dashboard_s")
-    ok = (sec is not None and not r.get("bad") and "network-online" not in order and limit is not None and sec <= limit)
-    if ok and results_dir:
-        json.dump({"kind": "dashboard", "time_to_dashboard_s": sec}, open(os.path.join(results_dir, "perf-dashboard.json"), "w"))
+    ok = (sec is not None and not r.get("bad") and bool(order.get("After", "").strip())
+          and all("network-online.target" not in value.split() for value in order.values())
+          and limit is not None and sec <= limit)
+    phases = r.get("phases", {})
+    if results_dir:
+        with open(os.path.join(results_dir, "perf-dashboard.json"), "w") as f:
+            json.dump({"kind": "dashboard", "time_to_dashboard_s": sec, "phases": phases}, f)
     record("F11", ok, f"time_to_dashboard_s={sec} budget={limit} page_seen={r.get('page_seen')} first={r.get('first')} "
-                      f"probes={r.get('n')} bad={r.get('bad')} gateway_order={order.strip()!r}")
+                      f"probes={r.get('n')} bad={r.get('bad')} phases_ms={phases} gateway_order={order}")
 
 
 

@@ -25,6 +25,35 @@ class FakeVM:
         return 0, self.out
 
 
+class F11GatewayOrder(unittest.TestCase):
+    def setUp(self):
+        self.fb = load_firstboot()
+
+    def verdict(self, order, seconds=40.8, results_dir=None):
+        echo = "root@onemind:~# grep -E '^(After|Wants|Requires)=' /unit; echo ---; systemctl stop gateway\n"
+        result = {"seconds": seconds, "bad": [], "phases": {"first_response_ms": 90, "gateway_exec_ms": 18}}
+        quiet(self.fb.f11, FakeVM(echo + order + "\nRESULT " + json.dumps(result) + "\n"), results_dir)
+        return self.fb.RESULTS[-1]["verdict"]
+
+    def test_echo_is_ignored_and_actual_order_is_required(self):
+        self.assertEqual(self.verdict("After=onemind-starting.service\r\nWants=onemind-starting.service"), "PASS")
+        self.assertEqual(self.verdict("Wants=onemind-starting.service"), "FAIL")
+
+    def test_real_network_online_dependency_fails(self):
+        for order in ("After=onemind-starting.service network-online.target",
+                      "After=onemind-starting.service\nWants=network-online.target"):
+            with self.subTest(order=order):
+                self.assertEqual(self.verdict(order), "FAIL")
+
+    def test_over_budget_fails_and_keeps_phase_evidence(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(self.verdict("After=onemind-starting.service", 105.6, d), "FAIL")
+            with open(os.path.join(d, "perf-dashboard.json")) as stream:
+                summary = json.load(stream)
+            self.assertEqual(summary["time_to_dashboard_s"], 105.6)
+            self.assertEqual(summary["phases"]["gateway_exec_ms"], 18)
+
+
 def quiet(fn, *args):
     """Run a check without its ===> line on the test output (the verdict is read from RESULTS)."""
     with contextlib.redirect_stdout(io.StringIO()):
