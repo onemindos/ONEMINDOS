@@ -26,7 +26,8 @@ import hmac
 import os
 import secrets
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import BigInteger, Boolean, DateTime, Index, String, delete, func, or_, select, text
@@ -53,6 +54,7 @@ def mtime_from_ns(value: int) -> datetime:
 
 # One writer at a time per process: the API threads, the scanner and the watcher share it.
 _LOCK = threading.RLock()
+_SHARED_RENAME_EPOCH = 0
 
 
 class IndexRow(Base):
@@ -302,6 +304,7 @@ class FileIndex:
         Returns how many rows changed."""
         if known_hash is not None and depth == 0:
             hash_max = 0
+        rename_epoch = _SHARED_RENAME_EPOCH
         with self.db.session() as s:
             snapshot = self._scope(s, root, parts, depth)
         seen = self._walk(space_fd, parts, depth, snapshot, hash_max, on_dir)
@@ -310,17 +313,12 @@ class FileIndex:
             seen[paths.join(parts)] = (entry[0], known_stat or entry[1], known_hash)
         changed = 0
         with _LOCK, self.db.session.begin() as s:
+            # A walk that overlaps a protected rename may have seen the old name or both names.
+            # Publishing that walk would move the id back or assign it to another file.
+            if root == "shared" and rename_epoch != _SHARED_RENAME_EPOCH:
+                return 0
             start = self._root_row(s, root).revision
-            ids: dict[str, str] = {}
-            for i in range(1, len(parts)):  # the folders above the entry, so it has a parent id
-                anc = parts[:i]
-                try:
-                    with paths.dir_at(space_fd, anc[:-1]) as d:
-                        st = paths.lstat_at(d, anc[-1])
-                except FilesError:
-                    break
-                row = self._place(s, root, self._live(s, root, paths.join(anc)), anc, st, ids.get(paths.join(anc[:-1])), None)
-                ids[row.path] = row.file_id
+            ids = self._ancestors(s, space_fd, root, parts)
             rows = self._scope(s, root, parts, depth)
             if also is not None:
                 rows.update(self._scope(s, root, also, None))
@@ -351,6 +349,42 @@ class FileIndex:
                     self._tombstone(s, row)
             changed = self._root_row(s, root).revision - start
         return changed
+
+    def _ancestors(self, s: Session, space_fd: int, root: str, parts: tuple[str, ...]) -> dict[str, str]:
+        ids: dict[str, str] = {}
+        for i in range(1, len(parts)):
+            anc = parts[:i]
+            try:
+                with paths.dir_at(space_fd, anc[:-1]) as d:
+                    st = paths.lstat_at(d, anc[-1])
+            except FilesError:
+                break
+            row = self._place(s, root, self._live(s, root, paths.join(anc)), anc, st,
+                              ids.get(paths.join(anc[:-1])), None)
+            ids[row.path] = row.file_id
+        return ids
+
+    @contextmanager
+    def shared_rename(self) -> Iterator[None]:
+        """Keep out index commits during a protected filesystem rename without blocking disk walks."""
+        global _SHARED_RENAME_EPOCH
+        with _LOCK:
+            _SHARED_RENAME_EPOCH += 1
+            try:
+                yield
+            finally:
+                _SHARED_RENAME_EPOCH += 1
+
+    def record_shared_rename(self, s: Session, space_fd: int, source: tuple[str, ...],
+                             destination: tuple[str, ...], st: os.stat_result) -> str:
+        """Move the exact file's row in the transaction that records the rename outcome."""
+        root = "shared"
+        ids = self._ancestors(s, space_fd, root, destination)
+        row = self._live(s, root, paths.join(source))
+        if row is not None and (row.type != "file" or row.ino != _ino(st)):
+            self._tombstone(s, row)
+            row = None
+        return self._place(s, root, row, destination, st, ids.get(paths.join(destination[:-1])), None).file_id
 
     # ---- reading --------------------------------------------------------------------------
     def rows(self, root: str, paths_: list[str]) -> dict[str, IndexRow]:

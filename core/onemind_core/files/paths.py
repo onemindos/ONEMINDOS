@@ -191,6 +191,8 @@ def untouched(a: os.stat_result, b: os.stat_result) -> bool:
 _LIBC = ctypes.CDLL(None, use_errno=True)
 _SWAP = getattr(_LIBC, "renameat2", None) or getattr(_LIBC, "renameatx_np", None)  # Linux (the box), macOS (a dev Mac)
 _EXCHANGE = 2  # RENAME_EXCHANGE and RENAME_SWAP: the same number on both
+_RENAMEAT2 = getattr(_LIBC, "renameat2", None)
+_RENAME_NOREPLACE = 1  # Linux UAPI; macOS uses a different syscall and flag
 
 
 def exchange(a_fd: int, a: str, b_fd: int, b: str) -> None:
@@ -200,6 +202,16 @@ def exchange(a_fd: int, a: str, b_fd: int, b: str) -> None:
     if _SWAP is None:
         raise OSError(errno.ENOSYS, os.strerror(errno.ENOSYS))
     if _SWAP(a_fd, os.fsencode(a), b_fd, os.fsencode(b), ctypes.c_uint(_EXCHANGE)) != 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
+
+
+def rename_noreplace(parent: int, source: str, destination: str) -> None:
+    """Rename inside one open directory; never overwrite or fall back to plain rename."""
+    if _RENAMEAT2 is None:
+        raise OSError(errno.ENOSYS, os.strerror(errno.ENOSYS))
+    if _RENAMEAT2(parent, os.fsencode(source), parent, os.fsencode(destination),
+                  ctypes.c_uint(_RENAME_NOREPLACE)) != 0:
         code = ctypes.get_errno()
         raise OSError(code, os.strerror(code))
 
