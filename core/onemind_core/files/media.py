@@ -26,6 +26,8 @@ from .errors import FilesError
 MAX_INPUT = 128 * 1024 * 1024      # must match ONEMIND_MEDIA_MAX_BYTES in onemind-media-run
 MAX_JSON = 1024 * 1024
 MAX_THUMB = 4 * 1024 * 1024
+SMALL_COPY_MAX_INPUT = 16 * 1024 * 1024
+SMALL_COPY_EDGE = 1280
 TIMEOUT_S = 40.0
 THUMB_MIN, THUMB_MAX = 64, 2048
 CHUNK = 1024 * 1024
@@ -194,6 +196,14 @@ class MediaTools:
         jpeg = self._bytes(f"thumb {px}", fd, size, MAX_THUMB)
         if not jpeg.startswith(b"\xff\xd8\xff"):
             raise MediaRefused("the thumbnail was not a JPEG")
+        return jpeg
+
+    def smaller_copy(self, fd: int, size: int) -> bytes:
+        if not 0 < size <= SMALL_COPY_MAX_INPUT:
+            raise MediaRefused("this image exceeds the copy size limit")
+        jpeg = self._bytes("smaller-copy", fd, size, MAX_THUMB)
+        if not (jpeg.startswith(b"\xff\xd8\xff") and jpeg.endswith(b"\xff\xd9")):
+            raise MediaRefused("the copy was not a complete JPEG")
         return jpeg
 
     def exif(self, fd: int, size: int) -> dict:

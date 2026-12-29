@@ -49,6 +49,14 @@ export type ShareResult = components['schemas']['ShareOut'];
 
 export interface FileRoot { root: string; kind: string; name: string; path: string; access: string; writable: boolean; used_bytes: number | null; quota_bytes: number | null; free_bytes: number | null }
 export interface Entry { name: string; path: string; type: 'file' | 'dir' | string; size: number | null; mtime: string; /** ctime from the box, for the backup copy count; absent on an older gateway. */ changed_at?: string; mime?: string; hidden?: boolean }
+export interface SmallerCopyPlan {
+  id: string;
+  root: string;
+  folder: string;
+  max_edge: number;
+  cancelled: boolean;
+  items: { source: string; destination: string; state: 'pending' | 'copied' | 'failed'; message?: string; retryable?: boolean }[];
+}
 export interface TrashItem { id: string; trash: 'home' | 'shared'; root: string; path: string; name: string; type: string; size: number; trashed_at: string; purge_at: string }
 export interface Grant { id: string; subject: { kind: string; id: string }; slot: string | null; root: string; path: string; access: string; revoked_at: string | null }
 export interface FileRequest { id: string; type: string; plan: { summary?: string; password?: boolean; items?: { root?: string; path?: string; hash?: string; kind?: string }[] }; risk: string; state: string; reason: string | null; requested_by: { id: string; kind: string }; expires_at: string; plan_sha256: string; deny_reason: string | null }
@@ -278,6 +286,19 @@ export class FilesApi {
   /** Brings one earlier copy back as a new file next to the original; nothing is overwritten. */
   async restoreVersion(root: string, path: string, version: string) {
     return obj(await this.post(P.ops, { op: 'restore_version', root, path, version }), 'restored file') as unknown as Entry & { root: string; restored_from: string };
+  }
+  async smallerCopies(body: components['schemas']['PrepareSmallerCopiesOp'] | components['schemas']['RunSmallerCopyOp'] | components['schemas']['CancelSmallerCopiesOp']): Promise<SmallerCopyPlan> {
+    const { id, root, folder, max_edge, cancelled, items } = obj(await this.post(P.ops, body), 'copy plan');
+    if (!str(id) || !str(root) || !str(folder) || typeof max_edge !== 'number' || typeof cancelled !== 'boolean') {
+      throw new Error('The hub returned an invalid copy plan.');
+    }
+    const entries = list<SmallerCopyPlan['items'][number]>(items, 'copy', item => str(item.source) && str(item.destination)
+      && ['pending', 'copied', 'failed'].some(state => state === item.state)
+      && (item.message === undefined || str(item.message)) && (item.retryable === undefined || typeof item.retryable === 'boolean'));
+    if (!entries.length || entries.length > 4 || ('plan_id' in body && body.plan_id !== id)) {
+      throw new Error('The hub returned an invalid copy selection.');
+    }
+    return { id, root, folder, max_edge, cancelled, items: entries };
   }
   async rename(root: string, path: string, name: string) {
     return this.pendingRequest(await this.post(P.ops, { op: 'rename', root, path, name }));

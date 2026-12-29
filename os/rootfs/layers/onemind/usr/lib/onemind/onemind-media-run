@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # One media job (task I21). Runs inside onemind-media@.service: no network, no /data, a private /tmp, a dynamic user,
 # memory and time limits. The connection carries one header line, then the file's bytes:
-#     thumb <64-2048> | exif | media | strip
+#     thumb <64-2048> | exif | media | strip | smaller-copy
 # Answer: "OK\n" and the result, or "ERR\n" and nothing (the reason goes to the journal). The verbs and their arguments
 # are fixed here; the caller can pick a verb and a size and nothing else, so it cannot make this run another program.
 set -eu
@@ -14,17 +14,37 @@ IFS=' ' read -r verb px extra || fail "no header"
 case "$verb" in
   thumb) case "$px" in ''|*[!0-9]*) fail "bad size" ;; esac
          [ "${#px}" -le 4 ] && [ "$px" -ge 64 ] && [ "$px" -le 2048 ] || fail "bad size" ;;
-  exif|media|strip) [ -z "${px:-}" ] || fail "bad header" ;;
+  exif|media|strip|smaller-copy) [ -z "${px:-}" ] || fail "bad header" ;;
   *) fail "unknown verb" ;;
 esac
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
-head -c "$MAX" > "$dir/in"
+if [ "$verb" = smaller-copy ]; then
+  MAX=16777216
+  head -c "$((MAX + 1))" > "$dir/in"
+  [ "$(wc -c < "$dir/in")" -le "$MAX" ] || fail "image too large"
+else
+  head -c "$MAX" > "$dir/in"
+fi
 result="$dir/out"
 ok=1
 case "$verb" in
   thumb) result="$dir/out.jpg"
          timeout 20 vipsthumbnail "$dir/in" -s "${px}x${px}" -o "$dir/out.jpg[Q=80,strip]" >&2 || ok=0 ;;
+  smaller-copy)
+    export VIPS_BLOCK_UNTRUSTED=1 VIPS_CONCURRENCY=1
+    loader=$(timeout 3 vipsheader -f vips-loader "$dir/in" 2>/dev/null) || fail "unreadable image"
+    case "$loader" in jpegload|pngload) ;; *) fail "unsupported image" ;; esac
+    w=$(timeout 3 vipsheader -f width "$dir/in" 2>/dev/null) || fail "unreadable width"
+    h=$(timeout 3 vipsheader -f height "$dir/in" 2>/dev/null) || fail "unreadable height"
+    case "$w:$h" in *[!0-9:]*|:*|*:) fail "bad dimensions" ;; esac
+    [ "$w" -gt 0 ] && [ "$h" -gt 0 ] && [ "$w" -le 12000 ] && [ "$h" -le 12000 ] \
+      && [ "$((w * h))" -le 40000000 ] || fail "too many pixels"
+    [ "$w" -gt 1280 ] || [ "$h" -gt 1280 ] || fail "already within copy size"
+    result="$dir/out.jpg"
+    timeout 20 vipsthumbnail -s '1280x1280>' -o "${result}[Q=80,strip]" "${dir}/in[fail-on=warning]" >/dev/null 2>&1 \
+      || fail "image conversion failed"
+    ;;
   exif)  timeout 20 exiftool -j -n -fast2 -DateTimeOriginal -CreateDate -OffsetTimeOriginal -GPSLatitude -GPSLongitude \
            -GPSAltitude -Make -Model -LensModel -Orientation -ImageWidth -ImageHeight "$dir/in" > "$result" || ok=0 ;;
   media) timeout 20 mediainfo --Output=JSON "$dir/in" > "$result" || ok=0 ;;
