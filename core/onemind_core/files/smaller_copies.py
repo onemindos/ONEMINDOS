@@ -164,16 +164,17 @@ class SmallerCopies:
         finally:
             with self.lock:
                 plan.running = False
+                result = item.result
+                view = plan.view()
                 self.worker.release()
-        if item.result and item.result["state"] in {"copied", "uncertain"}:
+        if result and result["state"] in {"copied", "uncertain"}:
             self.files.reindex(parse_root(plan.root), plan.folder + (item.name,), depth=0)
-            event = "created" if item.result["state"] == "copied" else "publication_uncertain"
+            event = "created" if result["state"] == "copied" else "publication_uncertain"
             self.files.event(f"smaller_copy.{event}", p, {"request_id": plan.id, "index": index,
-                                                          "size": item.result["size"]})
+                                                          "size": result["size"]})
         elif failure:
             self.files.event("smaller_copy.failed", p, {"request_id": plan.id, "index": index, "reason": failure})
-        with self.lock:
-            return plan.view()
+        return view
 
     def _failed(self, plan: Plan, item: Item, message: str, retryable: bool = False) -> None:
         with self.lock:
