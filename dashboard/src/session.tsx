@@ -15,6 +15,7 @@ import {
 } from './lib/browserSession';
 import { tellHub } from './lib/tellHub';
 import { t } from './i18n';
+import { nativePanel } from './shell/nativePanel';
 import { confirmDesktopArrival, desktopArrivalHint, heardLockTakesOver, lockTakesOver, onBoxScreen, readIdleLock, readLock, saveLock } from './shell/lock/state';
 
 /**
@@ -67,6 +68,7 @@ export interface Session {
   person: string;
   account?: PrincipalInfo;
   setupPending?: boolean;
+  nativeIdleUntil?: number;
   canDecide: DecideAbility;
   canRequest: DecideAbility;
   /** True once GET /v1/me has set the two abilities from the token's scopes (or the role was known). */
@@ -324,15 +326,19 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
         if (epoch !== authEpoch.current) return;
         const p = principalFromMe(me.principal);
         if (unlocked) writeLastUse(Date.now()); // somebody just gave a password at the box's screen
-        if (freshDesktop.current) {
-          const fresh = await confirmDesktopArrival();
+        const idle = readIdleLock(p?.kind === 'person' ? p.id : undefined, p?.role === 'owner');
+        const detached = nativePanel(window.location.pathname);
+        let nativeIdleUntil = 0;
+        if (freshDesktop.current || (detached && !usedWithin(idle))) {
+          const arrival = await confirmDesktopArrival(detached ? idle : undefined);
           if (epoch !== authEpoch.current) return;
+          if (freshDesktop.current && arrival.fresh) writeLastUse(Date.now());
           freshDesktop.current = false;
-          if (fresh) writeLastUse(Date.now());
+          nativeIdleUntil = arrival.idleUntil;
         }
-        if (!usedWithin(readIdleLock(p?.kind === 'person' ? p.id : undefined, p?.role === 'owner'))) return closeUnseen(false, me.principal);
+        if (!usedWithin(idle) && performance.now() >= nativeIdleUntil) return closeUnseen(false, me.principal);
         if (sessionRef.current?.person === me.principal.id) return setWaiting(null); // the same person signed in again elsewhere
-        return show(buildBrowser(api, me, deps.mock));
+        return show({ ...buildBrowser(api, me, deps.mock), nativeIdleUntil });
       } catch (e) {
         if (epoch !== authEpoch.current) return;
         const err = e instanceof ApiError ? e : new ApiError(0, 'unknown', String(e));

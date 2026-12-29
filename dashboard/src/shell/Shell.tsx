@@ -90,7 +90,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
 function ShellContent({ children }: { children: ReactNode }) {
   const hub = useHub();
-  const { principal, account: signedInAccount, person, token, leave, lock, waiting: waitingFor, mock, api: client } = useSignedIn();
+  const { principal, account: signedInAccount, person, token, leave, lock, waiting: waitingFor, mock, api: client, nativeIdleUntil } = useSignedIn();
   const navigate = useNavigate();
   const location = useLocation();
   const route = routeFor(location.pathname);
@@ -257,7 +257,9 @@ function ShellContent({ children }: { children: ReactNode }) {
   const switchPerson = () => lock({ boxName, waiting, ...(displayName ? { person: displayName } : {}), switching: true });
   const preference = useIdleLockPreference(knownPerson?.kind === 'person' ? knownPerson.id : undefined, role === 'owner', true);
   const idle = !preference && inKiosk() ? KIOSK_IDLE_MINUTES : preference;
-  const nativeIdle = useNativeIdle(preference, !!knownPerson && canLock && !mock && !token && (!waitingFor || waitingFor === 'screen_locked'));
+  const nativeIdle = useNativeIdle(detached ? idle : preference,
+    !!knownPerson && canLock && !mock && !token && (!waitingFor || waitingFor === 'screen_locked'),
+    detached ? { until: nativeIdleUntil ?? 0 } : undefined);
   const lockNow = () => {
     if (!nativeIdle) return lockPage();
     void requestNativeScreenLock().then((locked) => { if (!locked) lockPage(); }, lockPage);

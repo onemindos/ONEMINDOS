@@ -63,13 +63,22 @@ const desktopHint = () => screenMarker(desktopMarker, 'desktop');
 /** Both the native handoff and separately opened desktop commands can use the on-box strip. Layout only. */
 export const onManagedDesktop = () => desktopHint() || screenMarker(waybarMarker, 'waybar');
 export const desktopArrivalHint = () => localScreenHost() && new URLSearchParams(window.location.search).get('desktop') === '1';
-export async function confirmDesktopArrival(): Promise<boolean> {
+function verifiedIdleUntil(data: { lease_ms?: number; idle_seconds?: number } | null, started: number, limit?: IdleMinutes) {
+  const ms = data?.lease_ms;
+  const seconds = data?.idle_seconds;
+  if (limit !== undefined && (typeof seconds !== 'number' || seconds <= 0 || (limit > 0 && seconds > limit * 60))) return 0;
+  return typeof ms === 'number' && ms > 0 && ms <= 7000 && performance.now() < started + ms ? started + ms : 0;
+}
+
+export async function confirmDesktopArrival(limit?: IdleMinutes) {
+  const started = performance.now();
   try {
     const response = await gatewayFetch('/v1/auth/screen/handoff/idle', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ minutes: 0, arrival: true }),
     });
-    return response.ok && (await response.json()).fresh === true;
-  } catch { return false; }
+    const data = response.ok ? await response.json() : null;
+    return { fresh: data?.fresh === true, idleUntil: limit === undefined ? 0 : verifiedIdleUntil(data, started, limit) };
+  } catch { return { fresh: false, idleUntil: 0 }; }
 }
 export const desktopFallbackHint = () => screenMarker(fallbackMarker, 'desktop-fallback');
 desktopHint();
@@ -160,16 +169,19 @@ export function useSigningOut(signedIn: boolean): boolean {
   return !signedIn && phase.waiting;
 }
 
-export function useNativeIdle(minutes: IdleMinutes, enabled: boolean) {
-  const [verified, setVerified] = useState<{ minutes: IdleMinutes; until: number }>();
+export function useNativeIdle(minutes: IdleMinutes, enabled: boolean, readOnly?: { until: number }) {
+  const readOnlyMode = readOnly !== undefined;
+  const initialUntil = readOnly?.until ?? 0;
+  const [verified, setVerified] = useState<{ minutes: IdleMinutes; until: number } | undefined>(() =>
+    initialUntil ? { minutes, until: initialUntil } : undefined);
   useEffect(() => {
-    if (!enabled || !desktopHint()) return;
+    if (!enabled || (!readOnlyMode && !desktopHint())) return;
     const request = new AbortController();
     let renew: number | undefined;
     let expire: number | undefined;
     let leaseEnd: { tick: number; wall: number } | undefined;
     function retire() {
-      if (leaseEnd) {
+      if (leaseEnd && !readOnlyMode) {
         const ended = Math.min(Date.now(), leaseEnd.wall);
         const last = readLastUse();
         if (last === null || inFuture(last) || ended > last) writeLastUse(ended);
@@ -179,24 +191,25 @@ export function useNativeIdle(minutes: IdleMinutes, enabled: boolean) {
       setVerified(undefined);
       publishCover(0);
     }
+    if (initialUntil) expire = window.setTimeout(retire, Math.max(0, initialUntil - performance.now()));
     const check = async () => {
       const started = performance.now();
       const wall = Date.now();
       try {
         const result = await gatewayFetch('/v1/auth/screen/handoff/idle', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ minutes }),
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(readOnlyMode ? { minutes: 0, arrival: true } : { minutes }),
           signal: request.signal,
         });
         const data = result.ok ? await result.json() : null;
         if (request.signal.aborted) return;
         // 404: this box has no such lock, or this is not its screen. Any other refusal, such as 401 for a session that is
         // over, says nothing about the lock, so the last good answer stands for the rest of its time.
-        if (result.ok) seatUntil = started + SEAT_ANSWER_MS;
-        else if (result.status === 404) seatUntil = 0;
-        const ms = data?.lease_ms;
-        if (typeof ms === 'number' && ms > 0 && ms <= 7000 && performance.now() < started + ms) {
+        if (!readOnlyMode && result.ok) seatUntil = started + SEAT_ANSWER_MS;
+        else if (!readOnlyMode && result.status === 404) seatUntil = 0;
+        const until = verifiedIdleUntil(data, started, readOnlyMode ? minutes : undefined);
+        if (until) {
           window.clearTimeout(expire);
-          leaseEnd = { tick: started + ms, wall: wall + ms };
+          leaseEnd = { tick: until, wall: wall + until - started };
           setVerified({ minutes, until: leaseEnd.tick });
           publishCover(data.covered === true ? leaseEnd.tick : 0);
           expire = window.setTimeout(retire, leaseEnd.tick - performance.now());
@@ -212,7 +225,7 @@ export function useNativeIdle(minutes: IdleMinutes, enabled: boolean) {
       window.clearTimeout(renew);
       retire();
     };
-  }, [enabled, minutes]);
+  }, [enabled, minutes, initialUntil, readOnlyMode]);
   return enabled && verified?.minutes === minutes && performance.now() < verified.until;
 }
 

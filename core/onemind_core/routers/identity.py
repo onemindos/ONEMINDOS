@@ -808,12 +808,14 @@ def register(app: FastAPI, gw: Gateway) -> None:
             raise ApiError(404, "not_found", "no such resource")
         principal(request)  # authenticates the cookie and CSRF without extending the session
         ctx = ctx_of(request)
-        remaining, covered, fresh = svc.screen.desktop_idle_preference(
+        remaining, covered, fresh, active_seconds = svc.screen.desktop_idle_preference(
             request, ctx.session if ctx else None, body.minutes, body.arrival,
         )
         state = {"lease_ms": remaining, "covered": covered}
         if body.arrival:
             state["fresh"] = fresh
+            if active_seconds:
+                state["idle_seconds"] = active_seconds
         return JSONResponse(state, headers={"Cache-Control": "no-store"})
 
     @app.post("/v1/auth/screen/handoff/idle-active", include_in_schema=False)
