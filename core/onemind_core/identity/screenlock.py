@@ -485,8 +485,11 @@ class ScreenLock:
                 else:
                     self.idle_choice = minutes
             lease = self.idle_lease_ms()
-            active_seconds = self.effective_idle() if lease and current.locked_at is None else 0
-            return lease, bool(lease and self.idle_ack and self.idle_ack[3]), fresh, active_seconds
+            covered = bool(lease and self.idle_ack and self.idle_ack[3])
+            active_seconds = self.effective_idle() if (
+                lease and not covered and self.launch_generation is not None and current.locked_at is None
+            ) else 0
+            return lease, covered, fresh, active_seconds
 
     def desktop_idle_active(self, request: Request, profile: str, seconds: int, covered: bool) -> None:
         if not from_box_screen_program(request):
