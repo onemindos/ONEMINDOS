@@ -74,6 +74,7 @@ function JoinForm({ client, network, onCancel, onFiled }: {
 const resultText: Record<Exclude<Change['result'], 'pending_confirmation'>, string> = {
   connected: 'Connected. The saved profile can reconnect when this network is in reach.',
   connected_unsaved: 'Connected for now. The profile could not be saved. Check the network before disconnecting.',
+  connection_lost: 'The Wi-Fi connection is no longer verified. Refresh Connections before retrying.',
   recovering: 'The trial failed. Wait for the rollback deadline, then refresh Connections.',
   rolled_back: 'The previous connection state has returned. Refresh and try again when ready.',
   recovery_unverified: 'The previous connection could not be verified. Use the box screen or a cable and check Connections.',
@@ -106,17 +107,19 @@ function Trial({ client, change, reload }: { client: OneMind; change: Change; re
         {left > 0 ? <>Connected to <bdi>{change.name}</bdi>. The previous connection returns in {left} s unless you confirm.</> :
           'The confirmation time ended. Refresh Connections to read back the previous connection.'}
       </p>
+      {!change.can_keep ? <p>OneMind has no verified path from another device on this Wi-Fi connection. Keeping the trial is unavailable.</p> : <>
       <p>From another device, open the hub and check that its Network page loads using {change.zone === 'home' ?
         <>the new Wi-Fi address <strong>{change.address}</strong></> : 'the hub’s existing mesh address'}.</p>
       <p><label><input type="checkbox" checked={attested} onChange={(event) => setAttested(event.target.checked)} /> I verified the hub from another device.</label></p>
       <Button disabled={!attested || !left || busy} onClick={() => void keep()}>Keep Wi-Fi connection</Button>
+      </>}
       {error && <p role="alert">{error}</p>}
     </div>
   );
 }
 
 export function WiFiConnections({ client }: { client: OneMind }) {
-  const view = usePoll(() => client.network.wifi(), 0);
+  const view = usePoll(() => client.network.wifi(), 8_000);
   const [selected, select] = useState<Network | null>(null);
   const [request, setRequest] = useState('');
   const [scanError, setScanError] = useState('');

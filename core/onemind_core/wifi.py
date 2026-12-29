@@ -43,12 +43,14 @@ class WiFiChange(BaseModel):
     address: str | None = None
     deadline: datetime
     zone: Zone
-    result: Literal["pending_confirmation", "connected", "connected_unsaved", "recovering", "rolled_back", "recovery_unverified"]
+    can_keep: bool = False
+    result: Literal["pending_confirmation", "connected", "connected_unsaved", "recovering", "rolled_back", "recovery_unverified", "connection_lost"]
 
 
 class WiFiView(BaseModel):
     available: bool = False
     can_join: bool = False
+    recovery_pending: bool = False
     scan_fresh: bool | None = None
     message: str | None = None
     networks: list[WiFiNetwork] = Field(default_factory=list)
@@ -71,6 +73,7 @@ class WiFiService:
     def __init__(self, gw: Gateway, host: HostNetChangeClient):
         self.gw, self.host = gw, host
         self.lock = RLock()
+        self.last_rollback: str | None = None
         self.secrets: dict[str, tuple[SecretStr, Timer]] = {}
         gw.actions.register_type(ACTION, FeatureAction(
             "actuate", self.run, frozenset(), owner_passkey=True, background=True,
@@ -145,7 +148,7 @@ class WiFiService:
         if secret is not None:
             body["password"] = secret.get_secret_value()
         try:
-            self.host._ok(*self.host._call("POST", PATH + "/join", body))
+            change = WiFiChange.model_validate(self.host._ok(*self.host._call("POST", PATH + "/join", body)))
         except NetHostError as e:
             messages = {
                 "wrong_secret": "The network did not accept the password.",
@@ -155,14 +158,24 @@ class WiFiService:
             finish(ExecResult("failed", messages.get(e.reason, e.message) + " See Connections for recovery.",
                               steps=[{"step": "join Wi-Fi", "result": e.reason}]))
             return
-        finish(ExecResult("succeeded", "Wi-Fi connected. Verify the hub from another device and confirm in Connections before the rollback deadline.",
-                          steps=[{"step": "join Wi-Fi", "result": "pending_confirmation"}]))
+        except ValidationError:
+            finish(ExecResult("failed", "Wi-Fi status could not be verified. Check Connections for recovery."))
+            return
+        message = ("Wi-Fi is active and ready to confirm in Connections." if change.can_keep else
+                   "Wi-Fi is active for this trial. The previous connection will return unless the new path can be verified.")
+        finish(ExecResult("succeeded", message, steps=[{"step": "join Wi-Fi", "result": change.result}]))
 
     def keep(self, principal: Principal, action_id: str) -> WiFiChange:
         action = self.gw.actions.get(action_id)
         if action.get("type") != ACTION or action["requested_by"]["id"] != principal.id:
             self.gw.audit.append("authz.denied", principal.as_dict(), action_id, {"attempted": "keep Wi-Fi trial", "reason": "permission_denied"})
             raise ApiError(403, "permission_denied", "Only the owner who requested this Wi-Fi trial can keep it.")
+        trial = self.view().change
+        if trial is None or trial.action_id != action_id or trial.result != "pending_confirmation" or not trial.can_keep:
+            self.gw.audit.append("network.wifi.keep_refused", principal.as_dict(), action_id,
+                                 {"owner_attested": True, "reason": "reachability_unverified"})
+            raise ApiError(409, "conflict", "Reachability from a separate device on the new Wi-Fi path has not been verified.",
+                           reason="reachability_unverified")
         try:
             change = WiFiChange.model_validate(self.host._ok(*self.host._call("POST", PATH + "/keep", {"action_id": action_id})))
         except NetHostError as e:
@@ -170,5 +183,5 @@ class WiFiService:
         except ValidationError:
             raise ApiError(503, "unavailable", "The host could not report the result. Refresh Connections.") from None
         self.gw.audit.append("network.wifi.confirmed", principal.as_dict(), action_id,
-                             {"interface": change.interface, "result": change.result, "owner_verified_reachable": True})
+                             {"interface": change.interface, "result": change.result, "owner_attested": True, "path_verified_by_host": True})
         return change

@@ -194,14 +194,16 @@ func (ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byte,
 
 // Manager applies and confirms changes. One change at a time, box-wide.
 type Manager struct {
-	Run           Runner
-	StatePath     string // default DefaultState
-	BootID        string
-	Now           func() time.Time
-	Log           *slog.Logger
-	WiFiProtected func(context.Context) bool
-	wifi          *wifiTrial
-	wifiDial      func(context.Context) (nmWiFi, error)
+	Run              Runner
+	StatePath        string // default DefaultState
+	BootID           string
+	Now              func() time.Time
+	Log              *slog.Logger
+	WiFiProtected    func(context.Context) bool
+	WiFiPolicy       func(context.Context, string, string) bool
+	WiFiPeerVerified func(context.Context, WiFiChange) bool
+	wifi             *wifiTrial
+	wifiDial         func(context.Context) (nmWiFi, error)
 
 	mu sync.Mutex
 }

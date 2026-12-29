@@ -41490,6 +41490,11 @@
             ],
             "title": "Address"
           },
+          "can_keep": {
+            "default": false,
+            "title": "Can Keep",
+            "type": "boolean"
+          },
           "deadline": {
             "format": "date-time",
             "title": "Deadline",
@@ -41510,7 +41515,8 @@
               "connected_unsaved",
               "recovering",
               "rolled_back",
-              "recovery_unverified"
+              "recovery_unverified",
+              "connection_lost"
             ],
             "title": "Result",
             "type": "string"
@@ -41712,6 +41718,11 @@
             },
             "title": "Networks",
             "type": "array"
+          },
+          "recovery_pending": {
+            "default": false,
+            "title": "Recovery Pending",
+            "type": "boolean"
           },
           "scan_fresh": {
             "anyOf": [
@@ -80406,7 +80417,7 @@
     },
     "/v1/network/wifi/keep": {
       "post": {
-        "description": "Keep an approved trial after independently opening the hub from another device.\n\nFor a home network, use the new Wi-Fi address. For an away network, use the existing mesh\naddress from a mesh device because the away firewall blocks inbound LAN access.",
+        "description": "Attest reachability and keep the trial only when the host has independently verified the new path.",
         "operationId": "network.wifi.keep",
         "requestBody": {
           "content": {

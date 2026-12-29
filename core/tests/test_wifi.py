@@ -120,11 +120,12 @@ def test_owner_passkey_wifi_and_independent_gateway_readback(settings, clock, wi
             assert trial["address"] == "192.0.2.31" and trial["action_id"] == aid
             confirm = independent.post(PATH + "/keep", headers=csrf(independent),
                                        json={"action_id": aid, "verified_reachable": True})
-            assert confirm.status_code == 200, confirm.text
-            assert confirm.json()["result"] == "connected"
+            assert confirm.status_code == 409, confirm.text
+            assert confirm.json()["reason"] == "reachability_unverified"
+            assert wifi_host.change["result"] == "pending_confirmation"
         finally:
             independent.close()
-        assert any(e["event"] == "network.wifi.confirmed" and e.get("action_id") == aid for e in audit(settings))
+        assert not any(e["event"] == "network.wifi.confirmed" and e.get("action_id") == aid for e in audit(settings))
         assert wifi_host.password.encode() not in settings.audit_path.read_bytes()
         db = Path(settings.db_url.removeprefix("sqlite:///"))
         if db.is_file():

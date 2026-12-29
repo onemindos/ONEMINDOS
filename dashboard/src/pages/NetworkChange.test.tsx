@@ -199,9 +199,10 @@ it('selects Wi-Fi on the real Settings route and sends the private field only in
 it('requires independent reachability attestation before keeping a Wi-Fi trial', async () => {
   const pending = { action_id: 'act-wifi', name: 'Fixture Network', zone: 'home', interface: 'wlan-test',
     address: '192.0.2.31', deadline: new Date(Date.now() + 90_000).toISOString(), result: 'pending_confirmation' };
+  let canKeep = false;
   let result = pending.result;
   const calls = mount(idle, (c) => {
-    if (c.path === '/v1/network/wifi') return json({ available: true, can_join: true, networks: [], change: { ...pending, result } });
+    if (c.path === '/v1/network/wifi') return json({ available: true, can_join: true, networks: [], change: { ...pending, result, can_keep: canKeep } });
     if (c.path === '/v1/network/wifi/keep') {
       result = 'connected';
       return json({ ...pending, result });
@@ -209,6 +210,10 @@ it('requires independent reachability attestation before keeping a Wi-Fi trial',
     return undefined;
   });
   const user = userEvent.setup();
+  expect(await screen.findByText(/no verified path from another device/)).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Keep Wi-Fi connection' })).not.toBeInTheDocument();
+  canKeep = true;
+  await user.click(screen.getByRole('button', { name: 'Refresh Wi-Fi status' }));
   const keep = await screen.findByRole('button', { name: 'Keep Wi-Fi connection' });
   expect(keep).toBeDisabled();
   expect(screen.getByText('192.0.2.31')).toBeVisible();

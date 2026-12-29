@@ -182,11 +182,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
     @app.post(WIFI_PATH + "/keep", tags=["net"], operation_id="network.wifi.keep", response_model=WiFiChange, openapi_extra=OWNER_SECURITY,
               responses=error_responses(401, 403, 404, 409, 422, 503))
     def wifi_keep(body: NetworkConfirmBody, p: Principal = Depends(gw.principal)) -> WiFiChange:
-        """Keep an approved trial after independently opening the hub from another device.
-
-        For a home network, use the new Wi-Fi address. For an away network, use the existing mesh
-        address from a mesh device because the away firewall blocks inbound LAN access.
-        """
+        """Attest reachability and keep the trial only when the host has independently verified the new path."""
         owner(p, "keep Wi-Fi trial")
         if not p.may_request_action(WIFI_ACTION):
             raise deny(p, "keep Wi-Fi trial", "This session cannot keep network changes.")

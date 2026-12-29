@@ -45,15 +45,17 @@ type WiFiChange struct {
 	Deadline  time.Time `json:"deadline"`
 	Result    string    `json:"result"`
 	Zone      string    `json:"zone"`
+	CanKeep   bool      `json:"can_keep"`
 }
 
 type WiFiView struct {
-	Available bool          `json:"available"`
-	CanJoin   bool          `json:"can_join"`
-	ScanFresh *bool         `json:"scan_fresh,omitempty"`
-	Message   string        `json:"message,omitempty"`
-	Networks  []WiFiNetwork `json:"networks"`
-	Change    *WiFiChange   `json:"change,omitempty"`
+	Available       bool          `json:"available"`
+	CanJoin         bool          `json:"can_join"`
+	RecoveryPending bool          `json:"recovery_pending"`
+	ScanFresh       *bool         `json:"scan_fresh,omitempty"`
+	Message         string        `json:"message,omitempty"`
+	Networks        []WiFiNetwork `json:"networks"`
+	Change          *WiFiChange   `json:"change,omitempty"`
 }
 
 type WiFiRequest struct {
@@ -66,12 +68,16 @@ type wifiTrial struct {
 	WiFiChange
 	checkpoint, device, profile, active, previous dbus.ObjectPath
 	created                                       bool
+	security, bssid, owner                        string
+	ap                                            dbus.ObjectPath
 }
 
 type nmWiFi struct {
+	owner string
 	call  func(context.Context, dbus.ObjectPath, string, ...any) *dbus.Call
 	close func() error
 	ctx   context.Context
+	watch func(context.Context, dbus.ObjectPath) (<-chan *dbus.Signal, error)
 }
 
 type nmSettings map[string]map[string]dbus.Variant
@@ -111,9 +117,26 @@ func (m *Manager) openWiFi(ctx context.Context) (nmWiFi, error) {
 	if err != nil {
 		return nmWiFi{}, refuse("wifi_unavailable", "The system network service is unavailable.")
 	}
-	return nmWiFi{ctx: ctx, close: bus.Close,
+	var owner string
+	if err := bus.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.GetNameOwner", 0, nmBus).Store(&owner); err != nil {
+		_ = bus.Close()
+		return nmWiFi{}, refuse("wifi_unavailable", "NetworkManager is not running.")
+	}
+	var busID string
+	if err := bus.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.GetId", 0).Store(&busID); err != nil {
+		_ = bus.Close()
+		return nmWiFi{}, refuse("wifi_unavailable", "The system network service could not be identified.")
+	}
+	return nmWiFi{owner: busID + "/" + owner, ctx: ctx, close: bus.Close,
+		watch: func(ctx context.Context, device dbus.ObjectPath) (<-chan *dbus.Signal, error) {
+			signals := make(chan *dbus.Signal, 64)
+			bus.Signal(signals)
+			err := bus.AddMatchSignalContext(ctx, dbus.WithMatchSender(owner), dbus.WithMatchObjectPath(device),
+				dbus.WithMatchInterface(nmDevice), dbus.WithMatchMember("StateChanged"))
+			return signals, err
+		},
 		call: func(ctx context.Context, path dbus.ObjectPath, method string, args ...any) *dbus.Call {
-			return bus.Object(nmBus, path).CallWithContext(ctx, method, dbus.FlagNoAutoStart, args...)
+			return bus.Object(owner, path).CallWithContext(ctx, method, dbus.FlagNoAutoStart, args...)
 		},
 	}, nil
 }
@@ -172,7 +195,12 @@ func (nm nmWiFi) profileFor(dev dbus.ObjectPath, ap WiFiNetwork) (string, string
 			continue
 		}
 		ssid, _ := s["802-11-wireless"]["ssid"].Value().([]byte)
-		key, _ := s["802-11-wireless-security"]["key-mgmt"].Value().(string)
+		security := s["802-11-wireless-security"]
+		key, _ := security["key-mgmt"].Value().(string)
+		protocols, _ := security["proto"].Value().([]string)
+		if key == "wpa-psk" && !slices.Equal(protocols, []string{"rsn"}) {
+			continue
+		}
 		zone, _ := s["connection"]["zone"].Value().(string)
 		if zone == "" {
 			zone = "home"
@@ -231,7 +259,16 @@ func (m *Manager) WiFi(ctx context.Context, scan bool) WiFiView {
 			m.refreshWiFi(nm)
 			change := m.wifi.WiFiChange
 			view.Change = &change
+		} else {
+			checkpoints, known := nmRead[[]dbus.ObjectPath](nm, nmPath, nmBus, "Checkpoints")
+			view.RecoveryPending = !known || len(checkpoints) != 0
 		}
+	} else {
+		view.RecoveryPending = true
+	}
+	if view.RecoveryPending {
+		view.CanJoin = false
+		view.Message = "A network change may still be recovering. Refresh Wi-Fi status after the rollback timer."
 	}
 	return view
 }
@@ -324,15 +361,94 @@ func (nm nmWiFi) address(w *wifiTrial) string {
 	return ""
 }
 
+// Check both the associated AP and the settings actually applied to the device.
+func (nm nmWiFi) trialAddress(w *wifiTrial) string {
+	address := nm.address(w)
+	if address == "" {
+		return ""
+	}
+	ap, ok := nmRead[dbus.ObjectPath](nm, w.device, nmWireless, "ActiveAccessPoint")
+	if !ok || ap == "/" || (w.security == "open" && ap != w.ap) {
+		return ""
+	}
+	found, ok := nm.accessPoint(ap, w.Interface)
+	if !ok || found.Name != w.Name || found.Security != w.security {
+		return ""
+	}
+	if w.security == "open" && w.bssid != "" {
+		bssid, ok := nmRead[string](nm, ap, nmAP, "HwAddress")
+		if !ok || bssid != w.bssid {
+			return ""
+		}
+	}
+	var settings nmSettings
+	var version uint64
+	if nm.call(nm.ctx, w.device, nmDevice+".GetAppliedConnection", uint32(0)).Store(&settings, &version) != nil {
+		return ""
+	}
+	ssid, _ := settings["802-11-wireless"]["ssid"].Value().([]byte)
+	zone, _ := settings["connection"]["zone"].Value().(string)
+	if zone == "" {
+		zone = "home"
+	}
+	security := settings["802-11-wireless-security"]
+	key, _ := security["key-mgmt"].Value().(string)
+	protocols, _ := security["proto"].Value().([]string)
+	if string(ssid) != w.Name || zone != w.Zone {
+		return ""
+	}
+	if w.security == "open" {
+		if len(security) != 0 {
+			return ""
+		}
+	} else if key != w.security || (key == "wpa-psk" && !slices.Equal(protocols, []string{"rsn"})) {
+		return ""
+	}
+	return address
+}
+
+func (m *Manager) trialPolicy(ctx context.Context, w *wifiTrial) bool {
+	return m.WiFiPolicy != nil && m.WiFiPolicy(ctx, w.Interface, w.Zone)
+}
+
 func (m *Manager) refreshWiFi(nm nmWiFi) {
 	w := m.wifi
+	w.CanKeep = false
+	if w.owner != nm.owner {
+		w.Result = "recovery_unverified"
+		w.Address = ""
+		return
+	}
+	if w.Result == "connected" || w.Result == "connected_unsaved" || w.Result == "connection_lost" {
+		if nm.trialAddress(w) == "" || !m.trialPolicy(nm.ctx, w) {
+			w.Result = "connection_lost"
+			w.Address = ""
+		}
+		return
+	}
 	if w.Result != "pending_confirmation" && w.Result != "recovering" && w.Result != "recovery_unverified" {
 		return
 	}
 	points, ok := nmRead[[]dbus.ObjectPath](nm, nmPath, nmBus, "Checkpoints")
-	if !ok || slices.Contains(points, w.checkpoint) {
+	if !ok {
+		w.Result = "recovering"
 		return
 	}
+	if slices.Contains(points, w.checkpoint) {
+		if w.Result == "pending_confirmation" && !m.now().Before(w.Deadline) {
+			w.Result = "recovering"
+		}
+		if w.Result == "pending_confirmation" {
+			if nm.trialAddress(w) == w.Address && m.trialPolicy(nm.ctx, w) {
+				w.CanKeep = m.WiFiPeerVerified != nil && m.WiFiPeerVerified(nm.ctx, w.WiFiChange)
+				return
+			}
+			w.Result = "recovering"
+			_ = nm.manager("CheckpointRollback", w.checkpoint).Err
+		}
+		return
+	}
+	w.Address = ""
 	_, profile, ok := nm.activeProfile(w.device)
 	state, _ := nmRead[uint32](nm, w.device, nmDevice, "State")
 	if ok && profile == w.previous && ((profile == "/" && state == 30) || (profile != "/" && state == 100)) {
@@ -390,7 +506,17 @@ func (m *Manager) JoinWiFi(ctx context.Context, req WiFiRequest) (WiFiChange, er
 		return WiFiChange{}, refuse("wifi_unavailable", "The previous connection could not be read.")
 	}
 	w := &wifiTrial{WiFiChange: WiFiChange{ActionID: req.ActionID, Interface: req.Interface, Name: req.Name, Zone: req.Zone,
-		Deadline: m.now().Add(wifiWindow), Result: "recovering"}, device: device, previous: previous}
+		Deadline: m.now().Add(wifiWindow), Result: "recovering"}, device: device, previous: previous, security: req.Security, ap: ap, owner: nm.owner}
+	if req.Security == "open" {
+		w.bssid, ok = nmRead[string](nm, ap, nmAP, "HwAddress")
+		if !ok || w.bssid == "" {
+			return WiFiChange{}, refuse("network_changed", "The selected access point could not be identified.")
+		}
+	}
+	signals, err := nm.watch(ctx, device)
+	if err != nil {
+		return WiFiChange{}, refuse("wifi_unavailable", "Wi-Fi state changes could not be observed.")
+	}
 	// A volatile new profile disappears on deactivation. Do not use the flag that deletes all new
 	// profiles, since another component can add an unrelated connection while this change waits.
 	if nm.manager("CheckpointCreate", []dbus.ObjectPath{device}, uint32(wifiWindow/time.Second), uint32(0)).Store(&w.checkpoint) != nil {
@@ -407,7 +533,10 @@ func (m *Manager) JoinWiFi(ctx context.Context, req WiFiRequest) (WiFiChange, er
 		err = nm.manager("ActivateConnection", w.profile, device, ap).Store(&w.active)
 	}
 	if err == nil {
-		err = nm.waitWiFi(w, ap)
+		err = nm.waitWiFi(w, signals)
+		if err == nil && !m.trialPolicy(ctx, w) {
+			err = refuse("wifi_policy_unverified", "The selected adapter's network firewall could not be verified.")
+		}
 	}
 	if err != nil {
 		rollback, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -424,38 +553,68 @@ func (m *Manager) JoinWiFi(ctx context.Context, req WiFiRequest) (WiFiChange, er
 		return w.WiFiChange, refuse(why, "Wi-Fi could not connect. Check Connections for recovery before retrying.")
 	}
 	w.Result = "pending_confirmation"
+	w.CanKeep = m.WiFiPeerVerified != nil && m.WiFiPeerVerified(ctx, w.WiFiChange)
 	return w.WiFiChange, nil
 }
 
-func (nm nmWiFi) waitWiFi(w *wifiTrial, ap dbus.ObjectPath) error {
+func (nm nmWiFi) waitWiFi(w *wifiTrial, signals <-chan *dbus.Signal) error {
 	ticker := time.NewTicker(350 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		if associated, _ := nmRead[dbus.ObjectPath](nm, w.device, nmWireless, "ActiveAccessPoint"); associated == ap {
-			if w.Address = nm.address(w); w.Address != "" {
-				return nil
+		// Drain queued events before evaluating a snapshot. FAILED can disappear between reads.
+		select {
+		case signal := <-signals:
+			if err := wifiStateError(signal); err != nil {
+				return err
 			}
+			continue
+		default:
 		}
-		points, ok := nmRead[[]dbus.ObjectPath](nm, w.device, nmWireless, "AccessPoints")
-		if ok && !slices.Contains(points, ap) {
-			return refuse("network_disappeared", "The selected network disappeared during the join.")
-		}
-		state, _ := nmRead[[]any](nm, w.device, nmDevice, "StateReason")
-		if len(state) == 2 && state[0] == uint32(120) {
-			switch state[1] {
-			case uint32(7):
-				return refuse("wrong_secret", "The network did not accept the password.")
-			case uint32(5), uint32(15), uint32(16), uint32(17):
-				return refuse("no_address", "The network did not give this box an address.")
+		if w.Address = nm.address(w); w.Address != "" {
+			w.Address = nm.trialAddress(w)
+			if w.Address == "" {
+				return refuse("network_changed", "The active Wi-Fi identity or security could not be verified.")
+			}
+			select {
+			case signal := <-signals:
+				if err := wifiStateError(signal); err != nil {
+					return err
+				}
 			default:
-				return refuse("activation_failed", "Wi-Fi could not connect.")
 			}
+			return nil
+		}
+		activeAP, _ := nmRead[dbus.ObjectPath](nm, w.device, nmWireless, "ActiveAccessPoint")
+		points, ok := nmRead[[]dbus.ObjectPath](nm, w.device, nmWireless, "AccessPoints")
+		if ok && !slices.Contains(points, w.ap) && (activeAP == "" || activeAP == "/") {
+			return refuse("network_disappeared", "The selected network disappeared during the join.")
 		}
 		select {
 		case <-nm.ctx.Done():
 			return refuse("activation_timeout", "Wi-Fi could not connect in time.")
+		case signal := <-signals:
+			if err := wifiStateError(signal); err != nil {
+				return err
+			}
 		case <-ticker.C:
 		}
+	}
+}
+
+func wifiStateError(signal *dbus.Signal) error {
+	if signal == nil {
+		return refuse("wifi_unavailable", "Wi-Fi state observation stopped.")
+	}
+	if len(signal.Body) != 3 || signal.Body[0] != uint32(120) {
+		return nil
+	}
+	switch signal.Body[2] {
+	case uint32(7):
+		return refuse("wrong_secret", "The network did not accept the password.")
+	case uint32(5), uint32(15), uint32(16), uint32(17):
+		return refuse("no_address", "The network did not give this box an address.")
+	default:
+		return refuse("activation_failed", "Wi-Fi could not connect.")
 	}
 }
 
@@ -475,13 +634,21 @@ func (m *Manager) KeepWiFi(ctx context.Context, actionID string) (WiFiChange, er
 		return WiFiChange{}, err
 	}
 	defer nm.close()
-	if nm.address(w) != w.Address || m.WiFiProtected == nil || !m.WiFiProtected(ctx) {
+	m.refreshWiFi(nm)
+	if w.Result != "pending_confirmation" || !m.now().Before(w.Deadline) {
+		return WiFiChange{}, refuse("connection_changed", "The Wi-Fi trial is no longer active and protected.")
+	}
+	if !w.CanKeep {
+		return WiFiChange{}, refuse("reachability_unverified", "A separate device has not been verified on the new Wi-Fi path.")
+	}
+	if nm.trialAddress(w) != w.Address || !m.trialPolicy(ctx, w) {
 		return WiFiChange{}, refuse("connection_changed", "The verified connection is no longer active. The old connection will return.")
 	}
 	// Commit the network trial first. A failed save leaves the live network up only until disconnect.
 	if nm.manager("CheckpointDestroy", w.checkpoint).Err != nil {
 		return WiFiChange{}, refuse("confirm_failed", "Wi-Fi could not be confirmed. Check Connections for recovery.")
 	}
+	w.CanKeep = false
 	if w.created {
 		save := nm.call(ctx, w.profile, nmProfile+".Update2",
 			nmSettings{}, uint32(1), map[string]dbus.Variant{})
