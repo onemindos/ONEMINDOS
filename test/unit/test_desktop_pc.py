@@ -67,6 +67,7 @@ class Desktop(unittest.TestCase):
             profile = Path(temporary) / "browser"
             browser = Mock(poll=Mock(return_value=None))
             self.assertEqual(request_surface("https://example.test", env), 1)
+            self.assertEqual(request_surface("approvals", env), 1)
             run.assert_not_called()
             self.assertEqual(request_surface("controls", env), 0)
             show_surface(profile, browser, env, run)
@@ -511,7 +512,7 @@ class EverydayApps(unittest.TestCase):
         commands = {name: bar[name]["on-click"] for name in shown if name.startswith("image#")}
         self.assertEqual(commands["image#dashboard"], "/usr/lib/onemind/onemind-desktop dashboard")
         self.assertEqual(commands["image#apps"], "/usr/lib/onemind/onemind-desktop launcher")
-        self.assertEqual(commands["image#session"], "/usr/lib/onemind/onemind-desktop open sign-out")
+        self.assertEqual(commands["image#session"], "/usr/lib/onemind/onemind-desktop panel sign-out")
         self.assertEqual(commands["image#alerts"], "/usr/bin/makoctl restore")
         # Debian-native tools only: every command runs a packaged binary or OneMind's own launcher.
         packages = (ROOT / "os/boards/x86_64-efi/packages-debian.txt").read_text()

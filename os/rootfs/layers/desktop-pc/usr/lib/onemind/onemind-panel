@@ -198,10 +198,7 @@ def follow_desktop(session):
 def main():
     with socket.socket(socket.AF_UNIX) as session:
         session.connect(str(Path(os.environ["XDG_RUNTIME_DIR"], os.environ["WAYLAND_DISPLAY"])))
-        if sys.argv[1:] == ["--permanent"]:
-            follow_permanent(session)
-        else:
-            follow_desktop(session)
+        follow_permanent(session)
 
 
 def follow_permanent(session):
