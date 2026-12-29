@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The sign-in page (WO-77): a name and a password. The second step opens on the hub's own word only; everything else a
 // person needs now and then is under "Need help?". The page is the real App over a small hub that answers by path.
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import axe from 'axe-core';
 import { MemoryRouter, useNavigate } from 'react-router';
@@ -11,7 +11,7 @@ import * as webauthn from '../lib/webauthn';
 import { takeInvite } from '../lib/invite';
 import { readLastUse, readRecord, writeLastUse, writeRecord } from '../lib/browserSession';
 import { SessionProvider } from '../session';
-import { saveIdleLock } from '../shell/lock/state';
+import { saveIdleLock, type IdleMinutes } from '../shell/lock/state';
 
 interface Sent { method: string; path: string; body: Record<string, unknown> }
 type Answer = Response | (() => Response | Promise<Response>) | 'down';
@@ -86,11 +86,11 @@ it('counts a fresh authenticated desktop arrival without a stored last-use time'
   expect(of('/v1/auth/session/lock')).toHaveLength(0);
 });
 
-function openPanel(path: string, probe?: React.ReactNode) {
+function openPanel(path: string, probe?: React.ReactNode, limit: IdleMinutes | null = 15, minutesAgo = 16) {
   window.history.replaceState(null, '', path);
   comeIn();
-  saveIdleLock('u-bea', 15);
-  const last = Date.now() - 16 * 60_000;
+  if (limit !== null) saveIdleLock('u-bea', limit);
+  const last = Date.now() - minutesAgo * 60_000;
   writeLastUse(last);
   render(<MemoryRouter initialEntries={[path]}>{probe}<SessionProvider deps={{ mock: false }}><App mock={false} /></SessionProvider></MemoryRouter>);
   return last;
@@ -183,6 +183,75 @@ it.each(['before confirmation', 'during the final seat check'])(
     expect(hub.signedIn).toBe(true);
   },
 );
+
+describe('Waybar sign-out for a person without a saved idle limit', () => {
+  const seat = (seconds: number) => () => Response.json({ fresh: false, lease_ms: 7000, covered: false, idle_seconds: seconds });
+  const household = seat(600);
+  const question = { name: 'Sign out of this screen?' };
+  function openQuestion(answers: Answer[], limit: IdleMinutes | null = null) {
+    hub.answers[nativeIdlePath] = answers;
+    hub.answers[screenPath] = [Response.json({ programs: ['files'], battery: null, network: null }), Response.json({ open_program_count: 1 })];
+    return openPanel(waybarSignOut, undefined, limit);
+  }
+
+  it('keeps the question usable through renewals of the household lease', async () => {
+    const last = openQuestion(Array.from({ length: 12 }, () => household));
+    const dialog = await screen.findByRole('dialog', question);
+    await waitFor(() => expect(of(nativeIdlePath).length).toBeGreaterThanOrEqual(3), { timeout: 4_000 });
+    expect(dialog).toBeVisible();
+    expect(of(nativeIdlePath).every(request => request.body.arrival === true && request.body.minutes === 0)).toBe(true);
+    expect(readLastUse()).toBe(last);
+    expect(of('/v1/auth/session/lock')).toHaveLength(0);
+    expect(of('/v1/auth/logout')).toHaveLength(0);
+    const confirm = within(dialog).getByRole('button', { name: 'Sign out' });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    await waitFor(() => expect(of('/v1/auth/logout')).toHaveLength(1));
+    await act(async () => { await Promise.resolve(); });
+    expect(of('/v1/auth/logout')).toHaveLength(1);
+  });
+
+  it.each([
+    ['a stricter saved limit', 5, seat(300), household],
+    ['an expired lease', null, household, () => Response.json({ lease_ms: 0, covered: false, idle_seconds: 600 })],
+    ['another person on the seat', null, household, () => no(404, 'not_found')],
+  ] as const)('locks without a logout on arrival and on renewal with %s', async (_, limit, good, refused) => {
+    openQuestion([refused], limit);
+    await waitFor(() => expect(of('/v1/auth/session/lock')).toHaveLength(1));
+    expect(of(screenPath)).toHaveLength(0);
+    cleanup();
+    localStorage.clear();
+    sessionStorage.clear();
+    sent = [];
+
+    openQuestion([good, good, refused], limit);
+    await screen.findByRole('dialog', question);
+    expect(of('/v1/auth/session/lock')).toHaveLength(0);
+    await waitFor(() => expect(of('/v1/auth/session/lock')).toHaveLength(1), { timeout: 4_000 });
+    expect(of(nativeIdlePath)).toHaveLength(3);
+    expect(screen.queryByRole('dialog', question)).toBeNull();
+    expect(of('/v1/auth/logout')).toHaveLength(0);
+  });
+
+  it.each(['the page goes away', 'the cookie changes'])('does not sign out when %s before confirmation', async change => {
+    openQuestion(Array.from({ length: 6 }, () => household));
+    const dialog = await screen.findByRole('dialog', question);
+    const confirm = within(dialog).getByRole('button', { name: 'Sign out' });
+    if (change === 'the page goes away') cleanup();
+    else document.cookie = 'onemind_csrf=new-synthetic-session; path=/';
+    fireEvent.click(confirm);
+    await act(async () => { await Promise.resolve(); });
+    expect(of('/v1/auth/logout')).toHaveLength(0);
+    expect(hub.signedIn).toBe(true);
+  });
+
+  it.each([['/?kiosk=1', 0], [waybarSignOut, 1]])('keeps the 5 minute stale-web rule for %s', async (address, asked) => {
+    hub.answers[nativeIdlePath] = [() => no(404, 'not_found')];
+    openPanel(address, undefined, null, 6);
+    await waitFor(() => expect(of('/v1/auth/session/lock')).toHaveLength(1));
+    expect(of(nativeIdlePath)).toHaveLength(asked);
+  });
+});
 
 it.each([['/desktop-panel', 'Control centre'], ['/desktop-stop', 'Stop']])(
   'opens %s after 16 minutes of web inactivity when the local seat still owns the idle policy', async (path, heading) => {

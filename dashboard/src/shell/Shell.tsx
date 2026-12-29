@@ -273,7 +273,7 @@ function ShellContent({ children, detached }: { children: ReactNode; detached?: 
   const preference = useIdleLockPreference(knownPerson?.kind === 'person' ? knownPerson.id : undefined, role === 'owner', true);
   const idle = !preference && inKiosk() ? KIOSK_IDLE_MINUTES : preference;
   const readOnlyIdle = Boolean(detached || nativeIdleUntil);
-  const nativeIdle = useNativeIdle(readOnlyIdle ? idle : preference,
+  const nativeIdle = useNativeIdle(detached ? idle : preference, // the Waybar sign-out renews against the limit it arrived with (session.tsx)
     !!knownPerson && canLock && !mock && !token && (!waitingFor || waitingFor === 'screen_locked'),
     readOnlyIdle ? { until: nativeIdleUntil ?? 0 } : undefined);
   const lockNow = () => {

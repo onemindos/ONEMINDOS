@@ -327,13 +327,17 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
         if (epoch !== authEpoch.current) return;
         const p = principalFromMe(me.principal);
         if (unlocked) writeLastUse(Date.now()); // somebody just gave a password at the box's screen
-        const idle = readIdleLock(p?.kind === 'person' ? p.id : undefined, p?.role === 'owner');
+        const personId = p?.kind === 'person' ? p.id : undefined;
+        const idle = readIdleLock(personId, p?.role === 'owner');
         const { pathname, search } = window.location;
         const waybarSignOut = isWaybarSignOut(pathname, search);
         const readOnlyIdle = Boolean(nativePanel(pathname)) || waybarSignOut;
         let nativeIdleUntil: number | undefined;
         if (freshDesktop.current || (readOnlyIdle && !usedWithin(idle))) {
-          const arrival = await confirmDesktopArrival(readOnlyIdle ? idle : undefined);
+          // The box's own lock enforces the household limit. As on the main desktop, only the person's own limit can be
+          // stricter: the page's 5 minute kiosk fallback is for stale web use (below), not for the native lease.
+          const leaseLimit = waybarSignOut ? readIdleLock(personId, p?.role === 'owner', true) : idle;
+          const arrival = await confirmDesktopArrival(readOnlyIdle ? leaseLimit : undefined);
           if (epoch !== authEpoch.current) return;
           if (waybarSignOut && csrf !== csrfToken()) continue; // a lease for the new cookie cannot authorize the previous person
           if (freshDesktop.current && arrival.fresh) writeLastUse(Date.now());
