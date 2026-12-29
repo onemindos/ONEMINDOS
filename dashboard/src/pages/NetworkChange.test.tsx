@@ -156,8 +156,12 @@ it('selects Wi-Fi on the real Settings route and sends the private field only in
     ap: '/org/freedesktop/NetworkManager/AccessPoint/7' };
   const marker = crypto.randomUUID();
   let passwordMatches = false;
+  let connected = false;
   const calls = mount(idle, (c) => {
-    if (c.path === '/v1/network/wifi') return json({ available: true, can_join: true, networks: [wifi] });
+    if (c.path === '/v1/network/wifi') return json({
+      available: true, can_join: true, networks: [{ ...wifi, connected }],
+      change: connected ? { action_id: 'act-wifi', result: 'connected' } : null,
+    });
     if (c.path === '/v1/network/wifi/join' && c.body) {
       passwordMatches = c.body.password === marker;
       delete c.body.password;
@@ -186,6 +190,10 @@ it('selects Wi-Fi on the real Settings route and sends the private field only in
     interface: wifi.interface, ap: wifi.ap, name: wifi.name, security: wifi.security, zone: 'home',
   } });
   expect(passwordMatches).toBe(true);
+  connected = true;
+  await user.click(screen.getByRole('button', { name: 'Refresh Wi-Fi status' }));
+  expect(await screen.findByText(/^Connected\. The saved profile/)).toBeVisible();
+  expect(screen.queryByRole('link', { name: 'Open Wi-Fi request in Approvals' })).not.toBeInTheDocument();
 });
 
 it('requires independent reachability attestation before keeping a Wi-Fi trial', async () => {

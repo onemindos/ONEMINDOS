@@ -122,6 +122,8 @@ export function WiFiConnections({ client }: { client: OneMind }) {
   const [scanError, setScanError] = useState('');
   const [scanning, setScanning] = useState(false);
   const change = view.data?.change;
+  const trialStarted = change?.action_id === request &&
+    ['pending_confirmation', 'connected', 'connected_unsaved'].includes(change.result);
   const ordered = [...(view.data?.networks ?? [])].sort((a, b) =>
     Number(b.connected) - Number(a.connected) || Number(Boolean(b.profile)) - Number(Boolean(a.profile)) || b.strength - a.strength);
   const unique = new Map<string, Network>();
@@ -155,7 +157,7 @@ export function WiFiConnections({ client }: { client: OneMind }) {
       {view.data?.message && <p role="status">{view.data.message}</p>}
       {view.data?.available && unique.size === 0 && <p>No Wi-Fi networks found. Look again or check the box’s Wi-Fi adapter.</p>}
       {change && <Trial key={change.action_id} client={client} change={change} reload={view.reload} />}
-      {request && <p role="status"><Link to={href.approval(request)}>Open Wi-Fi request in Approvals</Link>. After approval, return here and refresh connections.</p>}
+      {request && !trialStarted && <p role="status"><Link to={href.approval(request)}>Open Wi-Fi request in Approvals</Link></p>}
       <ul>
         {[...unique.entries()].map(([key, network]) => (
           <li key={key}>
