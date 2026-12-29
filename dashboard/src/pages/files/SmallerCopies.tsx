@@ -61,8 +61,9 @@ export function SmallerCopies({ api, space, folder, entries, close, refresh }: {
   const failure = plan?.items.find(item => item.state === 'failed');
   const complete = plan && copied === plan.items.length;
   const canRun = plan && !plan.cancelled && !complete && !stop.current && (!failure || failure.retryable);
+  const edge = plan?.max_edge ?? 1280;
   return <Dialog open title="Make smaller copies" onClose={() => { if (!busy && !cancelling) close(); }}
-    description="Make JPEG copies up to 1280 pixels on their longest edge. The copies go beside the originals."
+    description={`Save JPEG copies up to ${edge} pixels on their longest edge beside the originals. Each JPEG or PNG source needs an edge longer than ${edge} pixels.`}
     actions={<>
       {!busy && !cancelling && <Button variant="secondary" onClick={close}>{plan ? 'Done' : 'Close'}</Button>}
       {!plan && <Button disabled={busy} onClick={() => void prepare()}>Review copies</Button>}
@@ -70,10 +71,10 @@ export function SmallerCopies({ api, space, folder, entries, close, refresh }: {
       {plan && !plan.cancelled && !complete && (busy || stop.current) &&
         <Button variant="secondary" disabled={cancelling} onClick={() => void cancel()}>Cancel copies</Button>}
     </>}>
-    <p><strong>Destination</strong> {space.name} {plan?.folder ?? folder}</p>
-    <ul>{plan ? plan.items.map(item => <li key={item.source}>
-      {item.destination} {item.state === 'copied' ? '· Saved' : item.message ? `· ${item.message}` : ''}
-    </li>) : entries.map(entry => <li key={entry.path}>{entry.name}</li>)}</ul>
+    <p style={{ overflowWrap: 'anywhere' }}><strong>Destination</strong> {space.name} <bdi>{plan?.folder ?? folder}</bdi></p>
+    <ul style={{ overflowWrap: 'anywhere' }}>{plan ? plan.items.map(item => <li key={item.source}>
+      <bdi>{item.destination}</bdi> {item.state === 'copied' ? '· Saved' : item.message ? `· ${item.message}` : ''}
+    </li>) : entries.map(entry => <li key={entry.path}><bdi>{entry.name}</bdi></li>)}</ul>
     {plan && <p role="status">{cancelling ? 'Cancelling…' : plan.cancelled ? `Cancelled. ${copied} of ${plan.items.length} saved.` :
       busy ? `Making copies. ${copied} of ${plan.items.length} saved.` : `${copied} of ${plan.items.length} saved.`}</p>}
     {error && <p role="alert">{error}</p>}

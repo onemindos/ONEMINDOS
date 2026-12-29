@@ -7,9 +7,10 @@ import { signIn } from '../lib/session';
 
 const env = hubEnv();
 const E = env as HubEnv;
-skipUnlessExpected('missing' in env, 'missing' in env ? env.missing : '');
-skipUnlessExpected(process.env.E2E_DISPOSABLE_HUB !== '1', 'Requires disposable Files storage and the image media socket');
-test.use({ screenshot: 'off', video: 'off', trace: 'off' });
+const disposable = process.env.E2E_APPLIANCE_DISPOSABLE === '1';
+test.skip(!disposable, 'Requires disposable Files storage and the appliance media socket');
+if (disposable) skipUnlessExpected('missing' in env, 'missing' in env ? env.missing : '');
+test.use({ baseURL: process.env.E2E_HUB_URL, screenshot: 'off', video: 'off', trace: 'off' });
 
 test('Files makes smaller JPEG copies of three selected synthetic images', async ({ page }) => {
   await signIn(page, E.ownerToken);
@@ -42,7 +43,7 @@ test('Files makes smaller JPEG copies of three selected synthetic images', async
   await (await chooser).setFiles(samples.map(sample => ({ ...sample, buffer: Buffer.from(sample.data, 'base64') })));
   for (const sample of samples) await expect(page.getByRole('button', { name: `Open ${sample.name}`, exact: true })).toBeVisible();
   for (const sample of samples.slice(0, 3)) {
-    await page.getByRole('button', { name: `Open ${sample.name}`, exact: true }).click({ modifiers: ['Control'] });
+    await page.getByRole('button', { name: `Open ${sample.name}`, exact: true }).click({ modifiers: ['ControlOrMeta'] });
   }
   await expect(page.getByText('3 selected', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Make smaller copies', exact: true }).click();

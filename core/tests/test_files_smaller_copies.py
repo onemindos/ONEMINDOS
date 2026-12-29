@@ -136,3 +136,14 @@ def test_expiry_input_limits_and_retry_limit(fc, monkeypatch):
     later = svc.clock() + timedelta(minutes=11)
     monkeypatch.setattr(svc, "clock", lambda: later)
     assert run(fc, plan).json()["error"] == "expired"
+
+    fresh = ok(prepare(fc, selection[:1]))
+
+    def expires_during_resize(*_):
+        monkeypatch.setattr(svc, "clock", lambda: later + timedelta(minutes=11))
+        return JPEG
+
+    monkeypatch.setattr(svc.media, "smaller_copy", expires_during_resize)
+    result = ok(run(fc, fresh))["items"][0]
+    assert result["state"] == "failed" and "expired" in result["message"]
+    assert fc.get("/v1/files/stat", headers=OWNER, params={"root": ROOT, "path": "/retry.png.small.jpg"}).status_code == 404
