@@ -18,7 +18,9 @@ import time
 # Both modules are installed in the same, read-only OS directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from onemind_kiosk import KIOSK_URL, READY_TRIES, drm_env, keyboard_env, start_url, wait_for_gateway  # noqa: E402
-from onemind_display import LOCK_HELD, desktop_idle_covered, launch_seat  # noqa: E402
+from onemind_display import (  # noqa: E402
+    LOCK_HELD, configured, desktop_idle_covered, launch_seat, lock as lock_display, own_session, process,
+)
 from onemind_desktop_lifecycle import DASHBOARD_TITLES, DASHBOARD_WINDOWS, managed_program_count, managed_scope, marker, pending, seat_directory, seat_operation, write_marker  # noqa: E402
 import onemind_screen_handoff as handoff  # noqa: E402
 
@@ -589,6 +591,36 @@ NO_LOCK = ["/usr/bin/notify-send", "--app-name=OneMind", "--expire-time=10000", 
            "The screen could not be locked first. Try again."]
 
 
+def lock_local_desktop(env: dict[str, str]) -> int:
+    """Protect this local compositor, independently of gateway launch admission."""
+    pid = env.get("LABWC_PID", "")
+    actor = process(pid) if pid.isdecimal() else None
+    session = own_session(env)
+    if (env.get("ONEMIND_DESKTOP_MODE") != "desktop" or not session or "WAYLAND_SOCKET" in env
+            or actor is None or actor[0] != "labwc" or actor[2] != os.getuid()):
+        print("OneMind: no current local desktop to lock", file=sys.stderr)
+        return 1
+    try:
+        directory = seat_directory(env)
+        ready = directory / READY_FILE
+        if (directory.parent == Path(session[0]) and Path(*session).is_socket() and ready.is_file()
+                and handoff.end_is_clear(ready) and configured()):
+            # Ask this compositor for cover. A lock process from elsewhere in the runtime is no proof.
+            # The idle lock keeper confirms cover and lets the gateway catch up in the background.
+            if lock_display(env, running=lambda: False, is_configured=lambda: True) in (0, LOCK_HELD):
+                return 0
+    except (OSError, subprocess.SubprocessError):
+        pass
+    print("OneMind: screen lock could not be confirmed", file=sys.stderr)
+    try:
+        subprocess.run(["/usr/bin/notify-send", "--app-name=OneMind", "--expire-time=10000",
+                        "Screen lock could not be confirmed", "Try Lock again."],
+                       env=env, timeout=1, capture_output=True)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return 1
+
+
 def bring_lock(env, run=subprocess.run, covered=desktop_idle_covered, now=time.monotonic, sleep=time.sleep) -> bool:
     """The box's own lock, as after idle: it locks the screen and then the hub's sessions of it. True once it covers."""
     try:
@@ -936,17 +968,7 @@ def main() -> int:
     if mode[:1] == ["panel"] and len(mode) == 2:
         return request_surface(mode[1], dict(os.environ))
     if mode == ["lock"]:
-        env = dict(os.environ)
-        if env.get("ONEMIND_DESKTOP_MODE") != "desktop":
-            return 1
-        generation = require_live(env)
-        try:
-            with seat_operation(env):
-                if not matches_launch(env, generation) or not handoff.end_is_clear(env["ONEMIND_SCREEN_READY"]):
-                    return 1
-                return subprocess.run(LOCK, env=env, timeout=LOCK_WAIT_S).returncode
-        except (OSError, subprocess.TimeoutExpired):
-            return 1
+        return lock_local_desktop(dict(os.environ))
     if mode[:1] == ["check-launch"] and len(mode) == 4:
         return check_launch(dict(os.environ), *mode[1:])
     if mode[:1] == ["open"] and len(mode) == 2:

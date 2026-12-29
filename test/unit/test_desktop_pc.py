@@ -129,27 +129,92 @@ class Desktop(unittest.TestCase):
                     self.assertEqual(commands, ["/usr/bin/wlrctl", "/usr/bin/notify-send"])
                     self.assertFalse(recovery.exists())
 
-    def test_waybar_lock_uses_only_the_current_ready_seat(self):
+    def test_waybar_lock_is_local_and_reports_unconfirmed_cover(self):
         from contextlib import nullcontext
 
         main = self.launcher["main"]
         guards = main.__globals__
-        run = Mock(return_value=subprocess.CompletedProcess([], 0))
-        env = {"ONEMIND_DESKTOP_MODE": "desktop", "ONEMIND_SCREEN_READY": "/existing/screen-ready"}
-        with patch.object(sys, "argv", [str(LAUNCHER), "lock"]), patch.dict(os.environ, env), \
-                patch("os.geteuid", return_value=965), patch("subprocess.run", run), \
-                patch.dict(guards, require_live=Mock(return_value=GENERATION), matches_launch=Mock(return_value=True),
-                           seat_operation=lambda _env: nullcontext()), \
-                patch.object(guards["handoff"], "end_is_clear", return_value=True) as no_end:
-            self.assertEqual(main(), 0)
-            self.assertEqual(run.call_args.args[0], ["/usr/lib/onemind/onemind-display", "lock"])
-            run.reset_mock()
-            guards["matches_launch"].return_value = False
-            self.assertEqual(main(), 1)
-            guards["matches_launch"].return_value = True
-            no_end.return_value = False
-            self.assertEqual(main(), 1)
-            run.assert_not_called()
+        display = sys.modules["onemind_display"]
+        native = Mock()
+        catch_up = Mock()
+        lock = Mock(side_effect=lambda env, **options: display.lock(
+            env, **options, run=native, later=catch_up, ask=Mock(side_effect=AssertionError("hub before cover")),
+        ))
+        notice = Mock(return_value=subprocess.CompletedProcess([], 0))
+        with tempfile.TemporaryDirectory() as runtime:
+            seat = Path(runtime) / "onemind-desktop-test"
+            seat.mkdir(mode=0o700)
+            ready = seat / "screen-ready"
+            ready.write_text("locked\n")
+            env = {"ONEMIND_DESKTOP_MODE": "desktop", "ONEMIND_SCREEN_READY": str(ready),
+                   "XDG_RUNTIME_DIR": runtime, "WAYLAND_DISPLAY": "wayland-test", "LABWC_PID": "123"}
+            for case, live, operation, code, current, expected in (
+                ("no hub response", None, nullcontext, 0, True, 0),
+                ("slow hub", TimeoutError(), nullcontext, 0, True, 0),
+                ("busy seat", LIVE_SEAT, Mock(side_effect=BlockingIOError), 0, True, 0),
+                ("native failure", LIVE_SEAT, nullcontext, 1, True, 1),
+                ("native timeout", LIVE_SEAT, nullcontext, subprocess.TimeoutExpired(["lock"], 60), True, 1),
+                ("already locked", LIVE_SEAT, nullcontext, 2, True, 0),
+                ("normal success", LIVE_SEAT, nullcontext, 0, True, 0),
+                ("stale actor", LIVE_SEAT, nullcontext, 0, False, 1),
+            ):
+                with self.subTest(case=case):
+                    lock.reset_mock()
+                    native.reset_mock()
+                    catch_up.reset_mock()
+                    native.side_effect = code if isinstance(code, Exception) else None
+                    native.return_value = subprocess.CompletedProcess([], code)
+                    notice.reset_mock()
+                    hub = Mock(side_effect=live if isinstance(live, Exception) else None, return_value=live)
+                    operation = Mock(side_effect=operation)
+                    actor = ("labwc", 1, os.getuid()) if current else None
+                    with patch.object(sys, "argv", [str(LAUNCHER), "lock"]), patch.dict(os.environ, env, clear=True), \
+                            patch("os.geteuid", return_value=os.getuid() or 965), patch("subprocess.run", notice), \
+                            patch.object(Path, "is_socket", return_value=True), \
+                            patch.dict(guards, launch_seat=hub, seat_operation=operation, configured=lambda: True,
+                                       process=lambda _pid: actor, own_session=lambda _env: (runtime, "wayland-test"),
+                                       lock_display=lock):
+                        self.assertEqual(main(), expected)
+                    hub.assert_not_called()
+                    operation.assert_not_called()
+                    if current:
+                        lock.assert_called_once()
+                        self.assertEqual(lock.call_args.args[0], env)
+                        native.assert_called_once_with(display.SWAYLOCK, env=env, check=False, timeout=60)
+                        catch_up.assert_called_once_with(env, code == 0)
+                    else:
+                        lock.assert_not_called()
+                    if expected and current:
+                        notice.assert_called_once()
+                        self.assertEqual(notice.call_args.args[0][0], "/usr/bin/notify-send")
+                        self.assertIn("Screen lock could not be confirmed", notice.call_args.args[0])
+                    else:
+                        notice.assert_not_called()
+
+    def test_waybar_lock_refuses_outside_the_current_configured_desktop(self):
+        lock = self.launcher["lock_local_desktop"]
+        run = Mock()
+        cover = Mock()
+        with tempfile.TemporaryDirectory() as runtime:
+            seat = Path(runtime) / "onemind-desktop-test"
+            seat.mkdir(mode=0o700)
+            ready = seat / "screen-ready"
+            ready.write_text("locked\n")
+            env = {"ONEMIND_DESKTOP_MODE": "desktop", "ONEMIND_SCREEN_READY": str(ready),
+                   "XDG_RUNTIME_DIR": runtime, "WAYLAND_DISPLAY": "wayland-test", "LABWC_PID": "123"}
+            with patch.dict(lock.__globals__, process=lambda _pid: ("labwc", 1, os.getuid()),
+                            lock_display=cover, configured=lambda: False), patch("subprocess.run", run), \
+                    patch("os.path.exists", return_value=True), patch.object(Path, "is_socket", return_value=True):
+                self.assertEqual(lock({**env, "ONEMIND_DESKTOP_MODE": "kiosk"}), 1)
+                self.assertEqual(lock({**env, "WAYLAND_SOCKET": "9"}), 1)
+                self.assertEqual(lock({**env, "WAYLAND_DISPLAY": "/unrelated/wayland"}), 1)
+                run.assert_not_called()
+                self.assertEqual(lock(env), 1)  # setup, with no local role
+                run.assert_called_once()
+                (seat / "desktop-ending").touch()
+                with patch.dict(lock.__globals__, configured=lambda: True):
+                    self.assertEqual(lock(env), 1)
+            cover.assert_not_called()
 
     def test_permanent_bar_resets_backoff_after_a_healthy_run(self):
         follow = runpy.run_path(str(LAUNCHER.with_name("onemind-panel")))["follow_permanent"]
