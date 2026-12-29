@@ -44,12 +44,15 @@ class Lifecycle(unittest.TestCase):
         end_cover.assert_not_called()
         cleanup.assert_not_called()
 
-    def test_a_fresh_desktop_has_no_previous_slice_but_still_disconnects_files(self):
-        run = Mock(return_value=Mock(returncode=0))
+    def test_a_fresh_desktop_has_no_previous_slice_but_still_closes_the_file_manager(self):
+        run = Mock(return_value=Mock(returncode=0, stdout=b"inactive\n"))
         cleanup = self.code["cleanup_managed_work"]
         self.assertTrue(cleanup(self.directory, self.env, run))
-        run.assert_called_once()
-        self.assertEqual(run.call_args.args[0], self.code["DISCONNECT"])
+        unit = ["/usr/bin/systemctl", "--user"]
+        read = [*unit, "show", "--property=ActiveState", "--value", "thunar.service"]
+        self.assertEqual([call.args[0] for call in run.call_args_list], [
+            read, [*unit, "stop", "thunar.service"], read, self.code["DISCONNECT"],
+        ])
 
     def test_failed_sign_out_asks_native_restart_only_when_its_deadline_passes(self):
         now = [100.0]
@@ -209,24 +212,31 @@ class Lifecycle(unittest.TestCase):
 
     def test_teardown_targets_the_old_scope_and_verifies_stop_and_disconnect(self):
         self.write("managed-app-scope", OLD)
-        run = Mock(side_effect=[Mock(returncode=0, stdout=b"active\n"), Mock(returncode=0),
-                                Mock(returncode=0, stdout=b"inactive\n"), Mock(returncode=0)])
+        run = Mock(side_effect=[Mock(returncode=0, stdout=b"active\n\nactive\n"), Mock(returncode=0),
+                                Mock(returncode=0, stdout=b"inactive\n\ninactive\n"), Mock(returncode=0)])
         self.assertTrue(self.code["cleanup_managed_work"](self.directory, self.env, run))
         commands = [call.args[0] for call in run.call_args_list]
         scope = f"onemind-seat-{OLD}.slice"
         self.assertEqual(commands, [
-            ["/usr/bin/systemctl", "--user", "show", "--property=ActiveState", "--value", scope],
-            ["/usr/bin/systemctl", "--user", "stop", scope],
-            ["/usr/bin/systemctl", "--user", "show", "--property=ActiveState", "--value", scope],
+            ["/usr/bin/systemctl", "--user", "show", "--property=ActiveState", "--value", scope, "thunar.service"],
+            ["/usr/bin/systemctl", "--user", "stop", scope, "thunar.service"],
+            ["/usr/bin/systemctl", "--user", "show", "--property=ActiveState", "--value", scope, "thunar.service"],
             self.code["DISCONNECT"],
         ])
 
     def test_teardown_stops_the_slice_even_if_the_manager_reports_it_inactive(self):
         self.write("managed-app-scope", OLD)
-        run = Mock(side_effect=[Mock(returncode=0, stdout=b"inactive\n"), Mock(returncode=5),
-                                Mock(returncode=0, stdout=b"inactive\n"), Mock(returncode=0)])
+        run = Mock(side_effect=[Mock(returncode=0, stdout=b"inactive\n\ninactive\n"), Mock(returncode=5),
+                                Mock(returncode=0, stdout=b"inactive\n\ninactive\n"), Mock(returncode=0)])
         self.assertTrue(self.code["cleanup_managed_work"](self.directory, self.env, run))
-        self.assertEqual(run.call_args_list[1].args[0], ["/usr/bin/systemctl", "--user", "stop", f"onemind-seat-{OLD}.slice"])
+        self.assertEqual(run.call_args_list[1].args[0],
+                         ["/usr/bin/systemctl", "--user", "stop", f"onemind-seat-{OLD}.slice", "thunar.service"])
+
+    def test_teardown_stays_incomplete_if_the_service_owned_file_manager_remains_active(self):
+        run = Mock(return_value=Mock(returncode=0, stdout=b"active\n"))
+        self.assertFalse(self.code["cleanup_managed_work"](self.directory, self.env, run))
+        self.assertEqual(run.call_count, 3)
+        self.assertNotIn(self.code["DISCONNECT"], [call.args[0] for call in run.call_args_list])
 
     def test_launches_refused_while_switching_without_a_marker_and_during_ending(self):
         launch = self.launch["launch"]

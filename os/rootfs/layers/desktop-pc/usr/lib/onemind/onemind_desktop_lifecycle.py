@@ -146,20 +146,20 @@ def cleanup_for_switch(env: dict[str, str]) -> bool:
 
 def cleanup_managed_work(directory, env, run=subprocess.run):
     generation = marker(directory / SCOPE)
-    if generation is not None:
-        scope = f"onemind-seat-{generation}.slice"
+    # Debian's FileManager D-Bus activation can own Thunar outside the managed seat slice.
+    units = [f"onemind-seat-{generation}.slice"] if generation is not None else []
+    units.append("thunar.service")
 
-        def inactive():
-            state = run([*UNIT, "show", "--property=ActiveState", "--value", scope],
-                        env=env, timeout=1, check=False, capture_output=True)
-            return state.returncode == 0 and state.stdout.strip() == b"inactive"
+    def inactive():
+        state = run([*UNIT, "show", "--property=ActiveState", "--value", *units],
+                    env=env, timeout=1, check=False, capture_output=True)
+        return state.returncode == 0 and state.stdout.split() == [b"inactive"] * len(units)
 
-        was_inactive = inactive()
-        stopped = run([*UNIT, "stop", scope], env=env, timeout=4, check=False, capture_output=True)
-        # Stop even an inactive slice to cancel pending manager work. After a
-        # new boot with no saved scope, there is no old slice to stop.
-        if (stopped.returncode and not was_inactive) or not inactive():
-            return False
+    was_inactive = inactive()
+    stopped = run([*UNIT, "stop", *units], env=env, timeout=4, check=False, capture_output=True)
+    # Even an inactive unit can have an activation job waiting to run.
+    if (stopped.returncode and not was_inactive) or not inactive():
+        return False
     return run(DISCONNECT, env=env, timeout=4, check=False, capture_output=True).returncode == 0
 
 

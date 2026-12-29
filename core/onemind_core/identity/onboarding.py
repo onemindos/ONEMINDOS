@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 
 from ..errors import ApiError
 from .crypto import hash_password, new_id, new_secret, sha256_hex
-from .models import ChallengeRow, HouseholdFlagRow, UserRow, iso
+from .models import ChallengeRow, HouseholdFlagRow, SessionRow, UserRow, iso
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -221,10 +221,20 @@ class AccountSetup:
         ):
             raise ApiError(422, "conflict", "download or print the recovery kit and confirm you saved it",
                            reason="recovery_kit_required")
-        if not self.repo.update(UserRow, [UserRow.id == user.id, UserRow.setup_pending.is_(True),
-                                          UserRow.recovery_hash == user.recovery_hash],
-                                {"setup_pending": False, "recovery_hash": sha256_hex(recovery_code)}):
-            raise ApiError(409, "conflict", "open and save the latest recovery kit", reason="setup_kit_changed")
+        with self.svc.screen.transition, self.repo.db.session.begin() as db:
+            finished = db.execute(update(UserRow).where(
+                UserRow.id == user.id, UserRow.setup_pending.is_(True), UserRow.recovery_hash == user.recovery_hash,
+            ).values(setup_pending=False, recovery_hash=sha256_hex(recovery_code)).returning(UserRow.id))
+            if finished.scalar_one_or_none() is None:
+                raise ApiError(409, "conflict", "open and save the latest recovery kit", reason="setup_kit_changed")
+            if self.svc.screen.desktop_programs_offered():
+                # A setup browser credential must stop at the kit. The desktop sign-in creates a new
+                # credential, even if its compositor needs time to put the lock up after this commit.
+                now = self.svc.now()
+                db.execute(update(SessionRow).where(
+                    SessionRow.user_id == user.id, SessionRow.transport == "cookie", SessionRow.screen.is_(True),
+                    SessionRow.revoked_at.is_(None), SessionRow.id != (self.svc.screen.seat_session or ""),
+                ).values(locked_at=now, page_locked_at=now, screen_app_epoch=None))
         path = self.svc.cfg.recovery_key_file
         try:
             if self.disk_key_fd is not None:

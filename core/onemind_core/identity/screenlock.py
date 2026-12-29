@@ -441,7 +441,15 @@ class ScreenLock:
             if user is None:
                 if self.seat_session:
                     return {"pending": pending, "state": "ended", "end": self.desktop_end_nonce}
-                return {"pending": pending, "state": "waiting", **fallback}
+                # A desktop which was opened for setup has to return to the native lock once
+                # the first owner saves the recovery kit. The watcher reads committed state,
+                # including when setup finished on the LAN or the gateway restarted.
+                enrolled = self.svc.repo.one(select(UserRow.id).where(
+                    UserRow.role == "owner", UserRow.disabled.is_(False), UserRow.setup_pending.is_(False),
+                    UserRow.password_hash.is_not(None),
+                ).limit(1)) is not None
+                return {"pending": pending, "state": "waiting", **fallback,
+                        **({"enrolled": True} if enrolled else {})}
             aged = not self.svc._session_live(row, now)
             locked = aged or row.locked_at is not None or row.page_locked_at is not None
             result = {"pending": pending, "profile": self.seat_profile, "person_id": user.id, "person": self._name(user),
@@ -502,6 +510,14 @@ class ScreenLock:
         from ..display import DisplaySettings, load
 
         return self.svc.gw.settings.section(DisplaySettings).dir, load
+
+    def desktop_programs_offered(self) -> bool:
+        """The image's desktop publishes these before starting its dashboard. Cage does not."""
+        from ..display import DisplaySettings
+        from ..screenprograms import Programs
+
+        display = self.svc.gw.settings.section(DisplaySettings)
+        return bool(Programs(display.dir, display.session_dir, self.svc.now).offered())
 
     def lock_after(self) -> timedelta | None:
         """The owner's "lock after" minutes (Settings > Display); None when the owner chose never."""
