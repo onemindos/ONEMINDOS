@@ -298,3 +298,115 @@ it('opens the masked logs, links to no raw export and passes axe', async () => {
   await user.click(screen.getByRole('button', { name: 'Open masked system logs' }));
   expect(openLogs).toHaveBeenCalledOnce();
 });
+
+/** A pause the hub makes while its answer and every read after it get lost. */
+async function losePause(hub: ReturnType<typeof pauseHub>, user: ReturnType<typeof userEvent.setup>) {
+  hub.loseAnswer = true;
+  hub.answer = call => { if (call === 'GET /v1/stop' && hub.changes().length) throw new TypeError('fixture: offline'); return undefined; };
+  await user.click(await pauseButton());
+  await confirm(user, 'Pause apps');
+  expect(await screen.findByText(/^Not confirmed: .*may still take effect/)).toBeVisible();
+  hub.loseAnswer = false;
+  hub.answer = undefined;
+}
+const pauseKeys = (hub: ReturnType<typeof pauseHub>) => hub.changes().filter(one => one.call === 'POST /v1/stop').map(one => one.key);
+
+it('uses a new key for a new pause once the lost one showed up and was resumed', async () => {
+  const hub = pauseHub();
+  const user = mount();
+  await losePause(hub, user);
+  await user.click(screen.getByRole('button', { name: 'Check app state again' }));
+  await user.click(await resumeButton());
+  await confirm(user, 'Verify and resume');
+  expect(await screen.findByText(/^This pause ended\./)).toBeVisible();
+  await user.click(await pauseButton());
+  await confirm(user, 'Pause apps');
+  expect(await screen.findByText('Pause active. The hub confirmed 2 of 2 apps as switched off.')).toBeVisible();
+  const keys = pauseKeys(hub);
+  expect(keys).toHaveLength(2);
+  expect(keys[1]).not.toBe(keys[0]);
+  expect(hub.stops.map(one => [one.id, one.active])).toEqual([['stop_new_2', true]]);
+});
+
+it('says that the lost pause already ended when it was resumed elsewhere, and then pauses with a new key', async () => {
+  const hub = pauseHub();
+  const user = mount();
+  await losePause(hub, user);
+  hub.resumed('stop_new');
+  await user.click(screen.getByRole('button', { name: 'Check app state again' }));
+  await waitFor(async () => expect(await pauseButton()).toBeEnabled());
+  await user.click(await pauseButton());
+  await confirm(user, 'Pause apps');
+  expect(await screen.findByText(/^Not paused: .*earlier pause.*already ended/)).toBeVisible();
+  expect(screen.queryByText(/may still take effect/)).toBeNull();
+  expect(hub.stops).toEqual([]);
+  await user.click(await pauseButton());
+  await confirm(user, 'Pause apps');
+  expect(await screen.findByText(/^Pause active\./)).toBeVisible();
+  const keys = pauseKeys(hub);
+  expect(keys).toHaveLength(3);
+  expect(keys[1]).toBe(keys[0]); // still unanswered then
+  expect(keys[2]).not.toBe(keys[0]);
+  expect(hub.stops.map(one => one.id)).toEqual(['stop_new_2']);
+});
+
+it('keeps the key after an answer it cannot read', async () => {
+  const hub = pauseHub();
+  hub.answer = call => call === 'POST /v1/stop' ? Response.json({ surprise: true }) : undefined;
+  const user = mount();
+  await user.click(await pauseButton());
+  await confirm(user, 'Pause apps');
+  expect(await screen.findByText(/^Not confirmed: .*may still take effect/)).toBeVisible();
+  hub.answer = undefined;
+  await user.click(await pauseButton());
+  await confirm(user, 'Pause apps');
+  expect(await screen.findByText(/^Pause active\./)).toBeVisible();
+  const keys = pauseKeys(hub);
+  expect(keys).toHaveLength(2);
+  expect(keys[1]).toBe(keys[0]);
+});
+
+it('warns before the change that open windows of an installed browser app can close for everyone', async () => {
+  const hub = pauseHub({ apps: [{ ...app('firefox'), name: 'Firefox', browser: true }] });
+  const user = mount();
+  const button = await pauseButton();
+  const card = screen.getByRole('region', { name: 'Pause installed apps' });
+  expect(card).toHaveTextContent(/installed browser app.*can close its open windows for everyone.*may be lost/);
+  expect(card).toHaveTextContent(/separate browser that AI agents use/);
+  expect(card).toHaveTextContent(/AI agent installed as an app is paused/);
+  expect(card).not.toHaveTextContent(/does not touch[^.]*(browser sessions|virtual machines, AI agents)/);
+  await user.click(button);
+  expect(await screen.findByRole('alertdialog')).toHaveTextContent(/browser app.*windows.*close for everyone.*may be lost/);
+  expect(hub.changes()).toEqual([]);
+});
+
+it('links to no Stop page outside the Spaces desktop and says where to review it', async () => {
+  pauseHub({ stops: [stop('stop_wide', { kind: 'everything' }, { level: 'freeze' }), stop('stop_named', { kind: 'app', id: 'beta' })] });
+  mount();
+  expect(await screen.findByText(/A Stop of everything is active\. .*Switch to the Spaces desktop/)).toBeVisible();
+  expect(screen.getByText(/Stopped by name: Example beta\..*Switch to the Spaces desktop/)).toBeVisible();
+  expect(screen.queryAllByRole('link').filter(link => link.getAttribute('href') === '/stop')).toEqual([]);
+});
+
+it('sends an app in an unknown state to its own Stop before the group pause', async () => {
+  const hub = pauseHub({ apps: [app('alpha'), app('odd', 'unknown')] });
+  const user = mount();
+  const left = within(await screen.findByRole('region', { name: 'Apps left out' }));
+  expect(left.getByRole('link', { name: 'Review Stop for Example odd' })).toHaveAttribute('href', '/installed/odd');
+  expect(left.getByRole('link', { name: 'Approvals' })).toHaveAttribute('href', '/approvals');
+  expect(left.getByText(/before the group pause/)).toBeVisible();
+  expect(left.getByText(/If that Stop fails/)).toBeVisible();
+  await user.click(await pauseButton());
+  expect(await screen.findByRole('alertdialog')).toHaveTextContent(/State unknown, so not paused: Example odd\./);
+  await confirm(user, 'Cancel');
+  hub.stops = [stop('stop_a')];
+  await user.click(screen.getByRole('button', { name: 'Check app state again' }));
+  expect(await left.findByText(/An active Stop holds its approval\. Resume that Stop first\./)).toBeVisible();
+  expect(hub.changes()).toEqual([]);
+});
+
+it('says how to go on when the Stop of a failed app fails too', async () => {
+  pauseHub({ apps: [app('alpha'), app('broken', 'failed')] });
+  mount();
+  expect(within(await screen.findByRole('region', { name: 'Failed apps' })).getByText(/If that Stop fails, the app stays failed: .*again.*remove/)).toBeVisible();
+});

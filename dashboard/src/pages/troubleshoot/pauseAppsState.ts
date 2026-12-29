@@ -71,6 +71,8 @@ export const isWide = (hold: Hold) => hold.kind === 'everything' && hold.level !
 /** What the group hold takes: exactly the apps the hub calls installed. */
 export const eligible = (now: Snapshot) => now.apps.filter(app => app.status === 'installed');
 export const failed = (now: Snapshot) => now.apps.filter(app => app.status === 'failed');
+/** Left alone by the group hold as well, although the app may still run. Its own Stop is allowed (core/onemind_core/lifecycle.py). */
+export const unknown = (now: Snapshot) => now.apps.filter(app => app.status === 'unknown');
 /** The apps the group hold leaves alone, each with the reason. */
 export function excluded(now: Snapshot): { app: AppRow; why: string }[] {
   return now.apps.filter(app => app.status !== 'installed' && app.status !== 'failed').map(app => ({
@@ -90,7 +92,7 @@ const names = (apps: AppRow[]) => apps.map(app => app.name).join(', ');
 /** Why the apps cannot be paused as a group now; undefined when they can. */
 export function pauseBlocked(now: Snapshot): string | undefined {
   if (now.holds.some(isGroup)) return 'The installed apps already have a group pause. Resume it before you start another.';
-  if (now.holds.some(isWide)) return 'A Stop of everything already covers the apps. Review it on the Stop page.';
+  if (now.holds.some(isWide)) return 'A Stop of everything already covers the apps. Review and resume that one first.';
   const broken = failed(now);
   if (broken.length) return `Failed: ${names(broken)}. Each failed app needs its own approved Stop first. The group pause would skip it and then hold that approval.`;
   if (!eligible(now).length) return 'No installed app can be paused now.';
