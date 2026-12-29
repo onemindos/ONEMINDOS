@@ -59,6 +59,7 @@ packages = ["onemind_core"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
+  "disposable_sqlite: the settings database is scratch and carries no retained evidence",
   "nats: needs a reachable NATS server (ONEMIND_TEST_NATS_URL)",
   "postgres: needs a reachable PostgreSQL (ONEMIND_TEST_DB_URL)",
   "default_exposure: keep the real default (every agent and plugin is exposed until the owner declares otherwise)",

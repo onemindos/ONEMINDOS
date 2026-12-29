@@ -7,6 +7,7 @@ IMAGE     ?= onemind-core:dev
 # `PYTEST_ARGS="-n auto --dist loadgroup --durations=20"` (pytest-xdist on every core, CI-03 #228);
 # the same works locally on any machine with more than one core. Until 2026-11-25 `test` dropped
 # these flags, so every CI shard ran on one core (a PostgreSQL shard took 57 of its 60 minutes).
+# Add --discard-passing-sqlite to release marked SQLite scratch after a clean serial run.
 PYTEST_ARGS ?=
 PLATFORMS ?= linux/amd64,linux/arm64
 REPO_ROOT := $(abspath $(CURDIR)/..)
@@ -18,6 +19,7 @@ DIST_DIR  ?= $(if $(wildcard $(REPO_ROOT)/dashboard/dist/index.html),$(REPO_ROOT
 
 help:
 	@echo "make -C core test              unit + contract tests (SQLite, no NATS)"
+	@echo "  PYTEST_ARGS=--discard-passing-sqlite  release marked databases after a clean serial run"
 	@echo "make -C core test-integration  same suite on PostgreSQL + a real NATS (needs Docker)"
 	@echo "make -C core run               gateway on 127.0.0.1:8080 (noop executor, dev tokens)"
 	@echo "make -C core audit-verify      check the hash chain of ./data/audit.jsonl"
@@ -28,14 +30,14 @@ sync:
 	uv sync --python $(PY)
 
 test: sync
-	uv run pytest -q $(PYTEST_ARGS)
+	uv run python -m test_runner -q $(PYTEST_ARGS)
 
 test-integration: sync
 	docker run -d --rm -p 14222:4222 --name onemind-core-it-nats nats:2.10-alpine
 	docker run -d --rm -p 15432:5432 -e POSTGRES_PASSWORD=test -e POSTGRES_DB=onemind --name onemind-core-it-pg postgres:17-alpine
 	sleep 5
 	ONEMIND_TEST_DB_URL=postgresql://postgres:test@127.0.0.1:15432/onemind \
-	ONEMIND_TEST_NATS_URL=nats://127.0.0.1:14222 uv run pytest -q $(PYTEST_ARGS); rc=$$?; \
+	ONEMIND_TEST_NATS_URL=nats://127.0.0.1:14222 uv run python -m test_runner -q $(PYTEST_ARGS); rc=$$?; \
 	docker rm -f onemind-core-it-nats onemind-core-it-pg >/dev/null; exit $$rc
 
 run: sync

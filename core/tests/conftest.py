@@ -268,13 +268,17 @@ def fresh_scans(settings) -> None:
 
 
 @pytest.fixture
-def settings(tmp_path: Path, clock) -> Settings:
+def settings(tmp_path: Path, clock, request) -> Settings:
     apps = tmp_path / "apps"
     shutil.copytree(FIXTURES / "apps", apps)
     # §10.3: installs need a passing scan newer than 7 days. Every valid fixture app gets one.
     for app_id in ("uptime-kuma", "whoami", "hermes-like", "vault-like"):
         write_scan(apps / app_id, clock.now - timedelta(days=1))
     db_url = os.environ.get("ONEMIND_TEST_DB_URL")
+    sqlite = tmp_path / "onemind.db"
+    if not db_url and request.node.get_closest_marker("disposable_sqlite"):
+        if runner := request.config.pluginmanager.get_plugin("onemind-test-runner"):
+            sqlite = runner.database(sqlite)
     if db_url:
         # Run the whole suite against PostgreSQL (BD-04): start every test from empty tables.
         from onemind_core.ledger import Base, make_engine
@@ -284,7 +288,7 @@ def settings(tmp_path: Path, clock) -> Settings:
         engine.dispose()
     return Settings(
         tokens_file=EXAMPLES / "tokens.example.yaml",
-        db_url=db_url or f"sqlite:///{tmp_path / 'onemind.db'}",
+        db_url=db_url or f"sqlite:///{sqlite}",
         apps_dir=apps,
         dashboard_dist=FIXTURES / "dist",
         executor="noop",
