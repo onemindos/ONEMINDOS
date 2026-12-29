@@ -3,6 +3,7 @@
 
 import json
 import os
+import shutil
 import stat
 import sys
 import tempfile
@@ -54,6 +55,8 @@ class CoreTestRun:
         self.passed = Counter()
         self.clean = True
         self.finished = False
+        self.report_destination = None
+        self.published_report = None
 
     @pytest.hookimpl(wrapper=True, tryfirst=True)
     def pytest_cmdline_main(self, config):
@@ -65,6 +68,20 @@ class CoreTestRun:
 
     @pytest.hookimpl(tryfirst=True)
     def pytest_configure(self, config):
+        if xmlpath := config.getoption("xmlpath", None):
+            # Use the same expansion as pytest's JUnit plugin after all of
+            # pytest's option sources have been parsed.
+            self.report_destination = Path(os.path.expanduser(os.path.expandvars(xmlpath))).absolute()
+            if os.path.lexists(self.report_destination):
+                self.report_destination = None
+                raise pytest.UsageError("refusing to overwrite an existing JUnit output")
+            try:
+                parent = self.report_destination.parent
+                parent.mkdir(parents=True, exist_ok=True)
+                self.report_parent = parent.resolve(strict=True)
+                self.report_parent_identity = self.report_parent.stat()
+            except OSError as exc:
+                raise pytest.UsageError(f"cannot prepare JUnit output: {exc}") from exc
         # pytest's stock factory clears a supplied base at first use. Give it
         # only an absent child of a freshly created private directory.
         requested = config.getoption("basetemp")
@@ -74,6 +91,8 @@ class CoreTestRun:
             parent = parent.resolve(strict=True)
             if parent == parent.parent:
                 raise pytest.UsageError("the test run requires a temporary parent below the filesystem root")
+            if os.path.expandvars(str(parent)) != str(parent):
+                raise pytest.UsageError("the temporary parent must not expand environment variables")
             self.root = Path(tempfile.mkdtemp(prefix="onemind-test-", dir=parent))
         except OSError as exc:
             raise pytest.UsageError(f"cannot create a private test run: {exc}") from exc
@@ -87,17 +106,46 @@ class CoreTestRun:
             and config.getoption("dist", "no") == "no"
             and not os.environ.get("ONEMIND_PROPERTY_ARTIFACTS")
         )
-        if self.enabled:
+        if self.enabled or self.report_destination:
             self.evidence = self.root / "evidence"
             self.evidence.mkdir(mode=0o700)
             self.evidence_identity = self.evidence.lstat()
-            xmlpath = config.getoption("xmlpath", None)
-            self.junit = Path(xmlpath).absolute() if xmlpath else self.evidence / "junit.xml"
-            # Existing explicit reports can still be written by pytest. Only
-            # a newly created report can authorize this launcher's release.
-            self.clean = not os.path.lexists(self.junit)
-            if not xmlpath:
-                config.option.xmlpath = str(self.junit)
+            self.junit = self.evidence / "junit.xml"
+            config.option.xmlpath = str(self.junit)
+
+    def publish_report(self, status):
+        if self.report_destination is None or status == pytest.ExitCode.USAGE_ERROR:
+            return status
+        try:
+            if not os.path.samestat(self.evidence.lstat(), self.evidence_identity):
+                raise OSError("private evidence directory changed")
+            fd = os.open(self.junit, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as source:
+                if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+                    raise OSError("private JUnit output is not a regular file")
+                self._copy_report(source)
+        except OSError as exc:
+            print(f"OneMind JUnit publication failed: {exc}", file=sys.stderr)
+            return status if status != pytest.ExitCode.OK else pytest.ExitCode.INTERNAL_ERROR
+        return status
+
+    def _copy_report(self, source):
+        if self.report_destination.parent.resolve(strict=True) != self.report_parent:
+            raise OSError("JUnit output directory changed")
+        directory = os.open(self.report_parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            if not os.path.samestat(os.fstat(directory), self.report_parent_identity):
+                raise OSError("JUnit output directory changed")
+            fd = os.open(self.report_destination.name,
+                         os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600,
+                         dir_fd=directory)
+            with os.fdopen(fd, "wb") as target:
+                shutil.copyfileobj(source, target)
+                target.flush()
+                os.fsync(target.fileno())
+                self.published_report = os.fstat(target.fileno())
+        finally:
+            os.close(directory)
 
     def database(self, fallback):
         if (
@@ -137,6 +185,8 @@ class CoreTestRun:
         ):
             return
         try:
+            if self.report_destination and self.report_destination.lstat() != self.published_report:
+                return
             if (
                 self.root.resolve(strict=True) != self.root
                 or not os.path.samestat(self.root.lstat(), self.root_identity)
@@ -188,6 +238,7 @@ def main():
     try:
         status = pytest.main(options + ["-o", "tmp_path_retention_policy=all"] + args[separator:],
                              plugins=[run])
+        status = run.publish_report(status)
         run.release(status)
         return status
     finally:

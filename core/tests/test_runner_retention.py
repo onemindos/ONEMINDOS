@@ -68,7 +68,7 @@ def test_linked(database, tmp_path):
 @pytest.mark.parametrize(("case", "expected"), [
     ("passing", 0), ("baseline", 0), ("call", 1), ("setup", 1), ("teardown", 1),
     ("interrupt", 2), ("foreign", 0), ("replaced", 0), ("linked", 0),
-    ("worker", 0), ("property-report", 0), ("previous-report", 0), ("missing-report", 0),
+    ("worker", 0), ("property-report", 0), ("missing-report", 0),
 ])
 def test_core_launcher_keeps_evidence(tmp_path, case, expected):
     probe = tmp_path / "test_probe.py"
@@ -82,8 +82,6 @@ def test_core_launcher_keeps_evidence(tmp_path, case, expected):
     numbered.mkdir(parents=True)
     (numbered / "sentinel").write_bytes(b"earlier numbered run")
     report = tmp_path / "junit.xml"
-    if case == "previous-report":
-        report.write_text("<previous/>")
     env = {
         "PATH": os.environ["PATH"], "PYTHONPATH": str(CORE), "TMPDIR": str(tmp_path),
         "HOME": str(tmp_path), "PYTHONDONTWRITEBYTECODE": "1",
@@ -127,3 +125,48 @@ def test_core_launcher_keeps_evidence(tmp_path, case, expected):
             assert list(run.glob("pytest/popen-gw*/test_*/*sqlite"))
         if case == "property-report":
             assert (property_root / "shard.json").read_text() == '{"property_tests": 0}'
+
+
+@pytest.mark.parametrize("option_source", ["cli", "environment", "ini"])
+def test_refuses_expanded_existing_junit(tmp_path, option_source):
+    report = tmp_path / "previous.xml"
+    report.write_bytes(b"protected prior report")
+    (tmp_path / "test_probe.py").write_text("def test_must_not_run(): assert False\n")
+    config = tmp_path / "pytest.ini"
+    config.write_text("[pytest]\n")
+    env = {"PATH": os.environ["PATH"], "PYTHONPATH": str(CORE), "TMPDIR": str(tmp_path),
+           "HOME": str(tmp_path), "PYTHONDONTWRITEBYTECODE": "1"}
+    command = [sys.executable, "-m", "test_runner", "-c", str(config), "-p", "no:cacheprovider"]
+    if option_source == "cli":
+        command += ["--junitxml=~/previous.xml"]
+    elif option_source == "environment":
+        env["PYTEST_ADDOPTS"] = "--junitxml=$HOME/previous.xml"
+    else:
+        config.write_text("[pytest]\naddopts = --junitxml=${HOME}/previous.xml\n")
+    completed = subprocess.run(command, cwd=tmp_path, env=env, capture_output=True, text=True, timeout=45)
+    assert completed.returncode == 4, completed.stdout + completed.stderr
+    assert "refusing to overwrite" in completed.stderr
+    assert report.read_bytes() == b"protected prior report"
+    assert not list(tmp_path.glob("onemind-test-*"))
+
+
+def test_refuses_junit_created_during_the_run(tmp_path):
+    probe = tmp_path / "test_probe.py"
+    probe.write_text(
+        "from pathlib import Path\n"
+        "def test_create_report():\n"
+        "    Path('report.xml').write_bytes(b'other writer')\n"
+    )
+    config = tmp_path / "pytest.ini"
+    config.write_text("[pytest]\n")
+    env = {"PATH": os.environ["PATH"], "PYTHONPATH": str(CORE), "TMPDIR": str(tmp_path),
+           "HOME": str(tmp_path), "PYTHONDONTWRITEBYTECODE": "1"}
+    result = subprocess.run(
+        [sys.executable, "-m", "test_runner", "-c", str(config), "-p", "no:cacheprovider",
+         "--junitxml", "report.xml", str(probe)],
+        cwd=tmp_path, env=env, capture_output=True, text=True, timeout=45,
+    )
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert (tmp_path / "report.xml").read_bytes() == b"other writer"
+    private_report, = tmp_path.glob("onemind-test-*/evidence/junit.xml")
+    assert ET.parse(private_report).getroot().tag == "testsuites"

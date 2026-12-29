@@ -8,6 +8,8 @@ for about 50 minutes before the required firewall and battery steps.
 """
 import importlib.util
 import re
+import shlex
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -41,8 +43,17 @@ class CoreShards(unittest.TestCase):
         mk = (ROOT / "core" / "Makefile").read_text(encoding="utf-8")
         recipe = re.search(r"^test: sync\n((?:\t.*\n)+)", mk, re.M)
         self.assertIsNotNone(recipe, "core/Makefile has no `test: sync` target")
-        self.assertIn("pytest", recipe.group(1))
         self.assertIn("$(PYTEST_ARGS)", recipe.group(1), "ci-core's -n auto would be dropped again")
+        expanded = subprocess.check_output(
+            ["make", "-C", "core", "-n", "-o", "sync", "test",
+             "PYTEST_ARGS=-n 2 --dist loadgroup --durations=20"],
+            cwd=ROOT, text=True,
+        )
+        commands = [shlex.split(line) for line in expanded.splitlines()]
+        self.assertIn(
+            ["uv", "run", "python", "-m", "test_runner", "-q", "-n", "2",
+             "--dist", "loadgroup", "--durations=20"], commands,
+        )
 
     def test_both_backends_run_xdist_on_their_shard(self):
         jobs = load("ci-core.yml")["jobs"]
