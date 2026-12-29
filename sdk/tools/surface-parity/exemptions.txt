@@ -339,6 +339,9 @@ group screen-keys-at-box issue=#1232 WO-71: a press of a brightness key on the b
 dashboard system.screen_keys.press screen-keys-at-box
 cli system.screen_keys.press screen-keys-at-box
 
+group sound-output-page issue=#1232 WO-91: the box's own sound output, read only. The hub reads it first; the Sound page in Settings that shows it is its own change (WO-109), and this line goes away with it.
+dashboard system.sound.get sound-output-page
+
 group screen-people-at-box issue=#1232 WO-72: the names on the box's own sign-in screen go to programs of that screen's own account only (loopback, no web page). The route answers 404 to a dashboard tab on purpose, so no dashboard caller can exist.
 dashboard auth.screen.people screen-people-at-box
 
