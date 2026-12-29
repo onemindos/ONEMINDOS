@@ -355,15 +355,15 @@ func wifiProtected(ctx context.Context) bool {
 	return ok
 }
 
-func wifiPolicy(ctx context.Context, iface, zone string) bool {
+func wifiPolicy(ctx context.Context, iface, zone string) (bool, bool) {
 	cards, ok := wifiHomeCards(ctx)
 	if !ok {
-		return false
+		return false, false
 	}
 	for _, card := range cards {
 		if card == iface {
-			return zone == "home"
+			return zone == "home", true
 		}
 	}
-	return zone == "away"
+	return zone == "away", true
 }

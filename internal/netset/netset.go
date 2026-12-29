@@ -200,7 +200,8 @@ type Manager struct {
 	Now              func() time.Time
 	Log              *slog.Logger
 	WiFiProtected    func(context.Context) bool
-	WiFiPolicy       func(context.Context, string, string) bool
+	WiFiPolicy       func(context.Context, string, string) (matches, known bool)
+	WiFiPeerSupports func(context.Context, string, string) bool
 	WiFiPeerVerified func(context.Context, WiFiChange) bool
 	wifi             *wifiTrial
 	wifiDial         func(context.Context) (nmWiFi, error)

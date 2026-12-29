@@ -41516,7 +41516,9 @@
               "recovering",
               "rolled_back",
               "recovery_unverified",
-              "connection_lost"
+              "connection_lost",
+              "connection_unverified",
+              "observing"
             ],
             "title": "Result",
             "type": "string"
@@ -41628,6 +41630,17 @@
           "interface": {
             "title": "Interface",
             "type": "string"
+          },
+          "join_zones": {
+            "items": {
+              "enum": [
+                "home",
+                "away"
+              ],
+              "type": "string"
+            },
+            "title": "Join Zones",
+            "type": "array"
           },
           "name": {
             "title": "Name",

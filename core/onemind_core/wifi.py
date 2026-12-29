@@ -34,6 +34,7 @@ class WiFiNetwork(BaseModel):
     profile: str = ""
     zone: Zone | None = None
     connected: bool
+    join_zones: list[Zone] = Field(default_factory=list)
 
 
 class WiFiChange(BaseModel):
@@ -44,7 +45,7 @@ class WiFiChange(BaseModel):
     deadline: datetime
     zone: Zone
     can_keep: bool = False
-    result: Literal["pending_confirmation", "connected", "connected_unsaved", "recovering", "rolled_back", "recovery_unverified", "connection_lost"]
+    result: Literal["pending_confirmation", "connected", "connected_unsaved", "recovering", "rolled_back", "recovery_unverified", "connection_lost", "connection_unverified", "observing"]
 
 
 class WiFiView(BaseModel):
@@ -76,7 +77,7 @@ class WiFiService:
         self.last_rollback: str | None = None
         self.secrets: dict[str, tuple[SecretStr, Timer]] = {}
         gw.actions.register_type(ACTION, FeatureAction(
-            "actuate", self.run, frozenset(), owner_passkey=True, background=True,
+            "actuate", self.run, frozenset(), owner_passkey=True, background=True, check=self.check_approval,
             release=lambda action: self.drop_secret(action.id),
         ))
 
@@ -97,18 +98,37 @@ class WiFiService:
             saved[1].cancel()
             return saved[0]
 
-    def request(self, principal: Principal, req: WiFiJoin) -> tuple[dict, bool]:
+    def check_target(self, interface: str, ap: str, name: str, security: str, zone: str, profile: str) -> None:
         view = self.view()
+        if view.recovery_pending or (view.change is not None and view.change.result in
+                                     ("pending_confirmation", "recovering", "observing", "recovery_unverified")):
+            raise ApiError(409, "conflict", "The previous connection has not been verified.", reason="change_pending")
         if not view.can_join:
             raise ApiError(409, "conflict", view.message or "Wi-Fi cannot be changed here.", reason="wifi_unavailable")
-        if view.change is not None and view.change.result in ("pending_confirmation", "recovering"):
-            raise ApiError(409, "conflict", "Wait for the current Wi-Fi trial to finish.", reason="change_pending")
-        key = (req.interface, req.ap, req.name, req.security)
+        key = (interface, ap, name, security)
         found = next((n for n in view.networks if (n.interface, n.ap, n.name, n.security) == key), None)
         if found is None:
             raise ApiError(409, "conflict", "That network is out of reach or changed. Look again.", reason="network_disappeared")
-        if req.profile and (req.profile != found.profile or req.zone != found.zone):
+        if zone not in found.join_zones:
+            raise ApiError(409, "conflict", "An independent device cannot be verified on this adapter and zone.",
+                           reason="reachability_unavailable")
+        if profile and (profile != found.profile or zone != found.zone):
             raise ApiError(409, "conflict", "The saved connection changed. Select it again.", reason="profile_changed")
+
+    def check_approval(self, action) -> str | None:
+        try:
+            self.check_target(**action.params)
+        except ApiError as e:
+            return e.message
+        return None
+
+    def request(self, principal: Principal, req: WiFiJoin) -> tuple[dict, bool]:
+        try:
+            self.check_target(req.interface, req.ap, req.name, req.security, req.zone, req.profile)
+        except ApiError as e:
+            self.gw.audit.append("network.wifi.join_refused", principal.as_dict(), None,
+                                 {"interface": req.interface, "zone": req.zone, "reason": e.reason})
+            raise
         need_password = not req.profile and req.security != "open"
         password = req.password.get_secret_value() if req.password else ""
         if need_password:
@@ -140,6 +160,12 @@ class WiFiService:
 
     def run(self, action, finish) -> None:
         params = action.params
+        try:
+            self.check_target(**params)
+        except ApiError as e:
+            self.drop_secret(action.id)
+            finish(ExecResult("failed", e.message, steps=[{"step": "join Wi-Fi", "result": e.reason}]))
+            return
         secret = self.drop_secret(action.id)
         if not params["profile"] and params["security"] != "open" and secret is None:
             finish(ExecResult("failed", "The password expired or the gateway restarted. Request the join again and re-enter the password."))
@@ -162,7 +188,7 @@ class WiFiService:
             finish(ExecResult("failed", "Wi-Fi status could not be verified. Check Connections for recovery."))
             return
         message = ("Wi-Fi is active and ready to confirm in Connections." if change.can_keep else
-                   "Wi-Fi is active for this trial. The previous connection will return unless the new path can be verified.")
+                   "Wi-Fi is active for this trial. NetworkManager is scheduled to roll the trial back unless the new path can be verified.")
         finish(ExecResult("succeeded", message, steps=[{"step": "join Wi-Fi", "result": change.result}]))
 
     def keep(self, principal: Principal, action_id: str) -> WiFiChange:

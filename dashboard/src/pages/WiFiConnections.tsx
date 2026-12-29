@@ -28,11 +28,12 @@ function JoinForm({ client, network, onCancel, onFiled }: {
   const [zone, setZone] = useState<Zone | ''>(network.zone ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const zoneSupported = !!zone && !!network.join_zones?.includes(zone);
   const needsPassword = network.security !== 'open' && !network.profile;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (network.security === 'unsupported' || !zone || busy) return;
+    if (network.security === 'unsupported' || !zoneSupported || busy) return;
     const field = event.currentTarget.elements.namedItem('wifi-password') as HTMLInputElement | null;
     const password = field?.value;
     if (field) field.value = '';
@@ -55,16 +56,16 @@ function JoinForm({ client, network, onCancel, onFiled }: {
     <form onSubmit={(event) => void submit(event)} autoComplete="off">
       <p>This may interrupt the hub’s current connection. Your passkey is required after you submit this request.</p>
       {network.security === 'open' && <p>This network has no password. Nearby people may see unencrypted traffic.</p>}
-      {needsPassword && <p>
+      {needsPassword && zoneSupported && <p>
         <label>Wi-Fi password <input name="wifi-password" type="password" autoComplete="off" minLength={network.security === 'sae' ? 1 : 8} maxLength={64} required /></label>
       </p>}
       {network.profile ? <p>This connection is saved as {zone}.</p> :
         <p><label>Where are you connecting? <select value={zone} required onChange={(event) => setZone(event.target.value as Zone | '')}>
           <option value="">Choose the network’s location</option>
-          <option value="home">Home, on a trusted network</option>
-          <option value="away">Away, keep local access closed</option>
+          <option value="home" disabled={!network.join_zones?.includes('home')}>Home, on a trusted network</option>
+          <option value="away" disabled={!network.join_zones?.includes('away')}>Away, keep local access closed</option>
         </select></label></p>}
-      <Button type="submit" disabled={busy || !zone}>Request {network.profile ? 'reconnect' : 'join'}</Button>{' '}
+      <Button type="submit" disabled={busy || !zoneSupported}>Request {network.profile ? 'reconnect' : 'join'}</Button>{' '}
       <Button type="button" onClick={onCancel}>Cancel</Button>
       {error && <p role="alert">{error}</p>}
     </form>
@@ -74,6 +75,8 @@ function JoinForm({ client, network, onCancel, onFiled }: {
 const resultText: Record<Exclude<Change['result'], 'pending_confirmation'>, string> = {
   connected: 'Connected. The saved profile can reconnect when this network is in reach.',
   connected_unsaved: 'Connected for now. The profile could not be saved. Check the network before disconnecting.',
+  observing: 'The current Wi-Fi state is uncertain. OneMind is checking again. Keeping the trial is unavailable.',
+  connection_unverified: 'The last kept connection could not be checked. Refresh Wi-Fi status.',
   connection_lost: 'The Wi-Fi connection is no longer verified. Refresh Connections before retrying.',
   recovering: 'The trial failed. Wait for the rollback deadline, then refresh Connections.',
   rolled_back: 'The previous connection state has returned. Refresh and try again when ready.',
@@ -108,8 +111,7 @@ function Trial({ client, change, reload }: { client: OneMind; change: Change; re
           'The confirmation time ended. Refresh Connections to read back the previous connection.'}
       </p>
       {!change.can_keep ? <p>OneMind has no verified path from another device on this Wi-Fi connection. Keeping the trial is unavailable.</p> : <>
-      <p>From another device, open the hub and check that its Network page loads using {change.zone === 'home' ?
-        <>the new Wi-Fi address <strong>{change.address}</strong></> : 'the hub’s existing mesh address'}.</p>
+      <p>OneMind verified a separate device on this Wi-Fi connection. Wi-Fi address: <strong>{change.address}</strong>.</p>
       <p><label><input type="checkbox" checked={attested} onChange={(event) => setAttested(event.target.checked)} /> I verified the hub from another device.</label></p>
       <Button disabled={!attested || !left || busy} onClick={() => void keep()}>Keep Wi-Fi connection</Button>
       </>}
@@ -124,7 +126,12 @@ export function WiFiConnections({ client }: { client: OneMind }) {
   const [request, setRequest] = useState('');
   const [scanError, setScanError] = useState('');
   const [scanning, setScanning] = useState(false);
-  const change = view.data?.change;
+  const change = view.error ? undefined : view.data?.change;
+  const selectable = !view.error && view.data?.can_join && !view.data.recovery_pending && change?.result !== 'pending_confirmation';
+  const currentSelection = selectable && selected && view.data?.networks?.find(
+    n => n.ap === selected.ap && n.interface === selected.interface && n.name === selected.name &&
+      n.security === selected.security && n.profile === selected.profile && n.zone === selected.zone && !n.connected && n.join_zones?.length,
+  );
   const trialStarted = change?.action_id === request &&
     ['pending_confirmation', 'connected', 'connected_unsaved'].includes(change.result);
   const ordered = [...(view.data?.networks ?? [])].sort((a, b) =>
@@ -151,7 +158,7 @@ export function WiFiConnections({ client }: { client: OneMind }) {
 
   return (
     <Card as="article" title="Connections">
-      <p>Find and join a Wi-Fi network for this box.</p>
+      <p>See nearby Wi-Fi networks and the current connection.</p>
       <Button disabled={scanning} onClick={() => void scan()}>Look for networks</Button>{' '}
       <Button onClick={() => void view.reload()}>Refresh Wi-Fi status</Button>
       {scanError && <p role="alert">{scanError}</p>}
@@ -167,12 +174,12 @@ export function WiFiConnections({ client }: { client: OneMind }) {
             <bdi>{network.name}</bdi> · {strength(network.strength)} · {network.interface}
             {' · '}{network.connected ? 'Connected' : network.profile ? 'Saved' : network.security === 'open' ? 'Open' :
               network.security === 'unsupported' ? 'Security type unsupported' : 'Password required'}
-            {!network.connected && network.security !== 'unsupported' && view.data?.can_join && change?.result !== 'pending_confirmation' &&
+            {!network.connected && network.security !== 'unsupported' && selectable && !!network.join_zones?.length &&
               <>{' '}<Button size="sm" onClick={() => select(network)}>{network.profile ? 'Reconnect' : 'Select'} <bdi>{network.name}</bdi></Button></>}
           </li>
         ))}
       </ul>
-      {selected && <JoinForm key={selected.ap} client={client} network={selected} onCancel={() => select(null)}
+      {currentSelection && <JoinForm key={JSON.stringify([currentSelection.ap, currentSelection.join_zones])} client={client} network={currentSelection} onCancel={() => select(null)}
         onFiled={(id) => { setRequest(id); select(null); }} />}
     </Card>
   );

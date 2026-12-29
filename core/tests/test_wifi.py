@@ -31,6 +31,8 @@ JOIN = {**NETWORK, "zone": "home", "idempotency_key": "wifi-test"}
 def wifi_host():
     class Host:
         can_join = True
+        zones = ["home"]
+        profile = ""
         change = None
         approved = Event()
         calls = 0
@@ -54,7 +56,7 @@ def wifi_host():
             if self.path not in (PATH, PATH + "?scan=true"):
                 return self.send_doc(404, {})
             return self.send_doc(200, {"available": True, "can_join": host.can_join, "change": host.change,
-                                       "networks": [{**NETWORK, "strength": 85, "connected": bool(host.change)}]})
+                                       "networks": [{**NETWORK, "join_zones": host.zones, "profile": host.profile, "zone": "home" if host.profile else None, "strength": 85, "connected": bool(host.change)}]})
 
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
@@ -86,7 +88,8 @@ def wifi_host():
                 server.shutdown()
 
 
-def test_owner_passkey_wifi_and_independent_gateway_readback(settings, clock, wifi_host):
+@pytest.mark.parametrize("verifier_lost", [False, True])
+def test_owner_passkey_wifi_and_independent_gateway_readback(settings, clock, wifi_host, verifier_lost, monkeypatch):
     configured = replace(settings, sections={
         "identity": IdentitySettings(rp_id=RP_ID, origins=(ORIGIN,), cookie_secure=False),
         "net": NetSettings(host_socket=Path(wifi_host.path)),
@@ -106,9 +109,23 @@ def test_owner_passkey_wifi_and_independent_gateway_readback(settings, clock, wi
         assert refused.status_code == 401 and wifi_host.calls == 0
         opts = c.post(f"/v1/actions/{aid}/approve-options", headers=csrf(c))
         assert opts.status_code == 200, opts.text
+        dispatches = []
+        if verifier_lost:
+            monkeypatch.setattr(c.app.state.gateway.actions, "spawn", dispatches.append)
         approved = c.post(f"/v1/actions/{aid}/approve", headers=csrf(c),
                           json={"webauthn": key.assert_(opts.json()["challenge"], flat=True)})
         assert approved.status_code == 200, approved.text
+        if verifier_lost:
+            wifi_host.zones = []
+            assert len(dispatches) == 1
+            dispatches[0]()
+            assert wifi_host.calls == 0
+            records = audit(settings)
+            assert any(e["event"] == "action.approved" and e.get("action_id") == aid for e in records)
+            assert any(e["event"] == "action.failed" and e.get("action_id") == aid for e in records)
+            assert not any(e["event"] == "network.wifi.confirmed" for e in records)
+            assert wifi_host.password.encode() not in settings.audit_path.read_bytes()
+            return
         assert wifi_host.approved.wait(timeout=5)
         assert wifi_host.calls == 1 and wifi_host.used_password
         # A separate client queries this gateway while the simulated host reports the trial address.
@@ -151,3 +168,16 @@ def test_wifi_validation_errors_do_not_echo_request_input(settings, clock, wifi_
         response = c.post("https://localhost" + PATH + "/join", headers=OWNER,
                           json={**JOIN, wifi_host.password: "unknown field", "password": {"invalid": wifi_host.password}})
         assert response.status_code == 422 and wifi_host.password not in response.text
+
+@pytest.mark.parametrize("saved", [False, True])
+def test_wifi_refuses_wrong_zone_before_filing(settings, clock, wifi_host, saved):
+    if saved:
+        wifi_host.profile = "/org/freedesktop/NetworkManager/Settings/4"
+    with box(settings, clock, wifi_host.path, passkey=False) as c:
+        response = c.post("https://localhost" + PATH + "/join", headers=OWNER,
+                          json={**JOIN, "zone": "away", "profile": wifi_host.profile,
+                                **({} if saved else {"password": wifi_host.password})})
+        assert response.status_code == 409, response.text
+        assert response.json()["reason"] == "reachability_unavailable"
+        assert wifi_host.calls == 0
+        assert not any(e["event"] == "action.requested" for e in audit(settings))

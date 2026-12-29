@@ -152,7 +152,7 @@ it('a countdown that runs out is a rollback, never a confirmation', async () => 
 
 
 it('selects Wi-Fi on the real Settings route and sends the private field only in the join request', async () => {
-  const wifi = { interface: 'wlan-test', name: 'Synthetic Wi-Fi <b>', security: 'wpa-psk', strength: 78, connected: false,
+  const wifi = { interface: 'wlan-test', name: 'Synthetic Wi-Fi <b>', join_zones: ['home'], security: 'wpa-psk', strength: 78, connected: false,
     ap: '/org/freedesktop/NetworkManager/AccessPoint/7' };
   const marker = crypto.randomUUID();
   let passwordMatches = false;
@@ -171,13 +171,14 @@ it('selects Wi-Fi on the real Settings route and sends the private field only in
   }, '/settings/network');
   const user = userEvent.setup();
   await user.click(await screen.findByRole('button', { name: 'Select Synthetic Wi-Fi <b>' }));
+  expect(screen.queryByLabelText('Wi-Fi password')).not.toBeInTheDocument();
+  const request = screen.getByRole('button', { name: 'Request join' });
+  expect(request).toBeDisabled();
+  await user.selectOptions(screen.getByLabelText('Where are you connecting?'), 'home');
   const input = screen.getByLabelText('Wi-Fi password');
   expect(input).toHaveAttribute('type', 'password');
   expect(input).toHaveAttribute('autocomplete', 'off');
   await user.type(input, marker);
-  const request = screen.getByRole('button', { name: 'Request join' });
-  expect(request).toBeDisabled();
-  await user.selectOptions(screen.getByLabelText('Where are you connecting?'), 'home');
   await user.click(request);
   expect(await screen.findByRole('link', { name: 'Open Wi-Fi request in Approvals' })).toHaveAttribute('href', '/approvals?highlight=act-wifi');
   expect(screen.queryByLabelText('Wi-Fi password')).not.toBeInTheDocument();
@@ -223,4 +224,24 @@ it('requires independent reachability attestation before keeping a Wi-Fi trial',
   expect(calls.filter((c) => c.method !== 'GET')).toEqual([{
     method: 'POST', path: '/v1/network/wifi/keep', body: { action_id: 'act-wifi', verified_reachable: true },
   }]);
+});
+
+it('keeps discovery usable while refusing a saved reconnect without current verifier support', async () => {
+  const wifi = { interface: 'wlan-test', name: 'Saved fixture', security: 'wpa-psk', strength: 70,
+    connected: false, ap: '/org/freedesktop/NetworkManager/AccessPoint/7', profile: '/org/freedesktop/NetworkManager/Settings/4', zone: 'home' };
+  let supported = true;
+  const calls = mount(idle, c => c.path === '/v1/network/wifi' ? json({
+    available: true, can_join: supported, networks: [{ ...wifi, join_zones: supported ? ['home'] : [] }],
+    message: supported ? null : 'Switching Wi-Fi is unavailable here.',
+  }) : undefined);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'Reconnect Saved fixture' }));
+  expect(screen.getByRole('button', { name: 'Request reconnect' })).toBeEnabled();
+  supported = false;
+  await user.click(screen.getByRole('button', { name: 'Refresh Wi-Fi status' }));
+  expect(await screen.findByText('Switching Wi-Fi is unavailable here.')).toBeVisible();
+  expect(screen.queryByRole('button', { name: /reconnect/i })).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('Wi-Fi password')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Look for networks' })).toBeEnabled();
+  expect(calls.every(c => c.method === 'GET')).toBe(true);
 });

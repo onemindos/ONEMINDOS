@@ -8,18 +8,20 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 
 	"github.com/spf13/cobra"
 )
 
 type listedWiFi struct {
-	Interface string `json:"interface"`
-	AP        string `json:"ap"`
-	Name      string `json:"name"`
-	Security  string `json:"security"`
-	Profile   string `json:"profile"`
-	Zone      string `json:"zone"`
-	Connected bool   `json:"connected"`
+	Interface string   `json:"interface"`
+	AP        string   `json:"ap"`
+	Name      string   `json:"name"`
+	Security  string   `json:"security"`
+	Profile   string   `json:"profile"`
+	Zone      string   `json:"zone"`
+	Connected bool     `json:"connected"`
+	JoinZones []string `json:"join_zones,omitempty"`
 }
 
 type listedWiFiView struct {
@@ -72,6 +74,9 @@ func wifiCommands(a *App) *cobra.Command {
 		if err := c.Do(bg(), http.MethodGet, "/v1/network/wifi", nil, &view); err != nil {
 			return err
 		}
+		if !view.CanJoin {
+			return exitWith(ExitUsage, "reachability_unavailable", "Switching Wi-Fi is unavailable. Check Wi-Fi status in OneMind.")
+		}
 		for _, network := range view.Networks {
 			if network.Interface != args[0] || network.AP != args[1] || network.Security == "unsupported" {
 				continue
@@ -82,6 +87,9 @@ func wifiCommands(a *App) *cobra.Command {
 			}
 			if mark != "home" && mark != "away" {
 				return exitWith(ExitUsage, "usage", "Choose --zone home for a trusted network or --zone away for another network.")
+			}
+			if !slices.Contains(network.JoinZones, mark) {
+				return exitWith(ExitUsage, "reachability_unavailable", "No independent device can be verified on this adapter and zone.")
 			}
 			key := make([]byte, 16)
 			if _, err := rand.Read(key); err != nil {

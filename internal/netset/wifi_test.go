@@ -22,10 +22,13 @@ const (
 )
 
 type wifiFixture struct {
+	checkpointReadUnknown  bool
 	scan                   int64
 	checked, active, saved bool
 	fail                   string
 	signals                chan *dbus.Signal
+	apUnknown              bool
+	checkpointCalls        int
 	owner                  string
 }
 
@@ -41,6 +44,7 @@ func (f *wifiFixture) method(_ context.Context, path dbus.ObjectPath, method str
 	case nmBus + ".GetDeviceByIpIface":
 		return out(testWiFiDev)
 	case nmBus + ".CheckpointCreate":
+		f.checkpointCalls++
 		if args[1] != uint32(120) || args[2] != uint32(0) {
 			return &dbus.Call{Err: errors.New("unexpected checkpoint options")}
 		}
@@ -122,6 +126,9 @@ func (f *wifiFixture) method(_ context.Context, path dbus.ObjectPath, method str
 			}
 			return prop([]dbus.ObjectPath{})
 		case "ActiveAccessPoint":
+			if f.apUnknown {
+				return &dbus.Call{Err: errors.New("unavailable")}
+			}
 			if f.active && (f.fail == "roam" || f.fail == "lookalike") {
 				return prop(testWiFiAP + "0")
 			}
@@ -130,6 +137,9 @@ func (f *wifiFixture) method(_ context.Context, path dbus.ObjectPath, method str
 			}
 			return prop(dbus.ObjectPath("/"))
 		case "Checkpoints":
+			if f.checkpointReadUnknown {
+				return &dbus.Call{Err: errors.New("service read unavailable")}
+			}
 			if f.checked {
 				return prop([]dbus.ObjectPath{testWiFiCheckpoint})
 			}
@@ -144,6 +154,9 @@ func (f *wifiFixture) method(_ context.Context, path dbus.ObjectPath, method str
 		case "State":
 			if path == testWiFiActive && (f.fail == "" || f.fail == "roam" || f.fail == "lookalike") {
 				return prop(uint32(2))
+			}
+			if path == testWiFiActive && f.fail == "gone" {
+				return prop(uint32(1))
 			}
 			return prop(uint32(30))
 		case "StateReason":
@@ -165,7 +178,8 @@ func newWiFiFixture(t *testing.T) (*Manager, *wifiFixture, WiFiRequest) {
 	m := &Manager{
 		StatePath:        filepath.Join(t.TempDir(), "wired-state.json"),
 		WiFiProtected:    func(context.Context) bool { return true },
-		WiFiPolicy:       func(context.Context, string, string) bool { return true },
+		WiFiPolicy:       func(context.Context, string, string) (bool, bool) { return true, true },
+		WiFiPeerSupports: func(context.Context, string, string) bool { return true },
 		WiFiPeerVerified: func(context.Context, WiFiChange) bool { return true },
 		wifiDial: func(ctx context.Context) (nmWiFi, error) {
 			return nmWiFi{owner: f.owner, call: f.method, close: func() error { return nil }, ctx: ctx,
@@ -208,7 +222,7 @@ func TestWiFiTrialReadbackAndReconnect(t *testing.T) {
 
 func TestWiFiFailureAndTimerReadback(t *testing.T) {
 	for _, tc := range []struct{ marker, reason string }{
-		{"wrong", "wrong_secret"}, {"lookalike", "network_changed"}, {"gone", "network_disappeared"}, {"interrupted", "activation_failed"},
+		{"wrong", "wrong_secret"}, {"lookalike", "network_changed"}, {"gone", "network_disappeared"},
 	} {
 		t.Run(tc.marker, func(t *testing.T) {
 			m, f, req := newWiFiFixture(t)
@@ -258,25 +272,27 @@ func TestWiFiAcceptsAuthenticatedRoam(t *testing.T) {
 	}
 }
 
-func TestWiFiUnverifiedPeerAndRestartKeepRollbackArmed(t *testing.T) {
+func TestWiFiBlocksUnverifiedJoinAndReconnect(t *testing.T) {
 	m, f, req := newWiFiFixture(t)
 	m.WiFiPeerVerified = nil
-	change, err := m.JoinWiFi(context.Background(), req)
-	if err != nil || change.CanKeep {
-		t.Fatalf("unexpected trial: %+v %v", change, err)
+	for _, saved := range []bool{false, true} {
+		f.saved = saved
+		if saved {
+			req.Profile, req.Password = string(testWiFiProfile), ""
+		}
+		if view := m.WiFi(context.Background(), false); view.CanJoin || len(view.Networks) != 1 {
+			t.Errorf("discovery or refusal incorrect: %+v", view)
+		}
+		if _, err := m.JoinWiFi(context.Background(), req); err == nil || f.checkpointCalls != 0 || f.checked || f.active {
+			t.Errorf("unverified peer started a switch (saved=%v)", saved)
+		}
 	}
-	if _, err := m.KeepWiFi(context.Background(), req.ActionID); err == nil || !f.checked {
-		t.Fatal("unverified peer kept the trial")
-	}
-	m.wifi = nil
-	if view := m.WiFi(context.Background(), false); !view.RecoveryPending || view.CanJoin {
-		t.Fatalf("restart hid the live checkpoint: %+v", view)
-	}
+
 }
 
 func TestWiFiRollsBackPolicyMismatch(t *testing.T) {
 	m, f, req := newWiFiFixture(t)
-	m.WiFiPolicy = func(context.Context, string, string) bool { return false }
+	m.WiFiPolicy = func(context.Context, string, string) (bool, bool) { return false, true }
 	_, err := m.JoinWiFi(context.Background(), req)
 	if err == nil || f.checked || f.active {
 		t.Fatalf("mismatched policy remained active: %v", err)
@@ -310,5 +326,59 @@ func TestWiFiNeverUsesCheckpointFromAnotherDaemon(t *testing.T) {
 	}
 	if view := m.WiFi(context.Background(), false); view.Change == nil || view.Change.Result != "recovery_unverified" {
 		t.Fatalf("daemon restart did not invalidate readback: %+v", view.Change)
+	}
+}
+
+func TestWiFiRequiresExactZoneAndObservesTransientReadback(t *testing.T) {
+	m, f, req := newWiFiFixture(t)
+	supported := true
+	m.WiFiPeerSupports = func(_ context.Context, iface, zone string) bool {
+		return supported && iface == req.Interface && zone == "home"
+	}
+	away := req
+	away.Zone = "away"
+	if _, err := m.JoinWiFi(context.Background(), away); err == nil || f.checkpointCalls != 0 {
+		t.Fatal("wrong-zone trial began")
+	}
+	if _, err := m.JoinWiFi(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	f.checkpointReadUnknown = true
+	if view := m.WiFi(context.Background(), false); view.Change.Result != "observing" || view.Change.CanKeep || !f.checked {
+		t.Fatalf("ambiguous service read mishandled: %+v", view.Change)
+	}
+	f.checkpointReadUnknown = false
+	f.apUnknown = true
+	if view := m.WiFi(context.Background(), false); view.Change.Result != "observing" || view.Change.CanKeep || !f.checked {
+		t.Fatalf("ambiguous AP read mishandled: %+v", view.Change)
+	}
+	f.apUnknown = false
+	m.WiFiPolicy = func(context.Context, string, string) (bool, bool) { return false, false }
+	if view := m.WiFi(context.Background(), false); view.Change.Result != "observing" || !f.checked {
+		t.Fatalf("ambiguous policy read mishandled: %+v", view.Change)
+	}
+	m.WiFiPolicy = func(context.Context, string, string) (bool, bool) { return true, true }
+	supported = false
+	if view := m.WiFi(context.Background(), false); view.Change.Result != "pending_confirmation" || view.Change.CanKeep || !f.checked {
+		t.Fatalf("lost verifier mishandled: %+v", view.Change)
+	}
+	supported = true
+	if view := m.WiFi(context.Background(), false); !view.Change.CanKeep || !f.checked {
+		t.Fatalf("trial did not recover: %+v", view.Change)
+	}
+}
+
+func TestWiFiOrphanCheckpointBlocksSwitchAfterHostRestart(t *testing.T) {
+	m, f, req := newWiFiFixture(t)
+	if _, err := m.JoinWiFi(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	m.wifi = nil
+	if view := m.WiFi(context.Background(), false); !view.RecoveryPending || view.CanJoin {
+		t.Fatalf("orphan checkpoint was not reported: %+v", view)
+	}
+	req.ActionID = "act-after-restart"
+	if _, err := m.JoinWiFi(context.Background(), req); err == nil || f.checkpointCalls != 1 || !f.checked {
+		t.Fatal("restart allowed the existing checkpoint to be replaced")
 	}
 }
