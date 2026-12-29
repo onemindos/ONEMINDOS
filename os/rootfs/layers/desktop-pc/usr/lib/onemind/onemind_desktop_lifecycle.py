@@ -144,21 +144,66 @@ def cleanup_for_switch(env: dict[str, str]) -> bool:
         return False
 
 
-def cleanup_managed_work(directory, env, run=subprocess.run):
+def thunar_cgroup(env, run, root):
+    """Resolve the screen user manager's own Thunar group, even after a failed unit lost its group metadata."""
+    def show(*args):
+        result = run([*UNIT, "show", *args], env=env, timeout=1, check=False, capture_output=True, text=True)
+        if result.returncode:
+            raise OSError("user manager state is unavailable")
+        return result.stdout
+
+    manager = Path(show("--property=ControlGroup", "--value").strip())
+    if (not manager.is_absolute() or ".." in manager.parts
+            or manager.name != f"user@{os.getuid()}.service"):
+        raise ValueError("unexpected screen user manager cgroup")
+    parent = root / manager.relative_to("/")
+    group = parent / "app.slice/thunar.service"
+    expected = "/" + str(group.relative_to(root))
+    properties = dict(line.split("=", 1) for line in show(
+        "--property=KillMode,Slice,ControlGroup", "thunar.service",
+    ).splitlines())
+    if (properties.get("KillMode") != "control-group" or properties.get("Slice") != "app.slice"
+            or properties.get("ControlGroup") not in ("", expected)):
+        raise ValueError("unexpected Thunar unit configuration")
+    return group, parent
+
+
+def cgroup_empty(group, parent):
+    # Verify the delegated hierarchy is readable before interpreting a missing unit directory.
+    (parent / "cgroup.events").read_text(encoding="ascii")
+    try:
+        group.stat()
+    except FileNotFoundError:
+        return True
+    events = (group / "cgroup.events").read_text(encoding="ascii").splitlines()
+    return [line for line in events if line.startswith("populated ")] == ["populated 0"]
+
+
+def cleanup_managed_work(directory, env, run=subprocess.run, cgroups=Path("/sys/fs/cgroup")):
     generation = marker(directory / SCOPE)
     # Debian's FileManager D-Bus activation can own Thunar outside the managed seat slice.
     units = [f"onemind-seat-{generation}.slice"] if generation is not None else []
     units.append("thunar.service")
 
-    def inactive():
+    def stopped_states():
         state = run([*UNIT, "show", "--property=ActiveState", "--value", *units],
                     env=env, timeout=1, check=False, capture_output=True)
-        return state.returncode == 0 and state.stdout.split() == [b"inactive"] * len(units)
+        values = state.stdout.split()
+        return (state.returncode == 0 and len(values) == len(units)
+                and values[:-1] == [b"inactive"] * (len(units) - 1)
+                and values[-1] in (b"inactive", b"failed"))
 
-    was_inactive = inactive()
+    try:
+        group, parent = thunar_cgroup(env, run, cgroups)
+        was_empty = stopped_states() and cgroup_empty(group, parent)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
     stopped = run([*UNIT, "stop", *units], env=env, timeout=4, check=False, capture_output=True)
     # Even an inactive unit can have an activation job waiting to run.
-    if (stopped.returncode and not was_inactive) or not inactive():
+    try:
+        if (stopped.returncode and not was_empty) or not stopped_states() or not cgroup_empty(group, parent):
+            return False
+    except (OSError, ValueError, subprocess.SubprocessError):
         return False
     return run(DISCONNECT, env=env, timeout=4, check=False, capture_output=True).returncode == 0
 

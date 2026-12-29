@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Synthetic lifecycle checks. No compositor or user manager runs."""
 
+import os
 import runpy
 import subprocess
 import sys
@@ -18,6 +19,20 @@ LIVE = {"state": "live", "owner": True, "launch_generation": OLD}
 
 
 class Lifecycle(unittest.TestCase):
+    def thunar_manager(self, *answers, control_group="", kill_mode="control-group"):
+        manager = f"/user.slice/user-{os.getuid()}.slice/user@{os.getuid()}.service"
+        root = self.directory / "cgroups"
+        parent = root / manager.lstrip("/")
+        parent.mkdir(parents=True, exist_ok=True)
+        (parent / "cgroup.events").write_text("populated 1\n")
+        group = parent / "app.slice/thunar.service"
+        run = Mock(side_effect=[
+            Mock(returncode=0, stdout=f"{manager}\n"),
+            Mock(returncode=0, stdout=f"KillMode={kill_mode}\nSlice=app.slice\nControlGroup={control_group}\n"),
+            *answers,
+        ])
+        return root, group, run
+
     def test_an_aged_seat_covers_without_discarding_program_or_draft(self):
         seat = self.code["SeatEnd"](self.env)
         program = self.directory / "open-program"
@@ -45,12 +60,13 @@ class Lifecycle(unittest.TestCase):
         cleanup.assert_not_called()
 
     def test_a_fresh_desktop_has_no_previous_slice_but_still_closes_the_file_manager(self):
-        run = Mock(return_value=Mock(returncode=0, stdout=b"inactive\n"))
+        reply = Mock(returncode=0, stdout=b"inactive\n")
+        root, _, run = self.thunar_manager(reply, reply, reply, reply)
         cleanup = self.code["cleanup_managed_work"]
-        self.assertTrue(cleanup(self.directory, self.env, run))
+        self.assertTrue(cleanup(self.directory, self.env, run, root))
         unit = ["/usr/bin/systemctl", "--user"]
         read = [*unit, "show", "--property=ActiveState", "--value", "thunar.service"]
-        self.assertEqual([call.args[0] for call in run.call_args_list], [
+        self.assertEqual([call.args[0] for call in run.call_args_list[2:]], [
             read, [*unit, "stop", "thunar.service"], read, self.code["DISCONNECT"],
         ])
 
@@ -212,10 +228,10 @@ class Lifecycle(unittest.TestCase):
 
     def test_teardown_targets_the_old_scope_and_verifies_stop_and_disconnect(self):
         self.write("managed-app-scope", OLD)
-        run = Mock(side_effect=[Mock(returncode=0, stdout=b"active\n\nactive\n"), Mock(returncode=0),
-                                Mock(returncode=0, stdout=b"inactive\n\ninactive\n"), Mock(returncode=0)])
-        self.assertTrue(self.code["cleanup_managed_work"](self.directory, self.env, run))
-        commands = [call.args[0] for call in run.call_args_list]
+        root, _, run = self.thunar_manager(Mock(returncode=0, stdout=b"active\n\nactive\n"), Mock(returncode=0),
+                                           Mock(returncode=0, stdout=b"inactive\n\ninactive\n"), Mock(returncode=0))
+        self.assertTrue(self.code["cleanup_managed_work"](self.directory, self.env, run, root))
+        commands = [call.args[0] for call in run.call_args_list[2:]]
         scope = f"onemind-seat-{OLD}.slice"
         self.assertEqual(commands, [
             ["/usr/bin/systemctl", "--user", "show", "--property=ActiveState", "--value", scope, "thunar.service"],
@@ -226,17 +242,56 @@ class Lifecycle(unittest.TestCase):
 
     def test_teardown_stops_the_slice_even_if_the_manager_reports_it_inactive(self):
         self.write("managed-app-scope", OLD)
-        run = Mock(side_effect=[Mock(returncode=0, stdout=b"inactive\n\ninactive\n"), Mock(returncode=5),
-                                Mock(returncode=0, stdout=b"inactive\n\ninactive\n"), Mock(returncode=0)])
-        self.assertTrue(self.code["cleanup_managed_work"](self.directory, self.env, run))
-        self.assertEqual(run.call_args_list[1].args[0],
+        root, _, run = self.thunar_manager(Mock(returncode=0, stdout=b"inactive\n\ninactive\n"), Mock(returncode=5),
+                                           Mock(returncode=0, stdout=b"inactive\n\ninactive\n"), Mock(returncode=0))
+        self.assertTrue(self.code["cleanup_managed_work"](self.directory, self.env, run, root))
+        self.assertEqual(run.call_args_list[3].args[0],
                          ["/usr/bin/systemctl", "--user", "stop", f"onemind-seat-{OLD}.slice", "thunar.service"])
 
     def test_teardown_stays_incomplete_if_the_service_owned_file_manager_remains_active(self):
-        run = Mock(return_value=Mock(returncode=0, stdout=b"active\n"))
-        self.assertFalse(self.code["cleanup_managed_work"](self.directory, self.env, run))
-        self.assertEqual(run.call_count, 3)
+        active = Mock(returncode=0, stdout=b"active\n")
+        root, _, run = self.thunar_manager(active, Mock(returncode=0), active)
+        self.assertFalse(self.code["cleanup_managed_work"](self.directory, self.env, run, root))
+        self.assertEqual(run.call_count, 5)
         self.assertNotIn(self.code["DISCONNECT"], [call.args[0] for call in run.call_args_list])
+
+    def test_inactive_or_failed_thunar_with_a_lingering_child_blocks_cleanup(self):
+        for state in (b"inactive\n", b"failed\n"):
+            with self.subTest(state=state):
+                stopped = Mock(returncode=0, stdout=state)
+                root, group, run = self.thunar_manager(stopped, Mock(returncode=0), stopped)
+                group.mkdir(parents=True, exist_ok=True)
+                (group / "cgroup.events").write_text("populated 1\n")
+                self.assertFalse(self.code["cleanup_managed_work"](self.directory, self.env, run, root))
+                self.assertEqual(run.call_count, 5)
+
+    def test_failed_thunar_can_finish_when_its_group_is_empty_despite_a_stale_pid(self):
+        failed = Mock(returncode=0, stdout=b"failed\n")
+        root, group, run = self.thunar_manager(failed, Mock(returncode=5), failed, Mock(returncode=0))
+        group.mkdir(parents=True)
+        (group / "last-observed-pid").write_text("965\n")
+        (group / "cgroup.events").write_text("populated 0\n")
+        self.assertTrue(self.code["cleanup_managed_work"](self.directory, self.env, run, root))
+        self.assertEqual(run.call_args.args[0], self.code["DISCONNECT"])
+
+    def test_thunar_with_unreadable_membership_or_wrong_kill_mode_blocks_cleanup(self):
+        inactive = Mock(returncode=0, stdout=b"inactive\n")
+        for override in ({"kill_mode": "process"}, {"control_group": "/other.slice/thunar.service"}):
+            with self.subTest(override=override):
+                root, _, run = self.thunar_manager(inactive, **override)
+                self.assertFalse(self.code["cleanup_managed_work"](self.directory, self.env, run, root))
+                self.assertEqual(run.call_count, 2)
+        root, group, run = self.thunar_manager(inactive)
+        group.mkdir(parents=True)
+        self.assertFalse(self.code["cleanup_managed_work"](self.directory, self.env, run, root))
+
+    def test_thunar_override_is_loaded_only_by_the_screen_user_manager(self):
+        layer = ROOT / "desktop-pc/etc"
+        manager = layer / "systemd/system/user@965.service.d/20-onemind-screen-units.conf"
+        units = layer / "onemind/screen-user-units"
+        self.assertIn("Environment=SYSTEMD_UNIT_PATH=/etc/onemind/screen-user-units:", manager.read_text().splitlines())
+        self.assertIn("KillMode=control-group",
+                      (units / "thunar.service.d/20-onemind-seat.conf").read_text().splitlines())
 
     def test_launches_refused_while_switching_without_a_marker_and_during_ending(self):
         launch = self.launch["launch"]
