@@ -89,7 +89,9 @@ function LocalModel({ app }: { app: CatalogApp }) {
       void refreshObserved();
     }}>Check machine again</Button></p>}
     {request && !hub.actions.error && <p>Latest request <Link to={href.approval(request.id)}>{request.state.replaceAll('_', ' ')}</Link></p>}
-    <UnavailableActions reason="Lifecycle actions require a verified machine target" />
+    <UnavailableActions reason={report.error || report.data?.targeted_lifecycle !== 'unsupported'
+      ? 'Machine-scoped lifecycle support could not be verified'
+      : 'The provider cannot bind start or stop to a single machine'} />
     <p>Market handles installation and app lifecycle requests. Review the package and target before requesting a change.</p>
     <Link to={href.app(APP_ID)}>Review Ollama in Market</Link>
   </Card>;

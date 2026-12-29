@@ -17,7 +17,7 @@ function mount({ observedNode = INSTANCE.hub_node_id, custom = false, denied = f
       case '/v1/app-state':
         return Response.json({ source: 'kv', items: [{ app: 'ollama', node: observedNode, state: 'running' }] });
       case '/v1/apps/ollama/placement':
-        return Response.json({ fit: { nodes: [{ node_id: INSTANCE.hub_node_id, verdict: 'yes', reasons: [] }] } });
+        return Response.json({ targeted_lifecycle: 'unsupported', fit: { nodes: [{ node_id: INSTANCE.hub_node_id, verdict: 'yes', reasons: [] }] } });
       default:
         return Response.json({}, { status: 404 });
     }
@@ -49,6 +49,7 @@ it('registers one accessible Settings entry and reads the matching Market provid
   expect(within(nav).getByRole('link', { name: 'Optional Features' })).toHaveAttribute('aria-current', 'page');
   expect(await screen.findByText('Workload running according to the gateway')).toBeVisible();
   expect(await screen.findByText('Fits this hub')).toBeVisible();
+  expect(screen.getByRole('group', { name: 'The provider cannot bind start or stop to a single machine' })).toBeDisabled();
   expect(screen.getByRole('link', { name: 'Review Ollama in Market' })).toHaveAttribute('href', '/market/ollama');
   for (const action of ['Install', 'Enable', 'Permissions', 'Uninstall']) {
     const buttons = screen.getAllByRole('button', { name: action });
