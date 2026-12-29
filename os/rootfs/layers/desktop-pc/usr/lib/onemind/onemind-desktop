@@ -29,6 +29,7 @@ import onemind_screen_handoff as handoff  # noqa: E402
 OPEN = {"launchpad": "?kiosk=1&open=launchpad", "approvals": "approvals?kiosk=1", "spaces": "spaces?kiosk=1",
         "sign-out": "?kiosk=1&open=sign-out"}
 PANELS = {"controls": "desktop-panel", "stop": "desktop-stop"}
+SURFACES = (*PANELS, *OPEN)
 
 
 def open_url(target: str) -> str:
@@ -505,26 +506,52 @@ def browser_args(profile: Path, kiosk: bool, url: str = KIOSK_URL) -> list[str]:
             "--password-store=basic", f"--user-data-dir={profile}", *mode]
 
 
-def open_panel(target: str, env: dict[str, str], run=subprocess.run) -> int:
-    """Hand a fixed, display-only address to this seat's existing signed-in browser."""
-    if target not in PANELS or env.get("ONEMIND_DESKTOP_MODE") != "desktop":
+def request_surface(target: str, env: dict[str, str]) -> int:
+    """Ask the supervisor that owns this native seat's browser to show a fixed surface."""
+    if target not in SURFACES or env.get("ONEMIND_DESKTOP_MODE") != "desktop":
         return 1
     generation = require_live(env)
-    profile = Path(env["ONEMIND_DESKTOP_PROFILE"])
-    path = PANELS[target]
     try:
-        with seat_operation(env):
-            if (not matches_launch(env, generation) or not handoff.end_is_clear(env["ONEMIND_SCREEN_READY"])
-                    or not profile_browsers(profile) or not has_window("dashboard", env, "find")):
+        with seat_operation(env) as directory:
+            if not matches_launch(env, generation) or not handoff.end_is_clear(env["ONEMIND_SCREEN_READY"]):
                 return 1
-            action = ["/usr/bin/wlrctl", "toplevel", "focus", f"app_id:chrome-localhost__{path}-Default"]
-            if run(action, env=env, timeout=1, capture_output=True).returncode == 0:
-                return 0
-            address = KIOSK_URL.split("?", 1)[0] + path
-            args = [arg for arg in browser_args(profile, kiosk=False, url=address) if arg != "--start-maximized"]
-            return run(args, env=env, timeout=4, capture_output=True).returncode
-    except (OSError, subprocess.TimeoutExpired):
+            write_marker(directory / f"surface-{target}", generation)
+            return 0
+    except OSError:
         return 1
+
+
+def show_surface(profile: Path, browser, env: dict[str, str], run=subprocess.run) -> None:
+    """Use the browser the supervisor started. Chromium can rewrite its argv during native handoff."""
+    folder = profile.parent
+    for target in SURFACES:
+        request = folder / f"surface-{target}"
+        if not request.is_file():
+            continue
+        try:
+            with seat_operation(env):
+                try:
+                    generation = marker(request)
+                finally:
+                    request.unlink(missing_ok=True)
+                if not generation or not matches_launch(env, generation) or not handoff.end_is_clear(env["ONEMIND_SCREEN_READY"]):
+                    continue
+                if browser.poll() is not None:
+                    write_marker(folder / "dashboard-open-request", generation)
+                    return
+                if target not in PANELS:
+                    address = open_url(target) + "&waybar=1"
+                    run(browser_args(profile, kiosk=False, url=address), env=env, timeout=4, capture_output=True)
+                    return
+                path = PANELS[target]
+                focus = ["/usr/bin/wlrctl", "toplevel", "focus", f"app_id:chrome-localhost__{path}-Default"]
+                if run(focus, env=env, timeout=1, capture_output=True).returncode != 0:
+                    address = KIOSK_URL.split("?", 1)[0] + path
+                    args = [arg for arg in browser_args(profile, kiosk=False, url=address) if arg != "--start-maximized"]
+                    run(args, env=env, timeout=4, capture_output=True)
+                return
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            return
 
 
 FALLBACK_URL = KIOSK_URL.split("/?", 1)[0] + "/?kiosk=1&desktop-fallback=1"
@@ -693,6 +720,7 @@ def dashboard(profile: Path) -> int:
                                                                 opening=time.monotonic() - opened < TITLE_WAIT_S)
                     if browser is not before:
                         confirmed = ""     # never the profile tag of the window that ended
+                show_surface(profile, browser, os.environ)
                 handoff.expire_abandoned()
                 try:
                     st = handoff.FORM.lstat()
@@ -882,17 +910,16 @@ def main() -> int:
         raise SystemExit("OneMind Desktop needs an unprivileged console login")
     mode = sys.argv[1:] or ["desktop"]
     if mode[:1] == ["panel"] and len(mode) == 2:
-        return open_panel(mode[1], dict(os.environ))
+        return request_surface(mode[1], dict(os.environ)) if mode[1] in PANELS else 1
     if mode[:1] == ["check-launch"] and len(mode) == 4:
         return check_launch(dict(os.environ), *mode[1:])
     if mode[:1] == ["open"] and len(mode) == 2:
         env, address = dict(os.environ), open_url(mode[1])
         desktop = env.get("ONEMIND_DESKTOP_MODE") == "desktop"
-        generation = require_live(env) if desktop else None
+        if desktop:
+            return request_surface(mode[1], env)
         if not handoff.end_is_clear(env.get("ONEMIND_SCREEN_READY", "/nonexistent")):
             return 1
-        if desktop and not profile_browsers(env["ONEMIND_DESKTOP_PROFILE"]):
-            return ask_for_window(env, generation, focus=False)
         # The browser already runs in this session with this profile: Chromium hands the address to it.
         args = browser_args(Path(os.environ["ONEMIND_DESKTOP_PROFILE"]),
                             os.environ.get("ONEMIND_DESKTOP_MODE") == "kiosk", address)

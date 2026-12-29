@@ -55,27 +55,36 @@ class Desktop(unittest.TestCase):
     def test_panel_opens_only_fixed_window_in_current_live_profile(self):
         from contextlib import nullcontext
 
-        open_panel = self.launcher["open_panel"]
+        request_surface = self.launcher["request_surface"]
+        show_surface = self.launcher["show_surface"]
         env = {"ONEMIND_DESKTOP_MODE": "desktop", "ONEMIND_DESKTOP_PROFILE": "/existing/profile",
                "ONEMIND_SCREEN_READY": "/existing/screen-ready"}
         run = Mock(side_effect=[subprocess.CompletedProcess([], 1), subprocess.CompletedProcess([], 0)])
-        with patch.dict(open_panel.__globals__, {
-            "require_live": Mock(return_value="current"), "matches_launch": Mock(return_value=True),
-            "seat_operation": lambda _env: nullcontext(), "profile_browsers": Mock(return_value=[123]),
-            "has_window": Mock(return_value=True),
-        }), patch.object(open_panel.__globals__["handoff"], "end_is_clear", return_value=True):
-            self.assertEqual(open_panel("https://example.test", env, run), 1)
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(request_surface.__globals__, {
+            "require_live": Mock(return_value=GENERATION), "matches_launch": Mock(return_value=True),
+            "seat_operation": lambda _env: nullcontext(Path(temporary)),
+        }), patch.object(show_surface.__globals__["handoff"], "end_is_clear", return_value=True):
+            profile = Path(temporary) / "browser"
+            browser = Mock(poll=Mock(return_value=None))
+            self.assertEqual(request_surface("https://example.test", env), 1)
             run.assert_not_called()
-            self.assertEqual(open_panel("controls", env, run), 0)
-            focus, browser = (call.args[0] for call in run.call_args_list)
+            self.assertEqual(request_surface("controls", env), 0)
+            show_surface(profile, browser, env, run)
+            focus, chromium = (call.args[0] for call in run.call_args_list)
             self.assertEqual(focus, ["/usr/bin/wlrctl", "toplevel", "focus", "app_id:chrome-localhost__desktop-panel-Default"])
-            self.assertIn("--app=http://localhost:8080/desktop-panel", browser)
-            self.assertIn("--user-data-dir=/existing/profile", browser)
-            self.assertIn("--incognito", browser)
-            self.assertNotIn("--start-maximized", browser)
+            self.assertIn("--app=http://localhost:8080/desktop-panel", chromium)
+            self.assertIn(f"--user-data-dir={profile}", chromium)
+            self.assertIn("--incognito", chromium)
+            self.assertNotIn("--start-maximized", chromium)
             run.reset_mock()
-            open_panel.__globals__["matches_launch"].return_value = False
-            self.assertEqual(open_panel("stop", env, run), 1)
+            run.side_effect = None
+            self.assertEqual(request_surface("sign-out", env), 0)
+            show_surface(profile, browser, env, run)
+            self.assertIn("--app=http://localhost:8080/?kiosk=1&open=sign-out&waybar=1", run.call_args.args[0])
+            run.reset_mock()
+            self.assertEqual(request_surface("stop", env), 0)
+            show_surface.__globals__["matches_launch"].return_value = False
+            show_surface(profile, browser, env, run)
             run.assert_not_called()
 
     def test_dashboard_fallback_requires_a_confirmed_failed_desktop_handoff(self):

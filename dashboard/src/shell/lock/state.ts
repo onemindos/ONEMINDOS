@@ -43,6 +43,7 @@ inKiosk(); // read the marker at start, before the router rewrites the address
 
 const desktopMarker = 'onemind.desktop';
 const fallbackMarker = 'onemind.desktop-fallback';
+const waybarMarker = 'onemind.waybar';
 export const localScreenHost = () => ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
 /** Any window on the box's own screen: its launcher's mark, or the box's own address, which the windows opened later have
  *  too. Asks nobody, so it is right from the first moment; a tunnel to that address counts as the screen as well. There
@@ -59,8 +60,8 @@ function screenMarker(key: string, parameter: string) {
 
 // These are launch hints. Every protected request still needs independent gateway verification.
 const desktopHint = () => screenMarker(desktopMarker, 'desktop');
-/** The managed desktop's browser handoff. This remains only a hint for layout and lock readback. */
-export const onManagedDesktop = desktopHint;
+/** Both the native handoff and separately opened desktop commands can use the on-box strip. Layout only. */
+export const onManagedDesktop = () => desktopHint() || screenMarker(waybarMarker, 'waybar');
 export const desktopArrivalHint = () => localScreenHost() && new URLSearchParams(window.location.search).get('desktop') === '1';
 export async function confirmDesktopArrival(): Promise<boolean> {
   try {
@@ -72,6 +73,7 @@ export async function confirmDesktopArrival(): Promise<boolean> {
 }
 export const desktopFallbackHint = () => screenMarker(fallbackMarker, 'desktop-fallback');
 desktopHint();
+onManagedDesktop();
 desktopFallbackHint();
 
 export function useDesktopFallback(enabled: boolean) {
