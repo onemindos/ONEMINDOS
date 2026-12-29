@@ -5,6 +5,7 @@ GET /v1/auth/screen/people gives the tiles to a program of the box screen's own 
 POST /v1/auth/screen/unlock takes the chosen person or a typed sign-in name: then only that person's password counts."""
 from __future__ import annotations
 
+import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
@@ -20,7 +21,7 @@ from onemind_core.app import create_app
 from onemind_core.display import DisplaySettings
 from onemind_core.errors import ApiError
 from onemind_core.guard import GuardMiddleware, LimitSettings
-from onemind_core.identity import crypto
+from onemind_core.identity import crypto, screenlock
 from onemind_core.identity.crypto import hash_password, totp_code
 from onemind_core.identity.models import UserRow
 from onemind_core.identity.screenlock import FACTOR_COOKIE, ScreenLock
@@ -1001,7 +1002,11 @@ def test_handoff_aged_seat_reports_real_ends_without_resurrecting_the_cookie(box
 
 
 @pytest.mark.parametrize("phase", ["ended", "switching"])
-def test_handoff_restart_signals_only_the_current_native_close_once(box, monkeypatch, phase):
+@pytest.mark.parametrize("legacy", [False, True])
+def test_handoff_restart_signals_only_the_current_native_close_once(box, monkeypatch, phase, legacy):
+    boot_id = box.folder.parent / "boot-id"
+    boot_id.write_text("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa\n")
+    monkeypatch.setattr(screenlock, "BOOT_ID_PATH", boot_id)
     directory = box.folder.parent / "kiosk"
     directory.mkdir()
     enabled = directory / "enabled"
@@ -1040,10 +1045,28 @@ def test_handoff_restart_signals_only_the_current_native_close_once(box, monkeyp
         assert "set-cookie" not in redeem(box.client(), delayed).headers
         assert box.screen.get(f"{HANDOFF}/state").json()["switch"] == nonce
     first = signal.stat().st_ino
+    if legacy:
+        saved = box.svc.screen._private_folder() / screenlock.LAST_PERSON
+        document = json.loads(saved.read_text())
+        document.pop("restart_boot")
+        saved.write_text(json.dumps(document))
     box.svc.screen = ScreenLock(box.svc)
     assert box.screen.post(path, json={"nonce": nonce}).status_code == 208
     assert signal.stat().st_ino == first
     assert len([e for e in audit_events(box.settings) if e["event"] == "auth.screen.restart_requested"]) == 1
+    boot_id.write_text("unavailable")
+    assert box.screen.post(path, json={"nonce": nonce}).status_code == 409
+    assert signal.stat().st_ino == first
+    boot_id.write_text("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb\n")
+    box.svc.screen = ScreenLock(box.svc)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        requests = pool.map(lambda caller: caller.post(path, json={"nonce": nonce}).status_code,
+                            [box.client(), box.client()])
+        assert sorted(requests) == [204, 208]
+    first = signal.stat().st_ino
+    assert signal.read_text().strip() == nonce
+    assert box.screen.post(path, json={"nonce": nonce}).status_code == 208
+    assert len([e for e in audit_events(box.settings) if e["event"] == "auth.screen.restart_requested"]) == 2
     if phase == "switching":
         fresh = issue_handoff(box, username="ana", password=ANA, next_profile="e" * 32)
         assert fresh["switch"] == nonce
@@ -1052,6 +1075,13 @@ def test_handoff_restart_signals_only_the_current_native_close_once(box, monkeyp
         assert "set-cookie" in redeem(box.client(), fresh["handoff"]).headers
         assert box.screen.post(path, json={"nonce": nonce}).status_code == 404
         assert signal.stat().st_ino == first
+    else:
+        without_receipt = box.screen.post(f"{HANDOFF}/unlock", json={"username": "zeus", "password": PASSWORD})
+        assert without_receipt.status_code == 409
+        fresh = issue_handoff(box, completed_end=nonce, next_profile="e" * 32)
+        open_handoff(box, fresh["handoff"])
+        assert "set-cookie" in redeem(box.client(), fresh["handoff"]).headers
+        assert box.screen.post(path, json={"nonce": nonce}).status_code == 404
 
 
 def test_handoff_completed_switch_refuses_a_stale_restart_without_a_signal(box, monkeypatch):

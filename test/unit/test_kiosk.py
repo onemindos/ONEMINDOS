@@ -484,6 +484,9 @@ class Wiring(unittest.TestCase):
                 root = Path(folder)
                 runfile, events = root / "greetd.run", root / "cgroup.events"
                 request, receipt = root / "restart", root / "recovered"
+                boot_id = root / "boot-id"
+                boot_id.write_text("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa\n")
+                restart.__globals__["BOOT_ID_PATH"] = boot_id
                 nonce = "a" * 32
                 request.write_text(nonce)
                 runfile.touch()
@@ -511,7 +514,8 @@ class Wiring(unittest.TestCase):
                         self.assertEqual(left, set() if drain else {"ignores-term"})
                         self.assertEqual(receipt.exists(), drain)
                         if drain:
-                            self.assertEqual(receipt.read_text(), hashlib.sha256(nonce.encode()).hexdigest())
+                            self.assertEqual(receipt.read_text(),
+                                             hashlib.sha256(f"{'a' * 32}:{nonce}".encode()).hexdigest())
                     return SimpleNamespace(returncode=0)
 
                 def sleep(delay):

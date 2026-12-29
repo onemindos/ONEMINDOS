@@ -3,6 +3,7 @@
 
 import os
 import runpy
+import stat
 import subprocess
 import sys
 import tempfile
@@ -345,6 +346,24 @@ class Lifecycle(unittest.TestCase):
         restart.assert_not_called()
         cleanup.assert_not_called()
         self.assertEqual(self.read("desktop-end-complete"), NEW)
+
+    def test_recovery_receipt_requires_current_boot_exact_nonce_and_root_ownership(self):
+        boot_id = self.directory / "boot-id"
+        receipt = self.directory / "receipt"
+        boot_id.write_text("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa\n")
+        fingerprint = self.code["recovery_fingerprint"]
+        recovered = self.code["recovered_seat"]
+        trusted = Mock(st_mode=stat.S_IFREG | 0o644, st_uid=0)
+        with patch.dict(fingerprint.__globals__, BOOT_ID_PATH=boot_id), patch("os.fstat", return_value=trusted):
+            receipt.write_text(fingerprint(OLD))
+            self.assertTrue(recovered(OLD, receipt))
+            self.assertFalse(recovered(NEW, receipt))
+            boot_id.write_text("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb\n")
+            self.assertFalse(recovered(OLD, receipt))
+            receipt.write_text(fingerprint(OLD))
+            self.assertTrue(recovered(OLD, receipt))
+            trusted.st_uid = 965
+            self.assertFalse(recovered(OLD, receipt))
 
     def test_thunar_with_unreadable_membership_or_wrong_kill_mode_blocks_cleanup(self):
         inactive = Mock(returncode=0, stdout=b"inactive\n")

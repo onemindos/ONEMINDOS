@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 from urllib.parse import urlsplit
+from uuid import UUID
 
 
 NONCE = re.compile(r"[0-9a-f]{32}")
@@ -36,6 +37,7 @@ DASHBOARD_TITLES = ("OneMind", "OneMind is starting", "Opening OneMind")
 UNIT = ["/usr/bin/systemctl", "--user"]
 DISCONNECT = ["/usr/bin/python3", "-I", "/usr/lib/onemind/onemind_desktop_lifecycle.py", "--disconnect-files"]
 RECOVERED = Path("/run/onemind-desktop-recovered")
+BOOT_ID_PATH = Path("/proc/sys/kernel/random/boot_id")
 PROGRAM_UNIT = re.compile(r"onemind-(?:program-(?:[a-z0-9:.-]+-)?|flatpak-)[0-9a-f]{16}\.service")
 
 
@@ -181,14 +183,21 @@ def cgroup_empty(group, parent):
     return [line for line in events if line.startswith("populated ")] == ["populated 0"]
 
 
+def recovery_fingerprint(nonce):
+    boot = UUID(BOOT_ID_PATH.read_text(encoding="ascii").strip())
+    if boot.int == 0:
+        raise ValueError("empty boot identity")
+    return hashlib.sha256(f"{boot.hex}:{nonce}".encode("ascii")).hexdigest()
+
+
 def recovered_seat(nonce, path=RECOVERED):
     """Only the existing root recovery service can acknowledge a verified account drain."""
     try:
         with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
             info = os.fstat(stream.fileno())
             return (stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022
-                    and stream.read(65) == hashlib.sha256(nonce.encode("ascii")).hexdigest().encode("ascii"))
-    except OSError:
+                    and stream.read(65) == recovery_fingerprint(nonce).encode("ascii"))
+    except (OSError, ValueError):
         return False
 
 
@@ -424,9 +433,9 @@ def restart_screen(run=subprocess.run, now=time.monotonic, sleep=time.sleep,
     if drained:
         if nonce is not None:
             try:
-                write_marker(receipt, hashlib.sha256(nonce.encode("ascii")).hexdigest())
+                write_marker(receipt, recovery_fingerprint(nonce))
                 receipt.chmod(0o644)
-            except OSError:
+            except (OSError, ValueError):
                 drained = False
     if drained:
         runfile.unlink(missing_ok=True)
