@@ -2,4 +2,4 @@
 pr: 2601
 branch: Zeus-Delacruz/future-test-scratch-retention
 ---
-Core test runs use fresh private pytest directories. Developers can opt in to releasing explicitly marked SQLite scratch after a fully successful serial run with verified test reports.
+Ordinary core tests keep pytest's normal temp layout. An isolated opt-in run can report which explicitly marked SQLite files passed controller ownership and outcome checks, leaving their data and directories intact.

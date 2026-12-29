@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Run core pytest in a fresh namespace and optionally release marked SQLite scratch."""
+"""Run core pytest and optionally record dry-run SQLite scratch eligibility."""
 
 import json
 import os
@@ -7,56 +7,30 @@ import shutil
 import stat
 import sys
 import tempfile
+import uuid
 import xml.etree.ElementTree as ET
-from collections import Counter
-from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
 
+import test_scratch
+
 PLUGIN = "onemind-test-runner"
-PHASES = ("setup", "call", "teardown")
-MAX_DATABASES = 32  # Bound the number of descriptors held until the run ends.
-
-
-@dataclass
-class DatabaseScratch:
-    path: Path
-    fd: int
-    directory: os.stat_result
-
-    def size_if_owned(self):
-        folder = self.path.parent
-        live = os.fstat(self.fd)
-        if (
-            folder.resolve(strict=True) == folder
-            and os.path.samestat(folder.lstat(), self.directory)
-            and stat.S_IMODE(folder.lstat().st_mode) == 0o700
-            and list(folder.iterdir()) == [self.path]
-            and os.path.samestat(self.path.lstat(), live)
-            and stat.S_ISREG(live.st_mode)
-            and stat.S_IMODE(live.st_mode) == 0o600
-            and live.st_uid == os.getuid()
-            and live.st_nlink == 1
-        ):
-            return live.st_size
-        return None
 
 
 class CoreTestRun:
     __name__ = PLUGIN
 
-    def __init__(self, discard_sqlite):
-        self.discard_sqlite = discard_sqlite
+    def __init__(self, pilot):
+        self.pilot = pilot
         self.root = None
-        self.enabled = False
-        self.databases = []
-        self.expected = Counter()
-        self.passed = Counter()
-        self.clean = True
-        self.finished = False
+        self.evidence = None
         self.report_destination = None
         self.published_report = None
+        self.scopes = {}
+        self.completed = {}
+        self.phases = {}
+        self.finished = False
 
     @pytest.hookimpl(wrapper=True, tryfirst=True)
     def pytest_cmdline_main(self, config):
@@ -82,39 +56,78 @@ class CoreTestRun:
                 self.report_parent_identity = self.report_parent.stat()
             except OSError as exc:
                 raise pytest.UsageError(f"cannot prepare JUnit output: {exc}") from exc
-        # pytest's stock factory clears a supplied base at first use. Give it
-        # only an absent child of a freshly created private directory.
         requested = config.getoption("basetemp")
-        parent = Path(requested).absolute().parent if requested else Path(
-            os.environ.get("PYTEST_DEBUG_TEMPROOT") or tempfile.gettempdir())
-        try:
-            parent = parent.resolve(strict=True)
-            if parent == parent.parent:
-                raise pytest.UsageError("the test run requires a temporary parent below the filesystem root")
-            if os.path.expandvars(str(parent)) != str(parent):
-                raise pytest.UsageError("the temporary parent must not expand environment variables")
-            self.root = Path(tempfile.mkdtemp(prefix="onemind-test-", dir=parent))
-        except OSError as exc:
-            raise pytest.UsageError(f"cannot create a private test run: {exc}") from exc
-        self.root_identity = self.root.lstat()
-        config.option.basetemp = str(self.root / "pytest")
-        if config.getini("tmp_path_retention_policy") != "all":
-            raise pytest.UsageError("the core launcher requires pytest's all retention policy")
-        self.enabled = (
-            self.discard_sqlite
-            and not config.getoption("numprocesses", 0)
-            and config.getoption("dist", "no") == "no"
-            and not os.environ.get("ONEMIND_PROPERTY_ARTIFACTS")
-        )
-        if self.enabled or self.report_destination:
+        if requested and not self.pilot:
+            raise pytest.UsageError("use --scratch-eligibility for an isolated --basetemp run")
+        if self.pilot:
+            parent = Path(requested).absolute().parent if requested else Path(
+                os.environ.get("PYTEST_DEBUG_TEMPROOT") or tempfile.gettempdir())
+            try:
+                parent = parent.resolve(strict=True)
+                if parent == parent.parent or os.path.expandvars(str(parent)) != str(parent):
+                    raise pytest.UsageError("the isolated run requires a literal temporary parent below the root")
+                self.root = Path(tempfile.mkdtemp(prefix="onemind-test-", dir=parent))
+            except OSError as exc:
+                raise pytest.UsageError(f"cannot create a private test run: {exc}") from exc
+            self.root_identity = test_scratch.identity(self.root.lstat())
+            config.option.basetemp = str(self.root / "pytest")
+            if config.getini("tmp_path_retention_policy") != "all":
+                raise pytest.UsageError("the isolated launcher requires pytest's all retention policy")
+            if not config.getoption("numprocesses", 0) and config.getoption("dist", "no") == "no":
+                config.stash[test_scratch.ALLOCATIONS] = self.new_scope("serial")
             self.evidence = self.root / "evidence"
             self.evidence.mkdir(mode=0o700)
+        elif self.report_destination:
+            parent = self.report_parent
+            directory = parent.stat()
+            if (
+                os.path.expandvars(str(parent)) != str(parent)
+                or directory.st_uid != os.getuid() or directory.st_mode & 0o022
+            ):
+                raise pytest.UsageError("the JUnit staging parent must be literal and owner-writable only")
+            self.evidence = parent
+        if self.evidence:
             self.evidence_identity = self.evidence.lstat()
-            self.junit = self.evidence / "junit.xml"
+            self.junit = self.evidence / (
+                "junit.xml" if self.pilot else f".onemind-junit-{uuid.uuid4().hex}.xml"
+            )
+            if os.path.lexists(self.junit):
+                raise pytest.UsageError("JUnit staging output already exists")
             config.option.xmlpath = str(self.junit)
 
+    def new_scope(self, owner):
+        scope = test_scratch.Allocations(Path(tempfile.mkdtemp(prefix="sqlite-owner-", dir=self.root)))
+        self.scopes[owner] = scope
+        return scope
+
+    @pytest.hookimpl(optionalhook=True)
+    def pytest_configure_node(self, node):
+        if self.pilot:
+            owner = node.gateway.id
+            node.workerinput[test_scratch.TRANSFER] = str(self.new_scope(owner).root)
+
+    @pytest.hookimpl(optionalhook=True)
+    def pytest_testnodedown(self, node, error):
+        if self.pilot:
+            output = getattr(node, "workeroutput", {})
+            if error is None and output.get("exitstatus") == pytest.ExitCode.OK:
+                self.completed[node.gateway.id] = output.get(test_scratch.TRANSFER)
+
+    def pytest_runtest_logreport(self, report):
+        if self.pilot:
+            key = (getattr(report, "worker_id", "serial"), report.nodeid, report.when)
+            self.phases[key] = key not in self.phases and report.passed and not hasattr(report, "wasxfail")
+
+    @pytest.hookimpl(wrapper=True, tryfirst=True)
+    def pytest_sessionfinish(self, session):
+        result = yield
+        self.finished = session.exitstatus == pytest.ExitCode.OK
+        if "serial" in self.scopes:
+            self.completed["serial"] = self.scopes["serial"].records
+        return result
+
     def publish_report(self, status):
-        if self.report_destination is None or status == pytest.ExitCode.USAGE_ERROR:
+        if self.report_destination is None or self.evidence is None or status == pytest.ExitCode.USAGE_ERROR:
             return status
         try:
             if not os.path.samestat(self.evidence.lstat(), self.evidence_identity):
@@ -147,103 +160,69 @@ class CoreTestRun:
         finally:
             os.close(directory)
 
-    def database(self, fallback):
-        if (
-            not self.enabled or not self.clean or len(self.databases) >= MAX_DATABASES
-            or fallback.parent.parent != self.root / "pytest"
-            or fallback.parent.resolve(strict=True) != fallback.parent
-        ):
-            return fallback
-        folder = Path(tempfile.mkdtemp(prefix="sqlite-", dir=fallback.parent))
-        path = folder / "database.sqlite"
-        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-        self.databases.append(DatabaseScratch(path, fd, folder.lstat()))
-        return path
-
-    def pytest_collection_finish(self, session):
-        if self.enabled:
-            for item in session.items:
-                if "property_resources" in getattr(item, "fixturenames", ()):
-                    self.clean = False
-                self.expected.update((item.nodeid, phase) for phase in PHASES)
-
-    def pytest_runtest_logreport(self, report):
-        if self.enabled:
-            self.clean &= report.passed and not hasattr(report, "wasxfail")
-            self.passed[report.nodeid, report.when] += 1
-
-    @pytest.hookimpl(wrapper=True, tryfirst=True)
-    def pytest_sessionfinish(self, session):
-        result = yield
-        self.finished = session.exitstatus == pytest.ExitCode.OK
-        return result
-
-    def release(self, status):
-        if (
-            status != pytest.ExitCode.OK or not self.finished or not self.clean
-            or not self.databases or not self.expected or self.expected != self.passed
-        ):
+    def record_eligibility(self, status):
+        if not self.pilot:
             return
+        eligible = []
+        reason = "evaluated"
         try:
-            if self.report_destination and self.report_destination.lstat() != self.published_report:
-                return
             if (
                 self.root.resolve(strict=True) != self.root
-                or not os.path.samestat(self.root.lstat(), self.root_identity)
+                or test_scratch.identity(self.root.lstat()) != self.root_identity
                 or not os.path.samestat(self.evidence.lstat(), self.evidence_identity)
-                or stat.S_IMODE(self.root.lstat().st_mode) != 0o700
-                or stat.S_IMODE(self.evidence.lstat().st_mode) != 0o700
-                or self.junit.resolve(strict=True) != self.junit
+            ):
+                print("OneMind scratch retained: run or evidence directory changed", file=sys.stderr)
+                return
+            if status != pytest.ExitCode.OK or not self.finished:
+                reason = "controller failed or was interrupted"
+            elif not self.scopes or self.completed.keys() != self.scopes.keys() or any(
+                not isinstance(records, list) for records in self.completed.values()
+            ):
+                reason = "missing or failed worker ownership report"
+            elif None in self.root_identity:
+                reason = "filesystem birth identity unavailable"
+            elif (
+                self.junit.resolve(strict=True) != self.junit
                 or not stat.S_ISREG(self.junit.lstat().st_mode)
+                or (self.report_destination and self.report_destination.lstat() != self.published_report)
             ):
-                return
-            with self.junit.open("rb") as report:
-                suite = ET.parse(report).getroot()
-                os.fsync(report.fileno())
-            tests = suite.findall("./testsuite/testcase")
-            if suite.tag != "testsuites" or len(tests) * len(PHASES) != sum(self.expected.values()) or any(
-                case.tag in ("error", "failure", "skipped") for test in tests for case in test
-            ):
-                return
-            sizes = [database.size_if_owned() for database in self.databases]
-            if any(size is None for size in sizes):
-                return
-            # Persist and verify the controller outcome and planned release
-            # outside the database directories before touching their contents.
+                reason = "run or report identity changed"
+            else:
+                suite = ET.parse(self.junit).getroot()
+                cases = suite.findall("./testsuite/testcase")
+                calls = sum(phase == "teardown" for _, _, phase in self.phases)
+                if suite.tag != "testsuites" or not calls or len(cases) != calls:
+                    reason = "incomplete JUnit evidence"
+                else:
+                    for owner, records in self.completed.items():
+                        eligible.extend(self.scopes[owner].verify(records, owner, self.phases))
             summary = self.evidence / "result.json"
-            record = {"exit_code": int(status), "tests": len(tests), "sqlite_bytes": sizes}
             with summary.open("x", encoding="utf-8") as stream:
-                json.dump(record, stream)
+                json.dump({"exit_code": int(status), "reason": reason, "eligible": eligible,
+                           "eligible_bytes": sum(item["bytes"] for item in eligible),
+                           "released_bytes": 0}, stream)
                 stream.flush()
                 os.fsync(stream.fileno())
-            if json.loads(summary.read_text(encoding="utf-8")) != record:
-                return
-            for database, size in zip(self.databases, sizes, strict=True):
-                if database.size_if_owned() != size:
-                    return
-                # The descriptor has named this same inode since exclusive
-                # creation. No directory entry is removed or followed.
-                os.ftruncate(database.fd, 0)
         except (OSError, RuntimeError, ValueError, ET.ParseError) as exc:
-            print(f"OneMind SQLite release stopped: {exc}", file=sys.stderr)
+            print(f"OneMind scratch retained: eligibility evidence unavailable: {exc}", file=sys.stderr)
 
 
 def main():
     args = sys.argv[1:]
     separator = args.index("--") if "--" in args else len(args)
     options = args[:separator]
-    discard = "--discard-passing-sqlite" in options
-    options = [arg for arg in options if arg != "--discard-passing-sqlite"]
-    run = CoreTestRun(discard)
+    pilot_flags = {"--scratch-eligibility", "--discard-passing-sqlite"}
+    pilot = any(arg in pilot_flags for arg in options)
+    options = [arg for arg in options if arg not in pilot_flags]
+    if pilot:
+        options += ["-p", "test_scratch", "-o", "tmp_path_retention_policy=all"]
+    run = CoreTestRun(pilot)
     try:
-        status = pytest.main(options + ["-o", "tmp_path_retention_policy=all"] + args[separator:],
-                             plugins=[run])
+        status = pytest.main(options + args[separator:], plugins=[run])
         status = run.publish_report(status)
-        run.release(status)
+        run.record_eligibility(status)
         return status
     finally:
-        for database in run.databases:
-            os.close(database.fd)
         if run.root is not None:
             print(f"OneMind test run: {run.root}", file=sys.stderr)
 

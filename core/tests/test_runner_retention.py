@@ -14,12 +14,14 @@ import pytest
 CORE = Path(__file__).resolve().parents[1]
 PROBE = """
 import sqlite3
+import os
 import pytest
+from test_scratch import database as allocate
+from test_scratch import ALLOCATIONS
 
 @pytest.fixture
 def database(tmp_path, request):
-    runner = request.config.pluginmanager.get_plugin("onemind-test-runner")
-    path = runner.database(tmp_path / "baseline.sqlite") if runner else tmp_path / "baseline.sqlite"
+    path = allocate(request, tmp_path / "baseline.sqlite")
     with sqlite3.connect(path) as connection:
         connection.execute("create table scratch (payload blob)")
         connection.execute("insert into scratch values (zeroblob(16384))")
@@ -51,6 +53,17 @@ def test_teardown(teardown_error):
 def test_interrupt(database):
     raise KeyboardInterrupt
 
+def test_crash(database):
+    os._exit(42)
+
+@pytest.mark.parametrize("index", range(40))
+def test_mixed(database, index):
+    if index % 10 == 0:
+        pytest.skip("control")
+    if index % 10 == 1:
+        pytest.xfail("control")
+    assert database.stat().st_size >= 16384
+
 def test_foreign(database):
     target = database.parent / "foreign"
     target.symlink_to(database)
@@ -62,13 +75,25 @@ def test_replaced(database):
 
 def test_linked(database, tmp_path):
     (tmp_path / "keep-link").hardlink_to(database)
+
+def test_outside(database, request):
+    request.config.stash[ALLOCATIONS].records[-1][1] = "../foreign"
+
+@pytest.fixture
+def property_resources(tmp_path):
+    path = tmp_path / "property-journal.json"
+    path.write_text('{"retained": true}')
+    return path
+
+def test_property_evidence(property_resources):
+    assert property_resources.read_text() == '{"retained": true}'
 """
 
 
 @pytest.mark.parametrize(("case", "expected"), [
-    ("passing", 0), ("baseline", 0), ("call", 1), ("setup", 1), ("teardown", 1),
+    ("passing", 0), ("mixed", 0), ("crash", 1), ("call", 1), ("setup", 1), ("teardown", 1),
     ("interrupt", 2), ("foreign", 0), ("replaced", 0), ("linked", 0),
-    ("worker", 0), ("property-report", 0), ("missing-report", 0),
+    ("worker", 0), ("property-report", 0), ("missing-report", 0), ("outside", 0),
 ])
 def test_core_launcher_keeps_evidence(tmp_path, case, expected):
     probe = tmp_path / "test_probe.py"
@@ -94,12 +119,13 @@ def test_core_launcher_keeps_evidence(tmp_path, case, expected):
     command = [sys.executable, "-m", "test_runner", "-q", "-c", str(config), "-p", "no:cacheprovider",
                "--basetemp", str(caller), "test_probe.py::test_a_pass"]
     command += ["-p", "no:junitxml"] if case == "missing-report" else ["--junitxml", str(report)]
-    if case != "baseline":
-        command += ["--discard-passing-sqlite"]
-    if case == "worker":
-        command += ["-n", "2", "--dist", "loadgroup"]
-    if case in {"call", "setup", "teardown", "interrupt", "foreign", "replaced", "linked"}:
+    command += ["--scratch-eligibility"]
+    if case in {"worker", "mixed", "crash"}:
+        command += ["-n", "2", "--dist", "loadgroup", "--max-worker-restart", "0"]
+    if case in {"call", "setup", "teardown", "interrupt", "foreign", "replaced", "linked", "crash", "mixed", "outside"}:
         command += [f"test_probe.py::test_{case}"]
+    if case == "mixed":
+        command += ["test_probe.py::test_property_evidence"]
     completed = subprocess.run(command, cwd=tmp_path, env=env, capture_output=True, text=True, timeout=45)
     assert completed.returncode == expected, completed.stdout + completed.stderr
     assert list(caller.iterdir()) == [caller / "sentinel"]
@@ -110,21 +136,27 @@ def test_core_launcher_keeps_evidence(tmp_path, case, expected):
     assert len(list(tmp_path.glob("onemind-test-*"))) == 1
     run, = tmp_path.glob("onemind-test-*")
     assert list(run.rglob("replay.json"))
-    if case == "passing":
-        database, = run.rglob("database.sqlite")
-        assert database.stat().st_size == 0
-        summary = json.loads((run / "evidence" / "result.json").read_text())
-        assert summary["exit_code"] == 0 and summary["sqlite_bytes"][0] >= 16384
-    else:
+    databases = [path for path in run.rglob("*.sqlite") if path.name != "database.sqlite" or path.stat().st_size >= 16384]
+    assert databases
+    assert all(path.stat().st_size >= 16384 for path in databases)
+    if case == "missing-report":
         assert not (run / "evidence" / "result.json").exists()
-        assert any(p.stat().st_size >= 16384 for p in run.rglob("*.sqlite"))
-        if case in {"call", "setup", "teardown", "interrupt", "foreign", "linked"}:
-            assert len(list(run.rglob("database.sqlite"))) == 2
-            assert all(p.stat().st_size >= 16384 for p in run.rglob("database.sqlite"))
-        if case == "worker":
-            assert list(run.glob("pytest/popen-gw*/test_*/*sqlite"))
-        if case == "property-report":
-            assert (property_root / "shard.json").read_text() == '{"property_tests": 0}'
+        return
+    summary = json.loads((run / "evidence" / "result.json").read_text())
+    count = {"mixed": 33}.get(case, 1 if expected == 0 else 0)
+    if case == "outside" or not hasattr(run.stat(), "st_birthtime"):
+        count = 0
+    assert len(summary["eligible"]) == count, (summary, completed.stdout, completed.stderr)
+    assert summary["released_bytes"] == 0
+    assert summary["eligible_bytes"] <= sum(path.stat().st_size for path in databases)
+    for item in summary["eligible"]:
+        assert (Path(item["folder"]) / "database.sqlite").stat().st_size == item["bytes"]
+    if case == "mixed":
+        assert len(databases) == 41
+        journal, = run.rglob("property-journal.json")
+        assert journal.read_text() == '{"retained": true}'
+    if case == "property-report":
+        assert (property_root / "shard.json").read_text() == '{"property_tests": 0}'
 
 
 @pytest.mark.parametrize("option_source", ["cli", "environment", "ini"])
@@ -168,5 +200,27 @@ def test_refuses_junit_created_during_the_run(tmp_path):
     )
     assert result.returncode == 3, result.stdout + result.stderr
     assert (tmp_path / "report.xml").read_bytes() == b"other writer"
-    private_report, = tmp_path.glob("onemind-test-*/evidence/junit.xml")
+    private_report, = tmp_path.glob(".onemind-junit-*.xml")
     assert ET.parse(private_report).getroot().tag == "testsuites"
+
+
+
+@pytest.mark.parametrize("workers", [0, 2])
+def test_ordinary_launcher_leaves_pytest_base_unchanged(workers, monkeypatch):
+    from types import SimpleNamespace
+    from test_runner import CoreTestRun
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("ordinary pytest must not allocate a private run root")
+
+    monkeypatch.setattr("test_runner.tempfile.mkdtemp", forbidden)
+    options = SimpleNamespace(basetemp=None, numprocesses=workers)
+    config = SimpleNamespace(option=options, getoption=lambda key, default=None: getattr(options, key, default))
+    run = CoreTestRun(False)
+    run.pytest_configure(config)
+    assert run.root is None
+    assert config.option.basetemp is None
+    options.basetemp = "caller-owned"
+    with pytest.raises(pytest.UsageError, match="isolated --basetemp"):
+        run.pytest_configure(config)
+    assert config.option.basetemp == "caller-owned"

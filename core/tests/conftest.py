@@ -277,8 +277,8 @@ def settings(tmp_path: Path, clock, request) -> Settings:
     db_url = os.environ.get("ONEMIND_TEST_DB_URL")
     sqlite = tmp_path / "onemind.db"
     if not db_url and request.node.get_closest_marker("disposable_sqlite"):
-        if runner := request.config.pluginmanager.get_plugin("onemind-test-runner"):
-            sqlite = runner.database(sqlite)
+        if scratch := request.config.pluginmanager.get_plugin("test_scratch"):
+            sqlite = scratch.database(request, sqlite)
     if db_url:
         # Run the whole suite against PostgreSQL (BD-04): start every test from empty tables.
         from onemind_core.ledger import Base, make_engine

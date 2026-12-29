@@ -7,7 +7,7 @@ IMAGE     ?= onemind-core:dev
 # `PYTEST_ARGS="-n auto --dist loadgroup --durations=20"` (pytest-xdist on every core, CI-03 #228);
 # the same works locally on any machine with more than one core. Until 2026-11-25 `test` dropped
 # these flags, so every CI shard ran on one core (a PostgreSQL shard took 57 of its 60 minutes).
-# Add --discard-passing-sqlite to release marked SQLite scratch after a clean serial run.
+# Add --scratch-eligibility to record eligible marked SQLite scratch without removing it.
 PYTEST_ARGS ?=
 PLATFORMS ?= linux/amd64,linux/arm64
 REPO_ROOT := $(abspath $(CURDIR)/..)
@@ -19,7 +19,7 @@ DIST_DIR  ?= $(if $(wildcard $(REPO_ROOT)/dashboard/dist/index.html),$(REPO_ROOT
 
 help:
 	@echo "make -C core test              unit + contract tests (SQLite, no NATS)"
-	@echo "  PYTEST_ARGS=--discard-passing-sqlite  release marked databases after a clean serial run"
+	@echo "  PYTEST_ARGS=--scratch-eligibility    report eligible marked databases in an isolated run"
 	@echo "make -C core test-integration  same suite on PostgreSQL + a real NATS (needs Docker)"
 	@echo "make -C core run               gateway on 127.0.0.1:8080 (noop executor, dev tokens)"
 	@echo "make -C core audit-verify      check the hash chain of ./data/audit.jsonl"
