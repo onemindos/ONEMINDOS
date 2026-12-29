@@ -7,6 +7,7 @@ import { DisplayCard } from './DisplayCard';
 import { KioskCard } from './KioskCard';
 import { DockOrderSection, HomeTilesSection } from './SettingsAppearanceLayout';
 import { LanguagePicker } from './LanguagePicker';
+import { SoundCard } from './SoundCard';
 import { href } from '../shell/routes';
 
 export function SettingsAppearance() {
@@ -20,6 +21,7 @@ export function SettingsAppearance() {
       <p><Link to={href.setting('lock-screen')}>Lock screen settings</Link></p>
       <KioskCard />
       <DisplayCard />
+      <SoundCard />
     </>
   );
 }
