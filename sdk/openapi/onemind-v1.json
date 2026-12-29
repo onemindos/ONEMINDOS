@@ -41518,7 +41518,8 @@
               "recovery_unverified",
               "connection_lost",
               "connection_unverified",
-              "observing"
+              "observing",
+              "previous_verified"
             ],
             "title": "Result",
             "type": "string"

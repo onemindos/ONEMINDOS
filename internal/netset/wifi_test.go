@@ -22,6 +22,14 @@ const (
 )
 
 type wifiFixture struct {
+	rollbacks              int
+	rollbackContextValid   bool
+	rollbackUnavailable    bool
+	previousActive         bool
+	previousMissing        bool
+	previousLookalike      bool
+	replacementAdapter     bool
+	cancel                 context.CancelFunc
 	checkpointReadUnknown  bool
 	scan                   int64
 	checked, active, saved bool
@@ -32,7 +40,7 @@ type wifiFixture struct {
 	owner                  string
 }
 
-func (f *wifiFixture) method(_ context.Context, path dbus.ObjectPath, method string, args ...any) *dbus.Call {
+func (f *wifiFixture) method(ctx context.Context, path dbus.ObjectPath, method string, args ...any) *dbus.Call {
 	out := func(values ...any) *dbus.Call { return &dbus.Call{Body: values} }
 	prop := func(value any) *dbus.Call { return out(dbus.MakeVariant(value)) }
 	switch method {
@@ -51,6 +59,12 @@ func (f *wifiFixture) method(_ context.Context, path dbus.ObjectPath, method str
 		f.checked = true
 		return out(testWiFiCheckpoint)
 	case nmBus + ".CheckpointRollback":
+		f.rollbacks++
+		deadline, bounded := ctx.Deadline()
+		f.rollbackContextValid = ctx.Err() == nil && bounded && time.Until(deadline) <= 5*time.Second
+		if f.rollbackUnavailable {
+			return &dbus.Call{Err: errors.New("rollback unavailable")}
+		}
 		f.active, f.checked = false, false
 		return out(map[string]uint32{string(testWiFiDev): 0})
 	case nmBus + ".CheckpointDestroy":
@@ -61,6 +75,16 @@ func (f *wifiFixture) method(_ context.Context, path dbus.ObjectPath, method str
 		settings := args[0].(nmSettings)
 		if !f.checked || opts["persist"].Value() != "volatile" || settings["connection"]["zone"].Value() != "home" {
 			return &dbus.Call{Err: errors.New("activation must be protected and volatile")}
+		}
+		if f.fail == "cancelled" {
+			f.cancel()
+			return &dbus.Call{Err: ctx.Err()}
+		}
+		if f.fail == "activation" {
+			return &dbus.Call{Err: errors.New("activation rejected")}
+		}
+		if f.fail == "stream" {
+			close(f.signals)
 		}
 		if f.fail == "interrupted" {
 			return &dbus.Call{Err: context.Canceled}
@@ -81,7 +105,7 @@ func (f *wifiFixture) method(_ context.Context, path dbus.ObjectPath, method str
 		return out(map[string]dbus.Variant{})
 	case nmProfile + ".GetSettings", nmDevice + ".GetAppliedConnection":
 		settings := nmSettings{
-			"connection":               {"zone": dbus.MakeVariant("home")},
+			"connection":               {"zone": dbus.MakeVariant("home"), "uuid": dbus.MakeVariant("00000000-0000-4000-8000-000000000001")},
 			"802-11-wireless":          {"ssid": dbus.MakeVariant([]byte("Fixture Network"))},
 			"802-11-wireless-security": {"key-mgmt": dbus.MakeVariant("wpa-psk"), "proto": dbus.MakeVariant([]string{"rsn"})},
 		}
@@ -107,6 +131,18 @@ func (f *wifiFixture) method(_ context.Context, path dbus.ObjectPath, method str
 				return prop([]dbus.ObjectPath{})
 			}
 			return prop([]dbus.ObjectPath{testWiFiAP})
+		case "Uuid":
+			return prop("00000000-0000-4000-8000-000000000001")
+		case "PermHwAddress":
+			if f.replacementAdapter {
+				return prop("02:00:00:00:00:04")
+			}
+			return prop("02:00:00:00:00:03")
+		case "HwAddress":
+			if f.previousLookalike && !f.active {
+				return prop("02:00:00:00:00:02")
+			}
+			return prop("02:00:00:00:00:01")
 		case "Ssid":
 			if f.fail == "lookalike" && path == testWiFiAP+"0" {
 				return prop([]byte("Other Network"))
@@ -126,6 +162,9 @@ func (f *wifiFixture) method(_ context.Context, path dbus.ObjectPath, method str
 			}
 			return prop([]dbus.ObjectPath{})
 		case "ActiveAccessPoint":
+			if f.previousActive && !f.active && !f.previousMissing {
+				return prop(testWiFiAP)
+			}
 			if f.apUnknown {
 				return &dbus.Call{Err: errors.New("unavailable")}
 			}
@@ -145,14 +184,20 @@ func (f *wifiFixture) method(_ context.Context, path dbus.ObjectPath, method str
 			}
 			return prop([]dbus.ObjectPath{})
 		case "ActiveConnection":
-			if f.active {
+			if f.active || f.previousActive {
 				return prop(testWiFiActive)
 			}
 			return prop(dbus.ObjectPath("/"))
 		case "Connection":
 			return prop(testWiFiProfile)
 		case "State":
-			if path == testWiFiActive && (f.fail == "" || f.fail == "roam" || f.fail == "lookalike") {
+			if f.previousActive && !f.active {
+				if path == testWiFiActive {
+					return prop(uint32(2))
+				}
+				return prop(uint32(100))
+			}
+			if path == testWiFiActive && (f.fail == "no-dhcp" || f.fail == "" || f.fail == "roam" || f.fail == "lookalike") {
 				return prop(uint32(2))
 			}
 			if path == testWiFiActive && f.fail == "gone" {
@@ -162,6 +207,9 @@ func (f *wifiFixture) method(_ context.Context, path dbus.ObjectPath, method str
 		case "StateReason":
 			return out(dbus.MakeVariantWithSignature([]any{uint32(120), uint32(7)}, dbus.ParseSignatureMust("(uu)")))
 		case "Ip4Config":
+			if f.fail == "no-dhcp" {
+				return prop(dbus.ObjectPath("/"))
+			}
 			return prop(testWiFiIP)
 		case "AddressData":
 			return prop([]map[string]dbus.Variant{{"address": dbus.MakeVariant("192.0.2.31")}})
@@ -222,14 +270,25 @@ func TestWiFiTrialReadbackAndReconnect(t *testing.T) {
 
 func TestWiFiFailureAndTimerReadback(t *testing.T) {
 	for _, tc := range []struct{ marker, reason string }{
-		{"wrong", "wrong_secret"}, {"lookalike", "network_changed"}, {"gone", "network_disappeared"},
+		{"wrong", "wrong_secret"}, {"lookalike", "network_changed"}, {"gone", "network_disappeared"}, {"interrupted", "wifi_state_unverified"}, {"activation", "wifi_state_unverified"},
+		{"stream", "wifi_unavailable"}, {"no-dhcp", "wifi_state_unverified"}, {"cancelled", "wifi_state_unverified"},
 	} {
 		t.Run(tc.marker, func(t *testing.T) {
 			m, f, req := newWiFiFixture(t)
 			f.fail = tc.marker
-			change, err := m.JoinWiFi(context.Background(), req)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			f.cancel = cancel
+			if tc.marker == "no-dhcp" {
+				// Let the simulated activation reach its deadline without waiting 30 wall-clock seconds.
+				timed, stop := context.WithTimeout(ctx, 20*time.Millisecond)
+				defer stop()
+				ctx = timed
+			}
+			change, err := m.JoinWiFi(ctx, req)
 			var refusal *Refusal
-			if !errors.As(err, &refusal) || refusal.Reason != tc.reason || change.Result != "rolled_back" || f.active || f.checked || f.saved {
+			if !errors.As(err, &refusal) || refusal.Reason != tc.reason || change.Result != "rolled_back" || f.active || f.checked || f.saved ||
+				f.rollbacks != 1 || !f.rollbackContextValid {
 				t.Fatalf("unexpected recovery: %+v %v", change, err)
 			}
 		})
@@ -283,7 +342,9 @@ func TestWiFiBlocksUnverifiedJoinAndReconnect(t *testing.T) {
 		if view := m.WiFi(context.Background(), false); view.CanJoin || len(view.Networks) != 1 {
 			t.Errorf("discovery or refusal incorrect: %+v", view)
 		}
-		if _, err := m.JoinWiFi(context.Background(), req); err == nil || f.checkpointCalls != 0 || f.checked || f.active {
+		_, err := m.JoinWiFi(context.Background(), req)
+		var refusal *Refusal
+		if !errors.As(err, &refusal) || refusal.Reason != "reachability_unavailable" || f.checkpointCalls != 0 || f.checked || f.active {
 			t.Errorf("unverified peer started a switch (saved=%v)", saved)
 		}
 	}
@@ -380,5 +441,56 @@ func TestWiFiOrphanCheckpointBlocksSwitchAfterHostRestart(t *testing.T) {
 	req.ActionID = "act-after-restart"
 	if _, err := m.JoinWiFi(context.Background(), req); err == nil || f.checkpointCalls != 1 || !f.checked {
 		t.Fatal("restart allowed the existing checkpoint to be replaced")
+	}
+}
+
+func TestWiFiFailedInitialPolicyRequestsRollbackButKeepsFallback(t *testing.T) {
+	m, f, req := newWiFiFixture(t)
+	f.rollbackUnavailable = true
+	m.WiFiPolicy = func(context.Context, string, string) (bool, bool) { return false, false }
+	change, err := m.JoinWiFi(context.Background(), req)
+	var refusal *Refusal
+	if !errors.As(err, &refusal) || refusal.Reason != "wifi_state_unverified" ||
+		change.Result != "recovering" || f.rollbacks != 1 || !f.rollbackContextValid || !f.checked {
+		t.Fatalf("fallback checkpoint or recovery report incorrect: %+v %v", change, err)
+	}
+}
+
+func TestWiFiRecoveryRequiresPreviousLiveIdentityAndZone(t *testing.T) {
+	m, f, req := newWiFiFixture(t)
+	f.previousActive = true
+	if _, err := m.JoinWiFi(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	f.owner, f.active, f.checked = "daemon-restarted", false, false
+	f.previousMissing = true
+	ctx := context.Background()
+	if view := m.WiFi(ctx, false); view.Change.Result != "recovery_unverified" || view.CanJoin {
+		t.Fatalf("missing previous AP cleared recovery: %+v", view)
+	}
+	req.ActionID = "act-after-restart"
+	if _, err := m.JoinWiFi(ctx, req); err == nil || f.checkpointCalls != 1 {
+		t.Fatal("unverified recovery allowed another trial")
+	}
+	f.previousMissing = false
+	f.previousLookalike = true
+	if view := m.WiFi(ctx, false); view.Change.Result != "recovery_unverified" {
+		t.Fatalf("lookalike AP cleared recovery: %+v", view)
+	}
+	f.previousLookalike = false
+	f.replacementAdapter = true
+	if view := m.WiFi(ctx, false); view.Change.Result != "recovery_unverified" {
+		t.Fatalf("replacement adapter cleared recovery: %+v", view)
+	}
+	f.replacementAdapter = false
+	m.WiFiPolicy = func(context.Context, string, string) (bool, bool) { return false, true }
+	if view := m.WiFi(ctx, false); view.Change.Result != "recovery_unverified" {
+		t.Fatalf("wrong zone cleared recovery: %+v", view)
+	}
+	m.WiFiPolicy = func(_ context.Context, iface, zone string) (bool, bool) {
+		return iface == req.Interface && zone == "home", true
+	}
+	if view := m.WiFi(ctx, false); view.Change.Result != "previous_verified" || view.Change.CanKeep {
+		t.Fatalf("fresh baseline did not clear the block: %+v", view)
 	}
 }

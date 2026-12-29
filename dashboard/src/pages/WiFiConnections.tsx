@@ -78,7 +78,8 @@ const resultText: Record<Exclude<Change['result'], 'pending_confirmation'>, stri
   observing: 'The current Wi-Fi state is uncertain. OneMind is checking again. Keeping the trial is unavailable.',
   connection_unverified: 'The last kept connection could not be checked. Refresh Wi-Fi status.',
   connection_lost: 'The Wi-Fi connection is no longer verified. Refresh Connections before retrying.',
-  recovering: 'The trial failed. Wait for the rollback deadline, then refresh Connections.',
+  recovering: 'OneMind has not verified the previous connection. Refresh Wi-Fi status to check recovery.',
+  previous_verified: 'The previous Wi-Fi connection is active again and its firewall zone has been verified.',
   rolled_back: 'The previous connection state has returned. Refresh and try again when ready.',
   recovery_unverified: 'The previous connection could not be verified. Use the box screen or a cable and check Connections.',
 };

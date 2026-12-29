@@ -67,10 +67,16 @@ type WiFiRequest struct {
 
 type wifiTrial struct {
 	WiFiChange
-	checkpoint, device, profile, active, previous dbus.ObjectPath
-	created                                       bool
-	security, bssid, owner, keptResult            string
-	ap                                            dbus.ObjectPath
+	checkpoint, device, profile, active dbus.ObjectPath
+	previous                            wifiBaseline
+	created                             bool
+	security, bssid, owner, keptResult  string
+	ap                                  dbus.ObjectPath
+}
+
+// Only identity and policy data are retained from the pre-trial connection.
+type wifiBaseline struct {
+	adapter, uuid, ssid, security, bssid, zone, keyManagement, protocols string
 }
 
 type nmWiFi struct {
@@ -455,12 +461,73 @@ func (m *Manager) peerVerified(ctx context.Context, w *wifiTrial) bool {
 	return m.peerSupports(ctx, w.Interface, w.Zone) && m.WiFiPeerVerified(ctx, w.WiFiChange)
 }
 
+func (nm nmWiFi) wifiBaseline(device dbus.ObjectPath, iface string) (wifiBaseline, bool) {
+	active, profile, ok := nm.activeProfile(device)
+	state, stateKnown := nmRead[uint32](nm, device, nmDevice, "State")
+	adapter, adapterKnown := nmRead[string](nm, device, nmWireless, "PermHwAddress")
+	if !ok || !stateKnown || !adapterKnown || adapter == "" {
+		return wifiBaseline{}, false
+	}
+	if active == "/" {
+		return wifiBaseline{adapter: adapter, zone: "away"}, state == 30
+	}
+	activeState, activeKnown := nmRead[uint32](nm, active, nmActive, "State")
+	ap, apKnown := nmRead[dbus.ObjectPath](nm, device, nmWireless, "ActiveAccessPoint")
+	if state != 100 || !activeKnown || activeState != 2 || !apKnown || ap == "/" {
+		return wifiBaseline{}, false
+	}
+	network, networkKnown := nm.accessPoint(ap, iface)
+	bssid, bssidKnown := nmRead[string](nm, ap, nmAP, "HwAddress")
+	var applied nmSettings
+	var version uint64
+	if !networkKnown || !bssidKnown || bssid == "" ||
+		nm.call(nm.ctx, device, nmDevice+".GetAppliedConnection", uint32(0)).Store(&applied, &version) != nil {
+		return wifiBaseline{}, false
+	}
+	uuid, _ := applied["connection"]["uuid"].Value().(string)
+	profileUUID, known := nmRead[string](nm, active, nmActive, "Uuid")
+	ssid, _ := applied["802-11-wireless"]["ssid"].Value().([]byte)
+	zone, _ := applied["connection"]["zone"].Value().(string)
+	if zone == "" {
+		zone = "home"
+	}
+	if !known || uuid == "" || uuid != profileUUID || profile == "/" || string(ssid) != network.Name ||
+		(zone != "home" && zone != "away") {
+		return wifiBaseline{}, false
+	}
+	security := applied["802-11-wireless-security"]
+	key, _ := security["key-mgmt"].Value().(string)
+	protocols, _ := security["proto"].Value().([]string)
+	if network.Security != "open" && key == "" {
+		return wifiBaseline{}, false
+	}
+	return wifiBaseline{adapter: adapter, uuid: uuid, ssid: network.Name, security: network.Security, bssid: bssid,
+		zone: zone, keyManagement: key, protocols: strings.Join(protocols, ",")}, true
+}
+
+func (m *Manager) previousWiFiVerified(nm nmWiFi, w *wifiTrial) bool {
+	device, ok := nm.device(w.Interface)
+	if !ok || (w.owner != nm.owner && w.previous.uuid == "") || m.WiFiPolicy == nil {
+		return false
+	}
+	current, known := nm.wifiBaseline(device, w.Interface)
+	if !known || current != w.previous {
+		return false
+	}
+	matches, policyKnown := m.WiFiPolicy(nm.ctx, w.Interface, current.zone)
+	return policyKnown && matches
+}
+
 func (m *Manager) refreshWiFi(nm nmWiFi) {
 	w := m.wifi
 	w.CanKeep = false
 	if w.owner != nm.owner {
 		w.Result = "recovery_unverified"
 		w.Address = ""
+		points, known := nmRead[[]dbus.ObjectPath](nm, nmPath, nmBus, "Checkpoints")
+		if w.keptResult == "" && known && len(points) == 0 && m.previousWiFiVerified(nm, w) {
+			w.Result = "previous_verified"
+		}
 		return
 	}
 	if w.keptResult != "" {
@@ -510,9 +577,7 @@ func (m *Manager) refreshWiFi(nm nmWiFi) {
 		return
 	}
 	w.Address = ""
-	_, profile, ok := nm.activeProfile(w.device)
-	state, _ := nmRead[uint32](nm, w.device, nmDevice, "State")
-	if ok && profile == w.previous && ((profile == "/" && state == 30) || (profile != "/" && state == 100)) {
+	if len(points) == 0 && m.previousWiFiVerified(nm, w) {
 		w.Result = "rolled_back"
 	} else {
 		w.Result = "recovery_unverified"
@@ -572,7 +637,7 @@ func (m *Manager) JoinWiFi(ctx context.Context, req WiFiRequest) (WiFiChange, er
 			return WiFiChange{}, refuse("profile_changed", "The saved connection changed. Select it again.")
 		}
 	}
-	_, previous, ok := nm.activeProfile(device)
+	previous, ok := nm.wifiBaseline(device, req.Interface)
 	if !ok {
 		return WiFiChange{}, refuse("wifi_unavailable", "The previous connection could not be read.")
 	}
@@ -617,6 +682,9 @@ func (m *Manager) JoinWiFi(ctx context.Context, req WiFiRequest) (WiFiChange, er
 			}
 		}
 	}
+	if err == nil {
+		err = ctx.Err()
+	}
 	if err != nil {
 		rollback, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer stop()
@@ -627,12 +695,9 @@ func (m *Manager) JoinWiFi(ctx context.Context, req WiFiRequest) (WiFiChange, er
 		} else {
 			why = "wifi_state_unverified"
 		}
-		switch why {
-		case "wrong_secret", "network_disappeared", "network_changed", "wifi_policy_mismatch", "no_address", "activation_failed":
-			if ctx.Err() == nil {
-				_ = nm.manager("CheckpointRollback", w.checkpoint).Err
-			}
-		}
+		// A failed join is different from uncertain readback of a healthy trial.
+		// Ask the daemon that created the checkpoint even if the caller cancelled.
+		_ = nm.manager("CheckpointRollback", w.checkpoint).Err
 		m.refreshWiFi(nm)
 		return w.WiFiChange, refuse(why, "Wi-Fi could not connect. Check Connections for recovery before retrying.")
 	}

@@ -245,3 +245,19 @@ it('keeps discovery usable while refusing a saved reconnect without current veri
   expect(screen.getByRole('button', { name: 'Look for networks' })).toBeEnabled();
   expect(calls.every(c => c.method === 'GET')).toBe(true);
 });
+
+it('distinguishes uncertain Wi-Fi recovery from verified previous connection', async () => {
+  let result = 'recovery_unverified';
+  const calls = mount(idle, c => c.path === '/v1/network/wifi' ? json({
+    available: true, can_join: false, recovery_pending: result === 'recovery_unverified', networks: [],
+    change: { action_id: 'act-recovery', interface: 'wlan-test', name: 'Fixture Wi-Fi', zone: 'home',
+      deadline: new Date(Date.now() + 120_000).toISOString(), result, can_keep: false },
+  }) : undefined);
+  expect(await screen.findByText(/previous connection could not be verified/i)).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Keep Wi-Fi connection' })).not.toBeInTheDocument();
+  result = 'previous_verified';
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Refresh Wi-Fi status' }));
+  expect(await screen.findByText(/previous Wi-Fi connection is active again/i)).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Keep Wi-Fi connection' })).not.toBeInTheDocument();
+  expect(calls.every(c => c.method === 'GET')).toBe(true);
+});

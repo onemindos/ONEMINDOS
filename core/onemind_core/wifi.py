@@ -45,7 +45,7 @@ class WiFiChange(BaseModel):
     deadline: datetime
     zone: Zone
     can_keep: bool = False
-    result: Literal["pending_confirmation", "connected", "connected_unsaved", "recovering", "rolled_back", "recovery_unverified", "connection_lost", "connection_unverified", "observing"]
+    result: Literal["pending_confirmation", "connected", "connected_unsaved", "recovering", "rolled_back", "recovery_unverified", "connection_lost", "connection_unverified", "observing", "previous_verified"]
 
 
 class WiFiView(BaseModel):
