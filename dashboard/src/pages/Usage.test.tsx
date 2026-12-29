@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { act, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
+import type { components } from '@onemind/sdk';
 import { App } from '../App';
 import { DEMO_TOKENS } from '../api/fixtures';
 import { MockApi } from '../api/mock';
@@ -9,22 +11,27 @@ import { SessionProvider } from '../session';
 import { seriousViolations } from '../test/helpers';
 import { withClassicDesktop } from '../test/spacesHub';
 
+const busy: components['schemas']['UsageNode'] = { node_id: 'n1', hostname: 'beelink', status: 'online', stale: false, last_seen: '2026-11-20T10:00:00Z', age_s: 3, cpu_pct: 42, load1: 0.7,
+  mem_used_mb: 2048, mem_total_mb: 8192, disk_used_gb: 40, disk_total_gb: 100, temp_c: 55, cpu_source: 'heartbeat' };
+const staleNode: components['schemas']['UsageNode'] = { node_id: 'n2', hostname: 'pi5', status: 'stale', stale: true, last_seen: '2026-11-20T09:59:18Z', age_s: 45, cpu_pct: null,
+  mem_used_mb: 1024, mem_total_mb: 4096, disk_used_gb: null, disk_total_gb: null, temp_c: null, cpu_source: 'heartbeat' };
 const live = {
-  at: '2026-11-20T10:00:00Z',
-  nodes: [
-    { node_id: 'n1', hostname: 'beelink', status: 'online', stale: false, last_seen: '2026-11-20T10:00:00Z', age_s: 3, cpu_pct: 42, load1: 0.7,
-      mem_used_mb: 2048, mem_total_mb: 8192, disk_used_gb: 40, disk_total_gb: 100, temp_c: 55, cpu_source: 'heartbeat' },
-    { node_id: 'n2', hostname: 'pi5', status: 'stale', stale: true, last_seen: '2026-11-20T09:59:15Z', age_s: 45, cpu_pct: null,
-      mem_used_mb: 1024, mem_total_mb: 4096, disk_used_gb: null, disk_total_gb: null, temp_c: null, cpu_source: 'heartbeat' },
-  ],
-  apps: { source: 'kubernetes', sampled_at: new Date().toISOString(), stale: false, items: [
+  at: '2026-11-20T10:00:03Z',
+  nodes: [busy, staleNode],
+  apps: { source: 'kubernetes', sampled_at: '2026-11-20T10:00:00Z', stale: false, items: [
     { app_id: 'kuma', name: 'Uptime Kuma', cpu_millicores: 300, mem_mib: 130, disk_mib: 3000 },
     { app_id: 'whoami', name: 'Whoami', cpu_millicores: 5, mem_mib: null, disk_mib: null },
   ] },
 };
 function response(value: unknown, code = 200) { return new Response(JSON.stringify(value), { status: code, headers: { 'content-type': 'application/json' } }); }
 
-function mount(route: (path: string) => Response, mock = false) {
+function delayedResponse() {
+  let resolve!: (result: Response) => void;
+  const promise = new Promise<Response>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+function mount(route: (path: string) => Response | Promise<Response>, mock = false) {
   const fetch = vi.fn(async (url: string | URL | Request) => route(new URL(String(url)).pathname));
   vi.stubGlobal('fetch', withClassicDesktop(fetch));
   window.sessionStorage.setItem('onemind.token', 'owner-demo');
@@ -38,7 +45,8 @@ it('shows machines and apps from GET /v1/usage, with a dash for what nobody repo
   const win = await screen.findByRole('region', { name: 'Live usage' });
   expect(await within(win).findByText('beelink')).toBeInTheDocument();
   expect(within(win).getByRole('meter', { name: 'Processor' })).toHaveAttribute('aria-valuenow', '42');
-  expect(within(win).getByText('2.0 GB of 8.0 GB used')).toBeInTheDocument();
+  expect(within(win).getByText('2.0 GiB of 8.0 GiB used')).toBeInTheDocument();
+  expect(win.querySelector('time')).toHaveAttribute('datetime', busy.last_seen);
   expect(within(win).getByText(/Temperature: 55 °C/)).toBeInTheDocument();
   const row = within(win).getByRole('row', { name: /Uptime Kuma/ });
   expect(row).toHaveTextContent('300 m');
@@ -50,12 +58,15 @@ it('shows machines and apps from GET /v1/usage, with a dash for what nobody repo
 });
 
 it('says a machine and the app runtime are stale instead of showing them as current', async () => {
-  const stale = { ...live, apps: { ...live.apps, stale: true, sampled_at: new Date(Date.now() - 90_000).toISOString() } };
+  const stale = { ...live, apps: { ...live.apps, stale: true, sampled_at: '2026-11-20T09:58:33Z' } };
   mount((p) => response(p === '/v1/usage' ? stale : {}));
   const win = await screen.findByRole('region', { name: 'Live usage' });
-  expect(await within(win).findByText(/last report from 45s ago, not live/)).toBeInTheDocument();
-  expect(within(win).getByText(/Processor: this machine does not report it/)).toBeInTheDocument();
-  expect(within(win).getByText(/runtime has not answered since 1m ago/)).toBeInTheDocument();
+  await userEvent.setup().selectOptions(await within(win).findByRole('combobox', { name: 'Machine' }), 'n2');
+  expect(within(win).getByText(/45s ago/)).toBeInTheDocument();
+  expect(within(win).getByText(/Processor: not reported/)).toBeInTheDocument();
+  expect(within(win).getByText(/Temperature: not reported/)).toBeInTheDocument();
+  expect(within(win).getByText(/App measurements are out of date/)).toBeInTheDocument();
+  expect(within(win).queryByRole('meter', { name: 'Processor' })).not.toBeInTheDocument();
 });
 
 it('refreshes every 5 seconds and keeps the last reading, marked as old, when the hub stops answering', async () => {
@@ -70,14 +81,103 @@ it('refreshes every 5 seconds and keeps the last reading, marked as old, when th
   expect(polls()).toBeGreaterThan(before);
   fail = true;
   await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
-  expect(await within(win).findByText(/Could not refresh: the hub did not answer. Showing the reading from/)).toBeInTheDocument();
+  expect(await within(win).findByText(/Could not refresh usage/)).toBeInTheDocument();
+  expect(within(win).getByText(/Measurements are out of date/)).toBeInTheDocument();
+  expect(within(win).queryByText('Online', { exact: true })).not.toBeInTheDocument();
   expect(within(win).getByText('beelink')).toBeInTheDocument();
 });
 
 it('says plainly when the box has no app runtime to read', async () => {
   mount((p) => response(p === '/v1/usage' ? { ...live, apps: { source: 'unavailable', sampled_at: null, stale: true, items: [] } } : {}));
-  expect(await screen.findByText(/no app runtime the hub can read/)).toBeInTheDocument();
+  expect(await screen.findByText(/No per-app measurements are available/)).toBeInTheDocument();
   expect(screen.queryByRole('table')).not.toBeInTheDocument();
+});
+
+it('keeps the selected identity across refreshed lists and labels offline and untimed readings', async () => {
+  let reading = live;
+  mount((p) => response(p === '/v1/usage' ? reading : {}));
+  const win = within(await screen.findByRole('region', { name: 'Live usage' }));
+  const user = userEvent.setup();
+  const picker = await win.findByRole('combobox', { name: 'Machine' });
+  const refresh = win.getByRole('button', { name: 'Refresh usage' });
+  await user.selectOptions(picker, 'n2');
+  reading = { ...live, nodes: [busy] };
+  refresh.focus();
+  await user.keyboard('{Enter}');
+  expect(await win.findByText('No readings for the selected machine.')).toBeInTheDocument();
+  expect(win.queryByRole('meter', { name: 'Processor' })).not.toBeInTheDocument();
+  expect(refresh).toHaveFocus();
+
+  reading = { ...live, nodes: [
+    { ...staleNode, status: 'offline', cpu_pct: 90, cpu_source: 'metrics-server', last_seen: '2026-11-20T09:55:00Z' },
+    busy,
+  ] };
+  await user.keyboard(' ');
+  const card = await win.findByRole('article', { name: 'pi5' });
+  expect(within(card).getByText('Offline')).toBeInTheDocument();
+  expect(within(card).getByText('Processor: measurement time unavailable.')).toBeInTheDocument();
+  expect(picker).toHaveValue('n2');
+  expect(win.queryByRole('article', { name: 'beelink' })).not.toBeInTheDocument();
+});
+
+it('ages the last report while the refresh is still pending on a browser with a different clock', async () => {
+  vi.useFakeTimers({ toFake: ['Date', 'performance', 'setInterval', 'clearInterval'] });
+  vi.setSystemTime(new Date('2026-12-29T10:17:00Z'));
+  let pending = false;
+  const later = delayedResponse();
+  mount(p => p !== '/v1/usage' ? response({}) : pending ? later.promise.then(result => result.clone()) : response(live));
+  const win = within(await screen.findByRole('region', { name: 'Live usage' }));
+  const card = within(await win.findByRole('article', { name: 'beelink' }));
+  expect(card.getByText('Online')).toBeInTheDocument();
+  pending = true;
+  await act(async () => { await vi.advanceTimersByTimeAsync(28_000); });
+  expect(card.getByText('Stale')).toBeInTheDocument();
+  expect(card.getByText(/31s ago/)).toBeInTheDocument();
+  await act(async () => later.resolve(response({
+    ...live, at: '2026-11-20T10:00:31Z', nodes: [{ ...busy, last_seen: '2026-11-20T10:00:30Z', age_s: 1 }],
+  })));
+  expect(await card.findByText('Online')).toBeInTheDocument();
+});
+
+it('ignores an older usage answer after a newer request denies access', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const older = delayedResponse();
+  let next: Response | Promise<Response> = response(live);
+  mount(p => p !== '/v1/usage' ? response({}) : Promise.resolve(next).then(result => result.clone()));
+  const win = within(await screen.findByRole('region', { name: 'Live usage' }));
+  await win.findByRole('article', { name: 'beelink' });
+  next = older.promise;
+  await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+  next = response({ error: 'permission_denied' }, 403);
+  await userEvent.setup().click(win.getByRole('button', { name: 'Refresh usage' }));
+  expect(await win.findByText(/measurements are unavailable for this account/)).toBeInTheDocument();
+  await act(async () => { older.resolve(response(live)); await older.promise; });
+  expect(win.queryByRole('article')).not.toBeInTheDocument();
+  expect(win.queryByText('Uptime Kuma')).not.toBeInTheDocument();
+});
+
+it('clears machine and app details on access loss, including through a failed refresh until access recovers', async () => {
+  let reading = response(live);
+  mount((p) => p === '/v1/usage' ? reading.clone() : response({}));
+  const win = within(await screen.findByRole('region', { name: 'Live usage' }));
+  await win.findByRole('article', { name: 'beelink' });
+  const user = userEvent.setup();
+  const refresh = win.getByRole('button', { name: 'Refresh usage' });
+  reading = response({ error: 'permission_denied' }, 403);
+  await user.click(refresh);
+  expect(await win.findByText(/measurements are unavailable for this account/)).toBeInTheDocument();
+  expect(win.queryByRole('combobox')).not.toBeInTheDocument();
+  expect(win.queryByText('Uptime Kuma')).not.toBeInTheDocument();
+
+  reading = response({ error: 'unavailable' }, 500);
+  await user.click(refresh);
+  expect(win.queryByRole('table')).not.toBeInTheDocument();
+  expect(win.queryByRole('meter')).not.toBeInTheDocument();
+
+  reading = response({ ...live, nodes: [], apps: { ...live.apps, items: [] } });
+  await user.click(refresh);
+  expect(await win.findByText('No machines have reported yet')).toBeInTheDocument();
+  expect(win.getByText('No app measurements to show for this account.')).toBeInTheDocument();
 });
 
 it('opens from the menu bar', async () => {
