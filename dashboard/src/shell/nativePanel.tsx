@@ -1,18 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { Button } from '@onemind/ui';
 import { localScreenHost } from './lock/state';
 import './nativePanel.css';
 
 /** This selects the layout, never the caller's rights. Only the signed-in shell can render controls. */
-export function nativePanel(path: string) {
+export function nativePanel(path: string): "controls" | "stop" | undefined {
   if (!localScreenHost()) return undefined;
   if (path === '/desktop-panel') return 'controls';
   if (path === '/desktop-stop') return 'stop';
   return undefined;
 }
 
-export function NativePanelFrame({ title, children }: { title: string; children: ReactNode }) {
+export function NativePanelFrame({ title, children, focusClose = false }: { title: string; children: ReactNode; focusClose?: boolean }) {
+  const closeButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => { if (focusClose) closeButton.current?.focus(); }, [focusClose]);
   useEffect(() => {
     const originalTitle = document.title;
     document.title = title;
@@ -37,7 +39,7 @@ export function NativePanelFrame({ title, children }: { title: string; children:
   return <main id="om-main" className="dash-native-panel" aria-label={title}>
     <header className="dash-native-panel-title">
       <h1>{title}</h1>
-      <Button size="sm" variant="ghost" onClick={() => window.close()}>Close</Button>
+      <Button ref={closeButton} size="sm" variant="ghost" onClick={() => window.close()}>Close</Button>
     </header>
     {children}
   </main>;

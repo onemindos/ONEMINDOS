@@ -4,13 +4,14 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import axe from 'axe-core';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useNavigate } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import * as webauthn from '../lib/webauthn';
 import { takeInvite } from '../lib/invite';
-import { readRecord, writeLastUse, writeRecord } from '../lib/browserSession';
+import { readLastUse, readRecord, writeLastUse, writeRecord } from '../lib/browserSession';
 import { SessionProvider } from '../session';
+import { saveIdleLock } from '../shell/lock/state';
 
 interface Sent { method: string; path: string; body: Record<string, unknown> }
 type Answer = Response | (() => Response) | 'down';
@@ -85,6 +86,99 @@ it('counts a fresh authenticated desktop arrival without a stored last-use time'
   expect(of('/v1/auth/session/lock')).toHaveLength(0);
 });
 
+function openPanel(path: string, probe?: React.ReactNode) {
+  window.history.replaceState(null, '', path);
+  comeIn();
+  saveIdleLock('u-bea', 15);
+  const last = Date.now() - 16 * 60_000;
+  writeLastUse(last);
+  render(<MemoryRouter initialEntries={[path]}>{probe}<SessionProvider deps={{ mock: false }}><App mock={false} /></SessionProvider></MemoryRouter>);
+  return last;
+}
+
+const nativeIdlePath = '/v1/auth/screen/handoff/idle';
+const activeSeat = () => Response.json({ fresh: false, lease_ms: 7000, covered: false, idle_seconds: 300 });
+
+it.each([['/desktop-panel', 'Control centre'], ['/desktop-stop', 'Stop']])(
+  'opens %s after 16 minutes of web inactivity when the local seat still owns the idle policy', async (path, heading) => {
+    hub.answers[nativeIdlePath] = [activeSeat, activeSeat];
+    const last = openPanel(path);
+    await title(heading);
+    expect(of(nativeIdlePath)[0]?.body).toEqual({ minutes: 0, arrival: true });
+    expect(of('/v1/auth/session/lock')).toHaveLength(0);
+    expect(readLastUse()).toBe(last);
+    expect(document.querySelector('.dsk-bar')).toBeNull();
+  },
+);
+
+it.each([
+  ['an expired lease', () => Response.json({ lease_ms: 0, idle_seconds: 300 })],
+  ['a looser policy', () => Response.json({ lease_ms: 7000, idle_seconds: 3600 })],
+  ['a non-seat cookie', () => no(404, 'not_found')],
+] as const)('still locks a stale detached tab with %s', async (_, answer) => {
+  hub.answers[nativeIdlePath] = [answer];
+  openPanel('/desktop-panel');
+  await screen.findByText('Sign in on this screen to open this panel.');
+  await waitFor(() => expect(of('/v1/auth/session/lock')).toHaveLength(1));
+  expect(screen.queryByRole('heading', { name: 'Control centre' })).toBeNull();
+});
+
+it('keeps a detached window out of the dashboard after a child changes the route', async () => {
+  function Result() {
+    const go = useNavigate();
+    return <button onClick={() => go('/settings')}>Choose result</button>;
+  }
+  const close = vi.spyOn(window, 'close').mockImplementation(() => undefined);
+  hub.answers[nativeIdlePath] = [activeSeat, activeSeat];
+  openPanel('/desktop-panel', <Result />);
+  await title('Control centre');
+  press('Choose result');
+  await screen.findByText(/This result opens in the OneMind desktop/);
+  expect(document.querySelector('.dsk-bar')).toBeNull();
+  press('Close');
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it('offers a safe return after choosing an Ask result from the detached panel', async () => {
+  hub.answers[nativeIdlePath] = [activeSeat, activeSeat];
+  const close = vi.spyOn(window, 'close').mockImplementation(() => undefined);
+  openPanel('/desktop-panel');
+  await title('Control centre');
+  press('Ask');
+  type('Ask Legacy or open anything', 'settings');
+  const results = await screen.findByRole('list', { name: 'Ask results' });
+  fireEvent.click(within(results).getByRole('button', { name: /Settings/ }));
+  expect(await screen.findByText(/This result opens in the OneMind desktop/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus();
+  expect(document.querySelector('.dsk-bar')).toBeNull();
+  press('Close');
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it.each(['keyboard', 'touch'])('preserves the browser Lock action on the managed desktop with %s', async kind => {
+  window.history.replaceState(null, '', '/?kiosk=1&waybar=1');
+  comeIn();
+  writeLastUse(Date.now());
+  hub.answers['/v1/auth/session/lock'] = [new Response(null, { status: 204 })];
+  open();
+  const user = userEvent.setup();
+  const menu = await screen.findByRole('button', { name: 'Desktop menu' });
+  if (kind === 'keyboard') {
+    menu.focus();
+    await user.keyboard('{Enter}');
+  } else await user.pointer({ target: menu, keys: '[TouchA]' });
+  expect(menu).toHaveAttribute('aria-expanded', 'true');
+  const oneMind = screen.queryByRole('button', { name: 'OneMind menu' });
+  if (oneMind) await user.click(oneMind);
+  const lock = screen.getByRole('button', { name: 'Lock screen' });
+  if (kind === 'keyboard') {
+    lock.focus();
+    await user.keyboard('{Enter}');
+  } else await user.pointer({ target: lock, keys: '[TouchA]' });
+  await waitFor(() => expect(of('/v1/auth/session/lock')).toHaveLength(1));
+  expect(of('/v1/auth/screen/lock')).toHaveLength(0);
+});
+
 describe('after a sign-out', () => {
   const idle = '/v1/auth/screen/handoff/idle';
   /** The box's own sign-in screen opened this session and watches it; `lease_ms` is 0 for a person who chose never to lock. */
@@ -98,7 +192,10 @@ describe('after a sign-out', () => {
     hub.answers[idle] = Array.from({ length: 20 }, () => answer);
     open();
     await desktop();
-    if (address === box) await waitFor(() => expect(of(idle)).not.toHaveLength(0));
+    if (address === box) {
+      await waitFor(() => expect(of(idle)).not.toHaveLength(0));
+      press('Desktop menu');
+    }
     fireEvent.click(screen.getAllByRole('button', { name: /^(Account|OneMind menu)/ })[0]!);
     const leave = await screen.findByRole('button', { name: /^Sign out/ });
     const seen = { fields: 0, titles: new Set<string>() };
@@ -168,6 +265,7 @@ describe('after a sign-out', () => {
     } };
   }
   const leaveHere = async () => {
+    press('Desktop menu');
     fireEvent.click(screen.getAllByRole('button', { name: /^(Account|OneMind menu)/ })[0]!);
     fireEvent.click(await screen.findByRole('button', { name: /^Sign out/ }));
   };

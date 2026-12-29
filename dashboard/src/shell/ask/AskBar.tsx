@@ -26,7 +26,9 @@ function askIntent(value: string) {
   return { name: query.replace(/^(?:open|switch to|go to|show) /, ''), scope: app ? 'app' : space ? 'space' : 'either' };
 }
 
-function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | null>; onOpened?: () => void }) {
+function AskForm({ focus, onOpened, onOpenInDesktop }: {
+  focus?: RefObject<HTMLInputElement | null>; onOpened?: () => void; onOpenInDesktop?: () => void;
+}) {
   const { api, mock, token } = useSignedIn();
   const { opening, open: openInstalled } = useOpenApp();
   const { apps } = useHub();
@@ -70,11 +72,13 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
   useEffect(() => () => request.current?.abort(), []);
 
   function open(path: string) {
+    if (onOpenInDesktop) return onOpenInDesktop();
     onOpened?.();
     navigate(path);
   }
 
   function openApp(app: (typeof installed)[number]) {
+    if (onOpenInDesktop) return onOpenInDesktop();
     onOpened?.();
     openInstalled(app);
   }
@@ -134,6 +138,7 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
   }
 
   function handToLegacy() {
+    if (onOpenInDesktop) return onOpenInDesktop();
     if (mock) {
       setError('Legacy is not connected yet. Enter an app or Space name.');
       return;
@@ -285,10 +290,10 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
   </form>;
 }
 
-export function AskBar({ onClose }: { onClose: () => void }) {
+export function AskBar({ onClose, onOpenInDesktop }: { onClose: () => void; onOpenInDesktop?: () => void }) {
   const focus = useRef<HTMLInputElement>(null);
   return <Dialog open title="Ask" size="lg" onClose={onClose} initialFocus={focus}>
-    <AskForm focus={focus} onOpened={onClose} />
+    <AskForm focus={focus} onOpened={onClose} onOpenInDesktop={onOpenInDesktop} />
   </Dialog>;
 }
 

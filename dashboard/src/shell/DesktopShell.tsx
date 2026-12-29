@@ -247,6 +247,8 @@ function DesktopShellContent(props: DesktopShellProps) {
   const nav = useMemo(() => demo ? screens : screens.map(item => item.id === 'home' ? { ...item, href: '/home' } : item), [demo, screens]);
   const box = useBoxScreen();
   const hasNativeBar = !demo && (onManagedDesktop() || (inKiosk() && !!box?.programs.length));
+  const [nativeMenuOpen, setNativeMenuOpen] = useState(false);
+  const nativeMenuTrigger = useRef<HTMLButtonElement>(null);
   const atBox = Boolean(box);
   const readProgramCount = useScreenProgramCount();
   const [signOutCount, setSignOutCount] = useState<number | 'unknown' | null>(null);
@@ -404,6 +406,42 @@ function DesktopShellContent(props: DesktopShellProps) {
     ]).flat() as [string, () => void][]),
   });
 
+  const previewMenu = props.menuBar && (
+    <PreviewMenuBar nativeMenu={hasNativeBar}
+      workspace={wm.workspace}
+      onSwitchWorkspace={wm.switchWorkspace}
+      {...props.menuBar}
+      boxName={boxName}
+      now={now}
+      timeZone={timeZone}
+      person={{ initial: avatarInitial(displayName, person?.id), id: person?.id, name: displayName, role: person?.role }}
+      recent={recent}
+      onShowDesktop={showing.length ? showDesktop : undefined}
+      onConsoleView={consoleView}
+      onLock={onLock}
+      onSwitchPerson={props.onSwitchPerson}
+      onSignOut={askToSignOut}
+      demo={demo}
+      canStop={props.canStop}
+      onSearch={onSearch}
+      onAsk={() => props.onOpen?.('/ask')}
+      spaceSlot={setMenuSlot}
+      front={front ? {
+        id: front.id,
+        path: front.path,
+        title: identify(front.path).title,
+        maximised: front.maximised,
+        workspace: front.ws,
+        onSend: wm.narrow ? undefined : n => wm.sendWindow(front.id, n),
+        onSnap: wm.narrow || wm.tiles[front.id] ? undefined : rect => wm.update(snap(wm.windows, front.id, rect)),
+        onMakePanel: makePanel(front.id),
+        onMinimise: () => wm.dismiss(front.id, true),
+        onMaximise: wm.narrow ? undefined : () => wm.update(toggleMax(wm.windows, front.id)),
+        onClose: () => closeWindow(front.id),
+      } : undefined}
+    />
+  );
+
   return (
     <DiscProvider enabled={spacesOn || ambientEnabled(inKiosk())}>
     <div ref={rootRef} className={atHome ? 'dsk dsk-at-home' : 'dsk dsk-in-window'}>
@@ -421,42 +459,26 @@ function DesktopShellContent(props: DesktopShellProps) {
       </a>
       <EdgeSwipes onCommand={gesture} />
       <div ref={barRef} className="dsk-stop-header">
+      {hasNativeBar && (previewMenu || bell) && (
+        <div className="dsk-native-menu" onKeyDown={event => {
+          if (event.key !== 'Escape' || event.defaultPrevented || !nativeMenuOpen
+              || !event.currentTarget.contains(event.target as Node)) return;
+          event.preventDefault();
+          setNativeMenuOpen(false);
+          nativeMenuTrigger.current?.focus();
+        }}>
+          <Button ref={nativeMenuTrigger} size="sm" aria-expanded={nativeMenuOpen} aria-controls="native-desktop-menu"
+            onClick={() => setNativeMenuOpen(open => !open)}>Desktop menu</Button>
+          <div id="native-desktop-menu" className="dsk-native-menu-items" hidden={!nativeMenuOpen}>
+            {previewMenu || bell}
+            <Button size="sm" variant="ghost" onClick={onSearch}>Search</Button>
+            {spacesOn && <Button size="sm" variant="ghost" onClick={() => props.onOpen?.('/ask')}>Ask</Button>}
+            {!previewMenu && onLock && <Button size="sm" variant="ghost" onClick={onLock}>Lock screen</Button>}
+          </div>
+        </div>
+      )}
       <header hidden={hasNativeBar} className={props.menuBar ? 'dsk-bar dsk-preview-bar' : 'dsk-bar'}>
-        {props.menuBar ? (
-          <PreviewMenuBar
-            workspace={wm.workspace}
-            onSwitchWorkspace={wm.switchWorkspace}
-            {...props.menuBar}
-            boxName={boxName}
-            now={now}
-            timeZone={timeZone}
-            person={{ initial: avatarInitial(displayName, person?.id), id: person?.id, name: displayName, role: person?.role }}
-            recent={recent}
-            onShowDesktop={showing.length ? showDesktop : undefined}
-            onConsoleView={consoleView}
-            onLock={onLock}
-            onSwitchPerson={props.onSwitchPerson}
-            onSignOut={askToSignOut}
-            demo={demo}
-            canStop={props.canStop}
-            onSearch={onSearch}
-            onAsk={() => props.onOpen?.('/ask')}
-            spaceSlot={setMenuSlot}
-            front={front ? {
-              id: front.id,
-              path: front.path,
-              title: identify(front.path).title,
-              maximised: front.maximised,
-              workspace: front.ws,
-              onSend: wm.narrow ? undefined : n => wm.sendWindow(front.id, n),
-              onSnap: wm.narrow || wm.tiles[front.id] ? undefined : rect => wm.update(snap(wm.windows, front.id, rect)),
-              onMakePanel: makePanel(front.id),
-              onMinimise: () => wm.dismiss(front.id, true),
-              onMaximise: wm.narrow ? undefined : () => wm.update(toggleMax(wm.windows, front.id)),
-              onClose: () => closeWindow(front.id),
-            } : undefined}
-          />
-        ) : <>
+        {hasNativeBar ? null : previewMenu || <>
         <a href="/" className="dsk-brand" aria-label={`${boxName}: desktop`}>
           <BrandMark size={22} />
           <span className="dsk-box">{boxName}</span>
