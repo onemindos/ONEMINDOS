@@ -6,7 +6,6 @@ import re
 import subprocess
 import tempfile
 import unittest
-import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -20,6 +19,8 @@ class DashboardBuildInputs(unittest.TestCase):
         self.assertLess(script.index("sh /work/sdk/scripts/gen-code.sh ts"), script.index("npm run build"))
 
     def test_compose_dashboard_mounts_sdk_relative_to_its_build_directory(self):
+        import yaml
+
         data = yaml.safe_load((ROOT / "deploy/compose/compose.yaml").read_text())
         dashboard = data['services']['dashboard']
         self.assertEqual(dashboard['working_dir'], '/build')
@@ -73,7 +74,40 @@ class DashboardBuildInputs(unittest.TestCase):
             for relative in ("sdk/ts/package.json", "sdk/openapi/onemind-v1.json", "sdk/scripts/gen-code.sh"):
                 self.assertTrue((cache / relative).is_file(), "installer must stage " + relative)
         self.assertRegex(self.function, r'chown -R onemind:onemind[^\n]*"\$CACHE/sdk"')
-        self.assertLess(self.function.index("gen-code.sh ts"), self.function.index("npm run build >/dev/null"))
+        self.assertLess(self.function.index("gen-code.sh ts"), self.function.index("build_output=$(npm run build)"))
+
+    def test_installer_reports_dashboard_build_stdout_only_on_failure(self):
+        match = re.search(r"sh -ec\s+\\\n\s+'([^']+)'", self.function)
+        self.assertIsNotNone(match, "installer dashboard build shell body is missing")
+        stubs = r"""
+sh() { printf '%s\n' 'SDK output'; }
+npm() {
+    case "$1" in
+        ci) printf '%s\n' 'dependency output' ;;
+        run)
+            [ "$2" = build ] || return 99
+            printf '%s\n' 'build output: 100% complete' 'build details'
+            printf '%s\n' 'build stderr' >&2
+            return "$BUILD_STATUS"
+            ;;
+        *) return 99 ;;
+    esac
+}
+"""
+        for status in (0, 2):
+            with self.subTest(status=status):
+                result = subprocess.run(
+                    ["/bin/sh", "-ec", stubs + match[1]],
+                    env={"BUILD_STATUS": str(status)},
+                    text=True,
+                    capture_output=True,
+                )
+                self.assertEqual(result.returncode, status)
+                self.assertEqual(result.stdout, "")
+                expected_stderr = "build stderr\n"
+                if status:
+                    expected_stderr += "build output: 100% complete\nbuild details\n"
+                self.assertEqual(result.stderr, expected_stderr)
 
 
 if __name__ == "__main__":
