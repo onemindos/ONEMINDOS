@@ -97,6 +97,8 @@ profile onemind-gateway flags=(attach_disconnected) {
   # WO-75: what the desktop session says about the box's own programs (which it offers, and whether one opened). Read only.
   /run/onemind-session/{programs,program-answer} r,
   /run/onemind-session/native-apps r,
+  # WO-91: the kind and level of the output the box's own screen plays through. This one file, read only.
+  /run/onemind-display/sound.json r,
 
   # PrivateTmp=yes: its own /tmp and /var/tmp.
   owner /tmp/{,**} rwk,

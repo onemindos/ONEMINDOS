@@ -34363,6 +34363,91 @@
         "title": "SmartAlert",
         "type": "object"
       },
+      "SoundOutput": {
+        "properties": {
+          "available": {
+            "description": "true when the box's own screen has just reported a real output; false: `reason` says why not",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "speakers",
+                  "headphones",
+                  "monitor",
+                  "bluetooth",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "what Debian calls the chosen output, from a closed list; never its name",
+            "title": "Kind"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the volume in percent, above 100 when amplified; null also when left and right differ",
+            "title": "Level"
+          },
+          "muted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "true while the sound is off",
+            "title": "Muted"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "other_machine",
+                  "no_session",
+                  "no_report",
+                  "report_refused",
+                  "stale",
+                  "out_of_order",
+                  "no_output",
+                  "unconfirmed",
+                  "no_server",
+                  "unreadable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "other_machine: only the hub's own computer can answer; no_session: nobody is signed in on its screen, or it is locked; no_report, report_refused, stale, out_of_order: nothing the hub may believe; no_output: no loudspeaker or headphones chosen; unconfirmed: Debian does not say that the chosen output is hardware; no_server, unreadable: the sound cannot be read now",
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "available",
+          "reason",
+          "kind",
+          "level",
+          "muted"
+        ],
+        "title": "SoundOutput",
+        "type": "object"
+      },
       "SourceIn": {
         "properties": {
           "client_id": {
@@ -92506,6 +92591,86 @@
           }
         },
         "summary": "System Service Restart",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/v1/system/sound": {
+      "get": {
+        "description": "The output the box's own screen plays through now: its kind, level and whether it is off. Owner only.",
+        "operationId": "system.sound.get",
+        "parameters": [
+          {
+            "description": "the machine meant; left out: the hub itself",
+            "in": "query",
+            "name": "node",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the machine meant; left out: the hub itself",
+              "title": "Node"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SoundOutput"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "instance:read"
+            ]
+          }
+        ],
+        "summary": "Get Sound",
         "tags": [
           "system"
         ]
