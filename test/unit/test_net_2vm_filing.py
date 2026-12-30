@@ -93,7 +93,7 @@ class ProxyFiling(unittest.TestCase):
                 body = json.loads(filed[filed.index("-d") + 1])
                 self.assertEqual(body["type"], "app.install")
                 self.assertEqual(body["params"], {"app_id": HARNESS.APP})
-                self.assertEqual(body["idempotency_key"], "net2vm-app")
+                self.assertRegex(body["idempotency_key"], r"^net2vm-app-[0-9a-f]{32}$")
                 self.assertRegex(body["expires_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
                 self.assertTrue(approved[-1].endswith(f"/v1/actions/{ACTION_ID}/approve"))
                 self.assertIn("POST", approved)

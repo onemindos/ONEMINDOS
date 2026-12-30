@@ -525,14 +525,41 @@ class Suite:
             return None
         return filed
 
+    def observe_filing_receipt(self, key):
+        started = time.monotonic()
+        result = {"receipt": "unknown", "ledger": "unknown"}
+        try:
+            rc, output = self.hubrun(
+                f"python3 -I /opt/src/test/net/filing_receipt.py {sh_q(key)} {sh_q(APP)}", 5,
+            )
+            data = json.loads(output) if rc == 0 and len(output) <= 256 else None
+            if (isinstance(data, dict) and data.keys() == result.keys()
+                    and data["receipt"] in ("unknown", "observed")
+                    and data["ledger"] in ("unknown", "not-seen", "requested", "awaiting-approval", "other-committed")
+                    and (data["ledger"] in ("unknown", "not-seen") or data["receipt"] == "observed")):
+                result = data
+        except (Abort, ValueError, RecursionError):
+            pass  # observation cannot promote or replace the original filing outcome
+        result["snapshot_ms"] = min(5999, int((time.monotonic() - started) * 1000))
+        self.probes["N2-6-receipt"] = result
+
     def n26_27(self):
         if not self.R.ok("N2-2"):
             return self.block(["N2-6", "N2-7"], "N2-2 did not pass: the app proxy test needs the joined box")
         import datetime
         exp = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        body = json.dumps({"type": "app.install", "params": {"app_id": APP}, "idempotency_key": "net2vm-app", "expires_at": exp})
-        filed = self.file_proxy_install(body)
+        key = "net2vm-app-" + secrets.token_hex(16)
+        body = json.dumps({"type": "app.install", "params": {"app_id": APP}, "idempotency_key": key, "expires_at": exp})
+        observe = getattr(self.a, "observe_filing", False)
+        started = time.monotonic()
+        try:
+            filed = self.file_proxy_install(body)
+        finally:
+            if observe:
+                self.probes["N2-6-filing-ms"] = min(300999, int((time.monotonic() - started) * 1000))
         if filed is None:
+            if observe:
+                self.observe_filing_receipt(key)
             return self.block(["N2-6", "N2-7"], "app.install could not be filed; see N2-6-filing in probes")
         aid = filed["id"]
         code, out = self.api(f"/v1/actions/{aid}/approve", "-X POST -H 'Content-Type: application/json' -d " + sh_q(json.dumps({"plan_sha256": filed.get("plan_sha256")})))
@@ -679,6 +706,7 @@ def main():
     ap.add_argument("--tcg", action="store_true", help="force software emulation")
     ap.add_argument("--strict", action="store_true", default=os.environ.get("ONEMIND_NET_STRICT") == "1")
     ap.add_argument("--cache", default=os.environ.get("ONEMIND_NET_CACHE", os.path.expanduser("~/.cache/onemind-net")))
+    ap.add_argument("--observe-filing", action="store_true", help="read one filing snapshot on a blocked disposable-guest filing")
     a = ap.parse_args()
     for tool in ("qemu-system-x86_64", "qemu-img", "cloud-localds", "ssh", "ssh-keygen", "git", "tar"):
         if not shutil.which(tool):
@@ -690,7 +718,10 @@ def main():
     stage = "build"
     reason = None
     try:
-        tgz, s.src = build_tree(work, os.environ.get("ONEMIND_NET_SRC_REF"))
+        source_ref = os.environ.get("ONEMIND_NET_SRC_REF")
+        if a.observe_filing and source_ref:
+            raise Abort("filing observation requires the same checkout")
+        tgz, s.src = build_tree(work, "HEAD" if a.observe_filing else source_ref)
         for stage, step in (
             ("boot", s.boot), ("private-link", s.n20), ("source-transfer", lambda: s.ship(tgz)),
             ("hub-install", s.n21), ("plain-http", s.n25), ("join", s.n22),
@@ -710,7 +741,7 @@ def main():
         known_reasons = (
             "guest stopped", "guest reported a fatal console condition", "guest copy failed",
             "guest boot readiness failed", "no private link", "hub install failed", "hub not healthy",
-            "guest output unavailable",
+            "guest output unavailable", "filing observation requires the same checkout",
         )
         supplied = exc.args[0] if len(exc.args) == 1 else None
         reason = supplied if type(supplied) is str and supplied in known_reasons else "stage aborted"
