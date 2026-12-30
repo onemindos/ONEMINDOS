@@ -68,7 +68,23 @@ if TYPE_CHECKING:
 IDLE_LEASE_PATH = "/v1/auth/screen/handoff/idle"
 OPEN_WHEN_LOCKED = {("POST", IDLE_LEASE_PATH), ("POST", "/v1/auth/logout"), ("POST", "/v1/auth/screen/lock"), ("POST", "/v1/auth/screen/unlock"),
                     ("POST", "/v1/auth/session/lock")}
-LOCK_REQUEST = "lock-request"  # in the display folder; onemind-display shows swaylock when it changes
+LOCK_REQUEST = "lock-request"  # in the display folder; onemind-display shows the lock until this is gone
+LOCK_ANSWER = "lock-request-answer"  # the latest authenticated answer, also observable after unlink
+LOCK_ANSWER_RECOVERY = "lock-request-answer-recovery"  # exact answers when the primary journal cannot be updated
+BOOT_WORD = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+LOCK_TIME = r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?Z"
+RETAINED_ANSWERS = 8
+REPLACED_IDS = r"(?: via ([0-9a-f]{32}(?:,[0-9a-f]{32}){0,7}))?"
+LEGACY_REQUEST = re.compile(rf"{LOCK_TIME}\n(?:(setup|owner) ([0-9a-f]{{32}})\n)?")
+DURABLE_REQUEST = re.compile(
+    rf"pending ({BOOT_WORD}|-) ([0-9]{{1,20}}) ([0-9a-f]{{32}})(?: ([1-9][0-9]{{0,18}}){REPLACED_IDS})?\n"
+    r"(setup|owner) ([0-9a-f]{32})\n"
+)
+DURABLE_ANSWER = re.compile(
+    rf"answered ({BOOT_WORD}) (0|[1-9][0-9]{{0,18}}){REPLACED_IDS}\n([0-9a-f]{{32}}) ([0-9a-f]{{32}})\n"
+)
+LEGACY_ANSWER = re.compile(rf"{LOCK_TIME}\n([0-9a-f]{{32}}) ([0-9a-f]{{32}})\n")
+LOCK_SECONDS = {"setup": 9, "owner": 50}
 SEAT_ENDED = "seat-ended"  # in the display folder; written when the seat's session is revoked, so onemind-display covers it at once
 LAST_PERSON = "last-person.json"  # in the display folder, for the gateway only: who opened the screen last, and when
 SEAT_DIR = "private-seat"
@@ -80,9 +96,26 @@ FACTOR_COOKIE = "__Host-onemind-screen-factor"
 BOOT_ID_PATH = Path("/proc/sys/kernel/random/boot_id")
 
 
+def legacy_lock_record(pattern, text):
+    match = pattern.fullmatch(text)
+    if match:
+        try:
+            datetime.fromisoformat(text.partition("\n")[0])
+        except ValueError:
+            return None
+    return match
+
+
 def _boot_time() -> float:
     # CLOCK_BOOTTIME includes suspend, so a code cannot regain time while the seat sleeps.
     return time.clock_gettime(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC))
+
+
+def _lock_boot_id() -> str:
+    try:
+        return str(UUID(BOOT_ID_PATH.read_text(encoding="ascii").strip()))
+    except (OSError, ValueError):
+        return "-"  # the watcher treats a missing clock identity as expired
 
 
 @dataclass
@@ -92,6 +125,7 @@ class ScreenProof:
     revision: int | None
     expires_at: datetime
     expires_on_boot_clock: float
+    setup_only: bool = False
 
     def expired(self, now: datetime) -> bool:
         return now >= self.expires_at or _boot_time() >= self.expires_on_boot_clock
@@ -121,6 +155,8 @@ class ScreenLock:
         self.factor: ScreenFactor | None = None
         self.replaced: dict[str, tuple[str, datetime]] = {}
         self.seat_session: str | None = None
+        # The pending owner's last sign-in in the browser on the box's screen (not through the native lock).
+        self.setup_browser: str | None = None
         self.seat_profile: str | None = None
         self.switch_pending: str | None = None
         self.restart_requested: str | None = None
@@ -265,13 +301,15 @@ class ScreenLock:
                 raise self.handoff_refused("not_opened")
             grant.consumed = True
             user = self.svc.repo.get(UserRow, grant.user_id)
-            if user is None or user.disabled or user.credential_revision != grant.revision:
+            if (user is None or user.disabled or user.credential_revision != grant.revision
+                    or bool(user.setup_pending) != grant.setup_only):
                 raise self.handoff_refused()
             if user.totp_secret:
                 challenge = secrets.token_urlsafe(32)
                 self.factor = ScreenFactor(sha256_hex(challenge), user.id, user.credential_revision,
                                            self.svc.now() + FACTOR_LIFETIME,
-                                           _boot_time() + FACTOR_LIFETIME.total_seconds(), profile=grant.profile)
+                                           _boot_time() + FACTOR_LIFETIME.total_seconds(),
+                                           setup_only=grant.setup_only, profile=grant.profile)
                 self.svc.emit("auth", "screen.handoff_factor_required", {"user_id": user.id})
                 return {"factor_challenge": challenge}
             return self._start_seat_session(request, user, "password", grant.profile)
@@ -299,7 +337,7 @@ class ScreenLock:
                 raise self._factor_refused("expired", pending.user_id)
             user = self.svc.repo.get(UserRow, pending.user_id)
             if (user is None or user.disabled or not user.totp_secret
-                    or user.credential_revision != pending.revision):
+                    or user.credential_revision != pending.revision or bool(user.setup_pending) != pending.setup_only):
                 self.factor = None
                 raise self._factor_refused("credentials_changed", pending.user_id)
             account = f"account:{user.username}"
@@ -321,6 +359,13 @@ class ScreenLock:
                 raise self._factor_refused(exc.reason or "sign_in_refused", user.id) from None
 
     def _start_seat_session(self, request: Request, user: UserRow, method: str, profile: str | None) -> dict:
+        if user.setup_pending:
+            # Native authentication can reopen setup. Kit confirmation must happen
+            # before any handoff can establish a native seat or issue launch rights.
+            # This screen has a native lock, so it is no kiosk: finishing setup gives it no app windows.
+            result = self.svc.start_session(request, user, method, None, bearer=False, passkey=False)
+            self.setup_browser = None
+            return result
         result = self.svc.start_session(request, user, method, None, bearer=False, passkey=False,
                                         replaces_screen_session=self.seat_session)
         self.seat_session = result["session"]["id"]
@@ -594,6 +639,14 @@ class ScreenLock:
             db.execute(update(SessionRow).where(SessionRow.screen.is_(True), SessionRow.revoked_at.is_(None))
                        .values(screen_app_epoch=case((SessionRow.id == session_id, secrets.token_hex(16)), else_=None)))
 
+    def give_setup_app_windows(self, db, session_id: str) -> None:
+        """Under transition, in the transaction that finishes setup on a screen without desktop programs: the browser
+        there goes on without a new sign-in, so it gets the app windows now. Only the session that signed in from the
+        screen's own account does; a gateway restart forgets it, and then a new sign-in gives them."""
+        if session_id == self.setup_browser and self.takes_app_windows(None):
+            db.execute(update(SessionRow).where(SessionRow.screen.is_(True), SessionRow.revoked_at.is_(None))
+                       .values(screen_app_epoch=case((SessionRow.id == session_id, secrets.token_hex(16)), else_=None)))
+
     def _live_screen_sessions(self, now: datetime) -> list[SessionRow]:
         rows = self.svc.repo.all(select(SessionRow).where(SessionRow.screen.is_(True), SessionRow.revoked_at.is_(None)))
         return [s for s in rows if self.svc._session_live(s, now)]
@@ -624,18 +677,137 @@ class ScreenLock:
         if session_id == self.seat_session:
             self._tell_screen(SEAT_ENDED, self.svc.now())
 
-    def _request_screen_lock(self, now: datetime) -> None:
-        self._tell_screen(LOCK_REQUEST, now)
+    def request_setup_cover(self) -> None:
+        """Under transition, before setup finishes on a desktop: ask the screen for its lock, or refuse. A lock that is
+        already up stays as it is (onemind_display.py serve). A live seat was opened at that lock and keeps its desktop."""
+        if self._seat_identity()[0] is None and not self._request_screen_lock(self.svc.now(), "setup"):
+            raise ApiError(503, "unavailable", "the box's screen could not be asked to lock; try again",
+                           reason="screen_lock_unavailable")
 
-    def _tell_screen(self, name: str, now: datetime) -> None:
+    def _request_screen_lock(self, now: datetime, kind: str = "owner") -> bool:
+        """Replace the exact answer id and carry the outstanding deadline in the same atomic write."""
+        try:
+            previous = self._read_lock_request()
+        except (OSError, ValueError):
+            previous = ""  # unreadable evidence must not restart the clock
+        pending = DURABLE_REQUEST.fullmatch(previous or "")
+        legacy = legacy_lock_record(LEGACY_REQUEST, previous or "")
+        boot = _lock_boot_id()
+        answered = bool(pending and pending[1] == boot
+                        and self._has_lock_answer(boot, int(pending[4] or 0), pending[3], pending[7]))
+        old_kind = pending[6] if pending else legacy[1] if legacy else None
+        if old_kind == "setup" and not answered and self._seat_identity()[0] is None:
+            kind = "setup"
+        number = first = secrets.token_hex(16)
+        revision = 1
+        replaced = ""
+        deadline = int((_boot_time() + LOCK_SECONDS[kind]) * 1e9)
+        if pending and not answered:
+            first = pending[3]
+            revision = int(pending[4] or 0) + 1
+            deadline = min(deadline, int(pending[2])) if pending[1] == boot else 0
+            if pending[1] == boot and boot != "-":
+                previous_ids = (pending[5] or "").split(",") if pending[5] else []
+                replaced = " via " + ",".join([pending[7], *previous_ids][:RETAINED_ANSWERS])
+        elif previous is not None and not (legacy or answered):
+            deadline = 0
+        return self._tell_screen(LOCK_REQUEST, now, f"{kind} {number}\n",
+                                 header=f"pending {boot} {deadline} {first} {revision}{replaced}")
+
+    def _read_lock_request(self) -> str | None:
+        try:
+            with (Path(self._display()[0]) / LOCK_REQUEST).open(encoding="ascii", newline="") as stream:
+                return stream.read(512)
+        except FileNotFoundError:
+            return None
+
+    def _read_lock_answers(self, name=LOCK_ANSWER):
+        try:
+            with (Path(self._display()[0]) / name).open(encoding="ascii", newline="") as stream:
+                text = stream.read(4096)
+        except FileNotFoundError:
+            return (), None
+        records = tuple(DURABLE_ANSWER.finditer(text))
+        if records and len(records) <= RETAINED_ANSWERS and "".join(record[0] for record in records) == text:
+            return records, None
+        if legacy := legacy_lock_record(LEGACY_ANSWER, text):
+            return (), legacy
+        raise ValueError("malformed lock answer journal")
+
+    def _has_lock_answer(self, boot: str, revision: int, first: str, latest: str) -> bool:
+        if boot == "-":
+            return False
+        for name in (LOCK_ANSWER, LOCK_ANSWER_RECOVERY):
+            try:
+                records, legacy = self._read_lock_answers(name)
+            except (OSError, ValueError):
+                continue
+            if any((answer[1], int(answer[2]), answer[4], answer[5]) == (boot, revision, first, latest)
+                   for answer in records):
+                return True
+            if name == LOCK_ANSWER and revision == 0 and legacy and (legacy[1], legacy[2]) == (first, latest):
+                return True
+        return False
+
+    def _record_lock_answer(self, boot, revision, first, latest, replaced, current_boot, *, name=LOCK_ANSWER):
+        try:
+            records, _ = self._read_lock_answers(name)
+        except (OSError, ValueError):
+            return False  # keep both the existing proof and the pending request for an exact retry
+        if boot == "-":
+            return self._tell_screen(name, self.svc.now(), f"{first} {latest}\n")
+        retained = [record[0] for record in records
+                    if record[1] == current_boot and (record[4], record[5]) != (first, latest)]
+        ancestry = f" via {replaced}" if replaced else ""
+        more = f"{first} {latest}\n" + "".join(retained[:RETAINED_ANSWERS - 1])
+        return self._tell_screen(name, self.svc.now(), more, header=f"answered {boot} {revision}{ancestry}")
+
+    def _lock_request_answered(self, number: str | None) -> None:
+        """Under transition, after an accepted password from the screen's own account. Its lock sends the id of the request
+        that it answers. Only that request goes, if it is still the one: every request is written under transition, so
+        this is the last look before it. A newer one, and every one after a password without its id, stays and gets its
+        lock (RequestCover). The id grants no access by itself."""
+        try:
+            text = self._read_lock_request()
+        except (OSError, ValueError):
+            return
+        pending = DURABLE_REQUEST.fullmatch(text or "")
+        legacy = legacy_lock_record(LEGACY_REQUEST, text or "")
+        if not (pending or legacy):
+            return
+        latest = pending[7] if pending else legacy[2]
+        if latest != number:
+            return
+        if latest:
+            current_boot = _lock_boot_id()
+            boot = pending[1] if pending else current_boot
+            revision = pending[4] or "0" if pending else "0"
+            first = pending[3] if pending else latest
+            replaced = pending[5] if pending and boot == current_boot else None
+            if not self._record_lock_answer(boot, revision, first, latest, replaced, current_boot):
+                if pending and boot == current_boot and boot != "-":
+                    # Keep the primary history and request intact. The watcher can use
+                    # this exact same-boot receipt without a second password.
+                    self._record_lock_answer(boot, revision, first, latest, replaced, current_boot,
+                                             name=LOCK_ANSWER_RECOVERY)
+                return
+        try:
+            (Path(self._display()[0]) / LOCK_REQUEST).unlink(missing_ok=True)
+        except OSError:
+            pass  # the authenticated receipt still answers this request
+
+    def _tell_screen(self, name: str, now: datetime, more: str = "", *, header: str | None = None) -> bool:
         folder, _ = self._display()
         try:
             folder.mkdir(parents=True, exist_ok=True)
             tmp = Path(folder) / f".{name}.tmp"
-            tmp.write_text(iso(now) + "\n")
+            tmp.write_text((iso(now) if header is None else header) + "\n" + more)
+            if more:
+                tmp.chmod(0o644)    # the screen's account reads it, whatever the gateway's umask
             os.replace(tmp, Path(folder) / name)
         except OSError:
-            pass  # no screen session on this box: the gateway's own lock, or the revocation, still holds
+            return False  # no screen session on this box: the gateway's own lock, or the revocation, still holds
+        return True
 
     # ---- who may open the screen ------------------------------------------------------------------------
     @staticmethod
@@ -697,12 +869,16 @@ class ScreenLock:
 
     def unlock(self, request: Request, password: str, person_id: str | None = None, username: str | None = None,
                *, handoff: bool = False, resume_profile: str | None = None, next_profile: str | None = None,
-               replace_person_id: str | None = None, completed_end: str | None = None) -> dict:
+               replace_person_id: str | None = None, completed_end: str | None = None,
+               lock_request: str | None = None) -> dict:
         if handoff and (not from_box_screen_program(request) or (person_id is None and username is None)):
             raise self.handoff_refused()
         with self.transition:
-            return self._unlock(request, password, person_id, username, handoff, resume_profile, next_profile,
-                                replace_person_id, completed_end)
+            opened = self._unlock(request, password, person_id, username, handoff, resume_profile, next_profile,
+                                  replace_person_id, completed_end)
+            if from_box_screen_program(request):
+                self._lock_request_answered(lock_request)
+            return opened
 
     def _unlock(self, request: Request, password: str, person_id: str | None, username: str | None, handoff: bool,
                 resume_profile: str | None, next_profile: str | None, replace_person_id: str | None,
@@ -813,7 +989,7 @@ class ScreenLock:
             code = secrets.token_urlsafe(32)
             self.grant = ScreenGrant(sha256_hex(code), who.id, who.credential_revision,
                                      self.svc.now() + HANDOFF_LIFETIME, _boot_time() + HANDOFF_LIFETIME.total_seconds(),
-                                     profile=self._nonce(next_profile), held_session=held)
+                                     setup_only=bool(who.setup_pending), profile=self._nonce(next_profile), held_session=held)
             result["handoff"] = code
             if ended:
                 result["prior_end"] = ended

@@ -23,7 +23,7 @@ from onemind_core.errors import ApiError
 from onemind_core.guard import GuardMiddleware, LimitSettings
 from onemind_core.identity import crypto, screenlock
 from onemind_core.identity.crypto import hash_password, totp_code
-from onemind_core.identity.models import UserRow
+from onemind_core.identity.models import SessionRow, UserRow
 from onemind_core.identity.screenlock import FACTOR_COOKIE, ScreenLock
 from test_identity import LOCAL_PEER, PASSWORD, claim_owner, confirm_setup_kit, csrf, id_settings, setup_owner
 
@@ -161,6 +161,48 @@ def test_first_owner_setup_needs_native_handoff_for_desktop_rights(settings, clo
             assert app.state.identity.screen.desktop_launch_generation() is None
             assert browser.get("/v1/me").status_code == 401
             assert lan.get("/v1/me").status_code == 200
+
+
+@pytest.mark.parametrize("offer", ["present", "late", "missing"])
+def test_first_owner_can_resume_setup_after_lock_without_granting_native_rights(
+    settings, clock, executor, tmp_path, monkeypatch, offer,
+):
+    monkeypatch.setattr(screenpeer, "screen_uid", os.geteuid)
+    monkeypatch.setattr(screenpeer, "peer_uid", lambda client, server: os.geteuid())
+    programs = tmp_path / "programs"
+    if offer == "present":
+        programs.write_text("browser terminal files\n")
+    settings = id_settings(settings)
+    display = DisplaySettings(dir=tmp_path / "display", session_dir=tmp_path)
+    settings = replace(settings, sections={**settings.sections, "display": display})
+    app = create_app(settings, clock=clock, executor=executor)
+    with (TestClient(app, client=BOX, base_url=GATEWAY) as program,
+          TestClient(app, client=BOX, base_url=GATEWAY) as browser):
+        assert claim_owner(browser, username="operator", password=PASSWORD).status_code == 201
+        assert program.post("/v1/auth/screen/lock").json()["lock_screen"] is True
+        password = {"username": "operator", "password": PASSWORD, "next_profile": "a" * 32}
+        proof = program.post(f"{HANDOFF}/unlock", json=password).json()["handoff"]
+        assert program.post(f"{HANDOFF}/open", data={"grant": proof}).status_code == 204
+        assert "set-cookie" in redeem(browser, proof).headers
+        assert browser.post("/v1/instance/screen/open", headers=csrf(browser),
+                            json={"program": "terminal"}).status_code == 403
+        setup_session = browser.get("/v1/me").json()["session"]["id"]
+        assert app.state.identity.repo.get(SessionRow, setup_session).screen_app_epoch is None
+        assert program.get(f"{HANDOFF}/state").json() == {"state": "waiting", "pending": False}
+        assert app.state.identity.screen.desktop_launch_generation() is None
+        if offer == "late":
+            programs.write_text("browser terminal files\n")
+        stale = program.post(f"{HANDOFF}/unlock", json=password).json()["handoff"]
+        assert program.post(f"{HANDOFF}/open", data={"grant": stale}).status_code == 204
+        confirm_setup_kit(browser, csrf(browser))
+        assert program.get(f"{HANDOFF}/state").json() == {"state": "waiting", "pending": False, "enrolled": True}
+        assert browser.get("/v1/me").status_code == (200 if offer == "missing" else 401)
+        assert app.state.identity.screen.desktop_launch_generation() is None
+        assert "set-cookie" not in redeem(browser, stale).headers
+        proof = program.post(f"{HANDOFF}/unlock", json=password).json()["handoff"]
+        assert program.post(f"{HANDOFF}/open", data={"grant": proof}).status_code == 204
+        assert "set-cookie" in redeem(browser, proof).headers
+        assert program.get(f"{HANDOFF}/state").json()["launch_generation"]
 
 
 def test_handoff_only_once_and_for_the_verified_person(box):

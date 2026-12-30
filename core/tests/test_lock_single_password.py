@@ -1,0 +1,172 @@
+# SPDX-License-Identifier: Apache-2.0
+"""One accepted password opens the screen once, also when its receipt could not be written at the first try."""
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from onemind_core.identity import screenlock
+from test_deadline_receipt_review import Look, OTHER_BOOT
+from test_lock_request_answer import ask
+from test_lock_request_exact import number, with_id
+from test_screen_sign_in import UNLOCK, box  # noqa: F401 - pytest fixture
+
+
+def covered_owner(box, tmp_path, monkeypatch):
+    look = Look(box, tmp_path, monkeypatch)
+    look.at(99)
+    ask(box)
+    prior = number(look.request)
+    look.accept()
+    assert not look.request.exists()
+    assert prior in look.answer.read_text()
+
+    look.at(101)
+    ask(box)
+    look.keeper_status = None
+
+    def spawn(argv, env):
+        look.spawn(argv, env)
+        return SimpleNamespace(poll=lambda: look.keeper_status)
+
+    look.cover.follow(spawn, lambda: [], look.conf)
+    look.sample(104)
+    assert look.started == [104]
+    assert look.cover.deadline == 151
+    look.clock.locked = True
+    return look, prior
+
+
+def single_password(look, monkeypatch, fault):
+    """Inject the selected gateway-only storage fault and send exactly one POST."""
+    opened = []
+    real_open, real_replace = Path.open, screenlock.os.replace
+
+    def open_answer(path, *args, **kwargs):
+        if path == look.answer and not opened:
+            opened.append(path)
+            raise OSError("synthetic one-shot receipt read")
+        return real_open(path, *args, **kwargs)
+
+    def publish_answer(source, destination):
+        if Path(destination) == look.answer and not opened:
+            opened.append(destination)
+            raise OSError("synthetic one-shot receipt replace")
+        return real_replace(source, destination)
+
+    with monkeypatch.context() as patched:
+        if fault == "read-once":
+            patched.setattr(Path, "open", open_answer)
+        elif fault == "replace-once":
+            patched.setattr(screenlock.os, "replace", publish_answer)
+        response = look.clock.box.screen.post(UNLOCK, json=with_id(look.request))
+    assert response.status_code == 200
+    if fault in ("read-once", "replace-once"):
+        assert opened == [look.answer]
+
+
+def lose_cover(look):
+    look.clock.locked = False
+    look.keeper_status = 0  # native departure is an observation, never a credential
+
+
+@pytest.mark.parametrize(("fault", "accepted_at"), [
+    ("none", 120),
+    ("none", 160),
+    ("read-once", 120),
+    ("read-once", 160),
+    ("replace-once", 160),
+    ("malformed", 160),
+    ("empty", 160),
+])
+def test_single_accepted_password_preserves_open_work(box, tmp_path, monkeypatch, fault, accepted_at):
+    look, prior = covered_owner(box, tmp_path, monkeypatch)
+    look.sample(accepted_at - 1)
+    assert look.clock.ends == []  # even at 159 the native lock is still confirmed
+    if fault == "malformed":
+        look.answer.write_bytes(look.answer.read_bytes() + b"malformed trailing data\n")
+    elif fault == "empty":
+        look.answer.write_bytes(b"")
+
+    look.at(accepted_at)
+    single_password(look, monkeypatch, fault)
+    lose_cover(look)
+    look.sample(accepted_at + 1)  # first uncovered watcher look, with no second password
+    assert look.clock.ends == []
+    assert look.started == [104], "the accepted password must not provoke another lock prompt"
+    look.sample(max(151, accepted_at + 4))
+    assert look.clock.ends == []  # no delayed timeout on A and no freshly granted grace period
+    assert look.started == [104]
+    if fault in ("none", "read-once", "replace-once"):
+        assert prior in look.answer.read_text()
+
+
+@pytest.mark.parametrize("fault", ["none", "read-once"])
+def test_genuinely_later_b_keeps_its_own_cutoff_as_a_completes(box, tmp_path, monkeypatch, fault):
+    look, _ = covered_owner(box, tmp_path, monkeypatch)
+    a = number(look.request)
+    look.sample(159)
+    look.at(160)
+    single_password(look, monkeypatch, fault)
+    lose_cover(look)
+
+    look.at(162)
+    ask(box)
+    b = number(look.request)
+    assert b != a
+    look.sample(163)  # first uncovered look sees genuinely later, unanswered B
+    assert look.clock.ends == []
+    assert look.started == [104, 163]  # one legitimate B prompt, never an A retry
+    assert look.cover.deadline == 212
+    look.sample(211)
+    assert look.clock.ends == []
+    look.sample(212)
+    assert look.clock.ends == [212]
+
+
+@pytest.mark.parametrize("case", ["exit-only", "wrong-id", "rejected-password", "other-peer", "other-boot"])
+def test_absence_of_current_native_completion_keeps_the_original_cutoff(box, tmp_path, monkeypatch, case):
+    look, prior = covered_owner(box, tmp_path, monkeypatch)
+    a = number(look.request)
+    look.sample(150)
+    request_before = look.request.read_bytes()
+    previous_receipt = look.answer.read_bytes()
+    body = with_id(look.request)
+    if case == "wrong-id":
+        assert box.screen.post(UNLOCK, json={**body, "lock_request": prior}).status_code == 200
+    elif case == "rejected-password":
+        assert box.screen.post(UNLOCK, json={**body, "password": "wrong"}).status_code == 401
+    elif case == "other-peer":
+        with box.client(**{"Sec-Fetch-Site": "same-origin"}) as peer:
+            assert peer.post(UNLOCK, json=body).status_code == 200
+    elif case == "other-boot":
+        # A structurally exact receipt for the current id, but foreign boot authority.
+        look.answer.write_text(f"answered {OTHER_BOOT} 1\n{a} {a}\n")
+    assert look.request.read_bytes() == request_before
+    if case != "other-boot":
+        assert look.answer.read_bytes() == previous_receipt
+
+    lose_cover(look)
+    look.sample(151)
+    assert look.clock.ends == [151]
+    assert look.started == [104]
+
+
+def test_unrelated_session_completion_does_not_discharge_a_cached_obligation(box, tmp_path, monkeypatch):
+    """The password of a later request answers that request only."""
+    look, _ = covered_owner(box, tmp_path, monkeypatch)
+    a = number(look.request)
+    look.sample(145)
+    look.request.unlink()  # synthetic external loss, with no accepted password for A
+    look.at(146)
+    ask(box)
+    b = number(look.request)
+    assert b != a and look.request.read_text().splitlines()[0].split()[3] == b
+    single_password(look, monkeypatch, "none")
+    assert not look.request.exists()
+    assert b in look.answer.read_text()
+    lose_cover(look)
+    look.sample(151)
+    assert look.clock.ends == [151]
+    assert look.started == [104]

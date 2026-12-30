@@ -32119,6 +32119,19 @@
             "description": "the local native helper's verified desktop cleanup receipt",
             "title": "Completed End"
           },
+          "lock_request": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the box's own lock: the id of the lock request that this password answers; it gives no access",
+            "title": "Lock Request"
+          },
           "password": {
             "description": "the password of an owner, or of the person whose box screen session is locked",
             "maxLength": 1024,
