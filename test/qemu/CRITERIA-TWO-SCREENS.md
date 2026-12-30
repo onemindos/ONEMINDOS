@@ -34,3 +34,15 @@ The step runs where nothing private is open. The disk is a throwaway copy, its o
 - A monitor plugged in or out while the lock is up.
 - A lock that cannot be shown at all: the desktop then ends the session by itself. F92 covers a lock program that dies.
 - That the letters of the notice read correctly: (c) reads the text from mako, (d) shows that a notice with text is drawn.
+
+## 5. Amendment (2026-12-30): what an open second screen shows (F97 (d), F98 (a))
+
+**Why:** the box's desktop has no wallpaper. An open second screen with no window on it is one colour, black, and section 1 rightly refuses a picture of one colour. As written, F97 (d) and F98 (a) could not pass on a correct box. Found before any run of F97 or F98, in the pictures of an earlier lab run with two screens.
+
+A picture of one colour stays a FAIL everywhere. Instead there is now something to see:
+
+- After the owner's password, when no lock process is left, the harness opens a window of its own on the second screen, full screen, as the desktop's user: two halves, one orange (`#d06020`), one blue (`#2060d0`). It uses the image's own GTK 3 and nothing of OneMind.
+- **F97 (d) also requires** that window on the second screen: each of its two colours on at least 40 % of the capture. For this one capture the harness may try up to 20 times, because the first screen's own window takes some seconds to come. The limit of 15 s for the end of the lock is unchanged.
+- **F98 (a)** uses that same capture. The harness closes the window before it makes the lock fail.
+
+Nothing else of sections 1 to 4 changes.
