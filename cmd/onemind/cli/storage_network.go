@@ -5,6 +5,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -213,7 +214,9 @@ func storageNetworkDisconnect(a *App) *cobra.Command {
 			}
 			raw, err := a.gwDo(http.MethodPost, fmt.Sprintf("/v1/storage/network/%s/disconnect", id), map[string]string{"generation": generation})
 			if err != nil {
-				if onemind.Code(err) == "network" || onemind.Code(err) == "unexpected_response" {
+				var response *onemind.Error
+				serverError := errors.As(err, &response) && response.Status >= 500 && response.Status < 600
+				if serverError || onemind.Code(err) == "network" || onemind.Code(err) == "unexpected_response" {
 					return exitWith(ExitOutcomeUnknown, "outcome_unknown", "disconnect is unconfirmed; check onemind storage network list")
 				}
 				return err

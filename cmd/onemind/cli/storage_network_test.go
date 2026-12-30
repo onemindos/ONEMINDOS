@@ -203,6 +203,7 @@ func TestStorageNetworkDisconnectRequiresExactAcknowledgment(t *testing.T) {
 		{"wrong location", "disconnected", "net-other", generation, 200, ExitOutcomeUnknown},
 		{"wrong generation", "disconnected", storageFixtureID, "sha256:" + strings.Repeat("b", 64), 200, ExitOutcomeUnknown},
 		{"stale", "", "", "", 409, ExitConflict},
+		{"denied", "", "", "", 403, ExitPermissionDenied},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out, err := runNetworkStorage(t, "", storageFixtureHub, func(r *http.Request) (int, any) {
@@ -214,6 +215,9 @@ func TestStorageNetworkDisconnectRequiresExactAcknowledgment(t *testing.T) {
 				}
 				if tc.status == 409 {
 					return tc.status, map[string]any{"error": "stale_precondition", "message": "location changed"}
+				}
+				if tc.status == 403 {
+					return tc.status, map[string]any{"error": "permission_denied", "message": "owner required"}
 				}
 				return tc.status, map[string]any{"id": tc.receiptID, "generation": tc.receiptGeneration, "state": tc.state}
 			}, "disconnect", storageFixtureID, "--generation", generation, "--json")
@@ -231,6 +235,43 @@ func TestStorageNetworkDisconnectRequiresExactAcknowledgment(t *testing.T) {
 				}
 			} else if !strings.Contains(out, `"state": "`+tc.state+`"`) {
 				t.Fatalf("missing exact state: %q", out)
+			}
+		})
+	}
+}
+
+func TestStorageNetworkDisconnectServerErrorLeavesOutcomeUnknown(t *testing.T) {
+	generation := "sha256:" + strings.Repeat("a", 64)
+	const detail = "fixture acknowledgment error"
+	for _, tc := range []struct {
+		name   string
+		status int
+		flags  []string
+	}{
+		{"text", http.StatusInternalServerError, nil},
+		{"json", http.StatusServiceUnavailable, []string{"--json"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			out, err := runNetworkStorage(t, "", storageFixtureHub, func(r *http.Request) (int, any) {
+				calls++
+				var body map[string]string
+				if r.Method != http.MethodPost || r.URL.Path != "/v1/storage/network/"+storageFixtureID+"/disconnect" ||
+					json.NewDecoder(r.Body).Decode(&body) != nil || len(body) != 1 || body["generation"] != generation ||
+					r.Header.Get("Idempotency-Key") != "" {
+					t.Fatal("disconnect must send only the exact location and generation")
+				}
+				return tc.status, map[string]any{"error": "internal", "message": detail}
+			}, append([]string{"disconnect", storageFixtureID, "--generation", generation}, tc.flags...)...)
+			if calls != 1 || out != "" {
+				t.Fatalf("expected one request and no success output: calls=%d output=%q", calls, out)
+			}
+			code, name := exitFor(err)
+			if code != ExitOutcomeUnknown || name != "outcome_unknown" {
+				t.Fatalf("disconnect result: %d %s", code, name)
+			}
+			if err.Error() != "disconnect is unconfirmed; check onemind storage network list" {
+				t.Fatal("expected readback guidance without the server detail")
 			}
 		})
 	}
