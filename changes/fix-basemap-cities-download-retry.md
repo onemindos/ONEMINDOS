@@ -2,5 +2,6 @@
 pr: 1862
 branch: fix/basemap-cities-download-retry
 ---
-On Debian 13, image builds back off for 15, 30, 60, then 120 seconds when an offline city or region data download is rate-limited or hits a transient failure. A longer valid Retry-After takes precedence if it fits within the six-minute deadline per file. Both files still have to match their pinned SHA-256 checksums.
-The image workflow fetches this pinned pair once per cold run and hands the verified files to each rootfs builder. Trusted main runs can cache the pair by both digests, and every builder rechecks both files before use. Standalone builds can supply local copies.
+Debian 13 image builds use the verified December 30, 2026 GeoNames capture for offline city and region lookup. On a cache miss, the producer recovers the pinned, unexpired GitHub artifact and verifies its archive checksum and both file digests. Both rootfs builders verify the same pair again. Trusted main runs can cache the pair by both digests, and standalone builders can supply local copies.
+
+A producer-only dispatch exercises recovery and stores a replacement artifact without building an image. Renew before expiration, verify the new artifact, and update the immutable locator through review.

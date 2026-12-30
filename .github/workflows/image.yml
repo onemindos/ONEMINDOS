@@ -27,10 +27,10 @@ on:
       # powercut, bootlock. Battery legs: battery-boot, battery-tests, battery-secureboot-1..3 (test/qemu/battery_legs.py).
       # `all` (the default, and every push, pull request and nightly run) runs everything as before.
       only:
-        description: 'Run only this one leg (all = the whole workflow)'
+        description: 'Run one test leg, just the basemap producer, or the whole workflow'
         type: choice
         default: all
-        options: [all, firstboot, rollback, powercut, bootlock, battery-boot, battery-tests, battery-secureboot-1, battery-secureboot-2, battery-secureboot-3]
+        options: [all, basemap-inputs, firstboot, rollback, powercut, bootlock, battery-boot, battery-tests, battery-secureboot-1, battery-secureboot-2, battery-secureboot-3]
 permissions:
   contents: read
 # WHICH MATRIX RUNS WHEN (founder, 2026-11-25: "tier 1 images and tier 2 images for now since we have devices to
@@ -81,7 +81,7 @@ env:
 jobs:
   # WO-145: only the trusted default-branch policy can spare a PR build or its boot legs.
   scope:
-    if: ${{ !github.event.pull_request.draft && (github.event.action != 'labeled' || github.event.label.name == 'image:full') }}
+    if: ${{ inputs.only != 'basemap-inputs' && !github.event.pull_request.draft && (github.event.action != 'labeled' || github.event.label.name == 'image:full') }}
     runs-on: ${{ (vars.R530_IMAGE == 'on' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
@@ -180,13 +180,16 @@ jobs:
   # Boot 3. A run's peak is then about 12 hosted jobs, inside the org's 20. Measured before (PR #2450, run 50455598019, hosted with the CAP): 154 min, the
   # battery tests leg (79 min) waiting for the boot leg (38). The `needs:` order of lane 4 stays: on hosted it is off the
   # critical path (rootfs 4 + fixtures 28 + tests 79 min).
-  # Fetch the architecture-independent inputs once. Only trusted main events
+  # Recover the architecture-independent inputs once. Only trusted main events
   # publish the durable cache. Builders always consume the same-run artifact.
   basemap-inputs:
     needs: scope
-    if: ${{ !github.event.pull_request.draft && needs.scope.outputs.rootfs == 'true' }}
+    if: ${{ !cancelled() && !github.event.pull_request.draft && ((github.event_name == 'workflow_dispatch' && inputs.only == 'basemap-inputs' && github.repository == 'onemindos/ONEMINDOS') || needs.scope.outputs.rootfs == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
     outputs:
       artifact_id: ${{ steps.upload.outputs.artifact-id }}
     steps:
@@ -198,12 +201,30 @@ jobs:
           mkdir .basemap-inputs
           printf 'value=%s\n' "$(sh os/rootfs/fetch-basemap.sh --place-cache-key)" >> "$GITHUB_OUTPUT"
       - id: restore
+        if: inputs.only != 'basemap-inputs'
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             .basemap-inputs/cities1000.zip
             .basemap-inputs/admin1.txt
           key: ${{ steps.key.outputs.value }}
+      - id: staging
+        if: steps.restore.outputs.cache-matched-key == ''
+        run: echo "path=$(mktemp -d "$RUNNER_TEMP/basemap-recovery.XXXXXXXX")" >> "$GITHUB_OUTPUT"
+      - name: Recover the verified basemap artifact
+        if: steps.restore.outputs.cache-matched-key == ''
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8.0.0
+        env:
+          STAGING: ${{ steps.staging.outputs.path }}
+        with:
+          script: |
+            const { recover } = require('./.github/actions/fetch-basemap-inputs/recover.cjs');
+            await recover(github, context, process.env.STAGING);
+      - name: Unpack the recovered place inputs
+        if: steps.restore.outputs.cache-matched-key == ''
+        env:
+          STAGING: ${{ steps.staging.outputs.path }}
+        run: python3 -I os/rootfs/unpack-basemap-inputs.py "$STAGING/basemap-inputs.zip" "$PWD/.basemap-inputs"
       - name: Prepare and verify pinned place inputs
         env:
           CACHE_MATCH: ${{ steps.restore.outputs.cache-matched-key }}
@@ -211,8 +232,6 @@ jobs:
         run: |
           if [ -n "$CACHE_MATCH" ]; then
             [ "$CACHE_MATCH" = "$CACHE_KEY" ] || exit 1
-          else
-            sh os/rootfs/fetch-basemap.sh --prepare-places "$PWD/.basemap-inputs"
           fi
           sh os/rootfs/fetch-basemap.sh --verify-places "$PWD/.basemap-inputs"
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -230,7 +249,7 @@ jobs:
             .basemap-inputs/cities1000.zip
             .basemap-inputs/admin1.txt
           include-hidden-files: true
-          retention-days: 3
+          retention-days: ${{ inputs.only == 'basemap-inputs' && 90 || 3 }}
           if-no-files-found: error
 
   build-rootfs:
