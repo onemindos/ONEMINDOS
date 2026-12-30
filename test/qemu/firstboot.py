@@ -3120,6 +3120,21 @@ fi
 rm -f "$g"
 """
 
+F81_NATIVE_LOCK = SCREEN_ENV + r"""
+wait_for sign_in 30
+ok SIGNIN "$(sign_in | wc -l)"
+"""
+
+F81_NATIVE_SEAT = SCREEN_ENV + r"""
+live_owner() {
+  as_screen curl -fsS --max-time 2 http://127.0.0.1:8080/v1/auth/screen/handoff/state | \
+    """ + PY + r""" -I -c 'import json, sys; s = json.load(sys.stdin); sys.exit(not (
+        s.get("state") == "live" and s.get("owner") is True and s.get("launch_generation")))' 2>/dev/null
+}
+wait_for live_owner 30
+if live_owner; then ok LIVE yes; else ok LIVE no; fi
+"""
+
 F81_OPEN = SCREEN_ENV + r"""
 ok A "$(pgrep -u $u -f 'onemind_display.py session' | wc -l)"
 # Section 63: as the bar's terminal button does: onemind-desktop terminal with the bar's own environment (it starts
@@ -3347,13 +3362,16 @@ def compositor_share(vm, work=None, name=None):
         return "none"
 
 
+def f81_owner_ready(pre):
+    return (pre.get("options") == 200 and pre.get("challenge") is True and pre.get("screen") == 200
+            and pre.get("six_digits") is True and pre.get("setup") == 201 and pre.get("token") is True
+            and pre.get("kit") == 200 and pre.get("finish") == 204)
+
+
 def f81_judge(pre, opened, locked, before, after):
     """F81's checks (a pure function: test/unit tests it). before: f8x_shot's answer; after: locked_state's."""
-    precondition = (pre.get("options") == 200 and pre.get("challenge") is True and pre.get("screen") == 200
-                    and pre.get("six_digits") is True and pre.get("setup") == 201 and pre.get("token") is True
-                    and pre.get("kit") == 200 and pre.get("finish") == 204)
     foot = opened.get("FOOT", "")
-    return precondition, {
+    return f81_owner_ready(pre), {
         "a_session_loop": opened.get("A") == "1",
         "b_window_open_unlocked": foot.isdigit() and opened.get("FOOTLATER") == foot and opened.get("LOCKS") == "0",
         "c_screen_shows_it": shows_no_lock(before) and not before[1],
@@ -3403,6 +3421,18 @@ def f81_to_f83(vm, work, token):
         _, out = run_with_secret(vm, f"{PY} -I /run/f81-owner.py; rm -f /run/f81-owner.py", password, 90)
         found = re.findall(r"^F81PRE (\{.*\})\s*$", out, re.M)
         pre = json.loads(found[-1]) if found else {}
+        owner = f81_owner_ready(pre)
+        if not owner:
+            raise RuntimeError(f"first owner was not enrolled: {pre}")
+        run_probe(vm, F81_NATIVE_LOCK, timeout=45)
+        time.sleep(3)  # allow the compositor's screenshot to catch up with the lock event
+        if not is_locked(locked_state(vm, work, "f81-after-enrollment")):
+            raise RuntimeError("the compositor did not lock after recovery kit confirmation")
+        send_file(vm, "/run/f8x-type.py", F8X_TYPE.strip() + "\n")
+        f8x_type(vm, "+secret", "+enter")
+        native = probe_facts(run_probe(vm, F81_NATIVE_SEAT, timeout=45), ("LIVE",))
+        if native.get("LIVE") != "yes":
+            raise RuntimeError("sign-in at the native lock did not establish an owner seat")
         out_open = run_probe(vm, F81_OPEN, timeout=120)
         opened = probe_facts(out_open, ("A", "FOOT", "FOOTLATER", "LOCKS", "LW", "GWSINCE", "LAUNCH", "LANGSESSION",
                                         "FOOTCG"))
@@ -3415,7 +3445,6 @@ def f81_to_f83(vm, work, token):
         shots["after"] = locked_state(vm, work, "f81-locked")
         compositor["after"] = compositor_share(vm, work, "f81-locked")
         ok_pre, checks = f81_judge(pre, opened, locked, shots.get("before"), shots.get("after"))
-        owner = ok_pre
         detail = (f"checks={checks} precondition={pre} facts={opened} {locked} shots={shots} settled={settled} "
                   f"compositor={compositor}" + (f" terminal_evidence={terminal}" if terminal else ""))
         record("F81", ok_pre and all(checks.values()),

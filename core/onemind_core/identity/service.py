@@ -593,12 +593,14 @@ class IdentityService:
             if current is None:
                 raise ApiError(401, "unauthenticated", "credentials changed; sign in again",
                                reason="credentials_changed")
-            if at_desktop and self.screen.takes_app_windows(ended):
+            if at_desktop and not user.setup_pending and self.screen.takes_app_windows(ended):
                 # A fresh desktop sign-in replaces all previous window grants on this box, independently of
                 # what happens to the previous browser sessions. Remote sign-ins do not affect this desktop.
                 db.execute(update(SessionRow).where(SessionRow.screen.is_(True), SessionRow.revoked_at.is_(None))
                            .values(screen_app_epoch=None))
                 row.screen_app_epoch = secrets.token_hex(16)
+            if at_desktop and user.setup_pending:
+                self.screen.setup_browser = sid
             db.add(row)
             if ended is not None:
                 db.execute(update(SessionRow).where(SessionRow.id == ended, SessionRow.revoked_at.is_(None))
