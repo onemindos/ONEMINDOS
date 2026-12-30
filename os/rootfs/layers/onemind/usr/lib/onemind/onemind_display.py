@@ -1204,8 +1204,11 @@ def read_lock_answers(conf, name):
 def request_answered(answers, request, boot, *, missing=False):
     record_boot, _, first, revision = request[2]
     number = request[3]
-    if boot == "-" or not number or record_boot != boot:
+    if boot == "-" or not number:
         return False
+    if record_boot != boot:
+        # From before a restart: only its own password, accepted and recorded after that restart, answers it.
+        answers, missing = [answer for answer in answers if answer[0] == boot], False
     for answer_boot, answer_revision, answer_first, answer_number, replaced in answers:
         if answer_first != first or answer_boot not in (None, boot):
             continue
@@ -1941,6 +1944,10 @@ class RequestCover:
             if number and (boot, 0, number, number, ()) in answers:
                 self.legacy_pending = None
                 self.met()
+            elif not number and request is None and self.unmet is None:
+                # An old request without an id has no receipt. A confirmed lock met it, and then the gateway took it
+                # away for an accepted password. Its time does not count for a later request.
+                self.legacy_pending = None
         if self.obligation and request_answered(answers, self.obligation, boot,
                                                 missing=request is None or latest_answered):
             self.obligation = None
