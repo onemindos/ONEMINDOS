@@ -29,6 +29,9 @@ _spec.loader.exec_module(recoveryconsole)  # RC1, CRITERIA-RECOVERY.md
 _spec = importlib.util.spec_from_file_location("screen_browser", os.path.join(HERE, "screen_browser.py"))
 screen_browser = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(screen_browser)   # the box screen's browser, for F36, F44 (g) and F96 (section 74)
+_spec = importlib.util.spec_from_file_location("twoscreens", os.path.join(HERE, "twoscreens.py"))
+twoscreens = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(twoscreens)       # F97 and F98, CRITERIA-TWO-SCREENS.md
 
 PY = "/usr/lib/onemind/gateway/venv/bin/python3"
 GW = "http://127.0.0.1:8080"
@@ -4352,6 +4355,7 @@ def desktop_firstboot(vm, args, env):
         sign_in_pictures(vm, args.work, owner)   # section 72: evidence only
         f96(vm, args.work)   # section 74: last, it starts the screen again
         vm.poweroff()
+        twoscreens.run(vm, args.work, owner, record, env, globals())   # one more boot of this disk, with two screens
     except (TimeoutError, RuntimeError) as exc:
         record("F83", False, str(exc))
     finally:

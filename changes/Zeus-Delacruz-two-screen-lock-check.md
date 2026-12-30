@@ -1,0 +1,5 @@
+---
+pr: pending
+branch: Zeus-Delacruz/two-screen-lock-check
+---
+The displayed first-boot check now also looks at two screens. After all its other checks it starts the same test disk once more with a second monitor plugged in, and proves that both screens are covered before sign-in and after a wrong password, and that both open after the right one (F97). It then makes the desktop's Lock command fail once inside that test machine and checks that the person is told so and that the next Lock works (F98). F98 says "not applicable" on an image that does not have that notice yet. Tests only: nothing on the box changes.
