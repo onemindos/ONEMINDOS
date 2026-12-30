@@ -40,6 +40,7 @@ const fwView = {
   ],
   other_tables: [{ family: 'ip', name: 'kube-proxy', chains: 3, rules: 12 }],
 };
+const wifiUnavailable = { available: false, can_join: false, networks: [] };
 const meshView = { settings: { enabled: false, provider: null, control_url: '', saved: false }, setup: { state: 'not_set_up', reason: 'no_provider', next_step: 'Choose a mesh provider.', detail: 'No mesh provider is chosen.' } };
 function response(value: unknown, code = 200) { return new Response(JSON.stringify(value), { status: code, headers: { 'content-type': 'application/json' } }); }
 
@@ -47,6 +48,7 @@ function mount(answer: () => Response, token = 'owner-demo', firewall: () => Res
   const fetch = vi.fn(async (url: string | URL | Request) => {
     const path = new URL(String(url)).pathname;
     if (path === '/v1/me/spaces') return spacesResponse(newSpacesDocument({ classic_desktop: true }));
+    if (path === '/v1/network/wifi') return response(wifiUnavailable);
     expect(['/v1/network', '/v1/domains', '/v1/network/firewall', '/v1/mesh/devices', '/v1/mesh']).toContain(path); // the screen reads only these routes
     if (path === '/v1/domains') return response({ enabled: false, acme: { account_thumbprint: null, issuance: 'not_available_yet' }, domains: [] });
     if (path === '/v1/mesh/devices') return response({ mesh: 'off', control: 'off', devices: [], pending_keys: [] });
@@ -169,6 +171,7 @@ function mountWithWrites(fw: unknown, write: (path: string, method: string, body
     const method = init?.method ?? 'GET';
     if (path === '/v1/me/spaces') return spacesResponse(newSpacesDocument({ classic_desktop: true })); // the shell's own read, not a Network call
     if (path === '/v1/network') return response(view);
+    if (path === '/v1/network/wifi' && method === 'GET') return response(wifiUnavailable);
     if (path === '/v1/network/firewall' && method === 'GET') return response(fw);
     if (path === '/v1/domains' && method === 'GET') return response({ enabled: false, acme: { account_thumbprint: null, issuance: 'not_available_yet' }, domains: [] }); // DomainsCard (release/next)
     if (path === '/v1/mesh/devices' && method === 'GET') return response({ mesh: 'off', control: 'off', devices: [], pending_keys: [] }); // MeshDevicesCard

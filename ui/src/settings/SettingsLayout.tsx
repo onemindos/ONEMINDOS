@@ -76,7 +76,7 @@ export const SETTINGS_SECTIONS: SettingsSectionMeta[] = [
   { id: 'permissions', label: 'Permissions', icon: 'lock', group: 'Sign-in & security', keywords: ['people', 'agents', 'file grants', 'app access', 'scopes', 'data access', 'data grants', 'hardware access', 'host grants', 'revoke'] },
   { id: 'standing-approvals', label: 'Approval rules', icon: 'lock', group: 'Sign-in & security', keywords: ['standing approvals', 'approve in advance', 'policy', 'policies', 'auto approve', 'daily limit', 'window'] },
   { id: 'security', label: 'Security overview', icon: 'lock', group: 'Sign-in & security', keywords: ['passkeys', 'devices', 'tokens', 'audit', 'approval', 'exposure'] },
-  { id: 'network', label: 'Network & mesh', icon: 'globe', group: 'Network & sharing', keywords: ['remote', 'vpn', 'mesh', 'dns', 'mdns', 'certificate', 'https', 'tls'] },
+  { id: 'network', label: 'Network & mesh', icon: 'globe', group: 'Network & sharing', keywords: ['wifi', 'wireless', 'connections', 'remote', 'vpn', 'mesh', 'dns', 'mdns', 'certificate', 'https', 'tls'] },
   { id: 'file-sharing', label: 'File sharing', icon: 'globe', group: 'Network & sharing', keywords: ['samba', 'smb', 'share', 'network drive', 'windows', 'link'] },
   { id: 'apps', label: 'Apps', icon: 'apps', group: 'Apps & updates', keywords: ['built in', 'built-in', 'system apps', 'switch off', 'disable', 'licence', 'license', 'update channel'] },
   { id: 'optional-features', label: 'Optional Features', icon: 'apps', group: 'Apps & updates', keywords: ['ai connections', 'local models', 'ollama', 'video engine', 'mediamtx', 'device integrations'] },

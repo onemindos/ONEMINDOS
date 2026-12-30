@@ -92,7 +92,7 @@ func networkCommands(a *App) []*cobra.Command {
 		},
 	}
 	confirm.Flags().BoolVar(&verified, "verified-reachable", false, "attest that this box's dashboard loaded at the new address")
-	g.AddCommand(networkShowCmd(a), networkCheckCmd(a), set, dhcp, confirm)
+	g.AddCommand(networkShowCmd(a), networkCheckCmd(a), set, dhcp, confirm, wifiCommands(a))
 	return []*cobra.Command{g}
 }
 
