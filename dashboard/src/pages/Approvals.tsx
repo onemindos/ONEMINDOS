@@ -15,6 +15,7 @@ import { principalNamer, toActionPlan, toActionSummary } from '../data/adapters'
 import { errorText, subjectOf, useHub } from '../data/hub';
 import { t } from '../i18n';
 import { PASSKEY_NOT_USED, PASSKEY_UNAVAILABLE, levelOf, type ApproveOpts } from '../lib/approve';
+import { useGateway } from '../lib/gateway';
 import { usePoll } from '../lib/hooks';
 import { DesktopAppRequests } from './DesktopAppRequests';
 import { webauthnSupported } from '../lib/webauthn';
@@ -24,6 +25,7 @@ import { href } from '../shell/routes';
 import { useShell } from '../shell/Shell';
 import { InviteDialog } from './InviteDialog';
 import { RememberSheet } from './permissions/RememberSheet';
+import { NetworkLocationProposal } from './storage/NetworkLocations';
 
 /** Shown when the gateway computed no plan for a request. */
 export const NO_PLAN_NOTE = 'The hub has not described what this request will change. Approve it only if you know what it does.';
@@ -40,7 +42,8 @@ function planNote(a: ActionSummary): string {
 
 export function Approvals() {
   const hub = useHub();
-  const { api, mock } = useSignedIn();
+  const { api, mock, token } = useSignedIn();
+  const client = useGateway(token);
   const { role } = useShell();
   // The role decides, not the token's scopes: an adult is refused by the gateway, so is never offered the buttons.
   const canDecide = decideState(role, hub.canDecide);
@@ -231,6 +234,9 @@ export function Approvals() {
         if (a.type === 'mail.setup' || a.type === 'mail.send' || a.type === 'mail.share') return <MailProposal key={a.id} actionId={a.id} />;
         if (a.type === 'builtin_record.change' && typeof a.params.app_id === 'string') {
           return <BuiltinRecordProposal key={a.id} app={a.params.app_id} actionId={a.id} />;
+        }
+        if ((a.type as string) === 'storage.network.connect') {
+          return <NetworkLocationProposal key={a.id} client={client} action={{ id: a.id, plan_sha256: hub.actionList.find((x) => x.id === a.id)?.plan_sha256 }} />;
         }
         if (a.type === 'messages.chat_submit') return <MessagesProposal key={a.id} actionId={a.id} />;
         if (a.type === 'recorder.save_note') return <RecorderProposal key={a.id} actionId={a.id} />;

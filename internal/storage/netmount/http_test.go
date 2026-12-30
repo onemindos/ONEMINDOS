@@ -31,6 +31,10 @@ func TestRoutesRefuseWithoutEchoingTheBody(t *testing.T) {
 	if r := do("GET", "/v1/netmounts", ""); r.Code != 200 || !strings.Contains(r.Body.String(), `"available":true`) || !strings.Contains(r.Body.String(), `"id":"nas1"`) {
 		t.Errorf("list: %d %s", r.Code, r.Body)
 	}
+	// This manager never claims to prove which server answers; the gateway connects nothing without that.
+	if r := do("GET", "/v1/netmounts", ""); !strings.Contains(r.Body.String(), `"smb_server_identity":false`) || !strings.Contains(r.Body.String(), `"nfs_server_identity":false`) {
+		t.Errorf("server identity: %s", r.Body)
+	}
 	if r := do("GET", "/v1/netmounts/NAS!", ""); r.Code != 409 || !strings.Contains(r.Body.String(), "invalid_id") {
 		t.Errorf("bad id: %d %s", r.Code, r.Body)
 	}

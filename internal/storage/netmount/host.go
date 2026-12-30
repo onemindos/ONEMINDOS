@@ -71,7 +71,10 @@ type Manager struct {
 	IsMounted func(dir string) (bool, error)
 	Probe     func(ctx context.Context, dir string) error
 	LookPath  func(string) (string, error)
+	Lstat     func(string) (os.FileInfo, error) // the marker look
 	Now       func() time.Time
+	// ReadTimeout bounds one look at a mount point; 0 means ProbeTimeout.
+	ReadTimeout time.Duration
 
 	op      sync.Mutex // one Mount or Unmount at a time
 	mu      sync.Mutex // guards mounts and applied
@@ -79,6 +82,10 @@ type Manager struct {
 	applied map[string]string // id -> fingerprint of the mount in place (see fingerprint)
 	keyOnce sync.Once
 	key     [32]byte
+
+	readMu  sync.Mutex       // guards reads and reading
+	reads   map[string]*read // the look in progress at each mount point
+	reading int              // looks that have not returned yet, forgotten ones too
 }
 
 func (m *Manager) now() time.Time {
@@ -196,33 +203,99 @@ func (m *Manager) mounted(dir string) (bool, error) {
 	return MountedIn(f, dir)
 }
 
-// probe reads the mount point within ProbeTimeout. A read stuck on a dead
-// server counts as failing; the stuck goroutine ends when the soft mount
-// gives up.
+// maxReads bounds the looks that wait for NAS shares which went away. A
+// system call on a dead share cannot be stopped from outside; it ends when the
+// soft mount gives up.
+const maxReads = 16
+
+var (
+	errMarker    = errors.New("the marker shows: nothing is mounted")
+	errReadLimit = errors.New("too many reads still wait for shares that do not answer")
+)
+
+// read is one look at a mount point; everyone who asks meanwhile shares it.
+type read struct {
+	done chan struct{}
+	err  error // set before done closes
+}
+
+// probe looks for the marker and reads the mount point, both within
+// ReadTimeout. A dead share holds at most one look, however often it is
+// asked, and all shares together at most maxReads.
 func (m *Manager) probe(ctx context.Context, dir string) error {
+	limit := m.ReadTimeout
+	if limit <= 0 {
+		limit = ProbeTimeout
+	}
+	wait, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	m.readMu.Lock()
+	r := m.reads[dir]
+	if r == nil {
+		if m.reading >= maxReads {
+			m.readMu.Unlock()
+			return errReadLimit
+		}
+		r = &read{done: make(chan struct{})}
+		if m.reads == nil {
+			m.reads = map[string]*read{}
+		}
+		m.reads[dir] = r
+		m.reading++
+		// The look belongs to everyone who waits, so one caller leaving does not end it.
+		go m.look(context.WithoutCancel(ctx), limit, dir, r)
+	}
+	m.readMu.Unlock()
+	select {
+	case <-r.done:
+		return r.err
+	case <-wait.Done():
+		return wait.Err()
+	}
+}
+
+func (m *Manager) look(ctx context.Context, limit time.Duration, dir string, r *read) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	r.err = m.readMountPoint(ctx, dir)
+	m.readMu.Lock()
+	m.reading--
+	if m.reads[dir] == r {
+		delete(m.reads, dir)
+	}
+	m.readMu.Unlock()
+	close(r.done)
+}
+
+// forgetRead makes the next look a new one: what is mounted at dir changed.
+func (m *Manager) forgetRead(dir string) {
+	m.readMu.Lock()
+	defer m.readMu.Unlock()
+	delete(m.reads, dir)
+}
+
+func (m *Manager) readMountPoint(ctx context.Context, dir string) error {
+	lstat := m.Lstat
+	if lstat == nil {
+		lstat = os.Lstat
+	}
+	if _, err := lstat(filepath.Join(dir, Marker)); err == nil {
+		return errMarker
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
 	if m.Probe != nil {
 		return m.Probe(ctx, dir)
 	}
-	ctx, cancel := context.WithTimeout(ctx, ProbeTimeout)
-	defer cancel()
-	done := make(chan error, 1)
-	go func() {
-		f, err := os.Open(dir)
-		if err == nil {
-			_, err = f.Readdirnames(1)
-			f.Close()
-			if errors.Is(err, io.EOF) {
-				err = nil
-			}
-		}
-		done <- err
-	}()
-	select {
-	case err := <-done:
+	f, err := os.Open(dir)
+	if err != nil {
 		return err
-	case <-ctx.Done():
-		return errors.New("the NAS did not answer in time")
 	}
+	defer f.Close()
+	if _, err = f.Readdirnames(1); errors.Is(err, io.EOF) {
+		return nil
+	}
+	return err
 }
 
 // writeCreds writes mount.cifs's credentials file: 0600, on tmpfs, a fresh
@@ -280,12 +353,20 @@ func (m *Manager) mountOnce(ctx context.Context, dir string, s Spec, cred, acces
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	out, code, err := m.run().Exec(ctx, "mount", m.Args(dir, s, cred, access)...)
+	m.forgetRead(dir)
 	if err == nil && code == 0 {
 		return nil
 	}
-	text := redact(string(out), s)
-	m.log().Warn("network mount failed", "exit", code, "output", tail(text, 300))
-	return classify(text)
+	// The output can name the NAS in ways redact cannot know (its address, another
+	// case), so the journal gets the reason only.
+	why := classify(redact(string(out), s))
+	reason := "mount_failed"
+	var ref *Refusal
+	if errors.As(why, &ref) {
+		reason = ref.Reason
+	}
+	m.log().Warn("network mount failed", "exit", code, "reason", reason)
+	return why
 }
 
 func (m *Manager) umount(ctx context.Context, dir string, lazy bool) {
@@ -295,7 +376,9 @@ func (m *Manager) umount(ctx context.Context, dir string, lazy bool) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if out, code, err := m.run().Exec(ctx, "umount", args...); err != nil || code != 0 {
-		m.log().Warn("umount failed", "exit", code, "output", tail(string(out), 200))
+	_, code, err := m.run().Exec(ctx, "umount", args...)
+	m.forgetRead(dir)
+	if err != nil || code != 0 {
+		m.log().Warn("umount failed", "exit", code) // its output can name the share
 	}
 }

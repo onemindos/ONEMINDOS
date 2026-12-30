@@ -109,13 +109,17 @@ func (m *Manager) healthy(ctx context.Context, dir string) (string, string) {
 	if err != nil || !ok {
 		return "not_mounted", "The share is not mounted."
 	}
-	if _, err := os.Lstat(filepath.Join(dir, Marker)); err == nil {
+	switch err := m.probe(ctx, dir); {
+	case err == nil:
+		return "", ""
+	case errors.Is(err, errMarker):
 		return "not_mounted", "The mount point still shows its marker; the share is not mounted."
+	case errors.Is(err, errReadLimit):
+		return "box_busy", "The hub still waits for other shares and did not look at this one."
+	case errors.Is(err, os.ErrPermission):
+		return "read_refused", "The hub may not read this share."
 	}
-	if err := m.probe(ctx, dir); err != nil {
-		return "unreachable", "The NAS does not answer; Files shows this location as failing until it is back."
-	}
-	return "", ""
+	return "unreachable", "The NAS does not answer; Files shows this location as failing until it is back."
 }
 
 // Check reads one mount and reports its state. An id this service never
@@ -131,8 +135,12 @@ func (m *Manager) Check(ctx context.Context, id string) (Status, error) {
 	reason, msg := m.healthy(ctx, m.dir(id))
 	if prev == nil {
 		st := Status{ID: id, State: StateUnmounted, Since: m.now()}
-		if reason == "" {
+		switch reason {
+		case "":
 			st.State = StateMounted
+		case "not_mounted":
+		default: // something is mounted, from before this service started, and it does not read
+			st.State, st.Reason, st.Message = StateFailing, reason, msg
 		}
 		return st, nil
 	}

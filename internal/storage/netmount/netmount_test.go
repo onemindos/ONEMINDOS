@@ -84,6 +84,13 @@ func TestClassifyNamesTheReasonAndRedactHidesTheSecrets(t *testing.T) {
 		"mount error(111): could not connect to 192.0.2.10": "unreachable",
 		"mount.nfs: access denied by server":                "auth_failed",
 		"something else":                                    "mount_failed",
+		// A fault of this box is never told as a fault of the NAS.
+		"mount.nfs: Address family not supported by protocol":                         "box_blocked",
+		"mount: only root can use \"--types\" option":                                 "box_blocked",
+		"mount error: could not resolve address for x: Unknown error":                 "name_not_found",
+		"mount.nfs: Failed to resolve server x: Temporary failure in name resolution": "name_not_found",
+		"mount error(19): No such device":                                             "client_missing",
+		"mount: unknown filesystem type 'cifs'":                                       "client_missing",
 	} {
 		if got := reason(classify(out)); got != want {
 			t.Errorf("%q: got %q, want %q", out, got, want)

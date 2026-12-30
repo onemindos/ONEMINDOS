@@ -23502,6 +23502,310 @@
         "title": "NetworkConfirmBody",
         "type": "object"
       },
+      "NetworkLocation": {
+        "properties": {
+          "access": {
+            "const": "ro",
+            "title": "Access",
+            "type": "string"
+          },
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "can_disconnect": {
+            "title": "Can Disconnect",
+            "type": "boolean"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the box answered for this location; null when it did not",
+            "title": "Checked At"
+          },
+          "confirmed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the box last confirmed this exact connection",
+            "title": "Confirmed At"
+          },
+          "generation": {
+            "description": "Fingerprint of the approved plan, which stands for this protocol, host, share, access and id",
+            "title": "Generation",
+            "type": "string"
+          },
+          "host": {
+            "title": "Host",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "protocol": {
+            "enum": [
+              "smb",
+              "nfs"
+            ],
+            "title": "Protocol",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "share": {
+            "title": "Share",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "connecting",
+              "connected",
+              "lost",
+              "unproven",
+              "unknown",
+              "uncertain",
+              "disconnecting",
+              "failed",
+              "disconnected"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "generation",
+          "protocol",
+          "host",
+          "share",
+          "access",
+          "state",
+          "message",
+          "can_disconnect",
+          "action_id",
+          "checked_at",
+          "confirmed_at"
+        ],
+        "title": "NetworkLocation",
+        "type": "object"
+      },
+      "NetworkLocationConnectRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "host": {
+            "description": "The NAS's name or IPv4 address, typed by the owner",
+            "maxLength": 254,
+            "minLength": 1,
+            "title": "Host",
+            "type": "string"
+          },
+          "protocol": {
+            "enum": [
+              "smb",
+              "nfs"
+            ],
+            "title": "Protocol",
+            "type": "string"
+          },
+          "sealed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SealedInput"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "SMB only: {values: {smb: {user, password}}} sealed to GET /v1/secrets/public-key for storage:network"
+          },
+          "share": {
+            "description": "SMB: share or share/folder. NFS: /export/path",
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Share",
+            "type": "string"
+          }
+        },
+        "required": [
+          "protocol",
+          "host",
+          "share"
+        ],
+        "title": "NetworkLocationConnectRequest",
+        "type": "object"
+      },
+      "NetworkLocationDisconnectRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "generation": {
+            "description": "The generation the owner is looking at",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Generation",
+            "type": "string"
+          }
+        },
+        "required": [
+          "generation"
+        ],
+        "title": "NetworkLocationDisconnectRequest",
+        "type": "object"
+      },
+      "NetworkLocationRequest": {
+        "description": "The exact target of one waiting request, for the owner who asked. Never a user name or a password.",
+        "properties": {
+          "access": {
+            "const": "ro",
+            "title": "Access",
+            "type": "string"
+          },
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "host": {
+            "title": "Host",
+            "type": "string"
+          },
+          "plan_sha256": {
+            "description": "The fingerprint an approval of exactly this target names",
+            "title": "Plan Sha256",
+            "type": "string"
+          },
+          "protocol": {
+            "enum": [
+              "smb",
+              "nfs"
+            ],
+            "title": "Protocol",
+            "type": "string"
+          },
+          "share": {
+            "title": "Share",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_id",
+          "plan_sha256",
+          "protocol",
+          "host",
+          "share",
+          "access"
+        ],
+        "title": "NetworkLocationRequest",
+        "type": "object"
+      },
+      "NetworkLocations": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "limits": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Limits",
+            "type": "array"
+          },
+          "locations": {
+            "items": {
+              "$ref": "#/components/schemas/NetworkLocation"
+            },
+            "title": "Locations",
+            "type": "array"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "protocols": {
+            "items": {
+              "$ref": "#/components/schemas/NetworkProtocol"
+            },
+            "title": "Protocols",
+            "type": "array"
+          }
+        },
+        "required": [
+          "enabled",
+          "available",
+          "protocols",
+          "limits",
+          "locations"
+        ],
+        "title": "NetworkLocations",
+        "type": "object"
+      },
+      "NetworkProtocol": {
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "protocol": {
+            "enum": [
+              "smb",
+              "nfs"
+            ],
+            "title": "Protocol",
+            "type": "string"
+          }
+        },
+        "required": [
+          "protocol",
+          "available"
+        ],
+        "title": "NetworkProtocol",
+        "type": "object"
+      },
       "NetworkView": {
         "additionalProperties": false,
         "description": "What the box listens on and how it is connected. It does not include firewall rules.",
@@ -89304,6 +89608,367 @@
           }
         ],
         "summary": "Storage Housekeeping",
+        "tags": [
+          "storage"
+        ]
+      }
+    },
+    "/v1/storage/network": {
+      "get": {
+        "description": "Each network location with its state, read from the box now. Owners only.",
+        "operationId": "storage.network.list",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkLocations"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Network List",
+        "tags": [
+          "storage"
+        ]
+      },
+      "post": {
+        "description": "Ask to connect one share, read-only. Nothing is contacted until the same owner approves with a passkey.",
+        "operationId": "storage.network.connect",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 8,
+              "title": "Idempotency-Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NetworkLocationConnectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "Idempotent replay"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Network Connect",
+        "tags": [
+          "storage"
+        ]
+      }
+    },
+    "/v1/storage/network/requests/{action_id}": {
+      "get": {
+        "description": "The exact NAS and share of a waiting request. Only the owner who asked reads it, and must before approving.",
+        "operationId": "storage.network.request",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "action_id",
+            "required": true,
+            "schema": {
+              "maxLength": 64,
+              "title": "Action Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkLocationRequest"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Network Request",
+        "tags": [
+          "storage"
+        ]
+      }
+    },
+    "/v1/storage/network/{location_id}/disconnect": {
+      "post": {
+        "description": "Disconnect one exact connection. Taking access away needs no approval; it is audited. The answer's state is\n\"disconnected\" only when the box confirmed it, else \"uncertain\" or what the box says now.",
+        "operationId": "storage.network.disconnect",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "location_id",
+            "required": true,
+            "schema": {
+              "pattern": "^net-[0-9a-f]{32}$",
+              "title": "Location Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NetworkLocationDisconnectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkLocation"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Network Disconnect",
         "tags": [
           "storage"
         ]
