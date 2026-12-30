@@ -30,7 +30,7 @@ on:
         description: 'Run one test leg, just the basemap producer, or the whole workflow'
         type: choice
         default: all
-        options: [all, basemap-inputs, firstboot, rollback, powercut, bootlock, battery-boot, battery-tests, battery-secureboot-1, battery-secureboot-2, battery-secureboot-3]
+        options: [all, assembled-first-use-wizard, basemap-inputs, firstboot, rollback, powercut, bootlock, battery-boot, battery-tests, battery-secureboot-1, battery-secureboot-2, battery-secureboot-3]
 permissions:
   contents: read
 # WHICH MATRIX RUNS WHEN (founder, 2026-11-25: "tier 1 images and tier 2 images for now since we have devices to
@@ -79,9 +79,54 @@ env:
   REQUIRE_PREBUILT: '1'
   BUILDX_CACHE_WRITE: ${{ contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) }}
 jobs:
+  assembled-first-use-wizard:
+    if: github.event_name == 'workflow_dispatch' && inputs.only == 'assembled-first-use-wizard' && github.repository == 'onemindos/ONEMINDOS' && github.ref == 'refs/heads/test/assembled-first-use'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - board: x86_64-efi
+            runner: ubuntu-24.04
+          - board: arm64-efi
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Admit staging on this runner
+        id: admission
+        env:
+          BOARD: ${{ matrix.board }}
+        run: |
+          umask 077
+          directory=$(mktemp -d "$RUNNER_TEMP/assembled-first-use.XXXXXXXX")
+          env -i PATH=/usr/bin:/bin PROBE_NODE="$(command -v node)" PROBE_FIREFOX="$(command -v firefox)" PROBE_DRIVER="$(command -v geckodriver)" /usr/bin/python3 -E -s -B test/qemu/paired-screen/admit.py "$BOARD" "$directory"
+          printf 'directory=%s/image\n' "$directory" >> "$GITHUB_OUTPUT"
+      - name: Verify and download the pinned archive
+        env:
+          BOARD: ${{ matrix.board }}
+          STAGE: ${{ steps.admission.outputs.directory }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -E -s -B test/qemu/paired-screen/stage.py acquire "$BOARD" "$STAGE"
+      - name: Prepare the offline boot inputs without launching a guest
+        env:
+          BOARD: ${{ matrix.board }}
+          STAGE: ${{ steps.admission.outputs.directory }}
+        run: env -i PATH=/usr/bin:/bin /usr/bin/python3 -E -s -B test/qemu/paired-screen/stage.py prepare "$BOARD" "$STAGE"
+      - name: Check the stock LAN wizard on an isolated guest
+        env:
+          BOARD: ${{ matrix.board }}
+          STAGE: ${{ steps.admission.outputs.directory }}
+        run: env -i PATH=/usr/bin:/bin PROBE_NODE="$(command -v node)" PROBE_FIREFOX="$(command -v firefox)" PROBE_DRIVER="$(command -v geckodriver)" /usr/bin/python3 -E -s -B test/qemu/paired-screen/probe.py boot "$BOARD" "$STAGE"
+
   # WO-145: only the trusted default-branch policy can spare a PR build or its boot legs.
   scope:
-    if: ${{ inputs.only != 'basemap-inputs' && !github.event.pull_request.draft && (github.event.action != 'labeled' || github.event.label.name == 'image:full') }}
+    if: ${{ inputs.only != 'basemap-inputs' && inputs.only != 'assembled-first-use-wizard' && github.ref != 'refs/heads/test/assembled-first-use' && !github.event.pull_request.draft && (github.event.action != 'labeled' || github.event.label.name == 'image:full') }}
     runs-on: ${{ (vars.R530_IMAGE == 'on' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
@@ -184,7 +229,7 @@ jobs:
   # publish the durable cache. Builders always consume the same-run artifact.
   basemap-inputs:
     needs: scope
-    if: ${{ !cancelled() && !github.event.pull_request.draft && ((github.event_name == 'workflow_dispatch' && inputs.only == 'basemap-inputs' && github.repository == 'onemindos/ONEMINDOS') || needs.scope.outputs.rootfs == 'true') }}
+    if: ${{ !cancelled() && !github.event.pull_request.draft && (github.ref != 'refs/heads/test/assembled-first-use') && ((github.event_name == 'workflow_dispatch' && inputs.only == 'basemap-inputs' && github.repository == 'onemindos/ONEMINDOS') || needs.scope.outputs.rootfs == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:

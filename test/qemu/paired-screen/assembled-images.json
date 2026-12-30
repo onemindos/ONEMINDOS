@@ -1,0 +1,36 @@
+{
+  "repository_id": 1453222341,
+  "workflow_id": 415506587,
+  "workflow_path": ".github/workflows/image.yml",
+  "run_id": 52697094581,
+  "attempt": 1,
+  "revision": "fc7fb2c3e0f49275ed91ee397771554bf4e8213f",
+  "boards": {
+    "x86_64-efi": {
+      "architecture": "amd64",
+      "job": 163109675796,
+      "artifact": 18222561338,
+      "name": "image-debian-x86_64-efi",
+      "archive_bytes": 6023097534,
+      "archive_sha256": "824f500828e30c83a9ad051d05e3c9789cc926899eb0fb1faa28e4d2d777876d",
+      "member": "onemind-x86_64-efi-0.1.0-dev.4157.img.xz",
+      "member_bytes": 1875344788,
+      "member_sha256": "e9a7d5e3b2a9fdcbbd56b33a4ac39815132816e1dd30a37659cbb821d109a8ad",
+      "raw_bytes": 34359738368,
+      "raw_sha256": "b4bf9e5ff3b6aa35eb20cd2aafb1980502f3f4e0c2b59b586b20672bf1142534"
+    },
+    "arm64-efi": {
+      "architecture": "arm64",
+      "job": 163109675769,
+      "artifact": 18221691358,
+      "name": "image-debian-arm64-efi",
+      "archive_bytes": 4245351146,
+      "archive_sha256": "775b7af5f7825588a8d21b0fd6d51ccd71113c0b637f6801ea06c8c2b18e1bd5",
+      "member": "onemind-arm64-efi-0.1.0-dev.4157.img.xz",
+      "member_bytes": 948558852,
+      "member_sha256": "d04dca745db140b1cff9a24728785b6414af6333c3d4335133f3492f833f6d8a",
+      "raw_bytes": 34359738368,
+      "raw_sha256": "63f3be9956cdc02b7af6d83e0a1af190b19029ffa8022a3d73d9d1fbbb2d7102"
+    }
+  }
+}
