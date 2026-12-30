@@ -112,7 +112,8 @@ function LiveUsage({ token }: { token: string }) {
   // Kept here, not with the readings, so a denial clears what is shown but not which machine was chosen.
   // LiveUsage has a key per sign-in, so another person starts again.
   const [selected, setSelected] = useState<string>();
-  if (selected === undefined && res.data) setSelected(res.data.usage.nodes[0]?.node_id ?? '');
+  const firstNodeId = res.data?.usage.nodes[0]?.node_id;
+  if (selected === undefined && firstNodeId) setSelected(firstNodeId);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshed, setRefreshed] = useState(false);
   async function refresh() {

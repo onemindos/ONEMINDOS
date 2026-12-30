@@ -98,6 +98,21 @@ it('says plainly when the box has no app runtime to read', async () => {
   expect(screen.queryByRole('table')).not.toBeInTheDocument();
 });
 
+it('selects the first machine when a refresh fills an initially empty list', async () => {
+  let reading: typeof live = { ...live, nodes: [] };
+  mount(p => response(p === '/v1/usage' ? reading : {}));
+  const win = within(await screen.findByRole('region', { name: 'Live usage' }));
+  expect(await win.findByText('No machines have reported yet')).toBeInTheDocument();
+  expect(win.queryByRole('combobox', { name: 'Machine' })).not.toBeInTheDocument();
+
+  reading = { ...live, nodes: [{ ...busy, cpu_pct: 0 }, staleNode] };
+  await userEvent.setup().click(win.getByRole('button', { name: 'Refresh usage' }));
+  expect(await win.findByRole('combobox', { name: 'Machine' })).toHaveValue('n1');
+  const card = within(win.getByRole('article', { name: 'beelink' }));
+  expect(card.getByRole('meter', { name: 'Processor' })).toHaveAttribute('aria-valuenow', '0');
+  expect(win.queryByRole('article', { name: 'pi5' })).not.toBeInTheDocument();
+});
+
 it('keeps the selected identity across refreshed lists and labels offline and untimed readings', async () => {
   let reading = live;
   mount((p) => response(p === '/v1/usage' ? reading : {}));
