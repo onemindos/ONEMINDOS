@@ -6,7 +6,7 @@ status: works-today
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-This walk-through uses the dashboard, the web screens of your OneMind. Every button is also a plain API call (see [Contract API](../../reference/contract-api/)), so scripts and AI agents follow exactly the same path, under the same rules.
+This walk-through uses the dashboard, the web screens of your hub. Every button is also a plain API call (see [Contract API](../../reference/contract-api/)), so scripts and AI agents follow exactly the same path, under the same rules.
 
 ## 1. Sign in
 
@@ -25,7 +25,7 @@ The bar at the top has **Home**, **Nodes**, **Market** and **Approvals**. A numb
 
 Home shows, from top to bottom:
 
-- **A greeting and your OneMind's name**, with its version and the id of the hub machine.
+- **A greeting and your hub's name**, with its version and the id of the hub machine.
 - **Machines**: how many are **online**, **stale** and **offline**, and how long ago the hub was last asked ("Checked 3s ago"). Below that, **See all machines**, and a link to the requests waiting for approval, if there are any.
 - **Your apps**: a tile for each installed app, or "No apps yet. Browse the Market." on a new hub.
 
@@ -39,7 +39,7 @@ The app tiles link to the app's port on the hub, but on `main` today apps are re
 
 Open **Nodes** (the page is called **Machines**). Each card shows the machine's name, its board (for example *Raspberry Pi 5* or *DigitalOcean droplet*), whether it is the hub, its OS and kernel, k3s state, boot slot ("no A/B (developer install)" on a developer install), processor, free memory and disk, an NVIDIA GPU if it has one, and its Secure Boot and TPM state.
 
-A machine that stops reporting turns **stale** after 30 seconds and **offline** after 120 seconds. Its card gets a dashed border and says its values are **the last report, not live**, with when it was last seen. OneMind never shows old numbers as if they were current.
+A machine that stops reporting turns **stale** after 30 seconds and **offline** after 120 seconds. Its card gets a dashed border and says its values are **the last report, not live**, with when it was last seen. PRODUCT_NAME never shows old numbers as if they were current.
 
 From a terminal:
 
@@ -52,7 +52,7 @@ onemind nodes --hub http://<hub-address>:8080       # every machine the hub know
 ## 4. Install your first app
 
 1. Open **Market** and pick an app whose **Install** button is active, for example **ntfy**, a notification server. A greyed-out button has its reason written under it ([why an app can be blocked](../../guides/apps/#why-an-app-can-be-blocked)).
-2. Press **Install**. Nothing is installed yet: OneMind writes a **request** with the exact app, valid for 1 hour, and takes you to **Approvals**.
+2. Press **Install**. Nothing is installed yet: PRODUCT_NAME writes a **request** with the exact app, valid for 1 hour, and takes you to **Approvals**.
 3. Read the card: who asked (you, a person), the action type `app.install`, when it expires, and the **exact parameters**.
 4. Press **Approve**. The request moves through `accepted` and `dispatched` to `succeeded`, and the app is installed in its own area, `app-ntfy`.
 

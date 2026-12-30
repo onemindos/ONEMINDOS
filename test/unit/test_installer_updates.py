@@ -94,17 +94,21 @@ class Selection(unittest.TestCase):
                 f.write(pem(folder.encode()) if name.endswith(".pem") else name)
         return t.name
 
-    BASE = [("image-debian-arm64-efi", "onemind-arm64-efi-1.qcow2"), ("image-debian-vm-do", "onemind-vm-do-1.qcow2"),
+    # No vm-do (DigitalOcean) folder since 2026-12-08: no cloud image is built, so a run no longer has one. The other
+    # board in these cases is `vm` (image.yml's generic VM image): its folder carries its own bundles and its own CA,
+    # and none of them may stand in for the installer stick's.
+    BASE = [("image-debian-arm64-efi", "onemind-arm64-efi-1.qcow2"),
             ("installer-debian-x86_64", "onemind-installer-amd64-1.img.xz")]
-    DO = [("image-debian-vm-do", n) for n in ("onemind-vm-do-0.1.0-dev.1.raucb", "onemind-vm-do-0.1.0-dev.1-next.raucb", "dev-ca.cert.pem")]
+    DO = [("image-debian-vm", n) for n in ("onemind-vm-0.1.0-dev.1.raucb", "onemind-vm-0.1.0-dev.1-next.raucb", "dev-ca.cert.pem")]
     X86 = [("installer-debian-x86_64", n) for n in ("onemind-x86_64-efi-0.1.0-dev.1.raucb", "onemind-x86_64-efi-0.1.0-dev.1-next.raucb", "dev-ca.cert.pem")]
 
     def test_each_board_gets_its_own_bundles_and_ca(self):
         found = dr.pick(self.make(self.BASE + self.DO + self.X86))
-        self.assertTrue(found["update-bundle"].endswith("image-debian-vm-do/onemind-vm-do-0.1.0-dev.1.raucb"))
+        self.assertTrue(found["update-bundle-x86_64-efi"].endswith("installer-debian-x86_64/onemind-x86_64-efi-0.1.0-dev.1.raucb"))
         self.assertTrue(found["update-next-x86_64-efi"].endswith("installer-debian-x86_64/onemind-x86_64-efi-0.1.0-dev.1-next.raucb"))
         self.assertIn("installer-debian-x86_64", found["dev-ca-x86_64-efi"])
-        self.assertIn("image-debian-vm-do", found["dev-ca"])
+        # The other board's bundles and CA are in the run but are not downloads of a dev build.
+        self.assertFalse([p for p in found.values() if "image-debian-vm" in p])
 
     def test_installer_bundles_missing_publishes_nothing(self):
         with self.assertRaises(SystemExit):
@@ -125,7 +129,8 @@ class Selection(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         rec = json.load(open(os.path.join(out, "update-compat-x86_64-efi.json")))
         self.assertEqual(rec["ca_sha256"], dr.ca_fingerprint(read_pem(dl, "installer-debian-x86_64")))
-        self.assertNotEqual(rec["ca_sha256"], json.load(open(os.path.join(out, "update-compat-vm-do.json")))["ca_sha256"])
+        self.assertNotEqual(rec["ca_sha256"], dr.ca_fingerprint(read_pem(dl, "image-debian-vm")))     # not the other board's CA
+        self.assertFalse(os.path.exists(os.path.join(out, "update-compat-vm.json")))
         self.assertEqual(open(os.path.join(out, "dev-ca-x86_64-efi.cert.pem")).read(), read_pem(dl, "installer-debian-x86_64"))
         self.assertIn("update-compat-x86_64-efi.json", open(os.path.join(out, "SHA256SUMS")).read())
 

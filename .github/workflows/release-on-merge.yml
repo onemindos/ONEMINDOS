@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: Apache-2.0
+# A merge to main becomes a signed release (WO-21; docs/learning/founder/18-release-channels.md section 11).
+# Looks whether main holds image changes that no release has, and if so starts ONE security-nightly run, which builds,
+# tests, signs and publishes as always. This workflow holds no key and publishes nothing itself.
+#   scripts/release/release_due.py decides, and the run summary says what it decided and why.
+#   It starts a run only while the repository variable ONEMIND_RELEASE_ON_MERGE is "true" (the founder's switch).
+#   Without it, and always when started by hand, it only reports.
+# Never on a pull request, and never in the security-channel queue: a look at main must not wait behind a build or
+# take a place in that line.
+name: release-on-merge
+on:
+  push:
+    branches: [main]
+  workflow_run:                # a finished run may be the reason the last look said "not now"
+    workflows: [security-nightly]
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: '37 */4 * * *'     # GitHub can drop the events above
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: write               # gh workflow run
+concurrency:
+  group: release-on-merge      # one waiting look is enough: the newest one sees the newest main
+  cancel-in-progress: false
+jobs:
+  look:
+    # A fork's pull request can come from a branch that is also called main.
+    if: github.repository == 'onemindos/ONEMINDOS' && github.event.workflow_run.event != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main            # the newest main, which is what a started run builds
+          fetch-depth: 0       # every commit and tag: a release's tag names the commit it was built from
+          persist-credentials: false
+      - name: Is a release due?
+        id: due
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/look"; mkdir -p "$dir"
+          sha=$(git rev-parse HEAD)
+          args=()
+          # Runs first, channel second: a run that ends in between has then already updated the channel.
+          # The states are in the order a run goes through them, so a run that moves on is not missed.
+          for wf in security-nightly release; do
+            for state in requested waiting pending queued in_progress; do
+              gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/workflows/$wf.yml/runs?status=$state&per_page=100" \
+                > "$dir/$wf-$state.json"
+              args+=(--runs "$dir/$wf-$state.json")
+            done
+          done
+          gh api --paginate --slurp \
+            "repos/$GITHUB_REPOSITORY/actions/workflows/security-nightly.yml/runs?event=workflow_dispatch&head_sha=$sha&per_page=100" \
+            > "$dir/started.json"
+          url=$(jq -er .channels.security.url os/update/channel.json)
+          curl -fsSL --retry 5 --retry-all-errors -o "$dir/targets.json" "$url/targets.json"
+          python3 -I scripts/release/release_due.py --git . --main "$sha" --targets "$dir/targets.json" \
+            --runs "$dir/started.json" "${args[@]}" > "$dir/answer"
+          tee -a "$GITHUB_OUTPUT" < "$dir/answer"
+      - name: Say what was decided
+        env:
+          DUE: ${{ steps.due.outputs.due }}
+          REASON: ${{ steps.due.outputs.reason }}
+          SWITCH: ${{ vars.ONEMIND_RELEASE_ON_MERGE }}
+        run: |
+          { echo "### Release due: $DUE"; echo; echo "$REASON"; echo;
+            if [ "$DUE" != true ]; then echo "Nothing is started."
+            elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then echo "Started by hand, so this run only reports."
+            elif [ "$SWITCH" != true ]; then echo "Nothing is started: the variable ONEMIND_RELEASE_ON_MERGE is not \`true\`."
+            else echo "Starting one security-nightly run."; fi; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Start one release run
+        if: steps.due.outputs.due == 'true' && vars.ONEMIND_RELEASE_ON_MERGE == 'true' && github.event_name != 'workflow_dispatch'
+        run: gh workflow run security-nightly.yml -R "$GITHUB_REPOSITORY" --ref main -f force_rebuild=true -f dry_run=false

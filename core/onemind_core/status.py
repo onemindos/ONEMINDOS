@@ -107,6 +107,8 @@ def read_storage(gw, state) -> tuple[State, str, int | None]:
         return "critical", f"the data set is {mirror}", 1
     if mirror == "unprotected" or s.get("needs_scrub"):
         return "attention", "the data set is not fully protected" if mirror == "unprotected" else "a scrub is due", 1
+    if mirror == "ext4":
+        return "ok", "The data disk uses ext4. Btrfs snapshots and mirroring are unavailable.", 0
     if mirror == "protected":
         return "ok", "the data set is protected", 0
     raise Unreadable("the storage service reported no data-set state")

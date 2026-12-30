@@ -5517,6 +5517,91 @@
         "title": "BoxPosition",
         "type": "object"
       },
+      "BoxScreen": {
+        "properties": {
+          "battery": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScreenBattery"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null: no battery, or its state is not known now"
+          },
+          "desktop_apps": {
+            "description": "Debian apps available to an owner signed in on this screen",
+            "items": {
+              "$ref": "#/components/schemas/NativeApp"
+            },
+            "title": "Desktop Apps",
+            "type": "array"
+          },
+          "network": {
+            "anyOf": [
+              {
+                "enum": [
+                  "wired",
+                  "wifi",
+                  "offline"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "how the box is connected; null when it is not known now",
+            "title": "Network"
+          },
+          "open_program_count": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "managed program count for the live desktop session when explicitly requested and available",
+            "title": "Open Program Count"
+          },
+          "programs": {
+            "description": "the box's own programs this screen can open now",
+            "items": {
+              "enum": [
+                "browser",
+                "terminal",
+                "files"
+              ],
+              "type": "string"
+            },
+            "title": "Programs",
+            "type": "array"
+          },
+          "recovery_gesture": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "notification of a recent denied native launcher gesture on this screen",
+            "title": "Recovery Gesture"
+          }
+        },
+        "required": [
+          "programs",
+          "battery",
+          "network"
+        ],
+        "title": "BoxScreen",
+        "type": "object"
+      },
       "BrandView": {
         "additionalProperties": false,
         "properties": {
@@ -5868,6 +5953,34 @@
           "worded_by"
         ],
         "title": "Briefing",
+        "type": "object"
+      },
+      "BringBack": {
+        "properties": {
+          "from_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Leave out to bring a deleted item back as it was. Name an earlier version to make its content the newest version; who the item is shared with stays as it is now, and every version stays in the history.",
+            "title": "From Version"
+          },
+          "version": {
+            "description": "The item's newest version. Deleting made one too: an item deleted at version 3 is at version 4.",
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "title": "BringBack",
         "type": "object"
       },
       "BrowserSession": {
@@ -6681,6 +6794,44 @@
         "title": "CaptureBody",
         "type": "object"
       },
+      "CardContent": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "heading",
+              "text",
+              "website"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "kind",
+          "title"
+        ],
+        "title": "CardContent",
+        "type": "object"
+      },
       "CareCheck": {
         "properties": {
           "detail": {
@@ -7250,6 +7401,59 @@
           "source"
         ],
         "title": "CertRequest",
+        "type": "object"
+      },
+      "ChangeAnswer": {
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "record_id": {
+            "format": "uuid",
+            "title": "Record Id",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The item's newest version after the change",
+            "title": "Version"
+          }
+        },
+        "required": [
+          "record_id",
+          "ok"
+        ],
+        "title": "ChangeAnswer",
         "type": "object"
       },
       "ChangeBody": {
@@ -11274,6 +11478,39 @@
         "title": "DestinationBody",
         "type": "object"
       },
+      "DevLayer": {
+        "description": "GET /v1/instance/dev-layer: whether lab dev code (scripts/lab-dev.sh) runs on this box, readable before sign-in.",
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "boolean"
+          },
+          "parts": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
+          "unlocked_until": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unlocked Until"
+          }
+        },
+        "required": [
+          "active",
+          "parts"
+        ],
+        "title": "DevLayer",
+        "type": "object"
+      },
       "Device": {
         "additionalProperties": false,
         "properties": {
@@ -12034,6 +12271,111 @@
           "domain"
         ],
         "title": "DomainBody",
+        "type": "object"
+      },
+      "DownloadPlace": {
+        "properties": {
+          "display_name": {
+            "description": "The name to show: marks that turn the reading direction as \"[mark]\", and a long name shortened in the middle, so its ending always shows",
+            "title": "Display Name",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "message": {
+            "description": "In plain words: why it is held, what it waits for, or where it is",
+            "title": "Message",
+            "type": "string"
+          },
+          "name": {
+            "description": "The file name it gets in Files (a name Files refuses was replaced)",
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its path in that space (in_files only)",
+            "title": "Path"
+          },
+          "person_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who downloaded it (owners only)",
+            "title": "Person Id"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "received_at": {
+            "title": "Received At",
+            "type": "string"
+          },
+          "root": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The space it is in (in_files only)",
+            "title": "Root"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "state": {
+            "description": "gone = it was discarded, or the file was moved, renamed or deleted since",
+            "enum": [
+              "held",
+              "waiting_for_space",
+              "in_files",
+              "gone"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "verdict": {
+            "description": "Why it is held: infected | name | executable | archive | unscanned | no_home (its person has no Files of their own, so an owner decides); clean = it passed and waits for room in Files. unscanned with the state waiting_for_space = nobody checked it for viruses (this box has no scanner) and it waits for room",
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "size",
+          "sha256",
+          "verdict",
+          "reason",
+          "received_at",
+          "state",
+          "display_name",
+          "message"
+        ],
+        "title": "DownloadPlace",
         "type": "object"
       },
       "DryRunBody": {
@@ -13502,6 +13844,86 @@
         "title": "FeatureActionRequest",
         "type": "object"
       },
+      "File": {
+        "properties": {
+          "changed_at": {
+            "title": "Changed At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "mtime": {
+            "title": "Mtime",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "root": {
+            "title": "Root",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "type": {
+            "const": "file",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "parent_id",
+          "root",
+          "path",
+          "name",
+          "type",
+          "size",
+          "mtime",
+          "changed_at"
+        ],
+        "title": "File",
+        "type": "object"
+      },
+      "FileCardRef": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "file",
+            "title": "Kind",
+            "type": "string"
+          },
+          "location": {
+            "$ref": "#/components/schemas/FileLocation"
+          }
+        },
+        "required": [
+          "kind",
+          "location"
+        ],
+        "title": "FileCardRef",
+        "type": "object"
+      },
       "FileIn": {
         "additionalProperties": false,
         "properties": {
@@ -13544,6 +13966,131 @@
           "text"
         ],
         "title": "FileIn",
+        "type": "object"
+      },
+      "FileListEntry": {
+        "properties": {
+          "changed_at": {
+            "title": "Changed At",
+            "type": "string"
+          },
+          "hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hash"
+          },
+          "hidden": {
+            "description": "A dot-prefixed name or an OS or office artifact. Hidden entries remain readable.",
+            "title": "Hidden",
+            "type": "boolean"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "mime": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mime"
+          },
+          "mtime": {
+            "title": "Mtime",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size"
+          },
+          "type": {
+            "enum": [
+              "file",
+              "dir",
+              "symlink",
+              "other"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "path",
+          "type",
+          "size",
+          "mtime",
+          "changed_at",
+          "hash",
+          "revision",
+          "hidden"
+        ],
+        "title": "FileListEntry",
+        "type": "object"
+      },
+      "FileLocation": {
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "maxLength": 4096,
+            "title": "Path",
+            "type": "string"
+          },
+          "root": {
+            "maxLength": 205,
+            "title": "Root",
+            "type": "string"
+          }
+        },
+        "required": [
+          "root",
+          "path"
+        ],
+        "title": "FileLocation",
         "type": "object"
       },
       "FileVersion": {
@@ -15835,8 +16382,18 @@
       },
       "HeldDownload": {
         "properties": {
+          "display_name": {
+            "description": "The name to show: marks that turn the reading direction as \"[mark]\", and a long name shortened in the middle, so its ending always shows",
+            "title": "Display Name",
+            "type": "string"
+          },
           "id": {
             "title": "Id",
+            "type": "string"
+          },
+          "message": {
+            "description": "In plain words: why it is held, what it waits for, or where it is",
+            "title": "Message",
             "type": "string"
           },
           "name": {
@@ -15881,7 +16438,7 @@
             "type": "string"
           },
           "verdict": {
-            "description": "Why it is held: infected | name | executable | archive | unscanned; clean = it passed and waits for room in Files",
+            "description": "Why it is held: infected | name | executable | archive | unscanned | no_home (its person has no Files of their own, so an owner decides); clean = it passed and waits for room in Files. unscanned with the state waiting_for_space = nobody checked it for viruses (this box has no scanner) and it waits for room",
             "title": "Verdict",
             "type": "string"
           }
@@ -15894,7 +16451,9 @@
           "verdict",
           "reason",
           "received_at",
-          "state"
+          "state",
+          "display_name",
+          "message"
         ],
         "title": "HeldDownload",
         "type": "object"
@@ -16061,6 +16620,170 @@
           }
         },
         "title": "HomeBody",
+        "type": "object"
+      },
+      "HomePage": {
+        "additionalProperties": false,
+        "properties": {
+          "cards": {
+            "items": {
+              "$ref": "#/components/schemas/HomePageCard"
+            },
+            "maxItems": 24,
+            "title": "Cards",
+            "type": "array"
+          },
+          "id": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,49}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 50,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "cards"
+        ],
+        "title": "HomePage",
+        "type": "object"
+      },
+      "HomePageCard": {
+        "additionalProperties": false,
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CardContent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "height": {
+            "maximum": 12.0,
+            "minimum": 2.0,
+            "title": "Height",
+            "type": "integer"
+          },
+          "id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "app": "#/components/schemas/SurfaceCardRef",
+                    "builtin": "#/components/schemas/SurfaceCardRef",
+                    "file": "#/components/schemas/FileCardRef",
+                    "machine": "#/components/schemas/MachineCardRef",
+                    "note": "#/components/schemas/NoteCardRef",
+                    "screen": "#/components/schemas/SurfaceCardRef",
+                    "settings": "#/components/schemas/SurfaceCardRef"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/FileCardRef"
+                  },
+                  {
+                    "$ref": "#/components/schemas/NoteCardRef"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MachineCardRef"
+                  },
+                  {
+                    "$ref": "#/components/schemas/SurfaceCardRef"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          },
+          "size": {
+            "enum": [
+              "regular",
+              "large"
+            ],
+            "title": "Size",
+            "type": "string"
+          },
+          "unavailable": {
+            "default": false,
+            "title": "Unavailable",
+            "type": "boolean"
+          },
+          "width": {
+            "maximum": 12.0,
+            "minimum": 3.0,
+            "title": "Width",
+            "type": "integer"
+          },
+          "x": {
+            "exclusiveMaximum": 12.0,
+            "minimum": 0.0,
+            "title": "X",
+            "type": "integer"
+          },
+          "y": {
+            "maximum": 512.0,
+            "minimum": 0.0,
+            "title": "Y",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "size",
+          "x",
+          "y",
+          "width",
+          "height"
+        ],
+        "title": "HomePageCard",
+        "type": "object"
+      },
+      "HomePagesView": {
+        "additionalProperties": false,
+        "properties": {
+          "initialised": {
+            "default": false,
+            "title": "Initialised",
+            "type": "boolean"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/HomePage"
+            },
+            "maxItems": 21,
+            "minItems": 1,
+            "title": "Pages",
+            "type": "array"
+          },
+          "version": {
+            "const": 1,
+            "default": 1,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "pages"
+        ],
+        "title": "HomePagesView",
         "type": "object"
       },
       "HomeView": {
@@ -16510,6 +17233,24 @@
         "title": "Housekeeping",
         "type": "object"
       },
+      "ImageDimensions": {
+        "properties": {
+          "height": {
+            "title": "Height",
+            "type": "integer"
+          },
+          "width": {
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "width",
+          "height"
+        ],
+        "title": "ImageDimensions",
+        "type": "object"
+      },
       "ImagePlanBody": {
         "additionalProperties": false,
         "properties": {
@@ -16815,6 +17556,25 @@
           "hub_node_id"
         ],
         "title": "Instance",
+        "type": "object"
+      },
+      "InstanceAddress": {
+        "description": "GET /v1/instance/address: the box's own name on the home network. Installed apps open below it, at <app>.<name>.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "url"
+        ],
+        "title": "InstanceAddress",
         "type": "object"
       },
       "InstanceName": {
@@ -18103,6 +18863,160 @@
         "title": "KitMember",
         "type": "object"
       },
+      "KitPrincipal": {
+        "properties": {
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "role",
+          "display_name"
+        ],
+        "title": "KitPrincipal",
+        "type": "object"
+      },
+      "KitRedeemBody": {
+        "additionalProperties": false,
+        "properties": {
+          "client": {
+            "default": "browser",
+            "description": "browser: the answer sets the sign-in cookies. app or cli: it carries tokens instead.",
+            "pattern": "^(browser|app|cli)$",
+            "title": "Client",
+            "type": "string"
+          },
+          "code": {
+            "description": "The code the box's console shows after the owner recovery key was typed there: 12 letters and digits, hyphens and case ignored. Works once, for 15 minutes.",
+            "maxLength": 32,
+            "minLength": 12,
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "KitRedeemBody",
+        "type": "object"
+      },
+      "KitSession": {
+        "properties": {
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "expires_at"
+        ],
+        "title": "KitSession",
+        "type": "object"
+      },
+      "KitSignIn": {
+        "description": "The owner's new session, as after a password sign-in (IdentityService.start_session).",
+        "properties": {
+          "access_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "App and CLI only.",
+            "title": "Access Token"
+          },
+          "csrf_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Browser only: repeat it in OneMind-CSRF on every change.",
+            "title": "Csrf Token"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "App and CLI only: when access_token ends.",
+            "title": "Expires At"
+          },
+          "principal": {
+            "$ref": "#/components/schemas/KitPrincipal"
+          },
+          "refresh_expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "App and CLI only.",
+            "title": "Refresh Expires At"
+          },
+          "refresh_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "App and CLI only.",
+            "title": "Refresh Token"
+          },
+          "session": {
+            "$ref": "#/components/schemas/KitSession"
+          }
+        },
+        "required": [
+          "session",
+          "principal"
+        ],
+        "title": "KitSignIn",
+        "type": "object"
+      },
       "KitState": {
         "properties": {
           "confirmed_at": {
@@ -19378,6 +20292,27 @@
         "title": "MachineCapabilities",
         "type": "object"
       },
+      "MachineCardRef": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "pattern": "^(node|hub|vm):[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "machine",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "title": "MachineCardRef",
+        "type": "object"
+      },
       "MachineDevice": {
         "description": "One USB device or GPU of the machine's box, as a grant sees it.",
         "properties": {
@@ -19702,6 +20637,43 @@
           "skipped_large"
         ],
         "title": "MailSync",
+        "type": "object"
+      },
+      "ManyChanges": {
+        "properties": {
+          "changes": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "add_tag": "#/components/schemas/TagRecordRequest",
+                  "delete": "#/components/schemas/DeleteRecordRequest",
+                  "remove_tag": "#/components/schemas/TagRecordRequest",
+                  "restore": "#/components/schemas/RestoreRecordRequest"
+                },
+                "propertyName": "change"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/DeleteRecordRequest"
+                },
+                {
+                  "$ref": "#/components/schemas/RestoreRecordRequest"
+                },
+                {
+                  "$ref": "#/components/schemas/TagRecordRequest"
+                }
+              ]
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Changes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "changes"
+        ],
+        "title": "ManyChanges",
         "type": "object"
       },
       "MapTwin": {
@@ -21901,6 +22873,24 @@
         "title": "MyDevices",
         "type": "object"
       },
+      "NamedCount": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "count"
+        ],
+        "title": "NamedCount",
+        "type": "object"
+      },
       "NamedPlace": {
         "additionalProperties": false,
         "properties": {
@@ -21921,6 +22911,40 @@
           "name"
         ],
         "title": "NamedPlace",
+        "type": "object"
+      },
+      "NativeApp": {
+        "properties": {
+          "icon_png": {
+            "anyOf": [
+              {
+                "maxLength": 21848,
+                "pattern": "^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon Png"
+          },
+          "id": {
+            "pattern": "^[a-z0-9][a-z0-9.-]{0,39}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "NativeApp",
         "type": "object"
       },
       "NatsKeyBody": {
@@ -23621,6 +24645,27 @@
         "title": "NoteAttachmentData",
         "type": "object"
       },
+      "NoteCardRef": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "maxLength": 80,
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "const": "note",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "title": "NoteCardRef",
+        "type": "object"
+      },
       "NoteUpload": {
         "properties": {
           "content_b64": {
@@ -23630,8 +24675,8 @@
             "type": "string"
           },
           "name": {
-            "maxLength": 160,
-            "minLength": 1,
+            "description": "Any name. The answer has the name as kept: plain spaces, no invisible characters, - for a slash, 255 letters at most",
+            "maxLength": 1024,
             "title": "Name",
             "type": "string"
           }
@@ -27007,6 +28052,83 @@
         "title": "PolicyStop",
         "type": "object"
       },
+      "Preview": {
+        "properties": {
+          "image": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageDimensions"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inline_safe": {
+            "title": "Inline Safe",
+            "type": "boolean"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "mime": {
+            "title": "Mime",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "open_mode": {
+            "enum": [
+              "picture",
+              "video",
+              "sound",
+              "pdf",
+              "markdown",
+              "text",
+              "none"
+            ],
+            "title": "Open Mode",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "root": {
+            "title": "Root",
+            "type": "string"
+          },
+          "size": {
+            "title": "Size",
+            "type": "integer"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TextExcerpt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "root",
+          "path",
+          "name",
+          "mime",
+          "kind",
+          "size",
+          "inline_safe",
+          "open_mode"
+        ],
+        "title": "Preview",
+        "type": "object"
+      },
       "PrincipalRef": {
         "additionalProperties": true,
         "description": "{id, kind, role} of contract §3; kind and role may gain values (§12.1). An action's\n`requested_by` carries only {id, kind} (§12.4), so role is optional.",
@@ -27038,6 +28160,65 @@
           "kind"
         ],
         "title": "PrincipalRef",
+        "type": "object"
+      },
+      "ProgramOpen": {
+        "additionalProperties": false,
+        "properties": {
+          "program": {
+            "anyOf": [
+              {
+                "enum": [
+                  "browser",
+                  "terminal",
+                  "files"
+                ],
+                "type": "string"
+              },
+              {
+                "pattern": "^desktop:[a-z0-9][a-z0-9.-]{0,39}$",
+                "type": "string"
+              }
+            ],
+            "title": "Program"
+          }
+        },
+        "required": [
+          "program"
+        ],
+        "title": "ProgramOpen",
+        "type": "object"
+      },
+      "ProgramOpened": {
+        "properties": {
+          "came_forward": {
+            "description": "true when it was open already and came to the front",
+            "title": "Came Forward",
+            "type": "boolean"
+          },
+          "program": {
+            "anyOf": [
+              {
+                "enum": [
+                  "browser",
+                  "terminal",
+                  "files"
+                ],
+                "type": "string"
+              },
+              {
+                "pattern": "^desktop:[a-z0-9][a-z0-9.-]{0,39}$",
+                "type": "string"
+              }
+            ],
+            "title": "Program"
+          }
+        },
+        "required": [
+          "program",
+          "came_forward"
+        ],
+        "title": "ProgramOpened",
         "type": "object"
       },
       "Project": {
@@ -27924,6 +29105,64 @@
           "next_cursor"
         ],
         "title": "ReceiptPage",
+        "type": "object"
+      },
+      "RecordCounts": {
+        "description": "How many items the caller may read. Items they may not read are in no number.",
+        "properties": {
+          "all": {
+            "title": "All",
+            "type": "integer"
+          },
+          "deleted": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The caller's own recently deleted items; null for an agent, which never sees them",
+            "title": "Deleted"
+          },
+          "kinds": {
+            "items": {
+              "$ref": "#/components/schemas/NamedCount"
+            },
+            "title": "Kinds",
+            "type": "array"
+          },
+          "places": {
+            "items": {
+              "$ref": "#/components/schemas/NamedCount"
+            },
+            "title": "Places",
+            "type": "array"
+          },
+          "shared_with_me": {
+            "description": "Written by someone else and shared with the caller",
+            "title": "Shared With Me",
+            "type": "integer"
+          },
+          "tags": {
+            "description": "Upper and lower case count as one tag, as in the tag filter",
+            "items": {
+              "$ref": "#/components/schemas/NamedCount"
+            },
+            "title": "Tags",
+            "type": "array"
+          }
+        },
+        "required": [
+          "all",
+          "shared_with_me",
+          "kinds",
+          "tags",
+          "places",
+          "deleted"
+        ],
+        "title": "RecordCounts",
         "type": "object"
       },
       "RecordIn": {
@@ -29459,6 +30698,46 @@
         "title": "RestorePoint",
         "type": "object"
       },
+      "RestoreRecordRequest": {
+        "properties": {
+          "change": {
+            "const": "restore",
+            "title": "Change",
+            "type": "string"
+          },
+          "from_version": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Leave out to bring a deleted item back as it was. Name an earlier version to make its content the newest version; who the item is shared with stays as it is now, and every version stays in the history.",
+            "title": "From Version"
+          },
+          "record_id": {
+            "format": "uuid",
+            "title": "Record Id",
+            "type": "string"
+          },
+          "version": {
+            "description": "The item's newest version. Deleting made one too: an item deleted at version 3 is at version 4.",
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "change",
+          "record_id"
+        ],
+        "title": "RestoreRecordRequest",
+        "type": "object"
+      },
       "RestoreTrashOp": {
         "additionalProperties": false,
         "properties": {
@@ -30410,7 +31689,7 @@
             "items": {
               "$ref": "#/components/schemas/SpaceWindow"
             },
-            "maxItems": 8,
+            "maxItems": 40,
             "title": "Windows",
             "type": "array"
           }
@@ -30658,6 +31937,27 @@
         "title": "SceneDocument",
         "type": "object"
       },
+      "ScreenBattery": {
+        "properties": {
+          "charging": {
+            "description": "true while the box runs on its charger",
+            "title": "Charging",
+            "type": "boolean"
+          },
+          "percent": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Percent",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "percent",
+          "charging"
+        ],
+        "title": "ScreenBattery",
+        "type": "object"
+      },
       "ScreenBoxCode": {
         "properties": {
           "code": {
@@ -30682,6 +31982,46 @@
           "expires_at"
         ],
         "title": "ScreenBoxCode",
+        "type": "object"
+      },
+      "ScreenKey": {
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "description": "which key was pressed; a closed list",
+            "enum": [
+              "brighter",
+              "dimmer"
+            ],
+            "title": "Key",
+            "type": "string"
+          },
+          "level": {
+            "description": "the level in percent this press leads to",
+            "maximum": 100.0,
+            "minimum": 5.0,
+            "title": "Level",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "level"
+        ],
+        "title": "ScreenKey",
+        "type": "object"
+      },
+      "ScreenKeyAnswer": {
+        "properties": {
+          "allowed": {
+            "const": true,
+            "default": true,
+            "description": "yes; a no is an error answer, and then nothing may change",
+            "title": "Allowed",
+            "type": "boolean"
+          }
+        },
+        "title": "ScreenKeyAnswer",
         "type": "object"
       },
       "ScreenLockResult": {
@@ -30709,6 +32049,42 @@
         "title": "ScreenLockResult",
         "type": "object"
       },
+      "ScreenPeople": {
+        "properties": {
+          "people": {
+            "description": "who could open the box's screen now, the person who used it last first",
+            "items": {
+              "$ref": "#/components/schemas/ScreenPerson"
+            },
+            "title": "People",
+            "type": "array"
+          }
+        },
+        "required": [
+          "people"
+        ],
+        "title": "ScreenPeople",
+        "type": "object"
+      },
+      "ScreenPerson": {
+        "properties": {
+          "id": {
+            "description": "what POST /v1/auth/screen/unlock takes as person_id",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "ScreenPerson",
+        "type": "object"
+      },
       "ScreenPhonePair": {
         "properties": {
           "expires_at": {
@@ -30730,12 +32106,53 @@
       },
       "ScreenUnlockBody": {
         "properties": {
+          "completed_end": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the local native helper's verified desktop cleanup receipt",
+            "title": "Completed End"
+          },
           "password": {
             "description": "the password of an owner, or of the person whose box screen session is locked",
             "maxLength": 1024,
             "minLength": 1,
             "title": "Password",
             "type": "string"
+          },
+          "person_id": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "an id from GET /v1/auth/screen/people: only this person's password is checked",
+            "title": "Person Id"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "a typed sign-in name: only this person's password is checked",
+            "title": "Username"
           }
         },
         "required": [
@@ -30815,13 +32232,46 @@
             "title": "Id",
             "type": "string"
           },
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
+          },
           "link": {
             "title": "Link",
             "type": "string"
           },
+          "modified_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified At"
+          },
           "provider": {
             "title": "Provider",
             "type": "string"
+          },
+          "size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size"
           },
           "subtitle": {
             "anyOf": [
@@ -34064,7 +35514,9 @@
               "category",
               "place",
               "node",
-              "started_by"
+              "started_by",
+              "app",
+              "machine"
             ],
             "title": "Kind",
             "type": "string"
@@ -35231,6 +36683,32 @@
         "title": "SurfaceCard",
         "type": "object"
       },
+      "SurfaceCardRef": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "screen",
+              "app",
+              "builtin",
+              "settings"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "title": "SurfaceCardRef",
+        "type": "object"
+      },
       "SurfaceRefusal": {
         "properties": {
           "app_id": {
@@ -35769,6 +37247,123 @@
           "locks"
         ],
         "title": "SyncCommitted",
+        "type": "object"
+      },
+      "SyncDeleteDir": {
+        "additionalProperties": false,
+        "properties": {
+          "base_revision": {
+            "minimum": 0.0,
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "path": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "root": {
+            "maxLength": 205,
+            "pattern": "^(?:shared|home:[ -~]{1,200})$",
+            "title": "Root",
+            "type": "string"
+          },
+          "type": {
+            "const": "dir",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "root",
+          "path",
+          "base_revision",
+          "type"
+        ],
+        "title": "SyncDeleteDir",
+        "type": "object"
+      },
+      "SyncDeleteFile": {
+        "additionalProperties": false,
+        "properties": {
+          "base_hash": {
+            "maxLength": 71,
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "title": "Base Hash",
+            "type": "string"
+          },
+          "base_revision": {
+            "minimum": 0.0,
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "path": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "root": {
+            "maxLength": 205,
+            "pattern": "^(?:shared|home:[ -~]{1,200})$",
+            "title": "Root",
+            "type": "string"
+          },
+          "type": {
+            "const": "file",
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "root",
+          "path",
+          "base_revision",
+          "type",
+          "base_hash"
+        ],
+        "title": "SyncDeleteFile",
+        "type": "object"
+      },
+      "SyncDeleted": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "root": {
+            "title": "Root",
+            "type": "string"
+          },
+          "trash_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trash Id"
+          }
+        },
+        "required": [
+          "root",
+          "path",
+          "id",
+          "revision",
+          "trash_id"
+        ],
+        "title": "SyncDeleted",
         "type": "object"
       },
       "SyncLock": {
@@ -36465,6 +38060,42 @@
           "pending"
         ],
         "title": "SystemControls",
+        "type": "object"
+      },
+      "TagRecordRequest": {
+        "properties": {
+          "change": {
+            "enum": [
+              "add_tag",
+              "remove_tag"
+            ],
+            "title": "Change",
+            "type": "string"
+          },
+          "record_id": {
+            "format": "uuid",
+            "title": "Record Id",
+            "type": "string"
+          },
+          "tag": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Tag",
+            "type": "string"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "change",
+          "record_id",
+          "version",
+          "tag"
+        ],
+        "title": "TagRecordRequest",
         "type": "object"
       },
       "TakBridgeView": {
@@ -37356,6 +38987,24 @@
           }
         },
         "title": "Telemetry",
+        "type": "object"
+      },
+      "TextExcerpt": {
+        "properties": {
+          "excerpt": {
+            "title": "Excerpt",
+            "type": "string"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "excerpt",
+          "truncated"
+        ],
+        "title": "TextExcerpt",
         "type": "object"
       },
       "TicketRequest": {
@@ -44742,6 +46391,16 @@
             },
             "description": "No such resource (not_found)"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -46875,7 +48534,7 @@
         ]
       },
       "post": {
-        "description": "Set the HttpOnly cookie app hosts accept, for the box domain this request came in on.\n\nBearer-only (a cookie cannot call it), so a cross-site page cannot plant a session. The proxy\nstrips this cookie before a request reaches an app (proxy.py).",
+        "description": "Set the HttpOnly cookie app hosts accept, for the box domain this request came in on.\n\nA bearer token or a browser session may call it. The browser session needs its OneMind-CSRF header, as for\nevery change, so a cross-site page cannot plant a session. The proxy strips this cookie before a request\nreaches an app (proxy.py).",
         "operationId": "auth.app_session_set",
         "responses": {
           "204": {
@@ -49269,6 +50928,78 @@
         ]
       }
     },
+    "/v1/auth/recovery/kit/redeem": {
+      "post": {
+        "description": "From any device: a one-time code from the box's console signs its owner in, as a normal owner session at\npassword level (auth_method \"kit\", the normal lifetime; design path 2), so they can add a new passkey. It is\nnot a passkey step-up, so approvals that need a passkey still ask for one.",
+        "operationId": "auth.recovery.kit.redeem",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KitRedeemBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KitSignIn"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too many requests, attempts or open streams, or the pending-action cap (rate_limited); see Retry-After"
+          }
+        },
+        "summary": "Kit Redeem",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/v1/auth/recovery/options": {
       "post": {
         "operationId": "auth.recovery.options",
@@ -50245,9 +51976,41 @@
         ]
       }
     },
+    "/v1/auth/screen/people": {
+      "get": {
+        "description": "The names on the box's own sign-in screen (WO-72): only the people who could open the screen now. Answers\nonly a program of that screen's own account, over loopback; everyone else (the home network, apps, other local\naccounts, and web pages in the box's own browser) gets the same 404 as for an address that does not exist.",
+        "operationId": "auth.screen.people",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenPeople"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          }
+        },
+        "summary": "Screen People",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/v1/auth/screen/unlock": {
       "post": {
-        "description": "At the box only (loopback, no proxy): the screen lock's PAM helper sends the typed password. An owner's\npassword unlocks every screen session; anyone else's their own. Rate limited like sign-in; audited.",
+        "description": "At the box only (loopback, no proxy): the box's sign-in screen sends the chosen person or the typed name with\nthe password, and only that person's password is checked; the fallback lock's PAM helper sends the password\nalone. The tracked desktop opens only for its signed-in person. To change people, use the native sign-in screen.\n403 owner_only: the password is right, but this person may not open the screen now. One limit for the whole screen;\naudited.",
         "operationId": "auth.screen.unlock",
         "requestBody": {
           "content": {
@@ -50290,6 +52053,16 @@
             },
             "description": "The principal may not do this (permission_denied)"
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
           "413": {
             "content": {
               "application/json": {
@@ -50322,6 +52095,58 @@
           }
         },
         "summary": "Screen Unlock",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/v1/auth/session/lock": {
+      "post": {
+        "description": "The signed-in page locks its own browser session (the session cookie and the OneMind-CSRF header). Every\nother route but signing out and the locks then answers 401 session_locked, until the person signs in again,\nwhich ends the locked session. A bearer sign-in has no page to lock: 409 not_a_browser_session.",
+        "operationId": "auth.session.lock",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Session Lock",
         "tags": [
           "auth"
         ]
@@ -55792,6 +57617,507 @@
         ]
       }
     },
+    "/v1/builtin-apps/{app_id}/deleted-records": {
+      "get": {
+        "description": "The caller's own deleted items, the last deleted first. They stay until the person deletes them for good.",
+        "operationId": "builtinapps.list_deleted_records",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "title": "App Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 200,
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "From the Link header of the page before; hand it back as it is",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "From the Link header of the page before; hand it back as it is",
+              "maxLength": 1000,
+              "title": "Cursor",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The last change first, the newest made first, or by title from A to Z",
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "changed",
+              "description": "The last change first, the newest made first, or by title from A to Z",
+              "enum": [
+                "changed",
+                "created",
+                "title"
+              ],
+              "title": "Order",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/BuiltinRecord"
+                  },
+                  "title": "Response Builtinapps.List Deleted Records",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "Link": {
+                "description": "Next page (rel=\"next\")",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "builtin-records:read"
+            ]
+          }
+        ],
+        "summary": "List Deleted",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/v1/builtin-apps/{app_id}/deleted-records/{record_id}": {
+      "delete": {
+        "description": "Delete one of the caller's own deleted items for good, with its history and its files. The box cannot bring\nit back afterwards; a backup made before keeps its copy.",
+        "operationId": "builtinapps.purge_record",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "title": "App Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "record_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Record Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Version",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "builtin-records:write"
+            ]
+          }
+        ],
+        "summary": "Purge Record",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/v1/builtin-apps/{app_id}/record-changes": {
+      "post": {
+        "description": "Delete, bring back or tag up to 100 items. The answers come in the order of the changes, one for each;\na change that is refused stops none of the others.",
+        "operationId": "builtinapps.change_records",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "title": "App Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManyChanges"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ChangeAnswer"
+                  },
+                  "title": "Response Builtinapps.Change Records",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "builtin-records:write"
+            ]
+          }
+        ],
+        "summary": "Change Records",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/v1/builtin-apps/{app_id}/record-counts": {
+      "get": {
+        "operationId": "builtinapps.record_counts",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "title": "App Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordCounts"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "builtin-records:read"
+            ]
+          }
+        ],
+        "summary": "Record Counts",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
     "/v1/builtin-apps/{app_id}/record-requests": {
       "post": {
         "operationId": "builtinapps.request_record_change",
@@ -55825,6 +58151,7 @@
                   "mapping": {
                     "create": "#/components/schemas/CreateRecordRequest",
                     "delete": "#/components/schemas/DeleteRecordRequest",
+                    "restore": "#/components/schemas/RestoreRecordRequest",
                     "update": "#/components/schemas/UpdateRecordRequest"
                   },
                   "propertyName": "change"
@@ -55838,6 +58165,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/DeleteRecordRequest"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RestoreRecordRequest"
                   }
                 ],
                 "title": "Body"
@@ -55988,6 +58318,7 @@
                     "mapping": {
                       "create": "#/components/schemas/CreateRecordRequest",
                       "delete": "#/components/schemas/DeleteRecordRequest",
+                      "restore": "#/components/schemas/RestoreRecordRequest",
                       "update": "#/components/schemas/UpdateRecordRequest"
                     },
                     "propertyName": "change"
@@ -56001,6 +58332,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/DeleteRecordRequest"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RestoreRecordRequest"
                     }
                   ],
                   "title": "Response Builtinapps.Get Record Request"
@@ -56120,20 +58454,63 @@
             }
           },
           {
+            "description": "From the Link header of the page before; hand it back as it is",
             "in": "query",
             "name": "cursor",
             "required": false,
             "schema": {
+              "default": "",
+              "description": "From the Link header of the page before; hand it back as it is",
+              "maxLength": 1000,
+              "title": "Cursor",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The last change first, the newest made first, or by title from A to Z",
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "changed",
+              "description": "The last change first, the newest made first, or by title from A to Z",
+              "enum": [
+                "changed",
+                "created",
+                "title"
+              ],
+              "title": "Order",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
               "anyOf": [
                 {
-                  "format": "uuid",
+                  "maxLength": 64,
+                  "minLength": 1,
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "title": "Cursor"
+              "title": "Kind"
+            }
+          },
+          {
+            "description": "Only items someone else wrote and shared with the caller",
+            "in": "query",
+            "name": "shared_with_me",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Only items someone else wrote and shared with the caller",
+              "title": "Shared With Me",
+              "type": "boolean"
             }
           },
           {
@@ -56893,6 +59270,136 @@
           }
         ],
         "summary": "History",
+        "tags": [
+          "apps"
+        ]
+      }
+    },
+    "/v1/builtin-apps/{app_id}/records/{record_id}/restore": {
+      "post": {
+        "description": "Bring a deleted item back, or make an earlier version of an item its newest one.",
+        "operationId": "builtinapps.restore_record",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "app_id",
+            "required": true,
+            "schema": {
+              "title": "App Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "record_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Record Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BringBack"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BuiltinRecord"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "builtin-records:write"
+            ]
+          }
+        ],
+        "summary": "Restore Record",
         "tags": [
           "apps"
         ]
@@ -63199,11 +65706,99 @@
         "tags": [
           "files"
         ]
+      },
+      "get": {
+        "description": "Where a download is now. A person asks about their own, an owner about any. The hub remembers a\ndownload that left quarantine for one day; after that, and for an unknown id, it answers 404.",
+        "operationId": "files.downloads.show",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "download_id",
+            "required": true,
+            "schema": {
+              "title": "Download Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadPlace"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "files:use"
+            ]
+          }
+        ],
+        "summary": "Show Download",
+        "tags": [
+          "files"
+        ]
       }
     },
     "/v1/files/downloads/{download_id}/release": {
       "post": {
-        "description": "Ask to move a held download into its person's Files. Nothing moves until an owner approves it.",
+        "description": "Ask to move a held download into its person's Files. Nothing moves until an owner approves it. Refused (409)\nwhile that person has no Files of their own.",
         "operationId": "files.downloads.release",
         "parameters": [
           {
@@ -63533,7 +66128,13 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FileListEntry"
+                  },
+                  "title": "Response Files.List",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"
@@ -63680,7 +66281,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/Preview"
+                }
               }
             },
             "description": "Successful Response"
@@ -63795,6 +66398,119 @@
           }
         },
         "summary": "Set Quota",
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/v1/files/recent": {
+      "get": {
+        "description": "Newest added or changed files from the caller's readable roots.",
+        "operationId": "files.recent",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "pattern": "^[A-Za-z0-9_-]+$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/File"
+                  },
+                  "title": "Response Files.Recent",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "Link": {
+                "description": "When more results remain, contains rel=\"next\"",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "files:use"
+            ]
+          }
+        ],
+        "summary": "Recent Files",
         "tags": [
           "files"
         ]
@@ -64447,7 +67163,7 @@
             "required": false,
             "schema": {
               "default": 256,
-              "maximum": 1024,
+              "maximum": 2048,
               "minimum": 64,
               "title": "Size",
               "type": "integer"
@@ -66676,6 +69392,75 @@
         ]
       }
     },
+    "/v1/instance/address": {
+      "get": {
+        "operationId": "instance.address",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstanceAddress"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "instance:read"
+            ]
+          }
+        ],
+        "summary": "Instance Address",
+        "tags": [
+          "instance"
+        ]
+      }
+    },
+    "/v1/instance/dev-layer": {
+      "get": {
+        "operationId": "instance.dev_layer",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevLayer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Instance Dev Layer",
+        "tags": [
+          "instance"
+        ]
+      }
+    },
     "/v1/instance/kiosk": {
       "get": {
         "operationId": "instance.kiosk.get",
@@ -67097,6 +69882,179 @@
           }
         ],
         "summary": "Rename",
+        "tags": [
+          "instance"
+        ]
+      }
+    },
+    "/v1/instance/screen": {
+      "get": {
+        "description": "What OneMind's page on the box's own screen shows there and nowhere else. It names no address, network or\nmachine. 404 to everyone else, so a page can also learn from it where it runs.",
+        "operationId": "instance.screen.get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "count_programs",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Count Programs",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BoxScreen"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "summary": "Get Screen",
+        "tags": [
+          "instance"
+        ]
+      }
+    },
+    "/v1/instance/screen/open": {
+      "post": {
+        "description": "Open one of the box's own programs on the box's screen, or bring it to the front when it is open already.\nAnswers within five seconds, also when it did not open.",
+        "operationId": "instance.screen.open",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProgramOpen"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgramOpened"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too many requests, attempts or open streams, or the pending-action cap (rate_limited); see Retry-After"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Open Program",
         "tags": [
           "instance"
         ]
@@ -72383,6 +75341,176 @@
         ]
       }
     },
+    "/v1/me/home/pages": {
+      "get": {
+        "operationId": "me.home.pages.get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomePagesView"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "Personal page version",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Read",
+        "tags": [
+          "me"
+        ]
+      },
+      "put": {
+        "operationId": "me.home.pages.save",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HomePagesView"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomePagesView"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "Personal page version",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "A precondition failed: If-Match does not match (stale_precondition)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "428": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "A precondition header is required (conflict)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Save",
+        "tags": [
+          "me"
+        ]
+      }
+    },
     "/v1/me/map-scenes": {
       "get": {
         "operationId": "me.map_scenes_get",
@@ -73155,6 +76283,7 @@
         ]
       },
       "put": {
+        "description": "New or changed layouts accept at most eight windows. Existing larger layouts can be kept unchanged.\n\nA larger layout that is left out of the list is kept as well.",
         "operationId": "me.spaces.save",
         "parameters": [
           {
@@ -85793,6 +88922,16 @@
             },
             "description": "The principal may not do this (permission_denied)"
           },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
           "409": {
             "content": {
               "application/json": {
@@ -87268,6 +90407,140 @@
         ]
       }
     },
+    "/v1/sync/delete": {
+      "post": {
+        "description": "Requires write access to the whole root. A file must match both base_revision and base_hash. A folder must match base_revision and be empty (409 not_empty). Returns the root revision and the Trash id, null for a folder.",
+        "operationId": "sync.delete",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "discriminator": {
+                  "mapping": {
+                    "dir": "#/components/schemas/SyncDeleteDir",
+                    "file": "#/components/schemas/SyncDeleteFile"
+                  },
+                  "propertyName": "type"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/SyncDeleteFile"
+                  },
+                  {
+                    "$ref": "#/components/schemas/SyncDeleteDir"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncDeleted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Not allowed for this principal (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such file, folder, request or upload (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "conflict, stale_precondition or expired; `reason` says which case"
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition (stale_base): the file is not at base_revision; details[0] carries current_revision and current_hash, ETag the revision"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Invalid root, path or body (conflict, reason invalid_path / invalid_root ...)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: the files storage is not usable, or the media sandbox is not running"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Trash the file the client saw or remove an empty folder",
+        "tags": [
+          "sync"
+        ]
+      }
+    },
     "/v1/sync/locks": {
       "get": {
         "operationId": "sync.locks.list",
@@ -88733,6 +92006,68 @@
           }
         ],
         "summary": "System Position",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/v1/system/screen-keys": {
+      "post": {
+        "description": "May this press of a brightness key change the panel (WO-71)? Asked by OneMind's program on the box's own\nscreen, also while it is locked; 404 to everyone else (the home network, an owner's token, apps, other local\naccounts, web pages in the box's browser). Changes nothing; one audit line for one hold of a key.",
+        "operationId": "system.screen_keys.press",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScreenKey"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenKeyAnswer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "summary": "Screen Key",
         "tags": [
           "system"
         ]

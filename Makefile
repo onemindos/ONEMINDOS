@@ -13,6 +13,7 @@
 #   make fixtures ... DATA_FS=luks2                      -> data partition left blank, encrypted on first boot
 #   make dataenc BOARD=x86_64-efi                       -> out/dataenc-<board>/ (E1-E7, F46 and the reset tests R1-R2; DATAENC_ARGS='--only reset' runs just R1-R2, '--only grow' just F46)
 #   make battery BOARD=x86_64-efi [UPTO=T5]             -> out/battery-<board>/ (serial log, results.json)
+#   make gate-startup-test                            -> out/gate-startup-x86_64-efi/ (T12)
 #   make firstboot BOARD=x86_64-efi [FUPTO=F4]          -> out/firstboot-<board>/ (F0-F4, CRITERIA-FIRSTBOOT.md)
 #   make realtime BOARD=x86_64-efi-rt                  -> out/realtime-<board>/ (RT1-RT3, CRITERIA-REALTIME.md)
 #   make secureboot-test                                -> out/secureboot-x86_64-efi/ (SB1-SB9, CRITERIA-SECUREBOOT.md)
@@ -22,6 +23,7 @@
 #   make rollback  BOARD=x86_64-efi                     -> out/rollback-<board>/ (RB0-RB4, CRITERIA-ROLLBACK.md)
 #   make powercut  BOARD=x86_64-efi                     -> out/powercut-<board>/ (F26-F28, F33 and F39, CRITERIA-FIRSTBOOT.md sections 21, 22, 25 and 36)
 #   make edge      BOARD=x86_64-efi                     -> out/edge-<board>/ (EG1-EG7, CRITERIA-EDGE.md; fixtures with EDGE=1)
+#   make worker    BOARD=x86_64-efi                     -> out/worker-<board>/ (WK1-WK5, CRITERIA-WORKER.md; fixtures with EDGE=1)
 #   make sysextguard BOARD=x86_64-efi                   -> out/sysextguard-<board>/ (T-W19-01 X0-X7, CRITERIA-SYSEXT.md)
 #   make update-signed BOARD=x86_64-efi                 -> out/updatesigned-<board>/ (US0-US6, CRITERIA-UPDATE-SIGNED.md; remakes fixtures)
 #   make convert BOARD=vm                               -> qcow2 / vhdx / vmdk / vdi / ova next to the image
@@ -72,6 +74,9 @@ KVM         = $(shell [ -w /dev/kvm ] && echo --device /dev/kvm)
 BUILDX_CACHE ?=
 CACHED      = BUILDX_CACHE="$(BUILDX_CACHE)" sh os/rootfs/buildx-cache.sh
 
+# CI's build-once consumers must fail if a verified input disappears. Standalone targets can still build it.
+require-input = test -f $(1) || { if [ "$(REQUIRE_PREBUILT)" = 1 ]; then echo "Missing required build input: $(1)" >&2; exit 1; fi; $(2); }
+
 .PHONY: help tools rootfs repro-check image fixtures battery firstboot bootlock rollback sysextguard dataenc convert hygiene hygiene-selftest lint test kit clean secureboot-image secureboot-test ukiflows-test rescue-test
 
 help:
@@ -96,7 +101,7 @@ repro-check: tools
 
 # A development image, signed with a throwaway CA made here and deleted after use (SB-10).
 image: tools
-	@test -f $(ROOTFS) || $(MAKE) rootfs BOARD=$(BOARD) LEG=$(LEG)
+	@$(call require-input,$(ROOTFS),$(MAKE) rootfs BOARD=$(BOARD) LEG=$(LEG))
 	$(DOCKER_RUN) -e VERSION=$(VERSION) -e BOARD=$(BOARD) -e SECUREBOOT=$(SECUREBOOT) -e ROOTFS=/out/$(notdir $(ROOTFS)) -e SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) $(if $(KEYRING),$(KEYRING_MOUNT) )$(TOOLS) \
 	  /src/os/assemble/dev-image.sh /out/image-$(BOARD)
 
@@ -118,17 +123,31 @@ release-image: tools
 # The fixtures follow SECUREBOOT, i.e. the board's boot route (Lane S part S-K, CRITERIA.md section 5): signed-UKI-route
 # fixtures on x86_64-efi (throwaway db key), GRUB everywhere else and with SECUREBOOT=0. They record it in boot-route.
 fixtures: tools
-	@test -f $(ROOTFS) || $(MAKE) rootfs BOARD=$(BOARD) LEG=$(LEG)
+	@$(call require-input,$(ROOTFS),$(MAKE) rootfs BOARD=$(BOARD) LEG=$(LEG))
 	$(DOCKER_RUN) -e HW=$(HW) -e DATA_FS=$(DATA_FS) -e EDGE=$(EDGE) -e SIGNED=$(SIGNED) -e US_OVERLAY=/out/us-$(BOARD)/overlay -e DEV_SIGNED=$(DEV_SIGNED) \
 	  -e SECUREBOOT=$(SECUREBOOT) \
 	  $(TOOLS) /src/test/qemu/mkfixtures.sh $(BOARD) /out/$(notdir $(ROOTFS)) /out/fx-$(BOARD) $(UPTO)
 
+# DATAFAIL (test/qemu/CRITERIA-DATAFAIL.md section 5): after (default, the full order), skip or only; only image.yml's
+# pull_request and merge_group runs split.
+DATAFAIL ?= after
+# RELEASE_LEG (test/qemu/CRITERIA.md section 13): one leg of the release run's battery; empty = the whole battery.
+RELEASE_LEG ?=
 battery:
-	@test -f $(OUT)/fx-$(BOARD)/disk.img || $(MAKE) fixtures BOARD=$(BOARD) UPTO=$(UPTO)
+	@$(call require-input,$(OUT)/fx-$(BOARD)/disk.img,$(MAKE) fixtures BOARD=$(BOARD) UPTO=$(UPTO))
 	mkdir -p $(OUT)/battery-$(BOARD)
 	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/run-tests.py --board $(BOARD) \
 	  --fixtures /out/fx-$(BOARD) --log /out/battery-$(BOARD)/serial.log --upto $(UPTO) \
-	  --results /out/battery-$(BOARD)/results.json
+	  --datafail $(DATAFAIL) $(if $(RELEASE_LEG),--release-leg $(RELEASE_LEG) )--results /out/battery-$(BOARD)/results.json
+
+.PHONY: gate-startup-test
+gate-startup-test:
+	@test "$(BOARD)" = x86_64-efi || { echo "gate-startup-test requires BOARD=x86_64-efi" >&2; exit 1; }
+	@test -f $(OUT)/fx-$(BOARD)/disk.img || $(MAKE) fixtures BOARD=$(BOARD)
+	mkdir -p $(OUT)/gate-startup-$(BOARD)
+	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/gate-startup.py \
+	  --fixtures /out/fx-$(BOARD) --work /out/gate-startup-$(BOARD)/work \
+	  --log /out/gate-startup-$(BOARD)/serial.log --results /out/gate-startup-$(BOARD)/results.json
 
 # Real-time runtime checks for the opt-in Debian site board. Uses a copy of the fixture disk.
 .PHONY: realtime
@@ -143,7 +162,7 @@ realtime:
 # First boot into OneMind (test/qemu/firstboot.py). Copies the fixture disk, so run it before
 # `make battery` (which boots the fixture disk itself) or after a fresh `make fixtures`.
 firstboot:
-	@test -f $(OUT)/fx-$(BOARD)/disk.img || $(MAKE) fixtures BOARD=$(BOARD)
+	@$(call require-input,$(OUT)/fx-$(BOARD)/disk.img,$(MAKE) fixtures BOARD=$(BOARD))
 	mkdir -p $(OUT)/$(FIRSTBOOT_OUT)
 	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/firstboot.py --board $(BOARD) \
 	  --fixtures /out/fx-$(BOARD) --work /out/$(FIRSTBOOT_OUT)/work --upto $(FUPTO) \
@@ -154,7 +173,7 @@ firstboot:
 # Host firewall port scan from a second VM (test/qemu/firewall.py, CRITERIA-FIREWALL.md FW1-FW4).
 .PHONY: firewall
 firewall:
-	@test -f $(OUT)/fx-$(BOARD)/disk.img || $(MAKE) fixtures BOARD=$(BOARD)
+	@$(call require-input,$(OUT)/fx-$(BOARD)/disk.img,$(MAKE) fixtures BOARD=$(BOARD))
 	mkdir -p $(OUT)/firewall-$(BOARD)
 	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/firewall.py --board $(BOARD) \
 	  --fixtures /out/fx-$(BOARD) --work /out/firewall-$(BOARD)/work \
@@ -176,7 +195,7 @@ wizard:
 # Boot menu lock (test/qemu/bootlock.py): the GRUB menu asks for a login before it lets anyone edit a kernel
 # command line. Copies the fixture disk like `firstboot`. GRUB route only: on x86_64-efi make the fixtures with SECUREBOOT=0.
 bootlock:
-	@test -f $(OUT)/fx-$(BOARD)/disk.img || $(MAKE) fixtures BOARD=$(BOARD)
+	@$(call require-input,$(OUT)/fx-$(BOARD)/disk.img,$(MAKE) fixtures BOARD=$(BOARD))
 	mkdir -p $(OUT)/bootlock-$(BOARD)
 	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/bootlock.py --board $(BOARD) \
 	  --fixtures /out/fx-$(BOARD) --work /out/bootlock-$(BOARD)/work \
@@ -186,7 +205,7 @@ bootlock:
 # Go back to the previous OS version (test/qemu/rollback.py, CRITERIA-ROLLBACK.md, P-16): a good update, then an
 # approved os-rollback through the host service boots the old slot and the gate commits it. Copies the fixture disk.
 rollback:
-	@test -f $(OUT)/fx-$(BOARD)/disk.img || $(MAKE) fixtures BOARD=$(BOARD)
+	@$(call require-input,$(OUT)/fx-$(BOARD)/disk.img,$(MAKE) fixtures BOARD=$(BOARD))
 	mkdir -p $(OUT)/rollback-$(BOARD)
 	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/rollback.py --board $(BOARD) \
 	  --fixtures /out/fx-$(BOARD) --work /out/rollback-$(BOARD)/work \
@@ -205,13 +224,24 @@ edge:
 	  --log /out/edge-$(BOARD)/serial.log --results /out/edge-$(BOARD)/results.json; \
 	  rc=$$?; rm -f $(OUT)/edge-$(BOARD)/work/disk.img; exit $$rc
 
+# A worker that runs the hub's k3s agent (test/qemu/worker.py, CRITERIA-WORKER.md, WO-56): its hub does not exist; a good
+# and a bad update through the gate's agent check. Same fixtures and order as `edge`: EDGE=1, fresh, before `make battery`.
+.PHONY: worker
+worker:
+	@test -f $(OUT)/fx-$(BOARD)/disk.img || $(MAKE) fixtures BOARD=$(BOARD) EDGE=1
+	mkdir -p $(OUT)/worker-$(BOARD)
+	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/worker.py --board $(BOARD) \
+	  --fixtures /out/fx-$(BOARD) --work /out/worker-$(BOARD)/work \
+	  --log /out/worker-$(BOARD)/serial.log --results /out/worker-$(BOARD)/results.json; \
+	  rc=$$?; rm -f $(OUT)/worker-$(BOARD)/work/disk.img; exit $$rc
+
 # Power cut in the first minute (test/qemu/powercut.py, CRITERIA-FIRSTBOOT.md sections 21, 22, 25 and 36, F26-F28, F33 and F39; VM 501 bug 1, #1649):
 # QEMU is killed 25 s after first boot, then again after k3s's files were emptied (with and without an owner's
 # app); k3s must come back healthy (by itself, or after the owner approves the reset) and the owner's data must
 # survive. Copies the fixture disk like `firstboot`.
 .PHONY: powercut
 powercut:
-	@test -f $(OUT)/fx-$(BOARD)/disk.img || $(MAKE) fixtures BOARD=$(BOARD)
+	@$(call require-input,$(OUT)/fx-$(BOARD)/disk.img,$(MAKE) fixtures BOARD=$(BOARD))
 	mkdir -p $(OUT)/powercut-$(BOARD)
 	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/powercut.py --board $(BOARD) \
 	  --fixtures /out/fx-$(BOARD) --work /out/powercut-$(BOARD)/work \
@@ -290,7 +320,7 @@ memory-test:
 # Encrypted data (test/qemu/dataenc.py, CRITERIA-DATAENC.md). Needs fixtures made with DATA_FS=luks2. On signed-UKI-route
 # fixtures it also runs ES1-ES3 (Secure Boot on with throwaway keys, a software TPM; section 6).
 dataenc:
-	@test -f $(OUT)/fx-$(BOARD)/disk.img || $(MAKE) fixtures BOARD=$(BOARD) UPTO=T5 DATA_FS=luks2
+	@$(call require-input,$(OUT)/fx-$(BOARD)/disk.img,$(MAKE) fixtures BOARD=$(BOARD) UPTO=T5 DATA_FS=luks2)
 	mkdir -p $(OUT)/dataenc-$(BOARD)
 	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/dataenc.py --board $(BOARD) \
 	  --fixtures /out/fx-$(BOARD) --work /out/dataenc-$(BOARD)/work \
@@ -306,12 +336,12 @@ local-firstboot:
 # (SB8 and SB9: the same image with Secure Boot off, Lane S)
 # under OVMF Secure Boot with throwaway keys. KVM host (CI image workflow) for the SB1 gate; TCG is BLOCKED-slow.
 secureboot-image: tools
-	@test -f $(OUT)/rootfs-$(LEG)-x86_64-efi.tar || $(MAKE) rootfs BOARD=x86_64-efi LEG=$(LEG)
+	@$(call require-input,$(OUT)/rootfs-$(LEG)-x86_64-efi.tar,$(MAKE) rootfs BOARD=x86_64-efi LEG=$(LEG))
 	$(DOCKER_RUN) $(TOOLS) /src/test/qemu/secureboot-image.sh /out/rootfs-$(LEG)-x86_64-efi.tar /out/secureboot-image
 
 # SECUREBOOT_ARGS="--only SB1,SB2" runs only those SB cases (image.yml's Secure Boot legs, test/qemu/battery_legs.py).
 secureboot-test:
-	@test -f $(OUT)/secureboot-image/disk.img || $(MAKE) secureboot-image BOARD=x86_64-efi
+	@$(call require-input,$(OUT)/secureboot-image/disk.img,$(MAKE) secureboot-image BOARD=x86_64-efi)
 	mkdir -p $(OUT)/secureboot-x86_64-efi
 	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/secureboot.py --disk /out/secureboot-image/disk.img \
 	  --keys /out/secureboot-image --work /out/secureboot-x86_64-efi/work --log /out/secureboot-x86_64-efi/serial.log \
@@ -320,7 +350,7 @@ secureboot-test:
 # Lane S part S-IJ: the GRUB route's boot lock, owner rollback, recovery mode and factory reset asked again on the
 # signed-UKI route (U1-U5), on the same Secure Boot test image and throwaway keys. KVM host (CI image workflow).
 ukiflows-test:
-	@test -f $(OUT)/secureboot-image/disk.img || $(MAKE) secureboot-image BOARD=x86_64-efi
+	@$(call require-input,$(OUT)/secureboot-image/disk.img,$(MAKE) secureboot-image BOARD=x86_64-efi)
 	mkdir -p $(OUT)/ukiflows-x86_64-efi
 	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/ukiflows.py --images /out/secureboot-image \
 	  --work /out/ukiflows-x86_64-efi/work --log /out/ukiflows-x86_64-efi/serial.log \
@@ -329,7 +359,7 @@ ukiflows-test:
 # The rescue system in the recovery partition (Lane S part S-R, test/qemu/CRITERIA-RESCUE.md RS1-RS5): the same
 # Secure Boot test image (its disk step writes the signed rescue UKI), plus a software TPM.
 rescue-test:
-	@test -f $(OUT)/secureboot-image/disk.img || $(MAKE) secureboot-image BOARD=x86_64-efi
+	@$(call require-input,$(OUT)/secureboot-image/disk.img,$(MAKE) secureboot-image BOARD=x86_64-efi)
 	mkdir -p $(OUT)/rescue-x86_64-efi
 	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/rescue.py --disk /out/secureboot-image/disk.img \
 	  --keys /out/secureboot-image --work /out/rescue-x86_64-efi/work --log /out/rescue-x86_64-efi/serial.log \
@@ -365,20 +395,23 @@ clean:
 
 # USB installer (os/boards/installer-x86_64/README.md): a live stick that writes the target board's
 # image to an internal disk, verified by sha256, with the first-boot role set.
+# SBKEYS=<dir> signs the stick with that directory's db.key and db.crt and uses the payload's public enrolment files.
 #   make installer      BOARD=installer-x86_64   -> out/installer-x86_64/ (stick .img, SHA256SUMS)
 #   make installer-test BOARD=installer-x86_64   -> out/test-installer-x86_64/ (I1-I5 and I7, CRITERIA-INSTALLER.md)
 #   make installer-sb-test BOARD=installer-x86_64 -> out/test-installer-x86_64/sb-* (I6, I8: Secure Boot enrolment, signed stick)
+#   make installer-sb-test BOARD=installer-x86_64 ISB_ONLY=I8 -> check the stick on firmware that already trusts it
 TARGET_OF   = $(shell sed -n 's/^target_board: *\([^ #]*\).*/\1/p' os/boards/$(BOARD)/board.yaml)
 .PHONY: installer installer-test installer-sb-test
 installer: tools
 	@test -n "$(TARGET_OF)" || { echo "usage: make installer BOARD=installer-x86_64"; exit 1; }
-	@test -f $(OUT)/image-$(TARGET_OF)/SHA256SUMS || $(MAKE) image BOARD=$(TARGET_OF)
+	@$(call require-input,$(OUT)/image-$(TARGET_OF)/SHA256SUMS,$(MAKE) image BOARD=$(TARGET_OF))
 	$(CACHED) installer-$(LEG)-$(BOARD) -- docker buildx build -f os/boards/$(BOARD)/Containerfile --platform $(PLATFORM) $(LEG_ARGS) \
 	  --output type=tar,dest=$(OUT)/rootfs-$(BOARD).tar .
-	$(DOCKER_RUN) $(TOOLS) /src/os/boards/$(BOARD)/build.sh /out/rootfs-$(BOARD).tar /out/image-$(TARGET_OF) /out/$(BOARD)
+	$(DOCKER_RUN) $(if $(SBKEYS),-v "$(abspath $(SBKEYS))":/sb:ro -e SB_KEY=/sb/db.key -e SB_CERT=/sb/db.crt -e SB_ENROL=/out/image-$(TARGET_OF)/secureboot )$(TOOLS) \
+	  /src/os/boards/$(BOARD)/build.sh /out/rootfs-$(BOARD).tar /out/image-$(TARGET_OF) /out/$(BOARD)
 
 installer-test:
-	@test -f $(OUT)/$(BOARD)/SHA256SUMS || $(MAKE) installer BOARD=$(BOARD)
+	@$(call require-input,$(OUT)/$(BOARD)/SHA256SUMS,$(MAKE) installer BOARD=$(BOARD))
 	mkdir -p $(OUT)/test-$(BOARD)
 	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/installer.py --stick-dir /out/$(BOARD) \
 	  --image-dir /out/image-$(TARGET_OF) --work /out/test-$(BOARD)/work \
@@ -386,11 +419,11 @@ installer-test:
 	  rc=$$?; rm -f $(OUT)/test-$(BOARD)/work/target.img; exit $$rc
 
 installer-sb-test:
-	@test -f $(OUT)/$(BOARD)/SHA256SUMS || $(MAKE) installer BOARD=$(BOARD)
+	@$(call require-input,$(OUT)/$(BOARD)/SHA256SUMS,$(MAKE) installer BOARD=$(BOARD))
 	mkdir -p $(OUT)/test-$(BOARD)
 	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/installersb.py --stick-dir /out/$(BOARD) \
 	  --image-dir /out/image-$(TARGET_OF) --work /out/test-$(BOARD)/sb-work \
-	  --log /out/test-$(BOARD)/sb-serial.log --results /out/test-$(BOARD)/sb-results.json; \
+	  --log /out/test-$(BOARD)/sb-serial.log --results /out/test-$(BOARD)/sb-results.json --only="$(ISB_ONLY)"; \
 	  rc=$$?; rm -rf $(OUT)/test-$(BOARD)/sb-work; exit $$rc
 
 # Jetson Orin (os/boards/jetson-orin/README.md): only the OneMind layer is built here (arm64, Docker in

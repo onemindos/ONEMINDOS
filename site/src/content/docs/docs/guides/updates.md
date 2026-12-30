@@ -1,12 +1,12 @@
 ---
 title: Updates and rollback
-description: How to keep a developer install up to date today, what happens to security updates, and what the OneMind image will add.
+description: How to keep a developer install up to date today, what happens to security updates, and what the PRODUCT_NAME image will add.
 status: mixed
 ---
 
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 
-How updates work depends on how you installed OneMind. Today there is only one way, the **developer install** on a stock Debian system. The **OneMind image**, which can undo a bad update by itself, is being built. The [concept page](../../concepts/updates-and-rollback/) explains the design in depth.
+How updates work depends on how you installed PRODUCT_NAME. Today there is only one way, the **developer install** on a stock Debian system. The **PRODUCT_NAME image**, which can undo a bad update by itself, is being built. The [concept page](../../concepts/updates-and-rollback/) explains the design in depth.
 
 ## On a developer install <span class="om-tag om-tag--ok">works today</span>
 
@@ -16,9 +16,11 @@ The install script turns on Debian's own automatic updates (`unattended-upgrades
 
 They are installed **in place**: if one breaks something, nothing rolls it back. That is the main weakness of a developer install, and the reason the script prints "unsupported developer install, no OS rollback" at the start and the end.
 
-### Updating OneMind itself
+<span id="updating-onemind-itself"></span>
 
-OneMind's own parts (the node agent `onemindd`, the gateway and the dashboard) are built from your copy of the source code. To update them, get the newest code and run the install script again, with the same options as the first time:
+### Updating PRODUCT_NAME itself
+
+PRODUCT_NAME's own parts (the node agent `onemindd`, the gateway and the dashboard) are built from your copy of the source code. To update them, get the newest code and run the install script again, with the same options as the first time:
 
 ```sh
 cd ONEMINDOS
@@ -38,19 +40,19 @@ Running the script again is safe. Every step checks what is already there, rebui
 
 ### Rolling back a developer install
 
-There is **no supported rollback** on a developer install, for the operating system or for OneMind:
+There is **no supported rollback** on a developer install, for the operating system or for PRODUCT_NAME:
 
-- Debian security updates cannot be undone by OneMind.
-- Checking out an older commit and running the script again rebuilds the older OneMind, but this is **not tested**, and it does not undo changes a newer gateway made to its database.
+- Debian security updates cannot be undone by PRODUCT_NAME.
+- Checking out an older commit and running the script again rebuilds the older PRODUCT_NAME, but this is **not tested**, and it does not undo changes a newer gateway made to its database.
 - The last resort, `sudo deploy/install.sh --uninstall` and a fresh install, **deletes every app and its data**.
 
-If the box matters to you, wait for the OneMind image.
+If the box matters to you, wait for the PRODUCT_NAME image.
 
 ### App updates <span class="om-tag om-tag--unknown">coming soon</span>
 
 New versions of apps reach the catalog through the repository, where each one passes the same security checks. But there is no "update app" action yet: an app you already installed keeps the version it was installed with. Do not remove and reinstall an app to update it, because removing deletes its data.
 
-## On the OneMind image <span class="om-tag om-tag--unknown">coming soon</span>
+## On the PRODUCT_NAME image <span class="om-tag om-tag--unknown">coming soon</span>
 
 The image is being built and tested in CI, but it cannot be downloaded yet, and no signed update channel is published. When it ships, updates work like this:
 

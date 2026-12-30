@@ -108,7 +108,7 @@ def test_move_over_real_nats(settings, clock):
     import asyncio
     import os
 
-    import nats
+    from onemind_core.bus import connect  # its flush() returns only once the SUB is live
     from test_nats_integration import _wait
 
     url = os.environ.get("ONEMIND_TEST_NATS_URL")
@@ -116,7 +116,7 @@ def test_move_over_real_nats(settings, clock):
         pytest.skip("ONEMIND_TEST_NATS_URL not set")
 
     async def receive_move(client):
-        nc = await nats.connect(url)
+        nc = await connect(url)
         try:
             sub = await nc.subscribe("onemind.asset.device.Cart_1.state")
             await nc.flush()

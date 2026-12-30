@@ -53,3 +53,20 @@ it('reads an action hit from its link and refuses a link that names anything but
   const results = await searchHub(new OneMind({ token: 't', baseUrl: 'https://box.invalid', fetch }), 'nodes');
   expect(results[0]).toMatchObject({ id: 'actions:list_nodes', action: { effect: 'read', route: 'GET /v1/nodes' } });
 });
+
+it('selects only eligible Files hits from the top bar, preserving encoding and older links', async () => {
+  const file = 'onemind://app/files/open?root=home%3Atest&path=%2FDocs%2FA%2BB%26%23.txt';
+  const folder = 'onemind://app/files/open?root=shared&path=%2FDocs';
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json([
+    { id: 'file', type: 'file', provider: 'files', title: 'A+B&#.txt', link: file },
+    { id: 'dir', type: 'folder', provider: 'files', title: 'Docs', link: folder },
+    { id: 'other', type: 'file', provider: 'other', title: 'Other', link: file },
+    { id: 'invalid', type: 'file', provider: 'files', title: 'Invalid', link: folder + '&root=shared' },
+  ]));
+  const results = await searchHub(new OneMind({ token: 'demo-token', baseUrl: 'https://box.invalid', fetch }), 'docs');
+  const regular = '/files?root=home%3Atest&path=%2FDocs%2FA%2BB%26%23.txt';
+  expect(results.map(result => result.path)).toEqual([regular + '&select=1', '/files?root=shared&path=%2FDocs', regular, undefined]);
+  expect(results[0]?.label).toBe('A+B&#.txt');
+  expect(searchHitPath(file)).toBe(regular);
+  expect(toRoute(regular + '&select=1')).toBe(regular + '&select=1');
+});

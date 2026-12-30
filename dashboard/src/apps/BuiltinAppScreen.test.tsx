@@ -27,6 +27,8 @@ const MESSAGES = {
 const RECORDER = {
   id: 'recorder', name: 'Recorder', state: 'existing', route: '/apps/recorder',
 } as BuiltinApp;
+/** An app without a layout of its own, on the shared page. */
+const PLAIN = { ...NOTES, id: 'plain', name: 'Plain', route: '/apps/plain' } as BuiltinApp;
 const NOTE = {
   id: NOTE_ID, kind: 'note', title: 'Garden', body: '## Plan', place_id: 'garden', node_id: null, tags: ['spring'],
   shared_roles: [], shared_agents: [], author: 'owner', version: 1, deleted: false,
@@ -41,8 +43,9 @@ function mount(route: string, handle: (url: URL, init?: RequestInit) => Response
   window.sessionStorage.setItem('onemind.token', 'owner-demo');
   const fetch = vi.fn(async (input: string, init?: RequestInit) => {
     const url = new URL(input, window.location.origin);
-    if (url.pathname === '/v1/builtin-apps') return json([NOTES, NO_ENGINE, MAIL, MESSAGES, RECORDER]);
+    if (url.pathname === '/v1/builtin-apps') return json([NOTES, NO_ENGINE, MAIL, MESSAGES, RECORDER, PLAIN]);
     if (url.pathname === '/v1/sites') return json([{ id: 'garden', name: 'Back garden' }]);
+    if (url.pathname.endsWith('/record-counts')) return json({ all: 1, shared_with_me: 0, deleted: 0, tags: [{ id: 'planting', count: 1 }], places: [{ id: 'garden', count: 1 }] });
     return handle(url, init);
   });
   vi.stubGlobal('fetch', fetch);
@@ -84,29 +87,29 @@ it('creates and edits a Markdown note using versioned gateway requests', async (
   const user = userEvent.setup();
   await user.click(await screen.findByRole('button', { name: 'New note' }));
   await user.type(screen.getByLabelText('Title'), NOTE.title);
-  await user.type(screen.getByLabelText('Markdown'), NOTE.body);
+  await user.type(screen.getByLabelText('Text'), NOTE.body);
   const editorPlace = screen.getByLabelText('Place');
   await user.selectOptions(editorPlace, await within(editorPlace).findByRole('option', { name: 'Back garden' }));
-  await user.type(screen.getByLabelText('Tags (comma separated)'), 'spring, planting');
-  await user.click(screen.getByRole('button', { name: 'Preview' }));
+  await user.type(screen.getByRole('combobox', { name: 'Add a tag' }), 'spring, planting{Enter}');
+  await user.click(screen.getByRole('button', { name: 'Read' }));
   expect(screen.getByRole('heading', { name: 'Plan' })).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Save note' }));
-  expect(await screen.findByRole('heading', { name: 'Garden' })).toBeInTheDocument();
+  expect(await screen.findByRole('form', { name: 'Note' })).toBeInTheDocument();
+  expect(screen.getByLabelText('Title')).toHaveValue('Garden');
   const post = fetch.mock.calls.find(([, init]) => init?.method === 'POST')?.[1];
   expect(new Headers(post?.headers).get('Idempotency-Key')).toMatch(/^[0-9a-f-]{36}$/);
   expect(JSON.parse(String(post?.body))).toMatchObject({ title: NOTE.title, body: NOTE.body, place_id: 'garden', tags: ['spring', 'planting'] });
-  expect(await screen.findByText('Place · Back garden')).toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: 'Edit note' }));
+  expect(within(screen.getByLabelText('Place')).getByRole('option', { name: 'Back garden', selected: true })).toBeInTheDocument();
   await user.type(screen.getByLabelText('Title'), ' beds');
   await user.click(screen.getByRole('button', { name: 'Save note' }));
-  expect(await screen.findByRole('heading', { name: 'Garden beds' })).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByText('Saved')).toBeInTheDocument());
+  expect(screen.getByLabelText('Title')).toHaveValue('Garden beds');
   const put = fetch.mock.calls.find(([, init]) => init?.method === 'PUT')?.[1];
   expect(JSON.parse(String(put?.body))).toMatchObject({ title: 'Garden beds', version: 1 });
-  await user.click(screen.getByRole('link', { name: 'All notes' }));
+  const where = within(screen.getByRole('navigation', { name: 'Where to look' }));
+  await user.click(where.getByRole('button', { name: /^Back garden/ }));
+  await user.click(where.getByRole('button', { name: /^planting/ }));
   await user.type(screen.getByRole('searchbox', { name: 'Search notes' }), 'spring');
-  const placeFilter = screen.getByLabelText('Filter by place');
-  await user.selectOptions(placeFilter, await within(placeFilter).findByRole('option', { name: 'Back garden' }));
-  await user.type(screen.getByRole('searchbox', { name: 'Filter by tag' }), 'planting');
   await user.click(screen.getByRole('button', { name: 'Search' }));
   expect(await screen.findByRole('link', { name: 'Garden beds' })).toBeInTheDocument();
   expect(fetch.mock.calls.some(([raw]) => {
@@ -127,15 +130,38 @@ it('opens an indexed record, follows its history cursor and files deletion for a
     return json({ ...NOTE, version: 2 });
   });
   const user = userEvent.setup();
-  await user.click(await screen.findByRole('button', { name: 'Show history' }));
-  await user.click(await screen.findByRole('button', { name: 'Next page' }));
-  expect(await screen.findByText(/Version 2/)).toBeInTheDocument();
+  await user.click(await screen.findByRole('button', { name: 'Earlier versions' }));
+  const versions = within(await screen.findByRole('complementary', { name: 'Earlier versions' }));
+  expect(await versions.findByText('Garden')).toBeInTheDocument();
+  await waitFor(() => expect(fetch.mock.calls.some(([raw]) => new URL(raw).pathname === history && new URL(raw).searchParams.get('cursor') === '1')).toBe(true));
   await user.click(screen.getByRole('button', { name: 'Delete note' }));
   await user.click(screen.getByRole('button', { name: 'Send to Approvals' }));
   await waitFor(() => expect(screen.getByRole('heading', { name: 'Approvals' })).toBeInTheDocument());
   const post = fetch.mock.calls.find(([, init]) => init?.method === 'POST')?.[1];
   expect(JSON.parse(String(post?.body))).toEqual({ change: 'delete', record_id: NOTE_ID, version: 2 });
   expect(fetch.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
+});
+
+it.each([['Notes', '/apps/notes'], ['the shared page', '/apps/plain']])('sends one request to Approvals in %s, also after a lost answer and Cancel', async (_where, app) => {
+  let lost = true;
+  const fetch = mount(`${app}/records/${NOTE_ID}`, (url) => {
+    if (url.pathname.endsWith('/attachments')) return json([]);
+    if (!url.pathname.endsWith('/record-requests')) return json(NOTE);
+    if (lost) { lost = false; return json({ error: { code: 'internal', message: 'x' } }, 502); }
+    return json({ id: 'action-example', state: 'awaiting_approval' }, 201);
+  });
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: /^Delete/ }));
+  await user.click(screen.getByRole('button', { name: 'Send to Approvals' }));
+  expect(await screen.findByText('Could not request deletion')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  await user.click(screen.getByRole('button', { name: /^Delete/ }));
+  await user.click(screen.getByRole('button', { name: 'Send to Approvals' }));
+  expect(await screen.findByRole('heading', { name: 'Approvals' })).toBeInTheDocument();
+  const keys = fetch.mock.calls.filter(([, init]) => init?.method === 'POST').map(([, init]) => new Headers(init?.headers).get('Idempotency-Key'));
+  expect(keys).toHaveLength(2);
+  expect(keys[0]).toBeTruthy();
+  expect(keys[1]).toBe(keys[0]);
 });
 
 it('shows private mail setup and keeps Inbox records read-only', async () => {

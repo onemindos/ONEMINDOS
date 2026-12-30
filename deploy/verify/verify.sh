@@ -268,7 +268,10 @@ else
         req GET "/v1/actions/$MAIN" owner; PB=$(plan_body)
         req POST "/v1/actions/$MAIN/approve" owner "$PB"
         if [ "$CODE" = 409 ] && [ "$(jpy "d.get('error')")" = stale_precondition ]; then
-          pass "§10.3/§11.1 approve of an unscanned app -> 409 stale_precondition ($(jpy "d.get('message')"))"
+          # #2399: a refusal is never a pass. The scan gate refusing (scan_unavailable: the box could not scan;
+          # a stale or missing scan record) means this hub cannot install the app, which is what this check proves.
+          # Counting it as PASS hid a broken on-box scanner on the R530 runners until a later install step.
+          fail "§3 owner approve refused: 409 stale_precondition ($(jpy "d.get('reason') or 'no reason'")): $(jpy "d.get('message')")"
           req POST "/v1/actions/$MAIN/deny" owner
         elif [ "$CODE" = 200 ]; then
           STATE=$(jpy "d.get('state')")

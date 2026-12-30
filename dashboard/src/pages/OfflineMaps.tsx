@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { Button, Card, Dialog } from '@onemind/ui';
 import { usePoll } from '../lib/hooks';
+import { bearer } from '../lib/browserSession';
 import { gatewayFetch, useGateway, viaSdk } from '../lib/gateway';
 import { PROTOCOL_HEADER, PROTOCOL_VERSION } from '@onemind/sdk';
 import { Load, useRun } from './parts';
@@ -15,7 +16,7 @@ const gb = (n: number) => `${(n / 1_000_000_000).toFixed(1)} GB`;
 
 /** GET /v1/map/packs/{id}/tak: the pack as a TAK data package (MBTiles) for ATAK or iTAK, saved as a file. */
 async function saveForTak(token: string, id: string, region: string) {
-  const res = await gatewayFetch(`${window.location.origin}/v1/map/packs/${encodeURIComponent(id)}/tak`, { method: 'GET', headers: { Authorization: `Bearer ${token}`, [PROTOCOL_HEADER]: String(PROTOCOL_VERSION) } });
+  const res = await gatewayFetch(`${window.location.origin}/v1/map/packs/${encodeURIComponent(id)}/tak`, { method: 'GET', headers: { ...bearer(token), [PROTOCOL_HEADER]: String(PROTOCOL_VERSION) } });
   if (!res.ok) throw new Error(res.status === 503 ? 'This box cannot make a TAK map from that pack right now.' : `The box said no (${res.status}).`);
   const url = URL.createObjectURL(await res.blob());
   try {
@@ -47,7 +48,7 @@ export function OfflineMaps({ token }: { token: string }) {
   if (packs.error?.status === 403 && !packs.data) return null;
   return (
     <Card as="article" title="Offline maps">
-      <p>Map packs let maps work without the internet. They use disk space on this box. To add a region or import a map file, open <Link to="/map">Map</Link> and choose Map data.</p>
+      <p>Map packs let maps work without the internet. They use disk space on this box. To add a region or import a map file, open <Link to="/map">OneMap</Link> and choose Map data.</p>
       {filed && (
         <p role="status" className="om-note">
           Request {filed} was filed. <Link to="/approvals">Review it in Approvals</Link>: the pack stays until you approve.

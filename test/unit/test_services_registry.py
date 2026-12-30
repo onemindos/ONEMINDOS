@@ -132,7 +132,7 @@ class ServicesRegistry(unittest.TestCase):
         # os/rootfs/Containerfile copies layers/onemind/ to /, so the file lands at /usr/lib/onemind/services.yaml,
         # the path onemindd host serve reads (internal/svcregistry.DefaultPath).
         with open(os.path.join(ROOT, "os", "rootfs", "Containerfile")) as f:
-            self.assertIn("COPY os/rootfs/layers/onemind/ /", f.read())
+            self.assertIn("COPY --from=image-context /image-context/layers/onemind/ /", f.read())
         with open(os.path.join(ROOT, "internal", "svcregistry", "registry.go")) as f:
             self.assertIn('DefaultPath = "/usr/lib/onemind/services.yaml"', f.read())
 

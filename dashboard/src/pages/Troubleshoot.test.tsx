@@ -9,6 +9,7 @@ import { DEMO_TOKENS } from '../api/fixtures';
 import { MockApi } from '../api/mock';
 import { SessionProvider } from '../session';
 import { screensNav } from '../test/helpers';
+import { withClassicDesktop } from '../test/spacesHub';
 
 const REASON = 'This version of OneMind cannot reach the host power controls yet.';
 type Controls = components['schemas']['SystemControls'];
@@ -30,7 +31,7 @@ function mount(route: (method: string, path: string, body: unknown) => Response,
     const path = new URL(String(url)).pathname;
     return route(init?.method ?? 'GET', path, init?.body ? JSON.parse(String(init.body)) : undefined);
   });
-  vi.stubGlobal('fetch', fetch);
+  vi.stubGlobal('fetch', withClassicDesktop(fetch));
   window.sessionStorage.setItem('onemind.token', token);
   render(<MemoryRouter initialEntries={['/troubleshoot']}><SessionProvider deps={{ mock: false, makeApi: () => new MockApi(token), knownPrincipal: () => DEMO_TOKENS[token] }}><App mock={false} /></SessionProvider></MemoryRouter>);
   return fetch;

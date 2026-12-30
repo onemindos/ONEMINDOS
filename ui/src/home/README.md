@@ -17,11 +17,22 @@
 | Dock | Pinned apps (up to 8), reorderable in edit mode; floats above the phone tab bar. |
 
 ## Honest state (P2)
-- Hub answer older than 30 s → stale, older than 120 s → offline (contract §3 limits). Then a banner says so, every widget is dashed with a "Last known" pill, app states read "Running (last known)", and Approve/Deny are disabled with the reason.
+- Home is told how the hub is (`hub.state`); it never works that out from a date. The dashboard decides it in one place, `dashboard/src/data/hubState.ts`:
+
+  | State | When | What Home shows |
+  |---|---|---|
+  | `connecting` | The page just loaded or was just woken, and waits for its first answers. At most 10 s. | Nothing for the first second, then one quiet line, "Connecting to your box." Each tile fills in and works as soon as its own list is there. After a pause, what was on the screen stays. |
+  | `answering` | The hub answers. A refusal ("not for your role") is an answer too. | Home as normal. |
+  | `late` | The hub answers, but a list on the screen is long overdue. | The age of what is shown. |
+  | `silent` | A list failed because nobody answered and none has answered since, or 10 s passed without any answer. | Heard before: a line says so, every widget is dashed with a "Last known" pill, app states read "Running (last known)", and Approve/Deny are disabled with the reason. Never heard: "Your box is not answering. Nothing has loaded yet." with "Try again". |
+
+- Who came last is decided on a clock that never runs backwards (`dashboard/src/lib/steadyClock.ts`): a computer whose clock is set back raises no alarm.
+- No time is ever made up: a list that has not been read has no time, and a page that shows one list uses that list's own time.
+- Widgets keep room for their content (`.omh-cell`), so filling in moves nothing below. A tile with more content than that room, such as a long list of machines on a phone, still grows.
 - Nodes use their own heartbeat freshness; a stale node's meters turn grey and the card says when the last report was.
 - App widgets are stale after 2 × `refreshSeconds`, or when the app is not running.
 - CPU and temperature are **not** in the contract heartbeat yet: missing values read "Not reported" / "No sensor", never 0.
-- Every widget has loading (skeleton), error (contract error code and message), empty and stale states.
+- Every widget has loading (skeleton), "Not loaded yet" (nobody answered; quiet, because the line about the hub is the one message), error (contract error code and message), empty and stale states.
 
 ## Data (contract vs PROPOSED)
 | Data | Source |

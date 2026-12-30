@@ -6,8 +6,8 @@ import { AppMachineFit } from './AppMachineFit';
 import { useMemo } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
 import { AppDetail, Market as StoreMarket, PageHeader, type Collection, type LoadState } from '@onemind/ui';
-import { openUrl, toStoreApp } from '../data/adapters';
-import { openAppOrSay } from '../lib/openApp';
+import { onBox, toStoreApp } from '../data/adapters';
+import { useOpenApp } from '../lib/appOpener';
 import { useSignedIn } from '../session';
 import { ActionStatus } from '../shell/ActionJobs';
 import { AppDepth } from './AppDepth';
@@ -36,10 +36,9 @@ export const COLLECTIONS: Collection[] = [
 export const FEATURED = { app_id: 'vaultwarden', headline: 'Your passwords, on your own box', blurb: 'Vaultwarden works with the Bitwarden apps you already know, and nothing leaves home.' };
 
 /** A poll's answer as the store's load state: stale data is kept and labelled, never shown as live. */
-export function loadState<T>(p: Polled<T>, hub: Pick<Hub, 'freshness' | 'asOf'>): LoadState {
+export function loadState<T>(p: Polled<T>, hub: Pick<Hub, 'freshness' | 'timeOf'>): LoadState {
   if (p.data === undefined) return p.error ? { kind: 'error', code: p.error.code, message: p.error.message } : { kind: 'loading' };
-  const fetched = hub.asOf ?? new Date().toISOString();
-  return { kind: 'ready', fetched_at: fetched, stale: hub.freshness === 'stale' || hub.freshness === 'offline' || !!p.error };
+  return { kind: 'ready', fetched_at: hub.timeOf(p), stale: hub.freshness === 'stale' || hub.freshness === 'offline' || !!p.error };
 }
 
 /** Explains the v0 placement rule wherever a node would be chosen. */
@@ -86,14 +85,16 @@ export { StoreTabs };
 export function Market() {
   const hub = useHub();
   const shell = useShell();
-  const { api, token, mock } = useSignedIn();
+  const { token, mock } = useSignedIn();
   const { enabled: spacesOn } = useSpacesDesktop();
   const sdk = useGateway(token);
   const systemApps = usePoll(() => spacesOn && !mock ? readSystemApps(sdk) : Promise.resolve(undefined), 30_000);
   const navigate = useNavigate();
+  const { open: openInstalled } = useOpenApp();
   const { appId } = useParams();
   const [search] = useSearchParams();
   const pluginsOnly = search.get('plugins') === '1';
+  const asked = (search.get('q') ?? '').slice(0, 120); // a search somebody was sent here with ("Look in the Market")
   const apps = useMemo(() => {
     const systemIds = systemApps.data && new Set(systemApps.data.map(app => app.id));
     return (hub.apps.data ?? []).map(app => ({
@@ -104,9 +105,7 @@ export function Market() {
   const byId = (id: string) => hub.apps.data?.find((a) => a.id === id);
   const open = (id: string) => {
     const a = byId(id);
-    if (a?.browser && a.installed) return navigate(href.browser(id));  // #692: a window with the person's own profile
-    const url = a ? openUrl(a) : undefined;
-    if (a && url) openAppOrSay(api, a.name || a.id, url);
+    if (a && onBox(a)) openInstalled(a);
     else navigate(href.manage(id));
   };
   const appJob = hub.actionList.find((a) => a.params.app_id === appId);
@@ -136,7 +135,7 @@ export function Market() {
         <AppDetail
           app={app}
           state={state}
-          planState={{ kind: 'ready', fetched_at: hub.asOf ?? new Date().toISOString() }}
+          planState={{ kind: 'ready', fetched_at: hub.timeOf(hub.apps) }}
 
           now={hub.now}
           backHref={href.market}
@@ -147,8 +146,8 @@ export function Market() {
           requestBlocked={blockedForYou ?? (waiting ? `An ${waiting.type === 'app.update' ? 'update' : 'install'} request for this app is already waiting for approval.` : undefined)}
         />
         {appJob && appJob !== waiting && <ActionStatus action={appJob} label="App request progress" now={hub.now} />}
-        {app && shell.view === "pro" && <AppMachineFit key={appId} appId={appId} />}
-        {app && <AppDepth key={appId} appId={appId} />}
+        {app && shell.view === "pro" && <AppMachineFit key={`fit-${appId}`} appId={appId} />}
+        {app && <AppDepth key={`more-${appId}`} appId={appId} />}
         {blockedForYou && <p className="om-note om-tone-info">{blockedForYou}</p>}
         {askParent}
       </MarketLayout>
@@ -162,8 +161,8 @@ export function Market() {
       {askParent}
       {!mock && !pluginsOnly && <StarterKitCard token={token} blocked={blockedForYou} onRequestInstall={(id) => request('app.install', id)} />}
       <StoreMarket
-        key={pluginsOnly ? 'plugins' : 'all'}
-        initialFilters={pluginsOnly ? { pluginsOnly: true } : undefined}
+        key={`${pluginsOnly ? 'plugins' : 'all'}:${asked}`}
+        initialFilters={pluginsOnly || asked ? { pluginsOnly, q: asked } : undefined}
         apps={apps}
         state={state}
         now={hub.now}

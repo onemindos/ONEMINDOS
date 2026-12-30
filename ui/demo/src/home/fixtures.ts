@@ -97,8 +97,8 @@ export const pending: ActionSummary[] = [
   },
 ];
 
-export const homeData: HomeData = {
-  hub: { observed_at: ago(2) },
+export const homeData: HomeData & { hub: { observed_at: string } } = {
+  hub: { state: 'answering', observed_at: ago(2) },
   nodes: { state: 'ready', data: nodes },
   apps: { state: 'ready', data: apps },
   approvals: { state: 'ready', data: pending },
@@ -180,7 +180,7 @@ export const demoLayout: HomeLayout = {
 
 /** Every section still loading (first paint). */
 export const loadingData: HomeData = {
-  hub: { observed_at: ago(1) },
+  hub: { state: 'connecting' },
   nodes: { state: 'loading' },
   apps: { state: 'loading' },
   approvals: { state: 'loading' },
@@ -192,7 +192,7 @@ export const loadingData: HomeData = {
 };
 
 /** The hub stopped answering 6 minutes ago: everything is last known. */
-export const offlineData: HomeData = { ...homeData, hub: { observed_at: ago(6 * 60) } };
+export const offlineData: HomeData = { ...homeData, hub: { state: 'silent', observed_at: ago(6 * 60) } };
 
 /** Sections that failed, with the contract error shape. */
 export const errorData: HomeData = {
@@ -204,7 +204,7 @@ export const errorData: HomeData = {
 
 /** A new box: one node, no apps, nothing waiting. */
 export const freshData: HomeData = {
-  hub: { observed_at: ago(2) },
+  hub: { state: 'answering', observed_at: ago(2) },
   nodes: { state: 'ready', data: [nodes[0]!] },
   apps: { state: 'ready', data: [apps.find((a) => a.id === 'backup-agent')!].map((a) => ({ ...a, installed: false })) },
   approvals: { state: 'ready', data: [] },

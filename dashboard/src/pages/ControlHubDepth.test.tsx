@@ -70,7 +70,7 @@ it('Logs: shows the hub lines in the shared log viewer and says when the times a
   const log = await screen.findByRole('log', undefined, T);
   expect(within(log).getByText('could not reach db', { exact: false })).toBeInTheDocument();
   expect(screen.getByText(/does not time-stamp every line/)).toBeInTheDocument();
-  await u.click(screen.getByRole('tab', { name: 'Overview' }));
+  await u.click(screen.getByRole('link', { name: 'Apps and services' }));
   expect(await screen.findByRole('table', { name: 'Machines' }, T)).toBeInTheDocument();
 });
 

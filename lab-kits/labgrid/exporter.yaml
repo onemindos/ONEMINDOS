@@ -1,0 +1,3 @@
+## SPDX-License-Identifier: Apache-2.0
+## Register the exporter with no hardware until the Latitude drivers are wired.
+{}

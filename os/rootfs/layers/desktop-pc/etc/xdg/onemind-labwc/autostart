@@ -1,11 +1,28 @@
 #!/bin/sh
 # SPDX-License-Identifier: Apache-2.0
+# Issue #2330: the screen starts locked, first, before the bar, the dashboard or any app. An owner's OneMind password
+# opens it (the sign-in screen, as after idle; swaylock if that fails, WO-72). If no lock can be shown, the session ends
+# and greetd shows the safe screen.
+# boot-open lifts it only while no account has a password yet (the first owner is made on this screen).
+/usr/lib/onemind/onemind-display boot-lock || { /usr/bin/labwc --exit; exit 0; }
+/usr/lib/onemind/onemind-display boot-open &
+# Issue #2384: the session's own screen loop: an owner's lock from anywhere (the gateway's lock-request), the idle
+# timer (swayidle; the image's 10-minute default until the owner saves one), monitor follow-up and the monitor list.
+# onemind-display.service cannot do this for the desktop: its sandbox (ProtectHome=yes) hides /run/user.
+/usr/lib/onemind/onemind-display session &
+# Issue #2347: put the main screen at 0,0 (a closed lid's panel off) before the bar, the dashboard or any app opens,
+# so the dashboard and its setup code start on the main screen and the pointer with them. The lock above covers every
+# screen already; this never stops the session.
+/usr/lib/onemind/onemind-display arrange || true
 # The user manager starts the portals, gvfs and the desktop's apps (onemind-desktop browser|terminal|files): give it
 # this session's display and desktop name (labwc does this too; repeated here so the file chooser never misses it).
-/usr/bin/dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_DATA_DIRS || true
+/usr/bin/dbus-update-activation-environment --systemd WAYLAND_DISPLAY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_DATA_DIRS ONEMIND_SCREEN_READY ONEMIND_DESKTOP_MODE || true
 # Owner-approved launches open here (desktop.app.launch, where=screen): the path unit watches the request file.
 /usr/bin/systemctl --user start onemind-desktop-launch.path || true
-/usr/bin/waybar -c /etc/xdg/waybar/onemind.conf -s /etc/xdg/waybar/onemind.css &
+# WO-75: the box's own browser, terminal and files, opened from OneMind's dock on this screen; then tell the gateway
+# which of them this screen can open.
+/usr/bin/systemctl --user start onemind-desktop-program.path && /usr/lib/onemind/onemind-desktop offer-programs || true
+/usr/lib/onemind/onemind-panel &
 /usr/bin/mako --config /etc/xdg/mako/onemind.conf &
-/usr/lib/onemind/onemind-desktop dashboard &
+/usr/lib/onemind/onemind-desktop dashboard --supervise &
 /usr/lib/onemind/onemind-lisgd &

@@ -329,10 +329,14 @@ def set_role(disk: str, conf: str) -> None:
 
 
 def secureboot_step(disk: str, wanted: bool | None, ev=None, certs=None) -> str:
-    """Enrol the Secure Boot keys when the firmware is in setup mode and the person said yes. Never raises: any
-    problem leaves the firmware as it was and the box installs with Secure Boot off. Returns the console line."""
+    """Report existing Secure Boot or enrol keys when setup mode and owner consent allow it.
+
+    If enrolment fails, the box installs with Secure Boot off. Returns the console line.
+    """
     ev = ev or sb_enrol.Efivars()
     st, off = sb_enrol.state(ev), "; OneMind installs with Secure Boot off"
+    if st == "on":
+        return "secure boot: already on (existing firmware keys kept)"
     if st != "setup":
         return f"secure boot: not enrolled ({sb_enrol.REASONS[st]}){off}"
     certs = certs if certs is not None else sb_enrol.load_certs()

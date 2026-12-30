@@ -71,7 +71,7 @@ class TufSecrets(unittest.TestCase):
 
     def test_the_job_splitter_finds_the_nightly_jobs(self):
         with open(os.path.join(WORKFLOWS, NIGHTLY)) as f:
-            self.assertTrue({"update-unit", "check", "decide", "build", "tuf", "publish", "timestamp"} <= set(jobs(f.read())))
+            self.assertTrue({"first-checks", "rauc-keys", "decide", "build", "tuf", "publish", "timestamp"} <= set(jobs(f.read())))
 
     def test_the_rauc_secrets_are_read_only_in_the_rauc_environment(self):
         for name in sorted(os.listdir(WORKFLOWS)):

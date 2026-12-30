@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Start periodic OS updates once OneMind is configured
+ConditionPathExists=/etc/onemind/update.conf
+ConditionPathExistsGlob=/usr/lib/onemind/tuf/*/root.json
+RequiresMountsFor=/data
+
+[Path]
+PathExists=/data/onemind/firstboot/state.json
+
+[Install]
+WantedBy=multi-user.target

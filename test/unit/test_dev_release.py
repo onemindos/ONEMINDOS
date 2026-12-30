@@ -19,12 +19,11 @@ class Downloads(unittest.TestCase):
         self.dl, self.out = os.path.join(self.t.name, "dl"), os.path.join(self.t.name, "rel")
         pem = lambda b: "-----BEGIN CERTIFICATE-----\n" + base64.b64encode(b).decode() + "\n-----END CERTIFICATE-----\n"
         for d, name in (("image-debian-arm64-efi", "onemind-arm64-efi-0.1.0-dev.7.qcow2"),
-                        ("image-debian-vm-do", "onemind-vm-do-0.1.0-dev.7.qcow2"),
                         ("installer-debian-x86_64", "onemind-installer-amd64-0.1.0-dev.7.img.xz")):
             os.makedirs(os.path.join(self.dl, d))
             with open(os.path.join(self.dl, d, name), "wb") as f:
                 f.write(name.encode())
-            for board, folder in (("vm-do", "image-debian-vm-do"), ("x86_64-efi", "installer-debian-x86_64")):
+            for board, folder in (("x86_64-efi", "installer-debian-x86_64"),):
                 if d != folder:
                     continue
                 for extra in (f"onemind-{board}-0.1.0-dev.7.raucb", f"onemind-{board}-0.1.0-dev.7-next.raucb"):
@@ -41,18 +40,19 @@ class Downloads(unittest.TestCase):
     def go(self, sha="abcdef1234567", date="20261115"):
         return run("--dl", self.dl, "--out", self.out, "--sha", sha, "--date", date)
 
-    def test_picks_the_three_downloads_and_tags_by_date_and_commit(self):
+    def test_picks_the_downloads_and_tags_by_date_and_commit(self):
         r = self.go()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.strip().splitlines()[-1], "dev-20261115-abcdef1")
         self.assertEqual(sorted(os.listdir(self.out)), [
-            "NOTES.md", "SHA256SUMS", "dev-ca-x86_64-efi.cert.pem", "dev-ca.cert.pem", "onemind-arm64-efi-0.1.0-dev.7.qcow2",
+            "NOTES.md", "SHA256SUMS", "dev-ca-x86_64-efi.cert.pem", "onemind-arm64-efi-0.1.0-dev.7.qcow2",
             "onemind-installer-amd64-0.1.0-dev.7.img.xz",
-            "onemind-vm-do-0.1.0-dev.7-next.raucb", "onemind-vm-do-0.1.0-dev.7.qcow2", "onemind-vm-do-0.1.0-dev.7.raucb",
             "onemind-x86_64-efi-0.1.0-dev.7-next.raucb", "onemind-x86_64-efi-0.1.0-dev.7.raucb",
-            "update-compat-vm-do.json", "update-compat-x86_64-efi.json"])
+            "update-compat-x86_64-efi.json"])
         sums = read_out(self.out, "SHA256SUMS")
-        self.assertEqual(len(sums.strip().splitlines()), 11)
+        self.assertEqual(len(sums.strip().splitlines()), 6)
+        # No cloud image is built or published (founder, 2026-12-08): nothing of vm-do reaches a dev build.
+        self.assertFalse([n for n in os.listdir(self.out) if "vm-do" in n or "cloud" in n])
         self.assertNotIn("ignored", sums)
 
     def test_notes_start_with_the_warning(self):
@@ -65,16 +65,16 @@ class Downloads(unittest.TestCase):
     def test_bundles_are_attached_with_the_throwaway_key_caveat(self):
         self.go()
         notes = read_out(self.out, "NOTES.md")
-        self.assertIn("onemind-vm-do-0.1.0-dev.7.raucb", notes)
+        self.assertIn("onemind-x86_64-efi-0.1.0-dev.7.raucb", notes)
         self.assertIn("-next.raucb", notes)
         self.assertIn("#153", notes)
         self.assertNotIn("PRIVATE KEY", "".join(read_out(self.out, n) for n in os.listdir(self.out) if n.endswith(".pem")))
 
     def test_a_missing_bundle_publishes_nothing(self):
-        os.remove(os.path.join(self.dl, "image-debian-vm-do", "onemind-vm-do-0.1.0-dev.7-next.raucb"))
+        os.remove(os.path.join(self.dl, "installer-debian-x86_64", "onemind-x86_64-efi-0.1.0-dev.7-next.raucb"))
         r = self.go()
         self.assertEqual(r.returncode, 2)
-        self.assertIn("update-next download", r.stderr)
+        self.assertIn("update-next-x86_64-efi download", r.stderr)
         self.assertFalse(os.path.exists(self.out))
 
     def test_a_missing_download_publishes_nothing(self):
@@ -85,7 +85,7 @@ class Downloads(unittest.TestCase):
         self.assertFalse(os.path.exists(self.out))
 
     def test_two_files_for_one_download_are_refused(self):
-        with open(os.path.join(self.dl, "image-debian-vm-do", "onemind-vm-do-0.1.0-dev.8.qcow2"), "wb") as f:
+        with open(os.path.join(self.dl, "image-debian-arm64-efi", "onemind-arm64-efi-0.1.0-dev.8.qcow2"), "wb") as f:
             f.write(b"x")
         self.assertEqual(self.go().returncode, 2)
 
@@ -139,9 +139,13 @@ class Workflow(unittest.TestCase):
         # read the board names from the JSON it really holds, not from a YAML spelling.
         expr = yaml.safe_load(image)["jobs"]["image"]["strategy"]["matrix"]["include"]
         boards = set(re.findall(r'"board":"([^"]+)"', expr))
-        for board in ("arm64-efi", "vm-do"):
+        # arm64-efi is the image the dev build carries; rpi5 (tier 3) only marks a full dispatch run, the one kind of
+        # run a dev build is made from. No cloud board is in the matrix (founder, 2026-12-08).
+        for board in ("arm64-efi", "rpi5"):
             self.assertIn(board, boards)
             self.assertIn("image-debian-" + board, self.text)
+        self.assertFalse({"vm-do", "cloud"} & boards)
+        self.assertNotIn("vm-do", re.sub(r"(?m)^\s*#.*$", "", self.text))      # only comments may still name it
         self.assertIn("name: installer-debian-x86_64", image)
         self.assertIn("installer-debian-x86_64", self.text)
 

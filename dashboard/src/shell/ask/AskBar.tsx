@@ -2,16 +2,15 @@
 import { useContext, useEffect, useId, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { useNavigate } from 'react-router';
 import { Button, Dialog, LegacyMark, PageHeader } from '@onemind/ui';
-import { openUrl } from '../../data/adapters';
+import { onBox } from '../../data/adapters';
 import { useHub } from '../../data/hub';
-import { openAppOrSay } from '../../lib/openApp';
-import { useGateway } from '../../lib/gateway';
+import { useOpenApp } from '../../lib/appOpener';
+import { useGateway, viaSdk } from '../../lib/gateway';
 import { useSignedIn } from '../../session';
 import { useShell } from '../Shell';
 import { VoiceMic } from '../voice/VoiceMic';
 import { useTalkKey } from '../keys/useTalkKey';
 import { usePushToTalk } from '../voice/usePushToTalk';
-import { href } from '../routes';
 import { SpacesInfoContext } from '../spacesInfo';
 import { useOptionalSpacesController } from '../spaces/SpacesController';
 import { getJson } from '../../pages/records';
@@ -29,6 +28,7 @@ function askIntent(value: string) {
 
 function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | null>; onOpened?: () => void }) {
   const { api, mock, token } = useSignedIn();
+  const { opening, open: openInstalled } = useOpenApp();
   const { apps } = useHub();
   const { nav, requestApp } = useShell();
   const fieldId = useId();
@@ -39,16 +39,29 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
   const [value, setValue] = useState('');
   const [error, setError] = useState('');
   const [results, setResults] = useState<HubSearchResult[]>([]);
+  const [places, setPlaces] = useState<Awaited<ReturnType<typeof gateway.maps.sites>>>([]);
   const [searching, setSearching] = useState(false);
   const [pending, setPending] = useState<{ action: VoiceAction; preview: string } | undefined>();
   const request = useRef<AbortController | undefined>(undefined);
+
+  function replaceInput(text: string) {
+    request.current?.abort();
+    request.current = undefined;
+    setValue(text);
+    setSearching(false);
+    setResults([]);
+    setPlaces([]);
+    setError('');
+    setPending(undefined);
+  }
+
   // Push-to-talk fills the field with what was heard. Nothing is sent until the person presses Search.
-  const talk = usePushToTalk(api, () => [...nav.map(item => item.label), ...(apps.data ?? []).filter(app => app.installed).map(app => app.name ?? app.id)], heard => { setValue(heard.slice(0, 200)); setError(''); });
+  const talk = usePushToTalk(api, () => [...nav.map(item => item.label), ...(apps.data ?? []).filter(app => app.installed).map(app => app.name ?? app.id)], heard => replaceInput(heard.slice(0, 200)));
   useTalkKey(talk);
   const { name, scope } = askIntent(value);
   const spaces = info?.spaces ?? [];
   const panels = scope === 'space' ? [] : findPanels(store?.doc, name).slice(0, 8);
-  const installed = mock ? [] : (apps.data ?? []).filter(app => app.installed);
+  const installed = mock ? [] : (apps.data ?? []).filter(onBox);
   const matchingScreens = name && scope !== 'space' ? nav.filter(item => (
     [item.label, item.id, item.id === 'map' ? 'OneMap' : ''].some(text => normalize(text).includes(name))
   )).slice(0, 5) : [];
@@ -62,13 +75,44 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
   }
 
   function openApp(app: (typeof installed)[number]) {
-    if (app.browser) open(href.browser(app.id));
-    else {
-      const url = openUrl(app);
-      if (url) {
-        openAppOrSay(api, app.name ?? app.id, url);
-        onOpened?.();
-      } else open(href.manage(app.id));
+    onOpened?.();
+    openInstalled(app);
+  }
+
+  /** "Installed app", and the reason when it does not simply open from here. */
+  function appHint(app: (typeof installed)[number]) {
+    const how = opening(app);
+    return 'reason' in how ? `Installed app · ${how.reason}` : 'Installed app';
+  }
+
+  function openPlace(id: string) {
+    // This is the same entry point as a place in Overview. Spaces owns selection, creation and saving.
+    open(`/spaces?place=${encodeURIComponent(id)}`);
+  }
+
+  async function findPlace(query: string) {
+    if (!store?.doc) { setError('Spaces are not connected yet.'); return; }
+    const lookup = new AbortController();
+    request.current = lookup;
+    setSearching(true);
+    setError('');
+    setPlaces([]);
+    setResults([]);
+    try {
+      const sites = await viaSdk(gateway.maps.sites);
+      if (lookup.signal.aborted) return;
+      const named = (name: string) => sites.filter(site => [site.id, site.name].some(label => normalize(label) === name));
+      const exact = named(query);
+      const matches = exact.length ? exact : named(query.replace(/^the /, ''));
+      if (matches.length === 1) openPlace(matches[0]!.id);
+      else if (matches.length > 1) {
+        setPlaces(matches);
+        setError('More than one place matches. Choose the place you meant.');
+      } else setError('No place matches that name. Use its name from OneMap.');
+    } catch {
+      if (!lookup.signal.aborted) setError('Could not read places from the hub.');
+    } finally {
+      if (!lookup.signal.aborted) setSearching(false);
     }
   }
 
@@ -101,6 +145,12 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!name || searching) return;
+
+    const place = /^(?:make(?: me)?|create|build) a space for (.+)$/.exec(normalize(value));
+    if (place) {
+      await findPlace(place[1]!);
+      return;
+    }
 
     const voice = resolveVoicePanels(store?.doc, value);
     if (voice) {
@@ -165,7 +215,7 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
     }
 
     const screen = nav.find(screen => (
-      [screen.label, screen.id, screen.id === 'map' ? 'OneMap' : ''].some(item => normalize(item) === name)
+      [screen.label, screen.id, screen.id === 'map' ? 'OneMap' : '', ...(screen.words ?? [])].some(item => normalize(item) === name)
     ));
     if (screen) {
       open(screen.href);
@@ -200,19 +250,24 @@ function AskForm({ focus, onOpened }: { focus?: RefObject<HTMLInputElement | nul
       <LegacyMark size={24} />
       <label className="om-visually-hidden" htmlFor={fieldId}>Ask Legacy or open anything</label>
       <input id={fieldId} ref={focus} type="search" value={value} placeholder="Ask Legacy or open anything" maxLength={200}
-        onChange={event => { request.current?.abort(); setSearching(false); setResults([]); setValue(event.currentTarget.value); setError(''); setPending(undefined); }} />
+        onChange={event => replaceInput(event.currentTarget.value)} />
       <VoiceMic talk={talk} className="ask-bar-mic" />
       <Button type="submit" size="sm" disabled={searching}>{searching ? 'Searching…' : 'Search'}</Button>
     </div>
     <p className="om-hint"><strong>Legacy sees:</strong> {info?.name ?? 'Desktop'}, panels {info?.panels.length ? info.panels.join(', ') : 'none'}</p>
     {(error || talk.note) && <p role="status">{error || talk.note}</p>}
+    {places.length > 0 && <ul className="ask-results" aria-label="Matching places">
+      {places.map(place => <li key={place.id}><button type="button" onClick={() => openPlace(place.id)}>
+        {place.name}<span>{place.address || place.id}</span>
+      </button></li>)}
+    </ul>}
     {pending && <p role="status" aria-label="Panel preview">{pending.preview}{' '}<Button type="button" size="sm" onClick={() => {
       store?.update(current => applyVoiceAction(current, pending.action));
       setPending(undefined);
       open('/');
     }}>Show</Button> <Button type="button" variant="ghost" size="sm" onClick={() => setPending(undefined)}>Cancel</Button></p>}
     {!!(matchingScreens.length + matchingSpaces.length + matchingApps.length + panels.length + results.length) && <ul className="ask-results" aria-label="Ask results">
-      {matchingApps.map(app => <li key={`app:${app.id}`}><button type="button" onClick={() => openApp(app)}>{app.name ?? app.id}<span>Installed app</span></button></li>)}
+      {matchingApps.map(app => <li key={`app:${app.id}`}><button type="button" onClick={() => openApp(app)}>{app.name ?? app.id}<span>{appHint(app)}</span></button></li>)}
       {matchingScreens.map(item => <li key={`screen:${item.id}`}><button type="button" onClick={() => open(item.href)}>{item.label}<span>App</span></button></li>)}
       {matchingSpaces.map(space => <li key={`space:${space.id}`}><button type="button" onClick={() => open(`/spaces?show=${encodeURIComponent(space.id)}`)}>{space.name}<span>Space</span></button></li>)}
       {panels.map(panel => <li key={`panel:${panel.space.id}:${panel.index}:${panel.tab}`}><button type="button" onClick={() => {

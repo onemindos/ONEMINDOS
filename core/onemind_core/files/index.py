@@ -44,6 +44,13 @@ INLINE_HASH_BYTES = 16 * 1024 * 1024   # stat hashes a file up to this size (lis
 READ_CHUNK = 1024 * 1024
 CHANGES_MAX = 1000                     # most entries in one page of the feed
 
+
+def mtime_from_ns(value: int) -> datetime:
+    """Represent the same filesystem timestamp identically in every Files view."""
+    seconds, nanos = divmod(value, 1_000_000_000)
+    return datetime.fromtimestamp(seconds, tz=UTC).replace(microsecond=nanos // 1_000)
+
+
 # One writer at a time per process: the API threads, the scanner and the watcher share it.
 _LOCK = threading.RLock()
 
@@ -243,6 +250,7 @@ class FileIndex:
         path, kind = paths.join(parts), paths.kind_of(st)
         size = st.st_size if kind == "file" else None
         want = (path, parts[-1], parent_id, kind, size, st.st_mtime_ns, _ino(st))
+        observed_change = True
         if row is not None:
             have = (row.path, row.name, row.parent_id, row.type, row.size, row.mtime_ns, row.ino)
             if have == want and (digest is None or digest == row.hash):
@@ -252,6 +260,9 @@ class FileIndex:
                 # its entries report their own changes, so the folder itself has not changed.
                 row.mtime_ns, row.ino = want[5], want[6]
                 return row
+            observed_change = (row.size, row.mtime_ns) != (size, st.st_mtime_ns) or (
+                digest is not None and row.hash is not None and digest != row.hash
+            )
         if row is None or row.path != path:
             other = self._live(s, root, path)  # a stale row left at the destination: it is gone now
             if other is not None and (row is None or other.file_id != row.file_id):
@@ -265,7 +276,10 @@ class FileIndex:
         row.path, row.name, row.parent_id, row.type, row.size, row.mtime_ns, row.ino = want
         if digest is not None:
             row.hash = digest
-        row.revision, row.changed_at = revision, self.clock()
+        row.revision = revision
+        # Filling an absent digest can advance the sync feed without making a read look like an edit.
+        if observed_change:
+            row.changed_at = self.clock()
         if new:
             s.add(row)
         s.flush()
@@ -350,7 +364,7 @@ class FileIndex:
     def change_json(row: IndexRow) -> dict:
         return {
             "id": row.file_id, "parent_id": row.parent_id, "path": row.path, "name": row.name, "type": row.type,
-            "size": row.size, "mtime": iso(datetime.fromtimestamp(row.mtime_ns / 1e9, tz=UTC)),
+            "size": row.size, "mtime": iso(mtime_from_ns(row.mtime_ns)),
             "hash": row.hash, "revision": row.revision, "deleted": row.deleted,
         }
 

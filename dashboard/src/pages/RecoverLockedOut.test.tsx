@@ -119,7 +119,7 @@ it('after the wait, a contact recovery proves the current password, sets a new o
   await u.type(within(finish).getByLabelText('The new password again'), 'a brand new passphrase');
   await u.click(go);
   await waitFor(() => expect(onSession).toHaveBeenCalledWith('omt_new'));
-  expect(calls.find((c) => c.path.endsWith('/complete'))!.body).toEqual({ current_password: 'old password here', new_password: 'a brand new passphrase', client: 'app' });
+  expect(calls.find((c) => c.path.endsWith('/complete'))!.body).toEqual({ current_password: 'old password here', new_password: 'a brand new passphrase', client: 'browser' });
   expect(window.localStorage.getItem('onemind.recovery')).toBeNull();
 });
 
@@ -136,7 +136,7 @@ it('a remote recovery finishes only by adding a passkey', async () => {
   expect(within(finish).queryByLabelText(/A new password/)).not.toBeInTheDocument();
   await u.click(within(finish).getByRole('button', { name: 'Add a new passkey and sign in' }));
   await waitFor(() => expect(onSession).toHaveBeenCalledWith('omt_remote'));
-  expect(calls.find((c) => c.path.endsWith('/complete'))!.body).toMatchObject({ credential: { id: 'new-key' }, client: 'app' });
+  expect(calls.find((c) => c.path.endsWith('/complete'))!.body).toMatchObject({ credential: { id: 'new-key' }, client: 'browser' });
   expect(calls.find((c) => c.path.endsWith('/complete'))!.body).not.toHaveProperty('new_password');
   expect(window.localStorage.getItem('onemind.recovery')).toBeNull();
 });
@@ -162,6 +162,8 @@ it('drops the key when the gateway no longer accepts it, and cancelling removes 
 it('is reachable from the sign-in page', async () => {
   stub((c) => (c.path === '/v1/setup/status' ? json({ state: 'ready', screen: false }) : undefined));
   render(<MemoryRouter><SessionProvider deps={{ mock: false, makeApi: () => new MockApi('') , knownPrincipal: () => DEMO_TOKENS['owner-demo'] }}><App mock={false} /></SessionProvider></MemoryRouter>);
-  await userEvent.setup().click(await screen.findByRole('button', { name: 'Locked out? Recover your account' }));
+  const u = userEvent.setup();
+  await u.click(await screen.findByRole('button', { name: 'Need help?' }));
+  await u.click(screen.getByRole('button', { name: 'I am locked out' }));
   expect(await screen.findByRole('heading', { name: 'Recover your account' })).toBeInTheDocument();
 });

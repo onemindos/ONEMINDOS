@@ -1,0 +1,78 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+import { PRODUCT_NAME } from '../brand.mjs';
+import Site from '../layouts/Site.astro';
+import Screen from '../components/Screen.astro';
+import ApprovalDemo from '../components/ApprovalDemo.astro';
+import { loadApps } from '../lib/apps';
+import { statusRows, stateLabel } from '../data/status';
+const base = import.meta.env.BASE_URL;
+const rows = statusRows(loadApps());
+---
+<Site title="How the hub works" description={'Explore the '+PRODUCT_NAME+' desktop, practice an approval and see what the developer build can do today.'} current="os">
+  <section class="hero">
+    <div class="wrap">
+      <div class="hero-copy">
+        <p class="eyebrow">Developer preview</p>
+        <h1 class="display">A closer look at the hub</h1>
+        <p class="lede">Your hub is the computer that runs {PRODUCT_NAME}. Start with the dock, open Apps and check the Market before requesting a new tool.</p>
+        <div class="actions"><a class="btn" href="#approval">Try an approval →</a><a href="#works">What works today</a></div>
+      </div>
+      <Screen name="apps" eager crop />
+    </div>
+  </section>
+  <section class="sec">
+    <div class="wrap split">
+      <div class="stack">
+        <p class="eyebrow">Market</p>
+        <h2 class="display">Check before you install</h2>
+        <p class="sub">A trust card shows an app’s licence, software images and security scans. A failed or outdated scan can block an install. Check the Installed badge in Market to see what’s on the hub.</p>
+        <a href={base+'apps/'}>Read the app trust cards →</a>
+      </div>
+      <Screen name="market" />
+    </div>
+  </section>
+  <section class="sec sec-stone" id="approval">
+    <div class="wrap split">
+      <div class="stack">
+        <p class="eyebrow">Interactive example · Sample data</p>
+        <h2 class="display">What would you approve?</h2>
+        <p class="lede">An agent asks to install ntfy, a notification server. Try approving or denying the request and watch how the audit log records the decision.</p>
+        <p class="sub">This exercise runs in your browser. It has no connection to a hub.</p>
+        <a href={base+'docs/concepts/approvals-and-agents/'}>Read the approval rules →</a>
+      </div>
+      <ApprovalDemo />
+    </div>
+  </section>
+  <section class="sec">
+    <div class="wrap split">
+      <div class="stack">
+        <p class="eyebrow">Spaces example</p>
+        <h2 class="display">One view of several places</h2>
+        <p class="sub">The example groups a house, barn and greenhouse. Its readings and connections are simulated. The developer build can already show when a machine last checked in.</p>
+        <a href={base+'docs/concepts/fabric/'}>How machines join →</a>
+      </div>
+      <Screen name="overview" />
+    </div>
+  </section>
+  <section class="sec" id="works">
+    <div class="wrap">
+      <div class="sec-head">
+        <h2 class="display">What works today</h2>
+        <p class="sub">These labels describe the developer build. See the <a href={base+'docs/'}>documentation</a> for details and limitations.</p>
+      </div>
+      <div class="board">
+        {rows.map(row=><div class="board-row"><b>{row.what}</b><span class={'tag '+row.state}>{stateLabel[row.state]}</span><p>{row.note}</p></div>)}
+      </div>
+    </div>
+  </section>
+  <section class="band">
+    <div class="wrap">
+      <h2 class="display">Try a developer build</h2>
+      <div class="actions">
+        <a class="btn" href={base+'docs/getting-started/install/'}>Install guide →</a>
+        <a class="text-link" href={base+'docs/getting-started/mac/'}>Practice on a Mac</a>
+      </div>
+    </div>
+  </section>
+</Site>

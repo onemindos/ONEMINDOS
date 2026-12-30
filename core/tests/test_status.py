@@ -132,3 +132,18 @@ def test_a_host_reader_that_fails_says_missing_never_reachable(client, monkeypat
     h = get(client).json()["host"]
     assert h["state"] == "unknown" and h["helper"] == "missing" and h["hostname"] is None
     assert "/run/" not in h["summary"]
+
+
+def test_ext4_storage_is_healthy_only_when_reported_by_the_service():
+    from types import SimpleNamespace
+
+    summary = {"enabled": True, "available": True, "state": "ext4"}
+    state = SimpleNamespace(storage=SimpleNamespace(summary=lambda: summary))
+    assert S.read_storage(None, state) == (
+        "ok", "The data disk uses ext4. Btrfs snapshots and mirroring are unavailable.", 0,
+    )
+    summary["state"] = "unavailable"
+    assert S.read_storage(None, state) == ("critical", "the data set is unavailable", 1)
+    summary.update(state="ext4", available=False)
+    with pytest.raises(S.Unreadable, match="did not answer"):
+        S.read_storage(None, state)

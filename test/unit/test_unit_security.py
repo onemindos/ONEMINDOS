@@ -26,6 +26,7 @@ CEILINGS = {
     # 1. Cannot be sandboxed without breaking what it does: containerd, the CNI and pods need mount, namespace,
     #    cgroup and device access. The one deliberate exception; do not raise it.
     "k3s.service": 9.6,
+    "k3s-agent.service": 9.6,   # the same containerd, CNI and pods on a worker (WO-55)
     # 2. Hardened in this PR (item 12 of the 2026-11-21 image audit). Lower these when you add more lines.
     "onemind-firstboot.service": 7.1,
     "onemind-mesh-setup.service": 6.9,
@@ -90,6 +91,9 @@ CEILINGS = {
     #    be refused) and CapabilityBoundingSet= fails at start, while the offline score still counts every capability.
     #    The reasons are in the unit file. Do not raise it.
     "onemind-desktop-launch.service": 5.6,
+    # 7. WO-75: the second pair of the same kind, with the same lines and the same limit for the same reasons (here the
+    #    request belongs to the gateway's account instead of root).
+    "onemind-desktop-program.service": 5.6,
 }
 
 

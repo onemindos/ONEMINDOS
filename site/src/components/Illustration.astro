@@ -1,0 +1,31 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+import { Image } from 'astro:assets';
+import home from '../assets/photography/home-in-use.png';
+import grower from '../assets/photography/grower.png';
+import carry from '../assets/photography/to-class.png';
+import cluster from '../assets/photography/four-desktops.png';
+
+// These scenes are AI-generated illustrations. The social card also uses the home scene.
+// The four-desktop scene is original artwork based on the home scene, separate from AMD's guide.
+const scenes = {
+  home: {src:home, alt:'A small desktop computer beside a network switch in the daylight of a window'},
+  grower: {src:grower, alt:'A grower among rows of tomatoes with a sensor mounted near the vines'},
+  carry: {src:carry, alt:'A person carrying a disconnected desktop by the handle into a classroom'},
+  cluster: {src:cluster, alt:'Illustration of four desktop computers beside an Ethernet switch on a sunlit workbench'},
+};
+interface Props { scene: keyof typeof scenes; eager?: boolean; sizes?: string; fill?: boolean }
+const {scene, eager = false, sizes = '(max-width: 52rem) 100vw, 48vw', fill = false} = Astro.props;
+const {src, alt} = scenes[scene];
+---
+<figure class:list={['illustration',{fill}]}>
+  <Image src={src} alt={alt} widths={[400,640,828,1080,1344,1536]} sizes={sizes} format="webp" quality={83}
+    loading={eager ? 'eager' : 'lazy'} fetchpriority={eager ? 'high' : 'auto'} />
+</figure>
+<style>
+  .illustration {margin:0; position:relative; overflow:hidden; border-radius:.6rem; background:#1b1b1b}
+  .illustration img {width:100%; object-fit:cover; object-position:72% 50%}
+  .fill {border-radius:0}
+  .fill img {position:absolute; inset:0; height:100%}
+  @media(max-width:48rem) {.fill {aspect-ratio:1.52; width:100%}}
+</style>

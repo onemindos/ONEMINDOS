@@ -300,6 +300,40 @@ class F72F73(unittest.TestCase):
         self.assertIn("        f72(vm)", src)
         self.assertIn("turn_credential, turn_username", self.q.F72_PROBE)   # the installed gateway's own code
 
+    def probe_leak_search(self, run):
+        """The probe's own sh() and leak_search(), with subprocess.run replaced by run (#2306)."""
+        src = self.q.F72_PROBE
+        body = src[src.index("def sh("):src.index("for _ in range(120):")]
+        fake = mock.Mock(run=run, TimeoutExpired=__import__("subprocess").TimeoutExpired)
+        ns = {"os": os, "subprocess": fake}
+        exec(compile(body, "f72-probe", "exec"), ns)  # noqa: S102 - our own probe text
+        return ns["leak_search"]
+
+    def test_leak_search_reads_both_folders_with_a_long_limit(self):
+        seen = {}
+
+        def run(cmd, **kw):
+            seen.update(cmd=cmd, **kw)
+            return mock.Mock(returncode=1, stdout="")
+        self.assertEqual(self.probe_leak_search(run)(SECRET), [])
+        self.assertEqual(seen["cmd"], ("grep", "-rlsF", "--", SECRET, "/etc", "/usr/lib/onemind"))
+        self.assertGreaterEqual(seen["timeout"], 300)
+        self.assertEqual(seen["env"]["LC_ALL"], "C")
+
+    def test_a_found_secret_is_a_leak(self):
+        leak = self.probe_leak_search(lambda cmd, **kw: mock.Mock(returncode=0, stdout="/etc/x\n/usr/lib/onemind/y\n"))
+        self.assertEqual(leak(SECRET), ["/etc/x", "/usr/lib/onemind/y"])
+
+    def test_a_search_that_did_not_finish_is_never_no_leak(self):
+        def run(cmd, **kw):
+            raise __import__("subprocess").TimeoutExpired(cmd, kw["timeout"])
+        leak = self.probe_leak_search(run)(SECRET)
+        self.assertEqual(len(leak), 1)
+        self.assertTrue(leak[0].startswith("search-did-not-finish: "))
+        c72, _ = self.q.f72_judge({**self.good, "c": {**self.good["c"], "leaks": leak}})
+        self.assertFalse(c72["c_per_box_secret"])
+        self.assertEqual(self.probe_leak_search(run)(""), ["no-secret"])
+
     def test_f72_and_f73_are_pre_registered(self):
         crit = rd("test/qemu/CRITERIA-FIRSTBOOT.md")
         self.assertIn("| F72 |", crit)

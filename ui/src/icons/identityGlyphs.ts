@@ -8,8 +8,8 @@ import {
   ArchiveIcon, ArrowCircleUpIcon, BellIcon, BellRingingIcon, BookOpenIcon, BrowsersIcon, CalendarCheckIcon, CameraIcon,
   ChartLineIcon, ClockIcon, CloudArrowUpIcon, CompassIcon, CpuIcon, DatabaseIcon, DesktopIcon,
   DevicesIcon, EyeIcon, FingerprintIcon, FirstAidKitIcon, FlowArrowIcon, FolderIcon, GaugeIcon, GearSixIcon,
-  GlobeHemisphereWestIcon, GlobeIcon, GraphIcon, HardDrivesIcon, HeartbeatIcon, HouseIcon, ImagesIcon, InfoIcon,
-  KeyIcon, LayoutIcon, ListChecksIcon, LockKeyIcon, MagnifyingGlassIcon, MapTrifoldIcon, MonitorPlayIcon, PlugsIcon,
+  GlobeHemisphereWestIcon, GlobeIcon, GraphIcon, HardDriveIcon, HardDrivesIcon, HeartbeatIcon, HouseIcon, ImagesIcon, InfoIcon,
+  KeyIcon, LayoutIcon, ListChecksIcon, LockKeyIcon, MagnifyingGlassIcon, MapTrifoldIcon, MonitorPlayIcon, NotePencilIcon, PlugsIcon,
   PulseIcon, PuzzlePieceIcon, RobotIcon, SealCheckIcon, ShareNetworkIcon, ShieldCheckIcon, ShieldStarIcon, SlidersIcon,
   SparkleIcon, SquaresFourIcon, StopCircleIcon, StorefrontIcon, TerminalWindowIcon, TextAaIcon, ToolboxIcon, TrashIcon,
   TranslateIcon, UserCirclePlusIcon, UsersThreeIcon, VaultIcon, VideoCameraIcon, WifiHighIcon, WrenchIcon, RadioIcon,
@@ -21,7 +21,7 @@ export const SCREEN_GLYPHS = {
   home: HouseIcon, overview: LayoutIcon, spaces: SquaresFourIcon, map: MapTrifoldIcon, approvals: SealCheckIcon,
   files: FolderIcon, market: StorefrontIcon, backups: ArchiveIcon, machines: HardDrivesIcon, fabric: GraphIcon,
   legacy: RobotIcon, apps: SquaresFourIcon, installed: PuzzlePieceIcon, settings: GearSixIcon, trash: TrashIcon,
-  terminal: TerminalWindowIcon, browser: BrowsersIcon, updates: ArrowCircleUpIcon, activity: PulseIcon,
+  notes: NotePencilIcon, terminal: TerminalWindowIcon, browser: BrowsersIcon, updates: ArrowCircleUpIcon, activity: PulseIcon,
   network: WifiHighIcon, storage: DatabaseIcon, usage: GaugeIcon, alerts: BellRingingIcon, search: MagnifyingGlassIcon,
   ask: SparkleIcon, agents: RobotIcon, automation: FlowArrowIcon, photos: ImagesIcon, cameras: VideoCameraIcon,
   vault: VaultIcon, modes: SlidersIcon, stop: StopCircleIcon, nodes: HardDrivesIcon, 'add-machine': UserCirclePlusIcon,
@@ -31,13 +31,15 @@ export const SCREEN_GLYPHS = {
   display: MonitorPlayIcon, 'desktop-apps': DesktopIcon, connectors: PlugsIcon, 'control-hub': SlidersIcon,
   feed: BellIcon, spatial: CameraIcon, tak: CompassIcon, calendar: CalendarCheckIcon,
   oneradio: RadioIcon,
+  // The box's own programs on its own screen (WO-75): the browser has the glyph of the box's bar.
+  'box-browser': BrowsersIcon, 'box-files': HardDriveIcon,
 } as const satisfies Record<string, Icon>;
 
 /** Settings sections (ui/src/settings SETTINGS_SECTIONS ids). */
 export const SETTINGS_GLYPHS = {
   accessibility: EyeIcon, appearance: TextAaIcon, desktop: DesktopIcon, region: TranslateIcon, 'default-apps': BrowsersIcon,
   account: UserCirclePlusIcon, users: UsersThreeIcon, ai: SparkleIcon, agents: RobotIcon, security: ShieldCheckIcon,
-  'sign-in-keys': FingerprintIcon, verification: ShieldStarIcon, 'standing-approvals': CalendarCheckIcon,
+  'sign-in-keys': FingerprintIcon, 'lock-screen': LockKeyIcon, verification: ShieldStarIcon, 'standing-approvals': CalendarCheckIcon,
   permissions: KeyIcon, 'activity-monitor': CpuIcon, devices: DevicesIcon, network: WifiHighIcon, storage: DatabaseIcon,
   time: ClockIcon, recovery: FirstAidKitIcon, care: HeartbeatIcon, backups: ArchiveIcon, updates: ArrowCircleUpIcon,
   notifications: BellIcon, automation: FlowArrowIcon, apps: SquaresFourIcon, about: InfoIcon,

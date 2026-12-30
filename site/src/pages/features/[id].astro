@@ -1,0 +1,95 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+import Site from '../../layouts/Site.astro';
+import Screen from '../../components/Screen.astro';
+import { features, featureIds, type FeatureId } from '../../data/features';
+import { fields } from '../../data/fields';
+import { stateLabel } from '../../data/status';
+import { PRODUCT_NAME } from '../../brand.mjs';
+
+export function getStaticPaths() {
+  return featureIds.map(id => ({ params: { id }, props: { id } }));
+}
+const examples: Partial<Record<FeatureId, 'apps' | 'market' | 'approvals' | 'overview' | 'fabric'>> = {
+  approvals:'approvals', desktop:'apps', market:'market', fabric:'fabric', onemap:'overview',
+};
+const { id } = Astro.props;
+const { name, intro, state, icon, detail, guide } = features[id];
+const screen = examples[id];
+const base = import.meta.env.BASE_URL;
+---
+<Site current="features" title={name} description={intro}>
+  <section class="hero feature-hero" data-feature={id}>
+    <div class="wrap">
+      <div class="hero-copy">
+        <div class="context"><a href={base + 'features/'}>All features</a><span>{stateLabel[state]}</span></div>
+        <h1 class="display">{name}</h1>
+        <p class="lede">{intro}</p>
+        <a class="btn btn-act" href="#examples">See field examples</a>
+      </div>
+      {screen ? <Screen name={screen} crop eager /> : (
+        <aside class="explain">
+          <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d={icon}/></svg>
+          <h2>{features[id].short}</h2>
+          <p class="lede">{detail}</p>
+          <a href={base + guide}>Read the guide →</a>
+        </aside>
+      )}
+    </div>
+  </section>
+  <section class="sec sec-stone">
+    <div class="wrap scope">
+      <div class="stack">
+        <h2 class="display" data-status={state}>{stateLabel[state]}</h2>
+        <p class="sub">{PRODUCT_NAME} developer build</p>
+      </div>
+      <div class="stack">
+        {screen ? <p class="lede">{detail}</p> : <p class="lede">See the full status board for related features and current limits.</p>}
+        <div class="actions">
+          {!screen ? <a href={base+'os/#works'}>Check build status</a> : <a href={base + guide}>{id === 'market' ? 'Browse the catalog' : id === 'onemap' ? 'Check build status' : 'Read the guide'}</a>}
+          {['ai','approvals','gateway','activity'].includes(id) && <a href={base + 'os/#approval'}>Try an approval</a>}
+        </div>
+      </div>
+    </div>
+  </section>
+  <section class="sec" id="examples">
+    <div class="wrap">
+      <h2 class="display">Where could you use it?</h2>
+      <nav aria-label="Field examples">
+        {fields.map(f => (
+          <a href={base + 'fields/' + f.slug + '/#example'}>
+            <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d={f.icon}/></svg>
+            <span><strong>{f.name}</strong>{features[id].uses[f.slug]}</span>
+          </a>
+        ))}
+      </nav>
+      <div class="actions">
+        <a class="btn btn-act" href={base + 'contact/'}>Work with us</a>
+        <a class="btn btn-line" href={base + 'features/'}>More features</a>
+      </div>
+    </div>
+  </section>
+</Site>
+<style>
+  .feature-hero { padding-block:0 }
+  .feature-hero .wrap { padding-block: clamp(2.6rem,6vw,6rem); }
+  .hero-copy { min-width: 0; gap: 1.2rem; }
+  .context { display:flex; gap:1rem; flex-wrap:wrap; align-items:center; color:var(--lamp); }
+  .context a { padding-right:1rem; border-right:1px solid var(--line); color:var(--text); }
+  .context a, .scope a { display: inline-flex; align-items: center; min-height: 44px; }
+  .explain {padding:clamp(1.5rem,4vw,3rem); background:var(--surface); border-radius:.65rem; display:grid; gap:1rem}
+  .explain svg,nav svg {color:var(--accent)}
+  .explain h2 {font-size:clamp(1.5rem,2.5vw,2.3rem)}
+  .scope, nav { display: grid; grid-template-columns: minmax(0,1fr); column-gap: 3rem; }
+  .scope { row-gap: 1.5rem; }
+  .stack { gap: .8rem; align-content: start; }
+  #examples { scroll-margin-top: 4rem; }
+  nav { margin-block: 2rem; }
+  nav a { display: grid; grid-template-columns: 2rem minmax(0,1fr); align-items: center; gap: 1.1rem; color: var(--soft); border-top: 1px solid var(--line); padding-block: 1.5rem; text-decoration: none; }
+  strong { display: block; color: var(--text); font-size: clamp(1.2rem,1.7vw,1.45rem); letter-spacing: -.03em; line-height: 1.15; margin-bottom: .4rem; }
+  nav a:is(:hover,:focus-visible) strong { text-decoration: underline; }
+  @media (min-width: 900px) {
+    .scope, nav { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    .feature-hero .wrap { min-height: min(60svh,37rem); grid-template-columns: minmax(0,.9fr) minmax(0,1.1fr); }
+  }
+</style>

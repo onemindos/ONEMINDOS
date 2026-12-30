@@ -51,8 +51,9 @@ func (ExecRunner) Run(ctx context.Context, name string, args ...string) ([]byte,
 
 // Collector gathers storage facts through a Runner.
 type Collector struct {
-	Run Runner
+	Run       Runner
+	OSRelease string // image metadata for the expected /data layout
 }
 
 // New returns a Collector that runs the real tools.
-func New() *Collector { return &Collector{Run: ExecRunner{}} }
+func New() *Collector { return &Collector{Run: ExecRunner{}, OSRelease: "/usr/lib/os-release"} }

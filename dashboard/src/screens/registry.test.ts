@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { SETTINGS_SECTIONS } from '@onemind/ui';
-import { DOCK_ORDER, PRO_SCREEN_IDS, SCREENS, SCREEN_FILES, SETTINGS_FILES, SETTINGS_PAGES, navIdFor, navItems, screenProblems } from './registry';
+import { DOCK_ORDER, PRO_SCREEN_IDS, SCREENS, SCREEN_FILES, SETTINGS_FILES, SETTINGS_PAGES, navIdFor, navItems, pageIdFor, screenProblems } from './registry';
+import { routeFor } from '../shell/wm/ScreenRoutes';
 import type { ScreenDef } from './types';
 
 const ok: ScreenDef = { id: 'a', path: '/a', title: 'A', icon: 'home', section: 'Your box', order: 1, hue: ['#000', '#fff'], load: async () => ({ default: () => null }) };
@@ -41,10 +42,8 @@ describe('screen registry', () => {
       ['search', '/search', 'Your box'],
       ['installed', '/installed', 'Your box'],
       ['map', '/map', 'Your box'],
-      ['nodes', '/nodes', 'Your box'],
-      ['add-machine', '/add-machine', 'Your box'],
+      ['fabric', '/fabric', 'Your box'],
       ['world', '/world', 'Your box'],
-      ['machines', '/machines', 'Your box'],
       ['photos', '/photos', 'Your box'],
       ['oneradio', '/oneradio', 'Your box'],
       ['alerts', '/alerts', 'Your box'],
@@ -61,8 +60,6 @@ describe('screen registry', () => {
       ['automation', '/automation', 'Your box'],
       ['updates', '/updates', 'Your box'],
       ['settings', '/settings', 'Your box'],
-      ['migrate', '/migrate', 'System'],
-      ['control-hub', '/control-hub', 'System'],
       ['agents', '/agents', 'System'],
       ['plugins', '/plugins', 'System'],
     ];
@@ -72,8 +69,22 @@ describe('screen registry', () => {
     expect([...PRO_SCREEN_IDS].sort()).toEqual(['add-machine', 'agents', 'automation', 'backups', 'connectors', 'control-hub', 'dashboards', 'desktop-apps', 'feed', 'file-sharing', 'library', 'machines', 'migrate', 'network', 'nodes', 'onefleet', 'onemcp', 'oneradio', 'plugins', 'storage', 'studio', 'tak', 'terminal', 'troubleshoot', 'updates', 'usage', 'world']);
     // connectors (Todoist import), feed (audited events), studio (custom app planner), tak (engine status) and terminal (a box shell, from the Apps launcher) are hidden, Pro-only screens: windowed and routed, never in the sidebar.
     // The Atlas default dock (final design 01); Map takes slot 2 when its screen is registered.
-    expect(DOCK_ORDER.filter((id) => id !== 'map')).toEqual(['home', 'approvals', 'files', 'market', 'backups', 'machines']);
+    expect(DOCK_ORDER.filter((id) => id !== 'map')).toEqual(['home', 'approvals', 'files', 'market', 'backups', 'fabric']);
     expect(SCREENS.every((s) => s.title.length > 0)).toBe(true);
+  });
+
+  it('gives an app and the pages that are a part of it one name, one window and no second tile', () => {
+    const parts = SCREENS.filter((s) => s.partOf === 'fabric');
+    expect(parts.map((s) => s.id).sort()).toEqual(['add-machine', 'control-hub', 'devices', 'machines', 'migrate', 'nodes', 'onefleet']);
+    for (const s of parts) {
+      expect(navIdFor(s.path)).toBe('fabric');
+      // The permission stays the page's own.
+      expect(pageIdFor(s.path)).toBe(s.id);
+      expect(routeFor(s.path)).toMatchObject({ window: 'fabric', screen: { id: s.id } });
+    }
+    expect(navItems(0).filter((n) => n.id === 'fabric' || parts.some((s) => s.id === n.id)).map((n) => n.id)).toEqual(['fabric']);
+    const part = { ...ok, partOf: 'gone' };
+    expect(screenProblems({ './a/screen.ts': part })).toEqual(['./a/screen.ts: part of "gone", so it must be hidden and that app must exist']);
   });
 
   it('keeps dock slot 2 for Map: a registered map screen docks second, at /map', () => {
@@ -93,6 +104,35 @@ describe('screen registry', () => {
     expect(navIdFor('/settings/users')).toBe('settings');
     expect(navIdFor('/tips/find-an-app')).toBe('tips');
     expect(navIdFor('/nowhere')).toBe('nowhere');
+  });
+
+  it.each([
+    ['legacy', 'Legacy', ['/legacy', '/apps/legacy']],
+    ['map', 'OneMap', ['/map', '/onemap', '/apps/map', '/apps/onemap']],
+    ['work', 'Projects', ['/work', '/projects', '/apps/work', '/apps/projects']],
+    ['library', 'Library', ['/library', '/apps/library', '/apps/library/saved']],
+  ])('keeps the old addresses in the %s window', (id, title, paths) => {
+    expect(SCREENS.find(screen => screen.id === id)?.title).toBe(title);
+    for (const path of paths) {
+      expect(navIdFor(path)).toBe(id);
+      expect(routeFor(path)?.window).toBe(id);
+    }
+  });
+
+  it('keeps hub-backed Legacy records in the Legacy window', () => {
+    const path = '/apps/legacy/records/example';
+    expect(routeFor(path)).toMatchObject({ window: 'legacy', screen: { id: 'app' } });
+    expect(navIdFor(path)).toBe('legacy');
+    expect(pageIdFor(path)).toBe('app');
+  });
+
+  it('gives each app a window of its own, also those that share a page', () => {
+    expect(routeFor('/apps/notes')?.window).toBe('app:notes');
+    expect(routeFor('/apps/Notes/records/1')?.window).toBe('app:notes');
+    expect(routeFor('/apps/calendar')?.window).toBe('app:calendar');
+    expect(routeFor('/browser/firefox')?.window).toBe('browser:firefox');
+    expect(routeFor('/apps/files')?.window).toBe('files');
+    expect(navIdFor('/apps/notes')).toBe('app');
   });
 });
 

@@ -4,7 +4,7 @@
 An app leaves tier 'blocked' only when the committed CI scan (sdk/tools/app-gate, run by ci-apps) of
 the images it pins has no CRITICAL with a fix, no ClamAV hit and no blocked licence. An app whose
 newer pin still fails keeps tier 'blocked' with the real reason. These tests read only files in the
-repository (no registry, no scanner); the scans themselves come from the PR's own ci-apps gate run.
+repository (no registry, no scanner); the scans themselves come from CI app-gate artifacts.
 """
 import json
 import re
@@ -15,11 +15,11 @@ from test_app_tiers import pinned_refs, scan_tier_ceiling, declared_tier
 
 APPS = Path(__file__).resolve().parents[3] / "apps"
 
-# app id -> (image repository, tag pinned after the bump), newest upstream release on 2026-11-23
+# app id -> (image repository, tag pinned after the bump), releases with committed gate evidence
 BUMPED = {
     "home-assistant": ("ghcr.io/home-assistant/home-assistant", "2026.11.2"),
     "audiobookshelf": ("ghcr.io/advplyr/audiobookshelf", "2.38.0"),
-    "copyparty": ("docker.io/copyparty/ac", "1.20.28"),
+    "copyparty": ("docker.io/copyparty/ac", "1.20.29"),
 }
 # Scanned clean of fixable CRITICALs on linux/amd64 and linux/arm64 after the bump.
 UNBLOCKED = {"copyparty"}

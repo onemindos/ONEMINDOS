@@ -1,0 +1,19 @@
+#cloud-config
+# SPDX-License-Identifier: Apache-2.0
+# Cloud-init user-data for the standing runner template. up.sh fills in @SSH_PUBKEY@ and uploads it as a
+# Proxmox snippet. Root login by SSH key only; no password anywhere.
+disable_root: false
+ssh_pwauth: false
+users:
+  - name: root
+    lock_passwd: true
+    ssh_authorized_keys:
+      - @SSH_PUBKEY@
+package_update: true
+packages:
+  - qemu-guest-agent
+runcmd:
+  - [systemctl, enable, --now, qemu-guest-agent]
+  # 4 GB swap so a job's 8 GiB nested guest fits in an 8 GB runner.
+  - [sh, -c, "[ -e /swapfile ] || { fallocate -l 4G /swapfile && chmod 600 /swapfile && mkswap /swapfile; }; grep -q \"^/swapfile \" /etc/fstab || echo \"/swapfile none swap sw 0 0\" >> /etc/fstab; swapon -a"]
+  - [sh, -c, "echo vm.swappiness=10 > /etc/sysctl.d/99-onemind-swap.conf && sysctl -q -p /etc/sysctl.d/99-onemind-swap.conf"]

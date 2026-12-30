@@ -34,7 +34,7 @@ spec:
           type: RuntimeDefault
       containers:
       - name: metube
-        image: ghcr.io/alexta69/metube:2026.11.10@sha256:6654866e76eab4228530dc5ed828ccfd702d1ee810feab2d629028272b399e14
+        image: ghcr.io/alexta69/metube:2026.12.17@sha256:a1e9f7e68fe269eaacd4d6cead981dc2c740f8fe338e1064041a61bd80f65bf8
         imagePullPolicy: IfNotPresent
         ports:
         - name: http

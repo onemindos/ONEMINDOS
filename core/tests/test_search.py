@@ -44,6 +44,11 @@ def test_files_and_settings_providers_return_hits_with_deep_links(fc):
     assert (hit["provider"], hit["app_id"], hit["type"], hit["title"]) == ("files", "files", "file", "quarterly-report.txt")
     assert hit["link"] == "onemind://app/files/open?root=home%3Aowner&path=%2FDocs%2Fquarterly-report.txt"
     assert hit["subtitle"] == "Home /Docs" and hit["id"].startswith("fil_")
+    entry = ok(fc.get("/v1/files/stat", headers=OWNER,
+                      params={"root": "home:owner", "path": "/Docs/quarterly-report.txt"}))
+    assert (hit["size"], hit["kind"], hit["modified_at"]) == (7, "text", entry["mtime"])
+    assert search(fc, ADULT, "quarterly")["hits"] == []
+    assert search(fc, AGENT, "quarterly")["hits"] == []
     media = [(h["type"], h["title"]) for h in search(fc, OWNER, "Media")["hits"]]
     assert media == [("folder", "Media"), ("file", "summer-song.txt")]  # a name match ranks above a path match
     assert titles(fc, OWNER, "summer", types="file") == {"summer-song.txt", "summer-plans.txt"}
@@ -52,6 +57,7 @@ def test_files_and_settings_providers_return_hits_with_deep_links(fc):
     [page] = search(fc, OWNER, "storage quotas")["hits"]
     assert (page["provider"], page["app_id"], page["type"], page["id"]) == ("settings", "files", "page", "files.quotas")
     assert page["link"] == "onemind://app/settings/files/quotas" and page["subtitle"] == "Files settings"
+    assert {"size", "kind", "modified_at"}.isdisjoint(page)
     notes = {h["id"] for h in search(fc, OWNER, "notification")["hits"]}
     assert {"notifications.preferences", "notifications.channels"} <= notes  # every page the descriptor declares
     declared = {f"notifications.{pg['id']}" for pg in fc.app.state.builtins.descriptors["notifications"].spec["settingsPages"]}

@@ -251,7 +251,10 @@ class Wiring(unittest.TestCase):
     def test_the_cheap_checks_wait_for_the_answer_and_never_skip_on_a_failed_classifier(self):
         for name, j in SKIPS | RUN_FULL:
             spec_ = job(name, j)
-            self.assertEqual(spec_["needs"], "docs-classify", j)
+            # Jobs keyed on the merge-queue PR number (scripts/mq-key.sh, 2026-12-19) also need queue-key, which is
+            # skipped on every other event.
+            want = ["docs-classify", "queue-key"] if "queue-key" in str(spec_.get("concurrency", "")) else "docs-classify"
+            self.assertEqual(spec_["needs"], want, j)
             # Without !cancelled() a failed (or, on push, skipped) classifier would skip the job, and GitHub counts a
             # skipped required check as passed.
             self.assertTrue(str(spec_["if"]).startswith("${{ !cancelled()"), j)
@@ -262,7 +265,7 @@ class Wiring(unittest.TestCase):
                 self.assertNotIn(OUT, str(s.get("if", "")), f"{name}:{j} skips a step on docs only")
 
     def test_docs_only_routes_the_cheap_checks_to_hosted_and_changes_nothing_else(self):
-        every = {"KVM_RUNNER": "on", "MQ_RUNNER": "on", "LOCAL_RUNNER": "on", "DO_RUNNER": "on"}
+        every = ci_hosted.EVERY_VAR_ON
         for name, j in SKIPS | RUN_FULL:
             ro = job(name, j)["runs-on"]
             self.assertTrue(ro.startswith(DOCS_FIRST), f"{name}:{j}")
@@ -274,7 +277,7 @@ class Wiring(unittest.TestCase):
             # Not docs only (or no answer): exactly the routing without the docs branch.
             plain = "${{ " + ro[len(DOCS_FIRST):]
             for event in ("pull_request", "push", "merge_group"):
-                for variables in ({}, every, {"KVM_RUNNER": "on"}):
+                for variables in ({}, every, {"R530_RUNNER": "on"}):
                     self.assertEqual(ci_hosted.evaluate(full, event, variables=variables),
                                      ci_hosted.evaluate(plain, event, variables=variables), f"{name}:{j} {event}")
                     self.assertEqual(ci_hosted.evaluate(ro, event, variables=variables),
@@ -283,7 +286,8 @@ class Wiring(unittest.TestCase):
     def test_heavy_ci_jobs_skip_whole_on_docs_only(self):
         for name, j in WHOLE_JOB_SKIP:
             spec_ = job(name, j)
-            self.assertEqual(spec_["needs"], "docs-classify", j)
+            # queue-key (merge queue only, scripts/mq-key.sh, 2026-12-19) is skipped on every other event.
+            self.assertEqual(spec_["needs"], ["docs-classify", "queue-key"], j)
             self.assertEqual(spec_["if"], "${{ !cancelled() && !github.event.pull_request.draft && "
                                           f"{SKIP_IF} }}}}", j)
             self.assertNotIn(OUT, str(spec_["runs-on"]), j)

@@ -105,6 +105,13 @@ if [ "${SIGNED:-0}" = 1 ]; then   # make update-signed: published by the host ov
   setver 1; ext4 v; bundle v 1 us-old dev                                            # US5: older than the booted V2
   mkdir -p "$OUT/us"; mv "$W/bundles/us-wrongca.raucb" "$W/bundles/us-old.raucb" "$OUT/us/"
   cp "$W/bundles/good.raucb" "$OUT/us/"
+  # US7 boots a separate copy so the owner's automatic policy cannot alter US0-US6.
+  cp -a "$SRC/test/qemu/overlay-update-auto/." "$T/"
+  setver 1; ext4 v
+  mkdir -p "$OUT/us/auto"
+  $A disk --board "$BOARD" --work "$W" --system "$W/v.ext4" --out "$OUT/us/auto/disk.img" "${DISK_SB[@]}"
+  ln -s ../../bundles.img "$OUT/us/auto/bundles.img"
+  printf '%s\n' "$ROUTE" > "$OUT/us/auto/boot-route"
 fi
 if [ "${DEV_SIGNED:-0}" = 1 ]; then
   mkdir -p "$OUT/us"

@@ -55,4 +55,23 @@ describe('service worker', () => {
     expect(puts.every((u) => !u.includes('/v1/'))).toBe(true);
     expect(puts.length).toBeGreaterThan(0);
   });
+
+  it("never handles the hub's own pages, an installed app's window among them", () => {
+    const { fire } = boot();
+    const own = ['/.onemind/open-app/memos', '/.onemind/screen-app', '/.onemind', '/v1', '/v1/me', '/healthz', '/mcp', '/openapi.json',
+      '/signin', '/dav', '/dav/Photos/', '/pim-dav/', '/.well-known/caldav', '/.well-known/carddav'];
+    for (const p of own) expect(fire(`https://box.local${p}`, { mode: 'navigate' }), p).toBe(false);
+    // Only whole names: a page of the dashboard that merely begins alike stays the worker's.
+    for (const p of ['/davis', '/signing', '/v10', '/files', '/apps/notes']) expect(fire(`https://box.local${p}`, { mode: 'navigate' }), p).toBe(true);
+  });
+
+  it("keeps only the dashboard's own start page as the spare one", async () => {
+    const { fire, puts } = boot();
+    for (const p of ['/apps/memos/', '/licenses/font.html', '/brand/favicon.svg', '/approvals', '/%2eonemind/open-app/memos']) fire(`https://box.local${p}`, { mode: 'navigate' });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(puts).toEqual([]);
+    expect(fire('https://box.local/?kiosk=1', { mode: 'navigate' })).toBe(true);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(puts).toEqual(['/']);
+  });
 });

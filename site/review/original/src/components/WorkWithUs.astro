@@ -1,0 +1,32 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+import { PRODUCT_NAME } from '../brand.mjs';
+import { communityUrl, bookingUrl, embeds } from '../data/experience.mjs';
+const base = import.meta.env.BASE_URL;
+const links = [
+  ['Join the list', base + 'subscribe/', !embeds.subscribe ? 'Signup opens soon' : ''],
+  ['Contact', base + 'contact/', !embeds.contact ? 'Signup opens soon' : ''],
+  ['Book a call', bookingUrl || base + 'book-a-call/', !bookingUrl && !embeds['book-a-call'] ? 'Booking opens soon' : ''],
+  ['Community', communityUrl || base + 'community/', !communityUrl ? 'Forum coming soon' : ''],
+  ['Learning resources', base + 'learn/'],
+  ['zeusdelacruz.com', 'https://zeusdelacruz.com'],
+];
+---
+<section id="work" class="sec sec-stone" data-chapter>
+  <div class="wrap story-grid">
+    <div class="stack">
+      <p class="eyebrow">Work with us</p>
+      <h2 class="display">Build with {PRODUCT_NAME}.</h2>
+      <p class="lede">What would you put on your own box? Bring a question or try a build.</p>
+    </div>
+    <div class="work-links">
+      {links.map(([label, url, status]) => (
+        <a href={url}>
+          {label}
+          {status && <small class="pending">{status}</small>}
+          <span aria-hidden="true">{url.startsWith('https:') ? '↗' : '→'}</span>
+        </a>
+      ))}
+    </div>
+  </div>
+</section>

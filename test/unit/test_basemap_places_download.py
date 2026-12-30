@@ -34,7 +34,7 @@ while [ "$#" -gt 0 ]; do
     esac
     shift
 done
-echo 1 > "$T/$filename.attempts"
+echo request >> "$T/$filename.attempts"
 [ "$filename" != "${FAIL_FILE:-}" ] || exit 60
 cp "$T/$filename.fixture" "$output"
 """
@@ -120,6 +120,12 @@ class RetryPolicy(unittest.TestCase):
                 result, waits, timeouts = self.run_responses([(22, "429", {"retry-after": [value]}, 0)])
                 self.assertEqual((result, waits, timeouts), (22, [], [360]))
 
+    def test_admin1_exhausts_all_five_attempts(self):
+        result, waits, timeouts = self.run_responses([(22, "429", {}, 0)] * 5, "admin1.txt")
+        self.assertEqual(result, 22)
+        self.assertEqual(waits, [15, 30, 60, 120])
+        self.assertEqual(len(timeouts), 5)
+
     def test_transfer_and_fallback_wait_share_deadline(self):
         blocked = (22, "429", {}, 88)
         result, waits, timeouts = self.run_responses([blocked] * 3)
@@ -137,29 +143,36 @@ class RetryPolicy(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("sha256sum"), "needs sha256sum")
 class PlacesDownload(unittest.TestCase):
-    def run_downloads(self, corrupt=None, fail_file=""):
+    def run_downloads(self, corrupt=None, fail_file="", command=None, local=None):
         # Cut out just the place downloads and real checksum check, as the
         # world-map test does for its extract loop.
         script = SCRIPT.read_text(encoding="utf-8")
         _, world_check, place_stage = script.partition('"$WORLD_BYTES" ]\n')
         downloads, unzip, _ = place_stage.partition("\nunzip ")
-        self.assertTrue(world_check and unzip, "could not locate the place download stage")
+        _, _, definitions = script.partition('HERE=$(dirname "$0")\n')
+        functions, modes, _ = definitions.partition('case "$DEST" in')
+        self.assertTrue(world_check and unzip and modes, "could not locate the place download stage")
 
         with tempfile.TemporaryDirectory() as directory:
-            work = Path(directory)
+            work = Path(directory).resolve()
             curl = work / "curl"
             curl.write_text(FAKE_CURL, encoding="utf-8")
             curl.chmod(0o755)
             env = {**os.environ, "PATH": f"{work}{os.pathsep}{os.environ['PATH']}",
-                   "T": directory, "HERE": str(SCRIPT.parent), "LC_ALL": "C", "FAIL_FILE": fail_file}
+                   "T": str(work), "HERE": str(SCRIPT.parent), "LC_ALL": "C", "FAIL_FILE": fail_file}
             for key, filename in (("CITIES", "cities1000.zip"), ("ADMIN1", "admin1.txt")):
                 payload = key.encode()
                 env[f"{key}_URL"] = f"https://example.invalid/{filename}"
                 env[f"{key}_SHA"] = hashlib.sha256(payload).hexdigest()
                 (work / f"{filename}.fixture").write_bytes(b"wrong bytes" if key == corrupt else payload)
-            result = subprocess.run(["sh", "-eu", "-c", downloads], env=env,
+            source = work / "handoff"
+            source.mkdir()
+            if local:
+                local(source)
+            env["SOURCE"] = str(source)
+            result = subprocess.run(["sh", "-eu", "-c", functions + (command or downloads)], env=env,
                                     capture_output=True, text=True, timeout=10)
-            attempts = {path.stem: int(path.read_text()) for path in work.glob("*.attempts")}
+            attempts = {path.stem: len(path.read_text().splitlines()) for path in work.glob("*.attempts")}
         return result, attempts
 
     def test_both_pinned_checksums_pass(self):
@@ -180,3 +193,61 @@ class PlacesDownload(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn(f"/{filename}: FAILED", result.stdout)
                 self.assertEqual(attempts, {"cities1000.zip": 1, "admin1.txt": 1})
+
+    def test_cold_fetch_hands_one_pair_to_both_architectures(self):
+        command = """
+place_inputs "$SOURCE" "$SOURCE" fetch
+for arch in x86 arm64; do
+    mkdir "$T/$arch"
+    place_inputs "$SOURCE" "$SOURCE" verify
+    place_inputs "$T/$arch" "$SOURCE" fetch
+    cmp "$SOURCE/cities1000.zip" "$T/$arch/cities1000.zip"
+    cmp "$SOURCE/admin1.txt" "$T/$arch/admin1.txt"
+done
+"""
+        result, attempts = self.run_downloads(command=command)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(attempts, {"cities1000.zip": 1, "admin1.txt": 1})
+
+    def test_verified_cache_hit_uses_no_network(self):
+        def local(source):
+            (source / "cities1000.zip").write_bytes(b"CITIES")
+            (source / "admin1.txt").write_bytes(b"ADMIN1")
+
+        result, attempts = self.run_downloads(
+            command='place_inputs "$SOURCE" "$SOURCE" verify\nplace_inputs "$T" "$SOURCE" fetch',
+            local=local,
+        )
+        self.assertEqual((result.returncode, attempts), (0, {}), result.stderr)
+
+    def test_missing_local_file_only_fetches_that_file(self):
+        result, attempts = self.run_downloads(
+            command='place_inputs "$T" "$SOURCE" fetch',
+            local=lambda source: (source / "admin1.txt").write_bytes(b"ADMIN1"),
+        )
+        self.assertEqual((result.returncode, attempts), (0, {"cities1000.zip": 1}), result.stderr)
+
+    def test_invalid_cached_file_never_falls_back_to_network(self):
+        for name in ("cities1000.zip", "admin1.txt"):
+            for mode in ("verify", "fetch"):
+                with self.subTest(file=name, mode=mode):
+                    result, attempts = self.run_downloads(
+                        command=f'place_inputs "$T" "$SOURCE" {mode}',
+                        local=lambda source: (source / name).write_bytes(b"bad"),
+                    )
+                    self.assertEqual((result.returncode, attempts), (1, {}), result.stderr)
+
+    def test_unsafe_source_never_falls_back_to_network(self):
+        for entry in ("cities1000.zip", "admin1.txt", None):
+            with self.subTest(entry=entry):
+                def local(source):
+                    if entry:
+                        (source / entry).symlink_to(source.parent / "missing")
+                    else:
+                        (source.parent / "alias").symlink_to(source, target_is_directory=True)
+
+                path = "$SOURCE" if entry else "$T/alias"
+                result, attempts = self.run_downloads(
+                    command=f'place_inputs "$T" "{path}" fetch', local=local,
+                )
+                self.assertEqual((result.returncode, attempts), (1, {}), result.stderr)

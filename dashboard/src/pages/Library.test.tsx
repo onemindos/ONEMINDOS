@@ -53,7 +53,7 @@ it('formats sizes in plain units', () => {
 
 it('shows the download size before filing a pack, and files a request with that size', async () => {
   const sent = mount();
-  expect(await screen.findByRole('heading', { level: 1, name: 'Offline library' })).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { level: 2, name: 'Offline library' })).toBeInTheDocument();
   expect(await screen.findByText('wikipedia_en_climate-change')).toBeInTheDocument();
   const u = userEvent.setup();
   await u.click(within(screen.getByRole('article', { name: 'Ham radio and SDR' })).getByRole('button', { name: 'Show download size' }));

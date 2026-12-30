@@ -7,6 +7,8 @@
   display: grid;
   gap: var(--om-space-3);
 }
+.dsk-apps-heading { margin: 0 0 var(--om-space-2); font-size: var(--om-font-size-md); }
+.dsk-apps-tile[aria-busy='true'] { opacity: 0.6; }
 .dsk-apps-grid { grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr)); }
 .dsk-apps-tile {
   display: flex;
@@ -24,7 +26,8 @@
   border-radius: var(--om-radius-sm);
   overflow-wrap: anywhere;
 }
-a.dsk-apps-tile:hover { border-color: var(--om-color-accent); }
+.dsk-apps-tile:hover { border-color: var(--om-color-accent); }
+button.dsk-apps-tile { width: 100%; font: inherit; cursor: pointer; }
 .dsk-health-table { max-width: 100%; overflow-x: auto; }
 .dsk-health-table table { width: 100%; min-width: 34rem; }
 .dsk-health-table .om-meter { min-width: 3rem; }
@@ -34,3 +37,7 @@ a.dsk-apps-tile:hover { border-color: var(--om-color-accent); }
 .dsk-health-row-note { display: block; font-size: var(--om-font-size-xs); font-weight: normal; }
 .dsk-health-services { grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
 .dsk-health-services li { display: flex; justify-content: space-between; align-items: center; gap: var(--om-space-2); }
+/* The reason under an app that does not simply open from here (WO-115). */
+.dsk-apps-grid > li { display: flex; flex-direction: column; gap: var(--om-space-1); min-width: 0; }
+.dsk-apps-grid > li > .dsk-apps-tile { flex: 1; height: auto; }
+.dsk-apps-grid > li > .om-hint { text-align: center; overflow-wrap: anywhere; }

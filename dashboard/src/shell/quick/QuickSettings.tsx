@@ -5,11 +5,12 @@
 // and focus returns to the button; the button says aria-expanded, so the desktop's Esc rule leaves
 // the windows alone while it is open. The button is named "Quick controls" because the Network page
 // test forbids any button there whose name contains "set".
-import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { OneMindError } from '@onemind/sdk';
 import { Button, Dialog, Icon, formatAgo, useOptionalCustomize } from '@onemind/ui';
 import { ApiError } from '../../api/types';
+import { STOP_NOT_TAKEN, stopAllAgents } from '../../data/agentStop';
 import { personStorage } from '../../data/prefs';
 import { usePoll, useNow } from '../../lib/hooks';
 import { useSignedIn } from '../../session';
@@ -17,7 +18,6 @@ import { href } from '../routes';
 import { PRO_ROLES, type View } from '../roles';
 import { backupTile, networkTile, storageTile, updatesTile, UNKNOWN, type TileValue } from './quickData';
 import { type ViewChoice } from './viewPref';
-import { QuickExtraContext } from './quickExtra';
 import './quick.css';
 import { useGateway } from '../../lib/gateway';
 
@@ -28,7 +28,6 @@ export interface QuickSettingsProps {
   view: View;
   viewChoice: ViewChoice;
   onViewChoice: (c: ViewChoice) => void;
-  triggerLabel?: string;
 }
 
 function useSdk() {
@@ -69,7 +68,7 @@ export function QuickSettings(props: QuickSettingsProps) {
 
   return (
     <div className="oms-bell-wrap">
-      <button ref={btn} type="button" className={open ? 'oms-bell oms-bell-open' : 'oms-bell'} aria-expanded={open} aria-controls={popId} aria-label={props.triggerLabel ?? 'Quick controls'} title={props.triggerLabel ?? 'Quick settings'} onClick={() => setOpen((v) => !v)}>
+      <button ref={btn} type="button" className={open ? 'oms-bell oms-bell-open' : 'oms-bell'} aria-expanded={open} aria-controls={popId} aria-label="Quick controls" title="Quick settings" onClick={() => setOpen((v) => !v)}>
         <Icon name="settings" size={20} />
       </button>
       <div ref={pop} id={popId} className="oms-pop qs-pop" role="region" aria-label="Quick settings" hidden={!open}>
@@ -82,10 +81,8 @@ export function QuickSettings(props: QuickSettingsProps) {
 function Panel({ role, view, viewChoice, onViewChoice, onModal, onNavigate }: QuickSettingsProps & { onModal: (b: boolean) => void; onNavigate: () => void }) {
   const { mock } = useSignedIn();
   const proRole = role !== undefined && role !== null && PRO_ROLES.has(role);
-  const extra = useContext(QuickExtraContext);
   return (
     <>
-      {extra}
       <ThemeSection />
       <section className="qs-sec" aria-labelledby="qs-view">
         <h3 id="qs-view" className="qs-title">View</h3>
@@ -208,16 +205,24 @@ function StopAgents({ onModal, onNavigate }: { onModal: (b: boolean) => void; on
     setBusy(true);
     setErr('');
     try {
-      await sdk.call({ method: 'PUT', path: '/v1/agents/kill-switch', body: { on: true } });
+      await stopAllAgents(sdk);
       await state.reload();
       ask(false);
     } catch {
-      setErr('Could not stop the agents. Nothing changed.');
+      setErr(STOP_NOT_TAKEN);
+      void state.reload(); // an answer can get lost after the box did stop them
     } finally {
       setBusy(false);
     }
   };
   const stopped = state.data?.on === true;
+  const stoppedAfterAll = stopped && err !== '';
+  useEffect(() => { // the box says the agents are stopped: there is nothing left to ask
+    if (!stoppedAfterAll) return;
+    setErr('');
+    setConfirm(false);
+    onModal(false);
+  }, [stoppedAfterAll, onModal]);
   return (
     <section className="qs-sec" aria-labelledby="qs-agents">
       <h3 id="qs-agents" className="qs-title">AI agents</h3>

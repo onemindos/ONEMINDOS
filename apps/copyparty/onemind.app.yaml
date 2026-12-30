@@ -9,7 +9,7 @@ kind: App
 metadata:
   id: copyparty
   name: "copyparty"
-  version: "1.20.28"
+  version: "1.20.29"
   description: "File server in one program: browse, upload, download and share files from a browser."
   # Market category slug from docs/design/TAXONOMY.md §1 (sub-tags are listed in README.md until
   # the schema has metadata.tags).
@@ -27,9 +27,8 @@ metadata:
     github: "https://github.com/9001/copyparty"
     website: "https://github.com/9001/copyparty#readme"
     support: "https://github.com/9001/copyparty/issues"
-  upstream: {release: "v1.20.28", released_at: "2026-11-24T01:12:50Z", archived: false}
-  # unblocked 2026-11-23 (#147): v1.20.27 scans clean of fixable CRITICALs on amd64 and arm64 (README.md)
-  tier: blocked   # set by CI (sdk/tools/app-gate --tier write), not by hand
+  upstream: {release: "v1.20.29", released_at: "2026-12-04T23:25:51Z", archived: false}
+  tier: verified   # set by CI (sdk/tools/app-gate --tier write), not by hand
 spec:
   archs: [amd64, arm64]
   requires: {gpu: false, minMemoryMb: 512}

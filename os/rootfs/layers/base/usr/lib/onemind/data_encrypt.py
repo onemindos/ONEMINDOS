@@ -49,6 +49,8 @@ then refuses the old seal. On a TPM box this asks for the recovery key ONCE, ope
 to the new state (systemd-cryptenroll enrols the new slot first and wipes the old TPM slots only after that worked).
 It records what happened in /run/onemind/tpm-reseal.json (no secret) and the gateway copies it into the audit log.
 `data-encrypt reseal` does the same at an administrator console, for example after a planned firmware change.
+`data-encrypt kit-handoff` (later in the boot, hub only) rebuilds the RAM handoff when a restart lost it before the
+first owner finished setup (#2341, see kit_handoff).
 """
 import contextlib, getpass, json, os, re, signal, subprocess, sys, tempfile, time, uuid
 
@@ -104,6 +106,9 @@ ACTIVE_CONSOLES = "/sys/class/tty/console/active"
 ESP_NODE = "/dev/disk/by-partlabel/onemind-esp"   # the ESP, which /etc/fstab mounts at /boot/efi (later than this runs)
 RESET_MARKER = "onemind/factory-reset"            # armed factory reset (internal/host/reset.go MarkerName)
 ESP_PROBE = RUN + "/esp-probe"
+# kit_handoff asks the gateway (local HTTP, the same address the box screen uses) whether setup is finished.
+SETUP_STATUS_URL = "http://127.0.0.1:8080/v1/auth/setup/status"
+SETUP_STATUS_WAIT_S = 300
 
 
 def console_devices():
@@ -271,6 +276,11 @@ def say(msg, journal=True):
     if journal:
         print(line, flush=True)
     to_consoles(line)
+
+
+def log(msg):
+    """The journal only: kit_handoff runs late in the boot, when the consoles belong to the desktop."""
+    print(f"ONEMIND-DATA-CRYPT: {msg}", flush=True)
 
 
 def run(cmd, input=None, check=True):
@@ -442,6 +452,11 @@ def open_member(command):
     if os.geteuid() != 0 or not sys.stdin.isatty():
         print(f"run {command} as root from an administrator console", file=sys.stderr)
         return None
+    return luks_member()
+
+
+def luks_member():
+    """The LUKS2 partition under the open /dev/mapper/onemind-data, or None (with the reason on stderr)."""
     # The by-partlabel symlink points at the decrypted volume after boot. Find its actual LUKS2 backing device.
     mapper = os.path.basename(os.path.realpath("/dev/mapper/" + NAME))
     sysfs = f"/sys/class/block/{mapper}"
@@ -509,6 +524,71 @@ def recover_kit(runner=run, prompt=getpass.getpass):
         print("the disk key is ready, but the gateway needs to be restarted", file=sys.stderr)
         return 1
     print("reopen the recovery kit in the dashboard")
+    return 0
+
+
+def setup_state(url=SETUP_STATUS_URL, wait=SETUP_STATUS_WAIT_S, opener=None, sleep=time.sleep):
+    """The gateway's own answer to "has an owner finished setting up this box?": 'unclaimed', 'pending' or 'ready'
+    (identity/onboarding.py AccountSetup.status), or None when the gateway did not answer within `wait` seconds."""
+    import urllib.request
+    opener = opener or urllib.request.urlopen
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            with opener(url, timeout=5) as r:
+                state = json.loads(r.read(4096)).get("state")
+            return state if state in ("unclaimed", "pending", "ready") else None
+        except (OSError, ValueError, AttributeError):
+            pass
+        if time.monotonic() >= deadline:
+            return None
+        sleep(3)
+
+
+def kit_handoff(runner=run, state_of=setup_state):
+    """`data-encrypt kit-handoff` (onemind-data-kit-handoff.service, #2341): the first boot keeps the disk's recovery
+    key in RAM only, for the recovery kit the first owner saves during setup. A restart before that (a power cut, a
+    reset) lost it, and the kit step then refused with disk_recovery_key_missing until someone ran `recover-kit` as
+    root at a console, which a box that has never been set up does not have: it could only be reinstalled.
+
+    So on a hub whose TPM unlocked the disk, while the gateway says no owner has finished setup, ask the TPM for a NEW
+    recovery key (what `recover-kit` does at the console), keep it in RAM like the first boot does and restart the
+    gateway so it gets the handoff. The setup kit then carries a key that opens the disk. Existing slots are left as
+    they are: a key written down from the first boot's screen still works. Once setup has finished nothing is done,
+    so the owner's saved kit stays the only key the box hands out. Always returns 0: nothing here may fail the boot."""
+    try:
+        with open(RECOVERY_FILE) as f:
+            if f.read().strip():
+                return 0                              # the first boot: the handoff is still there
+    except OSError:
+        pass
+    try:
+        with open(STATE) as f:
+            disk = json.load(f)
+    except (OSError, ValueError):
+        disk = None
+    if not isinstance(disk, dict) or disk.get("state") != "encrypted" or disk.get("unlock") != "tpm2":
+        return 0                                      # plain, locked, or opened by a person: nothing to hand off
+    if not os.path.exists(TPM_DEV):
+        return 0
+    state = state_of()
+    if state not in ("unclaimed", "pending"):
+        if state is None:
+            log("kit handoff: the gateway did not say whether setup is finished; not making a new disk key")
+        return 0
+    node = luks_member()
+    if node is None:
+        return 0
+    result = runner(["systemd-cryptenroll", "--unlock-tpm2-device=auto", "--recovery-key", node], check=False)
+    key = parse_recovery_key(result.stdout) if result.returncode == 0 else None
+    if key is None:
+        log("kit handoff: the TPM did not make a new disk recovery key; the setup kit asks for recover-kit")
+        return 0
+    keep_recovery_key(key)
+    key = None
+    log("kit handoff: setup is not finished and the restart lost the disk key; a new recovery key was made for the "
+        "setup kit (kept in RAM only); restarting the gateway so it gets it")
+    runner(["systemctl", "--no-block", "restart", "onemind-gateway.service"], check=False)
     return 0
 
 
@@ -863,6 +943,12 @@ if __name__ == "__main__":
             sys.exit(reseal_command())
         except (OSError, EOFError, KeyboardInterrupt):
             sys.exit("could not re-seal the TPM")
+    if sys.argv[1:] == ["kit-handoff"]:
+        try:
+            sys.exit(kit_handoff())
+        except Exception as exc:  # noqa: BLE001 (a boot helper: report, never fail the unit)
+            log(f"kit handoff failed ({type(exc).__name__}): {str(exc)[:300]}")
+            sys.exit(0)
     if sys.argv[1:]:
-        sys.exit("usage: data-encrypt [recover-kit | reseal]")
+        sys.exit("usage: data-encrypt [recover-kit | reseal | kit-handoff]")
     sys.exit(safe_main())

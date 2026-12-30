@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Fetch same-run place inputs
+description: Stage and verify both pinned files before passing them to BuildKit
+inputs:
+  artifact-id:
+    description: Artifact ID from the place input producer in this workflow run
+    required: true
+outputs:
+  path:
+    description: Verified directory for the basemap-inputs build context
+    value: ${{ steps.staging.outputs.path }}
+runs:
+  using: composite
+  steps:
+    - id: staging
+      shell: bash
+      env:
+        ARTIFACT_ID: ${{ inputs.artifact-id }}
+      run: |
+        [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]] || exit 1
+        echo "path=$(mktemp -d "$RUNNER_TEMP/basemap-inputs.XXXXXXXX")" >> "$GITHUB_OUTPUT"
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      with:
+        artifact-ids: ${{ inputs.artifact-id }}
+        path: ${{ steps.staging.outputs.path }}
+        merge-multiple: true
+    - shell: bash
+      env:
+        INPUTS_DIR: ${{ steps.staging.outputs.path }}
+      run: sh os/rootfs/fetch-basemap.sh --verify-places "$INPUTS_DIR"

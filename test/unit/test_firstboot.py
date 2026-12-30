@@ -5,7 +5,7 @@ The hub tests use the gateway's own box CA and NATS key code (core/onemind_core:
 which needs the `cryptography` package: run them with core's venv, as CI's `unit` job does
 (`uv sync --project core`, then core/.venv/bin/python -I -m unittest ...). Without it they are skipped.
 """
-import contextlib, io, json, os, re, shutil, stat, subprocess, sys, tempfile, threading, unittest, urllib.error, urllib.request
+import contextlib, io, json, os, re, shutil, stat, subprocess, sys, tempfile, threading, time, unittest, urllib.error, urllib.request
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -110,6 +110,55 @@ class Parsing(unittest.TestCase):
                 self.assertEqual(stat.S_IMODE(os.stat(os.path.join(p.storage, "apps")).st_mode), 0o700)
                 self.assertEqual(os.path.exists(os.path.join(p.storage, ".onemind-plain-storage")), not btrfs)
                 self.assertIn(p.storage, fb.backup_system_paths(p))
+
+    def test_the_gateway_can_reach_builtin_storage_on_a_new_and_an_old_ext4_box(self):
+        # ARM64 test box, 2026-12-24: firstboot runs with UMask=0077, so on ext4 /data/storage was root 0700, the gateway
+        # (its own user) could not get to /data/storage/apps, and every built-in app answered 503 storage_unavailable.
+        # The test cannot give files to another user, so it records the owners firstboot sets (root until then) and
+        # applies the kernel's rule: the owner's bits if you own it, else the group's, else everyone's.
+        gateway, stranger = (961, 961), (1000, 1000)
+        owners = {}
+
+        def chown(path, uid, gid, **_kw):
+            was = owners.get(path, (0, 0))
+            owners[path] = (was[0] if uid == -1 else uid, was[1] if gid == -1 else gid)
+
+        def allowed(path, who):
+            uid, gid = owners.get(path, (0, 0))
+            mode = stat.S_IMODE(os.stat(path).st_mode)
+            return (mode >> 6 if who[0] == uid else mode >> 3 if who[1] == gid else mode) & 0o7
+
+        old = os.umask(0o077)
+        try:
+            with tempfile.TemporaryDirectory() as root, mock.patch.object(fb.os, "chown", chown):
+                p = fb.Paths(root)
+                apps = os.path.join(p.storage, "apps")
+
+                def check():
+                    fb.ensure_builtin_app_storage(p, gateway)
+                    self.assertEqual(allowed(p.storage, gateway), 0o1)   # pass through, not list or write
+                    self.assertEqual(allowed(apps, gateway), 0o7)
+                    self.assertEqual(owners[p.storage][0], 0)            # root still owns the folder above
+                    for folder in (p.storage, apps):
+                        self.assertEqual(allowed(folder, stranger), 0)
+
+                check()                                              # a new box
+                check()                                              # its next boot
+                os.chmod(p.storage, 0o700)                           # what the test box had: root 0700
+                del owners[p.storage]
+                self.assertEqual(allowed(p.storage, gateway), 0)
+                check()
+
+            owners.clear()
+            with tempfile.TemporaryDirectory() as root, mock.patch.object(fb.os, "chown", chown):
+                p = fb.Paths(root)                                   # btrfs: the mounted @storage keeps what it has
+                os.makedirs(os.path.join(p.storage, ".snapshots"))
+                os.chmod(p.storage, 0o755)
+                fb.ensure_builtin_app_storage(p, gateway)
+                self.assertEqual(stat.S_IMODE(os.stat(p.storage).st_mode), 0o755)
+                self.assertEqual(owners, {os.path.join(p.storage, "apps"): gateway})
+        finally:
+            os.umask(old)
 
     def test_builtin_storage_does_not_write_below_a_missing_subvolume_mount(self):
         with tempfile.TemporaryDirectory() as root:
@@ -277,6 +326,33 @@ class Files(unittest.TestCase):
         # The mesh step's rewrite of gateway.env keeps it (first boot's gateway_env never writes the key).
         kept = fb.keep_operator_env(base + fb.VOICE_ENV, "ONEMIND_PORT=8080\n")
         self.assertIn("ONEMIND_LEGACY_SPEECH_ENGINE=espeak-ng", kept)
+
+    def test_the_screen_can_see_that_a_fresh_box_has_no_state(self):
+        # R530 boot-lock check of #2387 (2026-12-14): on a fresh box the kiosk marker made /data/onemind/firstboot
+        # under UMask=0077 (root 0700), the screen's stat of state.json failed with EACCES, counted as set up, and
+        # the box locked its screen over the setup code. The folder is made 0711 first, and an old 0700 one opened.
+        old = os.umask(0o077)
+        try:
+            with tempfile.TemporaryDirectory() as root:
+                p = fb.Paths(root)
+                folder = os.path.dirname(p.state)
+                fb.ensure_state_folder(p)
+                self.assertEqual(stat.S_IMODE(os.stat(folder).st_mode), 0o711)
+                fb.write(p.kiosk_marker, "kiosk switched on by first boot\n", 0o644)
+                self.assertEqual(stat.S_IMODE(os.stat(folder).st_mode), 0o711)
+                os.chmod(folder, 0o700)                              # what the fresh box had
+                fb.ensure_state_folder(p)
+                self.assertEqual(stat.S_IMODE(os.stat(folder).st_mode), 0o711)
+                self.assertFalse(os.path.exists(p.state))
+        finally:
+            os.umask(old)
+
+    def test_every_boot_opens_the_state_folder_before_writing_into_it(self):
+        src = open(os.path.join(LIB, "onemind_firstboot.py")).read()
+        body = src[src.index("def apply(p: Paths)"):src.index("def join_hint(")]
+        first = body.index("ensure_state_folder(p)")
+        for later in ("load_state(p)", "mark_trial(p)", "trial_profile(p)", "kiosk_default(p)", "find_config(p)"):
+            self.assertLess(first, body.index(later), later)
 
     def test_the_gateway_profile_may_run_the_box_voice(self):
         prof = open(os.path.join(ROOT, "os", "rootfs", "layers", "onemind", "etc", "apparmor.d", "onemind-gateway")).read()
@@ -1831,6 +1907,35 @@ class KioskDefault(Box):
         self.assertNotIn("kiosk", fb.validate({"role": "hub"}))
         with self.assertRaises(fb.ConfigError):
             fb.validate({"role": "hub", "kiosk": "maybe"})
+
+    @needs_core
+    def test_the_choice_the_box_already_has_does_not_touch_the_folder(self):
+        # onemind-kiosk.path watches the folder, and a chmod or chown that changes nothing also counts as a change: it
+        # restarted the screen in the middle of setup, so the owner token was never shown there (WO-06).
+        self.with_compositor()
+        with mock.patch.object(fb, "onemind_ids", lambda: (os.getuid(), os.getgid())):
+            fb.kiosk_default(self.p)
+            os.chown(self.p.kiosk_dir, os.getuid(), os.getgid())   # macOS gives a new folder its parent's group
+            os.chown(self.p.kiosk_flag, os.getuid(), os.getgid())
+            before = [os.stat(f) for f in (self.p.kiosk_dir, self.p.kiosk_flag)]
+            time.sleep(0.05)                                       # the clock behind st_ctime_ns is coarse
+            fb.configure(self.p, fb.validate({"role": "hub", "kiosk": "on"}), "wizard")
+        after = [os.stat(f) for f in (self.p.kiosk_dir, self.p.kiosk_flag)]
+        for a, b in zip(before, after):
+            self.assertEqual((a.st_ino, a.st_ctime_ns, a.st_mtime_ns), (b.st_ino, b.st_ctime_ns, b.st_mtime_ns))
+        self.assertEqual(json.load(open(self.p.state))["kiosk"], "on")
+
+    def test_a_folder_with_the_wrong_mode_or_owner_is_still_put_right(self):
+        os.makedirs(self.p.kiosk_dir)
+        os.chmod(self.p.kiosk_dir, 0o700)
+        st = os.stat(self.p.kiosk_dir)
+        chowned = []
+        with mock.patch.object(fb, "onemind_ids", lambda: (st.st_uid + 1, st.st_gid)), \
+                mock.patch.object(fb.os, "chown", lambda path, *ids: chowned.append((path, *ids))), \
+                mock.patch.object(fb, "write", lambda *a: True):
+            fb.set_kiosk(self.p, True)
+        self.assertEqual(self.mode(self.p.kiosk_dir), 0o755)
+        self.assertEqual(chowned, [(self.p.kiosk_dir, st.st_uid + 1, st.st_gid)])
 
     def test_a_worker_screen_shows_the_text_screen(self):
         self.with_compositor()

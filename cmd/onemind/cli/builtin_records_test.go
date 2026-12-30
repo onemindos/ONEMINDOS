@@ -4,6 +4,7 @@ package cli
 
 import (
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 )
@@ -75,6 +76,83 @@ func TestBuiltinRecordChangesOnlyFileApprovalRequests(t *testing.T) {
 		}
 	}
 	g.neverApproved(t)
+}
+
+func TestBuiltinRecordsListInOrderAndCount(t *testing.T) {
+	const app = "/v1/builtin-apps/notes"
+	g := newRouteGW(t, map[string]func(map[string]any) (int, any){
+		"GET " + app + "/records": func(map[string]any) (int, any) { return 200, []any{} },
+		"GET " + app + "/record-counts": func(map[string]any) (int, any) {
+			named := func(id string, n int) []any { return []any{map[string]any{"id": id, "count": n}} }
+			return 200, map[string]any{"all": 12, "shared_with_me": 3, "kinds": named("note", 12), "tags": named("bench", 5),
+				"places": named("yard", 2), "deleted": 1}
+		},
+	})
+	if r := run(t, "", false, "notes", "records", "list", "--order", "title", "--kind", "note", "--shared-with-me"); r.code != 0 {
+		t.Fatalf("list: %+v", r)
+	}
+	if sent := g.sent(http.MethodGet, app+"/records"); len(sent) != 1 || sent[0].query != "kind=note&limit=50&order=title&shared_with_me=true" {
+		t.Fatalf("list: %+v", sent)
+	}
+	r := run(t, "", false, "apps", "records", "counts", "notes")
+	for _, want := range []string{"all", "12", "shared with me", "bench", "yard"} {
+		if r.code != 0 || !strings.Contains(r.out, want) {
+			t.Fatalf("want %q in %+v", want, r)
+		}
+	}
+	if strings.Contains(r.out, "deleted") {
+		t.Fatalf("the command line names deleted records: %+v", r)
+	}
+}
+
+// Bringing back is a request an owner approves. Deleted records are not shown, and nothing deletes one for good.
+func TestBuiltinRecordsNeverShowDeletedOrDeleteForGood(t *testing.T) {
+	const requests = "/v1/builtin-apps/notes/record-requests"
+	g := newRouteGW(t, map[string]func(map[string]any) (int, any){
+		"POST " + requests: func(map[string]any) (int, any) {
+			return 201, map[string]any{"id": "act-1", "state": "awaiting_approval"}
+		},
+	})
+	for _, args := range [][]string{
+		{"notes", "records", "restore", "rec-1", "--version", "4"},
+		{"apps", "records", "restore", "notes", "rec-1", "--version", "4", "--from-version", "2"},
+	} {
+		if r := run(t, "", false, args...); r.code != 0 || !strings.Contains(r.out, "Waiting for an owner") {
+			t.Fatalf("%v: %+v", args, r)
+		}
+	}
+	sent := g.sent(http.MethodPost, requests)
+	if len(sent) != 2 || sent[0].body["change"] != "restore" || sent[0].body["version"] != float64(4) ||
+		sent[0].body["from_version"] != nil || sent[1].body["from_version"] != float64(2) {
+		t.Fatalf("requests: %+v", sent)
+	}
+	if r := run(t, "", false, "notes", "records", "restore", "rec-1"); r.code == 0 {
+		t.Fatalf("restore without a version: %+v", r)
+	}
+	g.neverApproved(t)
+
+	want := map[string]bool{"list": true, "search": true, "get": true, "history": true, "counts": true,
+		"create": true, "update": true, "delete": true, "restore": true}
+	for _, appID := range []string{"", "notes"} {
+		group := builtinRecordsCommand(&App{}, appID)
+		for _, cmd := range group.Commands() {
+			if !want[cmd.Name()] {
+				t.Errorf("records %s is new: a command that shows deleted records or deletes for good must not exist", cmd.Name())
+			}
+			for _, flag := range []string{"deleted", "purge", "forever", "for-good"} {
+				if cmd.Flags().Lookup(flag) != nil {
+					t.Errorf("records %s has --%s", cmd.Name(), flag)
+				}
+			}
+		}
+		if len(group.Commands()) != len(want) {
+			t.Errorf("records has %d commands, want %d", len(group.Commands()), len(want))
+		}
+	}
+	source, err := os.ReadFile("builtin_records.go")
+	if err != nil || strings.Contains(string(source), "deleted-records") {
+		t.Fatalf("the command line calls the deleted-records route (%v)", err)
+	}
 }
 
 func TestAppsRegistryAllListsEveryKind(t *testing.T) {

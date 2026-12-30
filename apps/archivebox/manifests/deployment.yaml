@@ -50,6 +50,11 @@ spec:
           value: "False"
         - name: PUBLIC_INDEX
           value: "False"
+        # Upstream submits every archived URL to the Internet Archive by default (ARCHIVEDOTORG_ENABLED
+        # defaults to true in abx-plugins 1.13.578, which v0.9.77 pins). That sends each link, including
+        # any secret token in it, to a public outside service, so it is off here.
+        - name: ARCHIVEDOTORG_ENABLED
+          value: "False"
         ports:
         - name: http
           containerPort: 5797

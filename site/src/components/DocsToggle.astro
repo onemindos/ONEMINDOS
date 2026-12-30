@@ -1,0 +1,15 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+// Keep Starlight's native sidebar popover distinct from the site-wide Menu.
+---
+<button popovertarget="starlight__sidebar" class="md:sl-hidden print:hidden" aria-label="Guide index">
+  <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true">
+    <path d="M12 6c-2-2-6-2-10-2v15c5 0 8 0 10 2 2-2 5-2 10-2V4c-4 0-8 0-10 2V21"/>
+  </svg>
+</button>
+<style>
+  button {position:fixed; right:.25rem; top:calc((var(--sl-nav-height) - 44px)/2); z-index:var(--sl-z-index-navbar);
+    width:44px; height:44px; background:transparent; color:white; border:0; cursor:pointer; padding:11px}
+  button:has(~ :popover-open) {color:#ff787d}
+  :global(body:has(#starlight__sidebar:popover-open)) {overflow:hidden}
+</style>

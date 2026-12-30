@@ -75,6 +75,30 @@ func (r RAUC) Install(ctx context.Context, bundle string) error {
 	return nil
 }
 
+// raucOperation reads RAUC's Operation property over D-Bus ("idle" or "installing";
+// https://rauc.readthedocs.io/en/latest/reference.html#the-installer-interface). busctl
+// prints it as `s "idle"`.
+func raucOperation(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "busctl", "get-property", "de.pengutronix.rauc", "/",
+		"de.pengutronix.rauc.Installer", "Operation").CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("busctl get-property rauc Operation: %w: %s", err, lastLine(out))
+	}
+	return parseBusctlString(out)
+}
+
+// parseBusctlString reads one busctl string value (`s "idle"`).
+func parseBusctlString(out []byte) (string, error) {
+	f := strings.TrimSpace(string(out))
+	v, ok := strings.CutPrefix(f, "s ")
+	if !ok || len(v) < 2 || v[0] != '"' || v[len(v)-1] != '"' {
+		return "", fmt.Errorf("unexpected busctl output %q", lastLine(out))
+	}
+	return v[1 : len(v)-1], nil
+}
+
 // Restic snapshots paths into the configured repository.
 type Restic struct {
 	Binary, Repository, PasswordFile string

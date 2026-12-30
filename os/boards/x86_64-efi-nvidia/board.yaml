@@ -14,3 +14,5 @@ console: "console=tty0 console=ttyS0,115200"
 layout: layout.yaml
 outputs: [raw]
 network: networkmanager          # NetworkManager + Wi-Fi tools, profiles on /data (os/rootfs/layers/networkmanager); cloud boards keep networkd
+# Match the opt-in driver install in post-install.sh, which requires a licence row for each restricted package.
+allowed_debian_areas: [contrib, non-free]

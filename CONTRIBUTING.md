@@ -8,6 +8,7 @@ Thank you for helping. This page is the short version for people; AI coding agen
 - **Find or open an issue.** Every change belongs to one issue. Issues labelled `agent-ready` can be started now; `needs-founder`, `needs-hardware` and `parked` cannot.
 - **The locked decisions are not up for change in a PR.** Debian 13 base, RAUC A/B with health-gated rollback, k3s, NATS, restic and the capability gateway are settled in [docs/DECISIONS.md](docs/DECISIONS.md). If you have evidence against one, open an issue with sources.
 - **AI never actuates without human approval.** Do not add a path that lets an app or agent act on a device, file or account without the owner's approval.
+- **Language architecture:** Follow [D-049](docs/DECISIONS.md#d-049--onemind-language-architecture) when choosing a language or proposing a migration.
 
 ## Making a change
 

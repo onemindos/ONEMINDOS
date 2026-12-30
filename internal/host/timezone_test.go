@@ -38,7 +38,11 @@ func zoneBox(t *testing.T) *Timezone {
 		t.Fatal(err)
 	}
 	// ChronyDir: a folder this test may write, as chrony's run folder is for a process that can reach chronyd.
-	return &Timezone{ZoneDir: dir, Link: link, SyncStamp: filepath.Join(root, "synchronized"), ChronyDir: root}
+	name := filepath.Join(root, "timezone")
+	if err := os.WriteFile(name, []byte("UTC\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return &Timezone{ZoneDir: dir, Link: link, NameFile: name, SyncStamp: filepath.Join(root, "synchronized"), ChronyDir: root}
 }
 
 func TestZoneNameIsAShapeCheck(t *testing.T) {
@@ -83,6 +87,111 @@ func TestSetSwapsTheSymlinkAndCheckRefusesUnknownZones(t *testing.T) {
 	if _, err := os.Lstat(z.Link + ".new"); !os.IsNotExist(err) {
 		t.Fatal("temporary link left behind")
 	}
+}
+
+// zoneState is what the box says: the link's target, and the name file's text ("(none)" when it is missing).
+func zoneState(t *testing.T, z *Timezone) string {
+	t.Helper()
+	target, err := os.Readlink(z.Link)
+	if err != nil {
+		target = "(none)"
+	}
+	name := "(none)"
+	if b, err := os.ReadFile(z.NameFile); err == nil {
+		name = string(b)
+	}
+	return filepath.Base(target) + "|" + name
+}
+
+// noLeftovers fails when Set left one of its temporary files (.new, .old) beside the link and the name.
+func noLeftovers(t *testing.T, z *Timezone) {
+	t.Helper()
+	left, err := filepath.Glob(filepath.Join(filepath.Dir(z.Link), "*.*"))
+	if err != nil || len(left) != 0 {
+		t.Fatalf("temporary files left behind: %v %v", left, err)
+	}
+}
+
+func TestSetWritesTheNameAndTheLink(t *testing.T) {
+	z := zoneBox(t)
+	for _, bad := range []string{"Mars/Olympus", "zone.tab", "", "Europe/Berlin\nUTC"} {
+		if err := z.Set(context.Background(), bad); err == nil || zoneState(t, z) != "UTC|UTC\n" {
+			t.Fatalf("%q: err %v, state %q", bad, err, zoneState(t, z))
+		}
+	}
+	if err := z.Set(context.Background(), "Pacific/Auckland"); err != nil || zoneState(t, z) != "Auckland|Pacific/Auckland\n" {
+		t.Fatalf("err %v, state %q", err, zoneState(t, z))
+	}
+	// This change had an old name to keep (timezone.old); the one below starts without a name and makes none.
+	noLeftovers(t, z)
+	if fi, err := os.Stat(z.NameFile); err != nil || fi.Mode().Perm() != 0o644 {
+		t.Fatalf("every program must be able to read the name: %v %v", fi, err)
+	}
+	// A box set up before the name file existed gets one with its next change.
+	if err := os.Remove(z.NameFile); err != nil {
+		t.Fatal(err)
+	}
+	if err := z.Set(context.Background(), "Europe/Berlin"); err != nil || zoneState(t, z) != "Berlin|Europe/Berlin\n" {
+		t.Fatalf("err %v, state %q", err, zoneState(t, z))
+	}
+	noLeftovers(t, z)
+}
+
+// blockRename makes path a folder that is not empty, so nothing can be renamed over it.
+func blockRename(t *testing.T, path string) {
+	t.Helper()
+	_ = os.Remove(path)
+	if err := os.MkdirAll(filepath.Join(path, "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSetChangesBothOrNeither(t *testing.T) {
+	ctx := context.Background()
+	t.Run("the link cannot be swapped", func(t *testing.T) {
+		z := zoneBox(t)
+		blockRename(t, z.Link)
+		if err := z.Set(ctx, "Europe/Berlin"); err == nil {
+			t.Fatal("no error")
+		}
+		if b, _ := os.ReadFile(z.NameFile); string(b) != "UTC\n" {
+			t.Fatalf("the name was not put back: %q", b)
+		}
+	})
+	t.Run("the link cannot be swapped and there was no name", func(t *testing.T) {
+		z := zoneBox(t)
+		blockRename(t, z.Link)
+		if err := os.Remove(z.NameFile); err != nil {
+			t.Fatal(err)
+		}
+		if err := z.Set(ctx, "Europe/Berlin"); err == nil {
+			t.Fatal("no error")
+		}
+		if _, err := os.Lstat(z.NameFile); !os.IsNotExist(err) {
+			t.Fatalf("a name was left behind: %v", err)
+		}
+	})
+	t.Run("the name cannot be swapped", func(t *testing.T) {
+		z := zoneBox(t)
+		blockRename(t, z.NameFile)
+		if err := z.Set(ctx, "Europe/Berlin"); err == nil || z.Current() != "UTC" {
+			t.Fatalf("err %v, zone %q", err, z.Current())
+		}
+	})
+	t.Run("the name cannot be written", func(t *testing.T) {
+		z := zoneBox(t)
+		z.NameFile = filepath.Join(t.TempDir(), "missing-dir", "timezone")
+		if err := z.Set(ctx, "Europe/Berlin"); err == nil || z.Current() != "UTC" {
+			t.Fatalf("err %v, zone %q", err, z.Current())
+		}
+	})
+	t.Run("the link cannot be written", func(t *testing.T) {
+		z := zoneBox(t)
+		z.Link = filepath.Join(t.TempDir(), "missing-dir", "localtime")
+		if err := z.Set(ctx, "Europe/Berlin"); err == nil || zoneState(t, z) != "(none)|UTC\n" {
+			t.Fatalf("err %v, state %q", err, zoneState(t, z))
+		}
+	})
 }
 
 func TestSetTimezoneIsAnApprovedJournaledAction(t *testing.T) {

@@ -8,6 +8,7 @@ import { DEMO_TOKENS } from '../../api/fixtures';
 import { MockApi } from '../../api/mock';
 import { SessionProvider } from '../../session';
 import { diskSize } from './Changes';
+import { withClassicDesktop } from '../../test/spacesHub';
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 let summary: Record<string, unknown> = { node_id: 'n', enabled: true, available: true, state: 'unprotected', members: [{ devid: 1, missing: false, size_bytes: 4e12 }] };
@@ -18,7 +19,7 @@ const okPlan = { type: 'storage.mirror.add', risk: 'destructive', plan_sha256: '
 type Post = { path: string; body: Record<string, unknown>; key: string | null };
 function mount(token: string, plan: Response | (() => Response) = json(okPlan)) {
   const posts: Post[] = [];
-  vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+  vi.stubGlobal('fetch', withClassicDesktop(vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const path = new URL(String(url)).pathname;
     if (init?.method === 'POST') {
       posts.push({ path, body: JSON.parse(String(init.body)), key: new Headers(init.headers).get('Idempotency-Key') });
@@ -29,7 +30,7 @@ function mount(token: string, plan: Response | (() => Response) = json(okPlan)) 
     if (path === '/v1/storage') return json(summary);
     if (path === '/v1/storage/devices') return json(disks);
     return json({ error: 'not_found', message: path }, 404);
-  }));
+  })));
   window.sessionStorage.setItem('onemind.token', token);
   render(<MemoryRouter initialEntries={['/storage']}><SessionProvider deps={{ mock: false, makeApi: () => new MockApi(token), knownPrincipal: () => DEMO_TOKENS[token] }}><App mock={false} /></SessionProvider></MemoryRouter>);
   return posts;

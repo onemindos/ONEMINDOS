@@ -31,7 +31,7 @@ export default function CalculatorScreen() {
           setBusy(false);
         }
       }}>
-        <label>Expression <input className="om-input" value={expression} maxLength={160} autoComplete="off"
+        <label>Expression <input value={expression} maxLength={160} autoComplete="off"
           onChange={(e) => setExpression(e.target.value)} /></label>
         <p>Use +, −, *, /, % for remainder, and parentheses. Type - for minus.</p>
         <Button type="submit" disabled={busy || !expression.trim()}>Calculate</Button>

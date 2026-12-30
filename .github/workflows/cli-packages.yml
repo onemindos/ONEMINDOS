@@ -17,10 +17,10 @@ concurrency:
 jobs:
   packages:
     if: ${{ !github.event.pull_request.draft }}
-    runs-on: ${{ (vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     timeout-minutes: 20
     steps:
-      # Tools GitHub's image has and our onemind-kvm template lacks; a no-op on hosted runners.
+      # Tools GitHub's image has and our R530 runner image lacks; a no-op on hosted runners.
       - name: Install the tools the hosted image preinstalls
         if: runner.environment == 'self-hosted'
         run: |

@@ -82,7 +82,7 @@ class FlatpakHost(Protocol):
     def install(self, app_id: str) -> None: ...
     def update(self, app_id: str) -> None: ...
     def remove(self, app_id: str) -> None: ...
-    def launch(self, app_id: str, where: str = "screen") -> None: ...
+    def launch(self, app_id: str, where: str = "screen", launch_generation: str | None = None) -> None: ...
     def trust(self, source: str) -> None: ...
     def untrust(self, source: str) -> None: ...
 
@@ -94,9 +94,9 @@ class HostFlatpakClient:
         self.read = StorageClient(s.host_socket, s.read_timeout_s)
         self.write = StorageClient(s.host_socket, s.host_timeout_s)
 
-    def _call(self, client: StorageClient, method: str, path: str) -> tuple[int, dict]:
+    def _call(self, client: StorageClient, method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
         try:
-            status, doc = client.call(method, path)
+            status, doc = client.call(method, path, body)
         except StorageUnavailable:
             raise FlatpakHostError(*UNAVAILABLE) from None
         except StorageTimeout:
@@ -142,8 +142,9 @@ class HostFlatpakClient:
     def remove(self, app_id: str) -> None:
         self._ok(*self._call(self.write, "DELETE", f"/v1/flatpak/apps/{app_id}"))
 
-    def launch(self, app_id: str, where: str = "screen") -> None:
-        self._ok(*self._call(self.read, "POST", f"/v1/flatpak/apps/{app_id}/launch?where={where}"))
+    def launch(self, app_id: str, where: str = "screen", launch_generation: str | None = None) -> None:
+        body = {"launch_generation": launch_generation} if launch_generation else None
+        self._ok(*self._call(self.read, "POST", f"/v1/flatpak/apps/{app_id}/launch?where={where}", body))
 
     def trust(self, source: str) -> None:
         self._ok(*self._call(self.write, "POST", f"/v1/flatpak/sources/{source}"))
@@ -261,9 +262,10 @@ class SearchResult(BaseModel):
 
 
 class DesktopAppsService:
-    def __init__(self, gw: Gateway, host: FlatpakHost | None = None):
+    def __init__(self, gw: Gateway, host: FlatpakHost | None = None, screen_generation=lambda: None):
         self.gw = gw
         self.host: FlatpakHost = host or HostFlatpakClient(gw.settings.section(DesktopAppsSettings))
+        self.screen_generation = screen_generation
 
     # ---- reads -----------------------------------------------------------------------------
     def stream(self) -> dict:
@@ -333,7 +335,11 @@ class DesktopAppsService:
             app_id = a.params.get("app_id") or a.params.get("source")
             try:
                 if kind == "launch":
-                    self.host.launch(app_id, a.params.get("where") or "screen")
+                    where = a.params.get("where") or "screen"
+                    generation = self.screen_generation() if where == "screen" else None
+                    if where == "screen" and generation is None:
+                        raise FlatpakHostError("not_opened", "The app did not open because nobody is signed in on the screen.")
+                    self.host.launch(app_id, where, generation)
                 else:
                     getattr(self.host, kind)(app_id)
             except FlatpakHostError as e:

@@ -49,6 +49,7 @@ class Spec:
     notify_resolve: bool = False  # tell the audience when the alert clears
     auto_resolve: bool = True     # False: only an owner can resolve it (§12.14)
     learn_more: str | None = None
+    unless_alerted: str | None = None  # alert key template: left out for whoever already got that open alert
     aliases: tuple[str, ...] = field(default=())
 
 
@@ -84,6 +85,8 @@ def _topic_for_action(action_type: str | None) -> str:
             "automation": "automation", "tls": "security", "agent": "security"}.get(prefix, "apps")
 
 
+# Where a download is now (GET /v1/files/downloads/{id}): the page and the phone ask with the reader's own rights.
+_DOWNLOAD = "/files/downloads/{download_id}"
 _DOCS = "https://github.com/onemindos/ONEMINDOS/blob/main/docs"
 _NODE_HELP = "https://github.com/onemindos/ONEMINDOS/blob/main/site/src/content/docs/docs/guides/troubleshooting.md"
 _STORAGE_HELP = f"{_DOCS}/leap/core/STORAGE-ACTIONS.md"
@@ -315,13 +318,20 @@ _SPECS = [
     # ---- browser downloads (#693; files/downloads.py) ---------------------------------------
     # A held file is an owner's alert; it clears when the file is released to Files (by a clean
     # rescan or an owner's approval of the fix) or discarded. Nothing in quarantine is ever opened.
-    Spec("files.download.quarantined", "open", "security", "warning", "Download held: {name}",
+    Spec("files.download.quarantined", "open", "security", "warning", "Download held: {display_name}",
          "{reason} The file stays in quarantine, unopened, until an owner approves moving it to Files "
-         "or discards it.", dedupe="download:{download_id}",
+         "or discards it.", dedupe="download:{download_id}", link=_DOWNLOAD,
          fix=_fix("files.download.release", "download_id", "verdict")),
-    Spec("files.download.delivered", "inbox", "storage", "info", "Downloaded: {name}",
-         "Saved to {path} in your Files.", audience=PERSON, link="/files",
+    # The person who downloaded it is told as well, in plain words. An owner who already got the alert is not told twice.
+    Spec("files.download.held", "inbox", "storage", "warning", "{message}", "", audience=PERSON, link=_DOWNLOAD,
+         unless_alerted="download:{download_id}"),
+    Spec("files.download.waiting", "inbox", "storage", "info", "{message}", "", audience=PERSON, link=_DOWNLOAD),
+    Spec("files.download.delivered", "inbox", "storage", "info", "Downloaded: {display_name}",
+         "{message}", audience=PERSON, link=_DOWNLOAD,  # where it was saved, and "Not checked for viruses." when nobody did
          resolves=("download:{download_id}",)),
+    # A file from the box's screen that nothing proves to be one person's: no name, and nobody gets it (WO-98).
+    Spec("files.download.ownerless", "inbox", "storage", "info", "A download on the box's screen is waiting.",
+         "The box could not tell whose it is."),
     Spec("files.download.discarded", "resolve", "security", resolves=("download:{download_id}",)),
     # ---- the notifier itself -------------------------------------------------------------
     # ---- recovery contacts (gateway permissions design 25d, D-028): ids only in the event --------------

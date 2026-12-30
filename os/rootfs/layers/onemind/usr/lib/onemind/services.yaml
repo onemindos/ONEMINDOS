@@ -23,6 +23,12 @@ services:
      description: "Reports this machine's health to the hub every few seconds and answers the local API. Without it the hub shows the machine offline."}
   - {unit: k3s.service, name: Kubernetes (k3s), docs: docs/ARCHITECTURE.md, restartable: true, risk: high, depends_on: [],
      description: "Runs every app in its own sandbox. Stopping it stops all apps; their data stays on the data disk."}
+  - {unit: k3s-agent.service, name: Kubernetes worker, docs: docs/architecture/WORKERS-RUN-APPS.md, restartable: false, risk: high, depends_on: [k3s.service],
+     description: "On a machine that runs apps for the hub, joins the hub's Kubernetes instead of running its own. Skipped on every other machine."}
+  - {unit: onemind-agent-engine.socket, name: Worker app engine check socket, docs: docs/architecture/WORKERS-RUN-APPS.md, restartable: false, risk: low,
+     depends_on: [k3s-agent.service], description: "Lets the node agent ask whether this worker's app engine answers, without giving it control of the engine."}
+  - {unit: onemind-agent-engine@.service, name: Worker app engine check, docs: docs/architecture/WORKERS-RUN-APPS.md, restartable: false, risk: low,
+     depends_on: [onemind-agent-engine.socket], description: "Asks this worker's app engine for its version and answers yes or nothing."}
   - {unit: onemind-k3s-settle.service, name: Kubernetes first-start sync, docs: docs/leap/core/IMAGES.md, restartable: false, risk: low,
      depends_on: [], description: "On a new hub, saves Kubernetes's first-start files to the disk while it starts, so a power cut in the first minutes cannot leave them empty."}
   - {unit: onemind-k3s-reset.service, name: Kubernetes state reset, docs: docs/leap/core/IMAGES.md, restartable: false, risk: high,
@@ -78,6 +84,10 @@ services:
      depends_on: [greetd.service], description: "Opens an app the owner approved to open on the box's own screen (Flatpak), once per approval. Runs inside the desktop session."}
   - {unit: onemind-desktop-launch.path, name: Screen app launch watcher, docs: docs/leap/core/IMAGES.md, restartable: false, risk: low,
      depends_on: [onemind-desktop-launch.service], description: "Watches for an approved request to open an app on the box's own screen and starts the screen app launch when one arrives."}
+  - {unit: onemind-desktop-program.service, name: This computer's programs, docs: docs/leap/core/IMAGES.md, restartable: false, risk: low,
+     depends_on: [greetd.service], description: "Opens the box's own browser, terminal or file manager when someone signed in at the box's screen asks for it in OneMind. Runs inside the desktop session."}
+  - {unit: onemind-desktop-program.path, name: This computer's programs watcher, docs: docs/leap/core/IMAGES.md, restartable: false, risk: low,
+     depends_on: [onemind-desktop-program.service], description: "Watches for a request to open one of the box's own programs on its screen and starts the opener when one arrives."}
   - {unit: onemind-recovery-console.service, name: Owner recovery console, docs: docs/leap/core/BACKUPS.md, restartable: false, risk: low,
      depends_on: [onemind-gateway.service],
      description: "Ctrl+Alt+F3 on a keyboard plugged into the box: type the printed emergency kit key to set a new password or add a new passkey after losing every key. It deletes nothing."}
@@ -106,6 +116,8 @@ services:
   # ---- the data disk ----
   - {unit: onemind-data-encrypt.service, name: Data disk encryption, docs: docs/learning/07-image-ab-updates-health-gate.md, restartable: false, risk: high,
      depends_on: [], description: "Encrypts the data partition on the first boot and unlocks it on every boot after."}
+  - {unit: onemind-data-kit-handoff.service, name: Setup kit disk key, docs: docs/learning/07-image-ab-updates-health-gate.md, restartable: false, risk: high,
+     depends_on: [onemind-data-encrypt.service, onemind-gateway.service], description: "If the box restarted before its first owner finished setup, makes a new disk recovery key with the TPM for the setup kit. Does nothing once setup is finished."}
   - {unit: onemind-data-repart.service, name: Data partition grow, docs: docs/leap/core/IMAGES.md, restartable: false, risk: high, depends_on: [],
      description: "Grows the data partition into the free space behind it with systemd-repart, before it is unlocked or mounted, so all of an enlarged disk is usable."}
   - {unit: onemind-data-extend.service, name: Data disk fit, docs: docs/leap/core/IMAGES.md, restartable: false, risk: high, depends_on: [],
@@ -140,9 +152,11 @@ services:
   - {unit: onemind-media@.service, name: Media job, docs: docs/leap/core/FILES.md, restartable: false, risk: low, depends_on: [onemind-media.socket],
      description: "Makes one thumbnail or reads one photo or video's details with no network and no access to your files folder."}
   - {unit: onemind-update-jobs.service, name: Fleet update jobs, docs: docs/leap/core/UPDATES.md, restartable: false, risk: high, depends_on: [onemind-health-gate.service],
-     description: "Runs signed, owner-approved fleet update jobs through the local update engine."}
+     description: "Runs signed fleet update jobs and the hub’s authorized automatic worker updates through the local update engine."}
   - {unit: onemind-update-dev.service, name: DEV lab OS updates, docs: docs/leap/core/UPDATES.md, restartable: false, risk: high,
      depends_on: [onemind-health-gate.service], description: "Checks the dev channel and applies signed updates on an explicitly opted-in lab hub."}
+  - {unit: onemind-update.path, name: OS update startup, docs: docs/leap/core/UPDATES.md, restartable: false, risk: low, depends_on: [],
+     description: "Starts periodic signed OS update checks when the box has finished first boot."}
   - {unit: onemind-update.service, name: OS updates, docs: docs/leap/core/UPDATES.md, restartable: true, risk: medium, depends_on: [],
      description: "Checks for signed OS updates, snapshots your data first and installs the new system next to the old one."}
   - {unit: onemind-data-snapshot.service, name: Data snapshot before an update, docs: docs/leap/core/UPDATES.md, restartable: false, risk: medium, depends_on: [],

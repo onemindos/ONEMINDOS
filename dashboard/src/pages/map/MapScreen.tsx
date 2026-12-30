@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import screen from '../../screens/map/screen';
 // Map v0 (#653; dock slot 2 of the Atlas design, "The map"): the box, its nodes, the machines on them and every
 // asset with a live value, on one plan of the owner's own place. Sites and floors on the left with layer switches
 // and state filters; the plan (a metre grid, north up) or a list in the middle; the asset card on the right.
@@ -7,7 +8,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { type components } from '@onemind/sdk';
-import { Button, EmptyState, FRESHNESS_GLYPH, PageHeader, StatusGlyph, type Freshness } from '@onemind/ui';
+import { Button, EmptyState, FRESHNESS_GLYPH, PageHeader, StatusGlyph, TableScroll, type Freshness } from '@onemind/ui';
 import { useFindDevices } from '../../apps/find/FindScreen';
 import type { MachineRecord } from '../../api/types';
 import { useHub } from '../../data/hub';
@@ -56,29 +57,42 @@ export function MapScreen() {
   const { token, mock } = useSignedIn();
   const sdk = useGateway(token);
   const sites = usePoll(() => mock ? Promise.resolve([] as GeoSite[]) : viaSdk(sdk.maps.sites), 60_000);
+  const placement = useMapPlacement();
   const [params] = useSearchParams();
   const initialSite = params.get('site') ?? undefined;
-  return <OneMap key={initialSite} sites={sites} initialSite={initialSite} />;
+  return <OneMap key={initialSite} sites={sites} placement={placement} initialSite={initialSite} />;
+}
+
+export function useMapPlacement() {
+  const { token, api, mock, waiting } = useSignedIn();
+  const sdk = useGateway(token);
+  const stream = useAssetStream(sdk, !mock, token ? undefined : waiting);
+  // Owner-placed positions and the box's own GNSS fix are separate from live asset reports.
+  const twin = usePoll(() => (mock ? Promise.resolve([]) : readTwin(sdk)), 60_000);
+  const position = usePoll(async () => (mock || !api.position ? undefined : api.position()), 60_000);
+  return { ...stream, twin, position };
 }
 
 /** Shared interactive map for the full screen and the Overview card. */
-export function OneMap({ sites, initialSite, compact = false }: { sites: Polled<GeoSite[]>; initialSite?: string; compact?: boolean }) {
+export function OneMap({ sites, placement, initialSite, compact = false, placeHref }: {
+  sites: Polled<GeoSite[]>;
+  placement: ReturnType<typeof useMapPlacement>;
+  initialSite?: string;
+  compact?: boolean;
+  placeHref?: (id: string) => string;
+}) {
   const { token, api, mock } = useSignedIn();
   const hub = useHub();
   const sdk = useGateway(token);
   const packs = usePoll(() => (mock ? Promise.resolve(undefined) : viaSdk(() => sdk.call<Packs>({ method: 'GET', path: '/v1/map/packs' }))), 300_000);
   const machines = usePoll(async () => (api.machines ? api.machines() : ([] as MachineRecord[])), 15_000);
-  const { values, feed, assets } = useAssetStream(sdk, !mock);
+  const { values, feed, assets, twin, position } = placement;
   const joined = useIntegrationDevices();
   const find = useFindDevices();
   const devices = find.enabled && !find.view.error ? find.view.data?.devices : undefined;
   const pro = useShell().view === 'pro';
   const { account, principal } = useSignedIn();
   const isOwner = (account?.role ?? principal?.role) === 'owner';
-  // The twin: what the owner placed, and the box's own GNSS fix (the receiver wins for the box). An account that may not
-  // read either simply gets none of it; the Map never fills the gap with a guess.
-  const twin = usePoll(() => (mock ? Promise.resolve([]) : readTwin(sdk)), 60_000);
-  const position = usePoll(async () => (mock || !api.position ? undefined : api.position()), 60_000);
   const fix = boxFix(position.data);
 
   const [siteId, setSiteId] = useState(initialSite);
@@ -132,8 +146,9 @@ export function OneMap({ sites, initialSite, compact = false }: { sites: Polled<
       const a = place.anchors[0];
       return a && Math.abs(a.lat) <= 85.051129 ? [{
         id: `site:${place.id}`, coordinate: [a.lon, a.lat] as [number, number],
-        label: <button type="button" className="dash-map-marker" aria-pressed={site?.id === place.id}
-          onClick={() => selectPlace(place.id)}>{place.name}</button>,
+        label: placeHref ? <Link className="dash-map-marker" to={placeHref(place.id)}>{place.name}</Link>
+          : <button type="button" className="dash-map-marker" aria-pressed={site?.id === place.id}
+            onClick={() => selectPlace(place.id)}>{place.name}</button>,
       }] : [];
     }) : []),
     ...shown.flatMap((item) => item.coordinate && (!floor || item.place?.frame === floor) ? [{
@@ -201,14 +216,14 @@ export function OneMap({ sites, initialSite, compact = false }: { sites: Polled<
         {feedStatus}
         <Link to={site ? `/map?site=${encodeURIComponent(site.id)}` : '/map'}>Open full map</Link>
         {noPacks && <Link to="/map">Add map data</Link>}
-      </div> : <PageHeader title="Map" lede={<>
+      </div> : <PageHeader title={screen.title} lede={<>
         {site?.name ?? (missingPlace ? 'Selected place' : 'No place drawn yet')} · {all.length} {all.length === 1 ? 'item' : 'items'}
         {' · '}{feedStatus}
       </>} actions={<>
         {viewPicker}
+        {pro && <Link className="om-btn om-btn-secondary" to="/world">Map sources</Link>}
         {!mock && (packs.data !== undefined || packsFailed) && (
-          <button type="button" className="dash-map-datatoggle" aria-pressed={showData} aria-controls="map-data"
-            onClick={() => setDataOpen((v) => !v)}>Map data</button>
+          <Button aria-pressed={showData} aria-controls="map-data" onClick={() => setDataOpen((v) => !v)}>Map data</Button>
         )}
       </>} />}
       {showData && <div id="map-data"><MapData sdk={sdk} packs={packs} /></div>}
@@ -384,7 +399,7 @@ function Plan({ site, items, selected, onSelect }: { site: GeoSite; items: MapIt
 function ItemList({ items, empty, selected, onSelect }: { items: MapItem[]; empty: string; selected?: string; onSelect: (k: string) => void }) {
   if (items.length === 0) return <p className="om-note">{empty}</p>;
   return (
-    <table className="dash-map-list">
+    <TableScroll label="Things on the map"><table className="dash-map-list">
       <thead><tr><th scope="col">Name</th><th scope="col">Layer</th><th scope="col">State</th><th scope="col">Value</th><th scope="col">Age</th><th scope="col">Place</th></tr></thead>
       <tbody>
         {items.map((it) => (
@@ -398,7 +413,7 @@ function ItemList({ items, empty, selected, onSelect }: { items: MapItem[]; empt
           </tr>
         ))}
       </tbody>
-    </table>
+    </table></TableScroll>
   );
 }
 

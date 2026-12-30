@@ -1,6 +1,7 @@
 ---
 // SPDX-License-Identifier: Apache-2.0
 // One page per app, with its trust card (contract §9.3 / §11.4 fields when the manifest has them).
+import Related from '../../components/Related.astro';
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
 import { loadApps, type App } from '../../lib/apps';
 
@@ -89,4 +90,5 @@ const linkLabels: Record<string, string> = { docs: 'Docs', github: 'GitHub', web
       </>
     )
   }
+  <Related page={`apps/${app.id}/`} />
 </StarlightPage>

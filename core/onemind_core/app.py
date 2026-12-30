@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 
 from fastapi import Depends, FastAPI
 
-from . import __version__, ledger
+from . import __version__, ledger, lazyfields
 from .actions import ActionService
 from .audit import AuditLog, load_key as load_audit_key
 from .auth import TokenStore
@@ -38,6 +38,11 @@ from .store import Database, migrate
 __all__ = ["API_EXACT", "API_TREES", "ROUTERS", "UNAUTH_AUDIT_INTERVAL_S", "create_app", "is_api_path", "utcnow"]
 
 log = logging.getLogger("onemind.gateway")
+
+# FastAPI builds each route field's pydantic validator on first use, not at registration (#2313:
+# about 14 MiB of the gateway's idle memory). Before ROUTERS: nothing registers routes earlier.
+lazyfields.install()
+lazyfields.install_v1_guard()
 
 # The router registry: every module in routers/, in ORDER (routers/__init__.py). A feature adds
 # its own router module and never edits this file (CI-06, #231).
@@ -107,7 +112,9 @@ def create_app(
     from .appstore.imagescan import make_image_scanner
     from .appstore.service import AppStoreSettings
 
-    gw.image_scanner = make_image_scanner(settings.section(AppStoreSettings).scanner, executor.name, settings.kubectl)
+    store_settings = settings.section(AppStoreSettings)
+    gw.image_scanner = make_image_scanner(store_settings.scanner, executor.name, settings.kubectl,
+                                          store_settings.clamav_mirror)
     gw.principal = principal_dependency(gw)
     # PD-03: what an executor reports while it works becomes an event (and is stored on the action).
     actions.progress_listeners.append(lambda action_id, p: gw.events.publish_event(

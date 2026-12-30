@@ -19,13 +19,19 @@ from fastapi import Depends, FastAPI, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from sqlalchemy import select
 
 from ..auth import Principal
 from ..builtin_apps.search import RecordProvider
 from ..context import Gateway
 from ..errors import ApiError, error_responses
+from ..files.access import parse_root
+from ..files.index import IndexRow, mtime_from_ns
+from ..files.paths import split_path
+from ..files.preview import guess_mime, kind_of_mime
 from ..identity.scopes import register_route_scope
 from ..identity.service import ctx_of
+from ..ledger import iso
 from ..search.actions import ActionsProvider
 from ..search import Asker, SearchIndex, SearchService, SearchSettings, SearchUnavailable
 from ..search.embed import Embedder
@@ -51,6 +57,9 @@ class SearchHit(BaseModel):
     title: str
     subtitle: str | None = None
     link: str               # deep link that opens the item: onemind://app/<app id>/<route>
+    size: int | None = None
+    kind: str | None = None
+    modified_at: str | None = None
 
 
 class GraphNodeOut(BaseModel):
@@ -104,6 +113,27 @@ def _cursor_in(cursor: str | None) -> int:
         raise ApiError(422, "conflict", "invalid cursor", reason="invalid_cursor") from None
 
 
+def file_details(files, p: Principal, hits) -> dict[str, dict]:
+    links = {hit.id: hit.link for hit in hits if hit.provider == "files" and hit.type == "file"}
+    if not links:
+        return {}
+    with files.index.db.session() as session:
+        rows = session.scalars(select(IndexRow).where(
+            IndexRow.file_id.in_(links), IndexRow.deleted.is_(False), IndexRow.type == "file",
+        ))
+        # A search snapshot can be older than a move or grant change. Attach metadata only for
+        # the still-authorized entry at the location carried by that hit.
+        return {
+            row.file_id: {
+                "size": row.size,
+                "kind": kind_of_mime(guess_mime(row.name)),
+                "modified_at": iso(mtime_from_ns(row.mtime_ns)),
+            }
+            for row in rows if links[row.file_id] == _providers.files_link(row.root, row.path)
+            and files.access(p, parse_root(row.root), split_path(row.path)).read
+        }
+
+
 def register(app: FastAPI, gw: Gateway) -> None:
     cfg = gw.settings.section(SearchSettings)
     path = cfg.index_path or gw.settings.audit_path.parent / "cache" / "search" / "index.sqlite3"
@@ -153,8 +183,10 @@ def register(app: FastAPI, gw: Gateway) -> None:
         if page.more:
             query = dict(request.query_params) | {"cursor": _cursor_out(skip + len(page.hits)), "limit": str(limit)}
             headers["Link"] = f'<{request.url.path}?{urllib.parse.urlencode(query)}>; rel="next"'
+        metadata = await run_in_threadpool(file_details, app.state.files_service, p, page.hits)
         body = [SearchHit(provider=h.provider, app_id=h.app_id, type=h.type, id=h.id, title=h.title,
-                          subtitle=h.subtitle, link=h.link).model_dump() for h in page.hits]
+                          subtitle=h.subtitle, link=h.link).model_dump(exclude={"size", "kind", "modified_at"})
+                | (metadata.get(h.id, {}) if h.provider == "files" else {}) for h in page.hits]
         return JSONResponse(body, headers=headers)
 
     @app.get("/v1/graph", operation_id="search.graph", tags=["search"], response_model=Graph,

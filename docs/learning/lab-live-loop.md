@@ -4,7 +4,7 @@
 **Founder request, 2026-12-06.** Make UI and backend work fast against the live **lab** box, with no image rebuild per change. This page is the how-to for the founder and for every AI agent. It serves the live pipeline ([docs/leap/PIPELINE.md](../leap/PIPELINE.md)): step 3 "reproduce in the lab" and step 5 "fix" get a loop of seconds instead of 30 to 90 minutes per image build and boot.
 
 ## Why it is safe
-The pipeline has two rings. The **lab ring** (a OneMind VM on the R530, throwaway VMs) is where AI may install, break and reset freely. The **live ring** (the Dell hub, the S24, the Mac app, everything the founder uses) changes only through signed updates and the founder's approval.
+The pipeline has two rings. The **lab ring** (a OneMind VM on the R530, throwaway VMs and, during development, the Dell Latitude 5540 by founder decision 2026-12-12) is where AI may install, break and reset freely. The **live ring** (the Dell hub once moved back to live, the S24, the Mac app, everything the founder uses) changes only through signed updates and the founder's approval.
 
 Everything on this page is for the lab ring only, and the tools enforce it:
 
@@ -31,13 +31,14 @@ Words used below:
    One host per line, exactly as you will type it on the command line (`#` starts a comment). The file must be owned by you and writable by nobody else, or the script refuses.
 2. **Mark the lab box** (the one manual command; never run it on a live-ring box):
    ```sh
-   ssh -i ~/.ssh/<lab key> admin@<lab-box-address> sudo install -o root -g root -m 0644 /dev/null /data/onemind/lab-ring
+   ssh -t -i ~/.ssh/<lab key> admin@<lab-box-address> sudo install -o root -g root -m 0644 /dev/null /data/onemind/lab-ring
    ```
    The marker lives on the box's data disk, so it survives OS updates. A factory reset removes it. Remove it by hand to take a box out of the lab ring: `sudo rm /data/onemind/lab-ring`.
 3. **Tell the script how to reach it** (in your shell profile, not in the repo):
    ```sh
-   export ONEMIND_LAB_SSH_KEY=~/.ssh/<lab key>     # ONEMIND_LAB_USER defaults to admin (needs sudo without a password)
+   export ONEMIND_LAB_SSH_KEY=~/.ssh/<lab key>     # ONEMIND_LAB_USER defaults to admin
    ```
+4. **sudo on the box.** The image gives `admin` sudo with its password. Run `scripts/lab-dev.sh` from a terminal: it asks once per run for that password, with echo off. It keeps the password only in its own memory and sends it as the first line of the encrypted SSH session's input, where the box hands it to `sudo -S` through a pipe. It never stores, logs, echoes or puts it on a command line. Press Enter without typing for a box whose admin has passwordless sudo. Without a terminal (an AI agent) nothing is asked, so only a passwordless-sudo box works: an agent never types your password.
 
 ## 1. Dashboard and design system against the lab box
 
@@ -62,20 +63,22 @@ The gateway was read for every check a proxied browser request meets. None was w
 |---|---|
 | Host header (WebAuthn relying party, app routing) | The proxy sends the box's own host (`changeOrigin`), so the box sees the same Host as its real dashboard. |
 | Sign-in cookies (`__Host-onemind_session`, `Secure`, `SameSite=Strict`, no `Domain`) | The browser keeps them for `localhost`. Chrome and Firefox accept `Secure` cookies on `http://localhost`. Safari: UNVERIFIED, use Chrome or Firefox. |
-| CSRF header (`OneMind-CSRF` must match the session's CSRF cookie) | The page reads the CSRF cookie on `localhost` and sends it, the same as on the box. |
+| CSRF header (`OneMind-CSRF` must match the session's CSRF cookie) | The page reads the CSRF cookie on `localhost` and sends it on every change, the same as on the box (`dashboard/src/lib/browserSession.ts`). |
+| A sign-in that lasts (72 hours without use, 30 days at most) | The dev page keeps no token. The cookies are the only sign-in, so they stay after a reload and in a new tab. They belong to the name `localhost`, not to a port: two dev servers for two boxes would replace each other's sign-in. Use a second browser profile for the second box. |
 | Origin must equal Host on websockets (machine console) and on `/mcp` | The dev server rewrites Origin to the box **only** when the request comes from its own page (Origin host = dev server host). Any other site's Origin passes through unchanged, so the gateway still refuses it. |
 | Rate limits per address | All requests come from your Mac's address, as with the real dashboard. |
 
 **One thing does not work through the dev server: passkeys.** A browser runs a passkey ceremony only for the page's own name, and the page is `localhost` while the box's relying party is the box's name. Sign in with your password (and authenticator code) in the dev page. For an approval or step-up that needs a passkey, use the box's real dashboard or the phone. This is the WebAuthn rule, not a gateway setting, so there is nothing to relax.
 
-## 2. Gateway (Python) and node daemon / CLI (Go) on the lab box
+## 2. Gateway (Python), node daemon / CLI (Go) and dashboard on the lab box
 
 ```sh
 scripts/lab-dev.sh status <lab-box-address>                  # read only: marker, arch, CA sha256, what runs (image or dev)
 scripts/lab-dev.sh sync   <lab-box-address> --core --dry-run # print the plan, change nothing
 scripts/lab-dev.sh sync   <lab-box-address> --core --yes     # gateway only (about 10 s)
 scripts/lab-dev.sh sync   <lab-box-address> --go --yes       # onemindd + onemind only
-scripts/lab-dev.sh sync   <lab-box-address> --yes            # both
+scripts/lab-dev.sh sync   <lab-box-address> --yes            # gateway and Go
+scripts/lab-dev.sh sync   <lab-box-address> --dashboard --yes # a fresh dashboard build on the box's own screen
 scripts/lab-dev.sh undo   <lab-box-address> --yes            # back to the image's own code
 ```
 Without `--yes` the script prints the plan and asks `y/N` at a terminal. Without a terminal (an AI agent) it refuses unless `--yes` is given. Agents: read the printed plan in the output.
@@ -90,12 +93,35 @@ Without `--yes` the script prints the plan and asks `y/N` at a terminal. Without
 - The dev CLI is `/data/onemind/dev/bin/onemind` on the box. The image's `/usr/bin/onemind` is untouched.
 - UNVERIFIED until the first real run: that AppArmor sees the bind-mounted binary by its `/usr/bin` path (it judges paths as the unit's own mount view shows them). If `onemindd` fails to start, look for `apparmor="DENIED"` in `sudo journalctl -k` and run `undo`.
 
+**What `sync --dashboard` does.** It runs `npm run build` in `dashboard/`, or takes an already built folder from `ONEMIND_LAB_DASHBOARD_DIST`. It refuses a build without `index.html` or with a link or special file in it. The build is copied to `/data/onemind/dev/dashboard`, owned by root, with files 0644 and folders 0755. The gateway's drop-in then adds `BindReadOnlyPaths=/data/onemind/dev/dashboard:/usr/lib/onemind/dashboard`, the gateway restarts and the script waits for `/healthz`.
+- Inside the gateway only, the dev build appears at the image's own dashboard path, so `ONEMIND_DASHBOARD_DIST` in `gateway.env` and the gateway's AppArmor rules stay as shipped. The gateway part and the dashboard part share the one drop-in; each sync writes it from what is in `/data/onemind/dev`, so pushing one keeps the other.
+- The box screen shows the new build at its next page load (sign out and in, or reload). The service worker is network-first for pages, so a reload gets the new build.
+- A fresh clone first needs `cd dashboard && npm ci` and `make -C sdk gen-code`. The build takes about 15 seconds on a Mac, and the copy is about 17 MB.
+
 **Undo.** `undo` removes every `90-onemind-lab-dev.conf` drop-in the script wrote, restarts those units on the image's code and deletes `/data/onemind/dev`. A reboot also returns to the image's code, because the drop-ins live in `/run` (the root filesystem is read-only, so `/etc/systemd` is not an option anyway).
+
+**Clearly marked, and gone after a reboot or update.** While `/data/onemind/dev` exists, every dashboard (the box's own screen, the sign-in page, any browser) shows an amber **DEV CODE** strip in the bottom-left corner naming the parts (gateway, daemon, dashboard). It reads the open `GET /v1/instance/dev-layer`, which only says whether that folder exists and which part folders it holds. At every boot, including the reboot after a RAUC update, `systemd-tmpfiles` deletes `/data/onemind/dev` (`usr/lib/tmpfiles.d/onemind-lab-dev.conf`), so no dev code is left behind and the strip goes away with it.
 
 **When the dev layer is not enough (build an image instead):**
 - a new or changed Python dependency (`core/uv.lock`) or native module;
-- a changed systemd unit, AppArmor profile, sandbox setting, file under `os/`, or the dashboard bundle the box serves (for UI, use the dev server above);
+- a changed systemd unit, AppArmor profile, sandbox setting, or file under `os/`;
 - anything about boot, updates or first boot.
+
+## 2b. Unlock a lab box for 8 hours (so an AI can run the loop)
+
+```sh
+scripts/lab-dev.sh unlock <lab-box-address>   # you, at a terminal: type the admin password once
+scripts/lab-dev.sh status <lab-box-address>   # shows "unlocked ... until <time>"
+scripts/lab-dev.sh lock   <lab-box-address>   # ends it at once
+```
+After `unlock`, every `lab-dev.sh` run for the next 8 hours, including an AI agent's run with no terminal, pushes without the password.
+- **How:** Debian's own sudo. The image's `/etc/sudoers.d/zz-onemind-lab-unlock` only includes `/run/onemind-lab-unlock`, which is empty and missing until you unlock. `unlock` writes one rule there: `admin ALL=(root) NOTAFTER=<now + 8 h> NOPASSWD: ALL`. It is root-owned and 0440, and `visudo` checks it before it goes live.
+- **How it ends:** sudo itself stops honouring the rule after 8 hours. `/run` is memory, so any reboot (including the one after a RAUC update) ends it. `lock` deletes it at once, even on a box whose marker was removed since.
+- **Where it works:** only on a box with the lab-ring marker, checked on the box. Only the person at a terminal can start it: without a terminal `unlock` refuses.
+- **The password** is used once for that sudo call and never stored, logged, echoed or put on a command line (see "sudo on the box" above).
+- **What you see:** the DEV strip on every dashboard says **LAB UNLOCKED until <time>**, read from `/run/onemind/lab-unlock.json` (the gateway shows only the end time, never the user).
+- **The log:** every change any run makes on the box (sync of each part, undo, unlock, lock) is appended to `/data/onemind/lab-dev.log` (root only), with the time, the account and how sudo was granted (`password`, `unlock` or `nopasswd`).
+- **The risk, plainly:** for those 8 hours, anything running as `admin` on the box can become root without a password. That is the point (an agent pushes for you), and it is why it works only on a marked lab box, lasts at most 8 hours, ends at reboot, shows on every screen and is logged.
 
 ## 3. The phone app in dev mode on the S24, against the lab box
 

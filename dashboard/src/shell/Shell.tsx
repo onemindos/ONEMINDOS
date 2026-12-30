@@ -11,8 +11,6 @@ import {
   Button,
   CommandPalette,
   FreshnessPill,
-  Icon,
-
   NotificationBell,
   PaletteTrigger,
   buildPaletteCommands,
@@ -20,15 +18,16 @@ import {
   pushRecentCommand,
   useOptionalCustomize,
   useToast,
-
   type NavItem,
   type PaletteCommand,
+  type ShellNotification,
 } from '@onemind/ui';
-import { countOpenAlerts, isServerId, mergeNotifications, SERVER_PREFIX } from '../data/notificationFeed';
+import { ALERT_PREFIX, answered, isServerId, mergeNotifications, SERVER_PREFIX } from '../data/notificationFeed';
 import { useNotificationFeed } from '../data/useNotificationFeed';
 import { useDownloadToasts } from '../data/useDownloadToasts';
+import { FilesApi } from '../files/api';
 import { useTipSearch } from '../data/useTipSearch';
-import { activityFrom, notificationsFrom, toActionSummary, toPaletteApp } from '../data/adapters';
+import { activityFrom, categorySlug, notificationsFrom, onBox, toActionSummary, toPaletteApp } from '../data/adapters';
 import { ActionJobs, jobsStackStyle } from './ActionJobs';
 import { useHub } from '../data/hub';
 import { useAppRequest } from './useAppRequest';
@@ -36,6 +35,7 @@ import { useRecordVisit } from '../data/homeRecent';
 import { homeLayoutStore, personList } from '../data/prefs';
 import { useKeymap } from './keys/useKeymap';
 import { DesktopShell, type DockApp } from './DesktopShell';
+import type { BarFacts } from './PreviewMenuBar';
 import { fleetCounts } from './StatusStrip';
 import { useLayoutMode, type LayoutMode } from './layoutMode';
 import { SpacesDesktopProvider, useSpacesDesktop } from './spacesDesktop';
@@ -46,16 +46,17 @@ import { QuickSettings } from './quick/QuickSettings';
 import { effectiveView, useViewChoice } from './quick/viewPref';
 import { brand } from '../brand.generated';
 import { useSignedIn } from '../session';
-import { navItems } from '../screens/registry';
+import { navItems, pageIdFor } from '../screens/registry';
 import { href, navId, toRoute } from './routes';
 import { decideState, meRetryDelay, roleOf, showsNav, viewFor, type View } from './roles';
 import { usePoll } from '../lib/hooks';
 import { useDisplayName } from '../data/homeMe';
-import { useIdleLock, useIdleLockPreference } from './lock/state';
+import { inKiosk, KIOSK_IDLE_MINUTES, requestNativeScreenLock, useIdleLock, useIdleLockPreference, useNativeIdle, onBoxScreen } from './lock/state';
 import { routeFor, StandaloneScreen } from './wm/ScreenRoutes';
 
 interface ShellApi {
   nav: NavItem[];
+  go: (href: string) => boolean;
   openPalette: () => void;
   /** Request an app action from anywhere, with the toasts; resolves to the action id. */
   requestApp: ReturnType<typeof useAppRequest>['requestApp'];
@@ -83,7 +84,7 @@ export function Shell({ children }: { children: ReactNode }) {
 
 function ShellContent({ children }: { children: ReactNode }) {
   const hub = useHub();
-  const { principal, account: signedInAccount, person, signOut, lock, mock, api: client } = useSignedIn();
+  const { principal, account: signedInAccount, person, token, leave, lock, waiting: waitingFor, mock, api: client } = useSignedIn();
   const navigate = useNavigate();
   const location = useLocation();
   const route = routeFor(location.pathname);
@@ -109,7 +110,7 @@ function ShellContent({ children }: { children: ReactNode }) {
   const openPalette = () => { if (!display) setPaletteOpen(true); };
   const spacesOn = spacesEnabled && layout === 'desktop';
   useEffect(() => {
-    if (!spacesOn && routeFor(location.pathname)?.screen.spacesOnly) navigate('/', { replace: true });
+    if (!spacesOn && routeFor(location.pathname)?.spacesOnly) navigate('/', { replace: true });
   }, [location.pathname, navigate, spacesOn]);
 
   // A wall display (the display screen) takes no shell shortcuts.
@@ -161,10 +162,15 @@ function ShellContent({ children }: { children: ReactNode }) {
   const pending = hub.actionList.filter((a) => a.state === 'awaiting_approval');
   const feed = useNotificationFeed();
   const toast = useToast();
-  // #693: a browser download that passed quarantine and reached Files shows once as a toast.
-  useDownloadToasts(feed.notifications, (t) => toast.show({ tone: 'ok', ...t }), () => navigate('/files'));
+  // #693, WO-98: a download that reached Files, is held or waits for room shows once as a message with its buttons.
+  const filesApi = useMemo(() => new FilesApi(token), [token]);
+  useDownloadToasts(mock ? undefined : feed.notifications, {
+    me: signedInAccount?.id ?? principal?.id, place: (id) => filesApi.downloadPlace(id), show: toast.show, dismiss: toast.dismiss,
+    // The same address again (a second "Show" while somebody browsed on) has to start again, so it is made different.
+    go: (to) => navigate(to === location.pathname + location.search ? `${to}&again=${Date.now()}` : to),
+  });
   const notifications = useMemo(
-    () => mergeNotifications(feed.notifications, feed.alerts, notificationsFrom(hub.actionList, nodes.map((n) => ({ ...n, status: hub.nodeStatus(n) })), hub.appName, read), read),
+    () => answered(mergeNotifications(feed.notifications, feed.alerts, notificationsFrom(hub.actionList, nodes.map((n) => ({ ...n, status: hub.nodeStatus(n) })), hub.appName, read), read), hub.actions.data, hub.actions.fetchedAt),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [feed.notifications, feed.alerts, hub.actionList, hub.nodes.data, hub.appName, read, hub.now - (hub.now % 10_000)],
   );
@@ -195,9 +201,10 @@ function ShellContent({ children }: { children: ReactNode }) {
         nodes: nodes.map((n) => ({ ...n, status: hub.nodeStatus(n) })),
         pending: pending.map((a) => toActionSummary(a, hub.appName)),
         canApprove: decideState(role, hub.canDecide) !== 'no',
+        appsHref: spacesOn ? '/spaces-apps' : null,
       }).filter((c) => paletteShows(c, view, role)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [hub.apps.data, hub.nodes.data, hub.actionList, hub.canDecide, view, role],
+    [hub.apps.data, hub.nodes.data, hub.actionList, hub.canDecide, view, role, spacesOn],
   );
   const runCommand = (c: PaletteCommand, heard?: string) => {
     setPaletteOpen(false);
@@ -219,7 +226,10 @@ function ShellContent({ children }: { children: ReactNode }) {
   // Route plain in-app links from ui components through the router (no reload).
   const onClickCapture = (e: MouseEvent<HTMLDivElement>) => {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-    const a = (e.target as HTMLElement).closest('a');
+    const target = e.target as HTMLElement;
+    // Let the tile consume the click synthesized when a long press ends.
+    if (e.detail > 0 && target.closest('[data-context-held]')) return;
+    const a = target.closest('a');
     if (!a || a.target || a.hasAttribute('download')) return;
     const raw = a.getAttribute('href') ?? '';
     if (raw === '#om-main' || raw.startsWith('#om')) return;
@@ -236,39 +246,45 @@ function ShellContent({ children }: { children: ReactNode }) {
   const boxName = hub.instance.data?.name ?? brand.shortName;
   const knownPerson = signedInAccount ?? me.data?.principal ?? principal;
   const canLock = knownPerson?.kind !== 'agent';
-  const lockNow = () => lock({ boxName, waiting, ...(displayName ? { person: displayName } : {}) });
-  const idle = useIdleLockPreference(knownPerson?.kind === 'person' ? knownPerson.id : undefined, role === 'owner');
-  useIdleLock(canLock && knownPerson ? idle : 0, lockNow);
+  const lockPage = () => lock({ boxName, waiting, ...(displayName ? { person: displayName } : {}) });
+  const switchPerson = () => lock({ boxName, waiting, ...(displayName ? { person: displayName } : {}), switching: true });
+  const preference = useIdleLockPreference(knownPerson?.kind === 'person' ? knownPerson.id : undefined, role === 'owner', true);
+  const idle = !preference && inKiosk() ? KIOSK_IDLE_MINUTES : preference;
+  const nativeIdle = useNativeIdle(preference, !!knownPerson && canLock && !mock && !token && (!waitingFor || waitingFor === 'screen_locked'));
+  const lockNow = () => {
+    if (!nativeIdle) return lockPage();
+    void requestNativeScreenLock().then((locked) => { if (!locked) lockPage(); }, lockPage);
+  };
+  useIdleLock(canLock && knownPerson && !waitingFor && !nativeIdle ? idle : 0, lockPage, !mock && !token && !waitingFor);
   const previewMenu = layout === 'desktop' && spacesOn;
-  const openAlerts = feed.alertsKnown && feed.alerts ? countOpenAlerts(feed.alerts) : undefined;
-  const attention = !mock && ((!hub.actions.error && waiting > 0) || (openAlerts ?? 0) > 0);
-  const attentionCount = !mock && hub.actions.data !== undefined && !hub.actions.error && openAlerts !== undefined
-    ? waiting + openAlerts : undefined;
-  const needsYouText = attentionCount === undefined ? 'Needs you' : attentionCount === 0 ? 'All fine' : `${attentionCount} need${attentionCount === 1 ? 's' : ''} you`;
-  const controlCentre = <QuickSettings role={role} view={view} viewChoice={viewChoice} onViewChoice={setViewChoice} triggerLabel={previewMenu ? 'Control centre' : undefined} />;
+  // A message about an alert or a request that stands under "Needs you" is not said twice.
+  const openIds = new Set((feed.alerts ?? []).filter(alert => alert.state === 'open').map(alert => alert.id));
+  const saidTwice = new Set(feed.notifications?.filter(item => item.alert_id && openIds.has(item.alert_id)).map(item => SERVER_PREFIX + item.id));
+  const pendingIds = new Set(pending.map(action => action.id));
+  const covered = new Set(notifications.filter(item => item.id.startsWith(ALERT_PREFIX) || saidTwice.has(item.id) || (item.actionId && pendingIds.has(item.actionId))).map(item => item.id));
+  const reportState = hub.freshness === 'stale' || hub.freshness === 'offline' ? hub.freshness : 'ready';
+  const openNotice = (n: ShellNotification) => {
+    markRead([n.id], true);
+    go(n.href);
+  };
+  const alertsHref = showsNav('alerts', view, role) ? href.alerts : undefined;
+  const menuBar: BarFacts | undefined = previewMenu ? {
+    viewChoice, onViewChoice: setViewChoice,
+    notices: { items: notifications, covered: mock ? new Set() : covered, state: reportState, ageSeconds: hub.ageS, alertsHref, onRetry: hub.reloadAll, onOpen: openNotice, onSetRead: markRead },
+  } : undefined;
+  const controlCentre = <QuickSettings role={role} view={view} viewChoice={viewChoice} onViewChoice={setViewChoice} />;
   const bell = (
     <NotificationBell
-      trigger={previewMenu ? {
-        label: attentionCount === 0 ? 'Needs you: all fine' : needsYouText,
-        content: <>
-          <span className="dsk-preview-needs-text">{needsYouText}</span>
-          <span className="dsk-preview-needs-compact" aria-hidden="true">
-            <Icon name="bell" size={16} />{attentionCount ? Math.min(attentionCount, 99) + (attentionCount > 99 ? '+' : '') : ''}
-          </span>
-        </>,
-      } : undefined}
       items={notifications}
       now={hub.now}
-      state={hub.freshness === 'stale' || hub.freshness === 'offline' ? hub.freshness : 'ready'}
+      state={reportState}
       ageSeconds={hub.ageS}
       onRetry={hub.reloadAll}
-      onOpen={(n) => {
-        markRead([n.id], true);
-        go(n.href);
-      }}
+      onOpen={openNotice}
       onSetRead={markRead}
       onReadAll={readAll}
       allHref={href.activity}
+      alertsHref={alertsHref}
       settingsHref={href.setting('notifications')}
     />
   );
@@ -289,12 +305,12 @@ function ShellContent({ children }: { children: ReactNode }) {
         Desktop view
       </Button>
       {canLock && <Button size="sm" variant="ghost" onClick={lockNow}>Lock now</Button>}
-      <Button size="sm" variant="ghost" onClick={signOut}>
+      <Button size="sm" variant="ghost" onClick={leave}>
         Sign out
       </Button>
     </>
   );
-  const api: ShellApi = { openPalette, requestApp, view, role, layout, nav };
+  const api: ShellApi = { openPalette, requestApp, view, role, layout, nav, go };
 
   if (display) return <ShellCtx.Provider value={api}>
     <main id="om-main"><StandaloneScreen load={display.load} /></main>
@@ -302,16 +318,16 @@ function ShellContent({ children }: { children: ReactNode }) {
 
   // Apps pinned on Home go in the dock (Home hides its own dock on the desktop).
   const pinnedIds = layout === 'desktop' ? (homeLayoutStore().load(person)?.pinned ?? []) : [];
-  const dockApp = (a: (typeof apps)[number]): DockApp => ({ id: a.id, name: a.name ?? a.id, icon: a.icon, href: a.installed ? href.manage(a.id) : href.app(a.id) });
+  const dockApp = (a: (typeof apps)[number]): DockApp => ({ id: a.id, name: a.name ?? a.id, icon: a.icon, category: categorySlug(a.category), href: onBox(a) ? href.manage(a.id) : href.app(a.id) });
   const pinned: DockApp[] = pinnedIds.flatMap((id) => {
     const a = apps.find((x) => x.id === id);
     return a ? [dockApp(a)] : [];
   });
-  const installedApps: DockApp[] = layout === 'desktop' ? apps.filter((a) => a.installed).map(dockApp) : [];
+  const installedApps: DockApp[] = layout === 'desktop' ? apps.filter(onBox).map(dockApp) : [];
   // The strip's counts: real answers only. Nothing is drawn before GET /v1/nodes and GET /v1/actions first answer.
   const fleet = hub.nodes.data ? fleetCounts(nodes.map((n) => hub.nodeStatus(n))) : undefined;
   const waitingKnown = hub.actions.data !== undefined ? waiting : undefined;
-  const machines = nav.some((n) => n.id === 'nodes') ? nodes.map((n) => ({ id: n.node_id, name: n.hostname, status: hub.nodeStatus(n) })) : [];
+  const machines = showsNav('nodes', view, role) ? nodes.map((n) => ({ id: n.node_id, name: n.hostname, status: hub.nodeStatus(n) })) : [];
   const waitingRequests = pending.map((a) => ({ id: a.id, type: a.type, appId: appIdOf(a.params) }));
   return (
     <ShellCtx.Provider value={api}>
@@ -324,9 +340,8 @@ function ShellContent({ children }: { children: ReactNode }) {
             current={navId(location.pathname)}
             status={status}
             bell={bell}
-            previewMenuBar={previewMenu}
+            menuBar={menuBar}
             controlCentre={controlCentre}
-            knownAttention={attention}
             canStop={role === 'owner' && !mock}
             pinned={pinned}
             apps={installedApps}
@@ -349,8 +364,9 @@ function ShellContent({ children }: { children: ReactNode }) {
             askOpen={spacesOn && askOpen}
             onAskClose={() => setAskOpen(false)}
             onConsoleView={() => setLayout('console')}
-            onSignOut={signOut}
+            onSignOut={leave}
             onLock={canLock ? lockNow : undefined}
+            onSwitchPerson={canLock && !onBoxScreen() ? switchPerson : undefined}
           >
             {children}
           </DesktopShell>
@@ -389,7 +405,7 @@ function appIdOf(params: unknown): string | undefined {
 export function paletteShows(c: PaletteCommand, view: View, role?: string | null): boolean {
   if (!c.href) return true;
   const to = toRoute(c.href);
-  return to === undefined || showsNav(navId(to.split('?')[0] ?? '/'), view, role);
+  return to === undefined || showsNav(pageIdFor(to.split('?')[0] ?? '/'), view, role);
 }
 
 /** Activity entries are needed by Home and Activity; computed once per actions answer. */

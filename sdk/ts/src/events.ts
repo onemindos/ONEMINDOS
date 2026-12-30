@@ -26,12 +26,14 @@ export interface SubscribeOptions {
   signal?: AbortSignal;
   /** Reconnect when no byte arrives for this long (default 45 000 ms). */
   silenceMs?: number;
+  /** Reports the first bytes of a connection and the start of each reconnect. */
+  onConnectionState?: (state: "connected" | "reconnecting") => void;
   /** Replace the fetch-based reader (React Native, tests). Yields raw text chunks. */
   transport?: (url: string, headers: Record<string, string>, signal: AbortSignal) => AsyncIterable<string>;
 }
 
 export class EventsApi {
-  constructor(private readonly om: OneMind, private readonly fixedBearer = false) {}
+  constructor(private readonly om: OneMind, private readonly signIn?: string) {}
 
   /**
    * Calls onEvent for each event until the signal aborts or onEvent throws. A 401/403/404 rejects
@@ -39,9 +41,9 @@ export class EventsApi {
    */
   async subscribe(opts: SubscribeOptions, onEvent: (e: OneMindEvent) => void | Promise<void>): Promise<void> {
     // The dashboard's ordinary live subscription can share one feed. An explicit replay,
-    // server-side type selector or caller-supplied transport retains its original semantics.
-    if (this.fixedBearer && canShareEvents() && !opts.types?.length && opts.sinceId === undefined &&
-        !opts.transport && opts.silenceMs === undefined) {
+    // server-side selector, connection observer or caller-supplied transport uses its own feed.
+    if (this.signIn && canShareEvents() && !opts.types?.length && opts.sinceId === undefined &&
+        !opts.transport && opts.silenceMs === undefined && !opts.onConnectionState) {
       return this.subscribeShared(opts, onEvent);
     }
     return this.read(opts, onEvent);
@@ -53,14 +55,14 @@ export class EventsApi {
     return this.read(opts, onEvent, undefined, "/v1/me/dashboard-card/events");
   }
 
-  /** Subscribe to the browser's single live feed for this hub and bearer session. */
+  /** Subscribe to the browser's single live feed for this hub and this one sign-in (a fixed token, or `feedKey`). */
   async subscribeShared(opts: SharedEventOptions, onEvent: (e: OneMindEvent) => void | Promise<void>): Promise<void> {
     if (opts.signal?.aborted) return;
-    if (!this.fixedBearer) {
-      throw new OneMindError(0, "stream_unavailable", "Shared events require the current session's fixed bearer token");
+    if (!this.signIn) {
+      throw new OneMindError(0, "stream_unavailable", "Shared events require the current session's fixed bearer token or feedKey");
     }
     const headers = await this.om.authHeader();
-    return sharedEvents(this.om.baseUrl, headers.Authorization!, opts,
+    return sharedEvents(this.om.baseUrl, this.signIn, opts,
       (signal, sinceId, emit) => this.read({ signal, sinceId }, emit, headers), onEvent);
   }
 
@@ -82,6 +84,7 @@ export class EventsApi {
         if (!(e instanceof OneMindError)) throw e; // thrown by onEvent: stop
       }
       if (opts.signal?.aborted) return;
+      opts.onConnectionState?.("reconnecting");
       let wake: (() => void) | undefined;
       const aborted = new Promise<void>(resolve => { wake = resolve; });
       opts.signal?.addEventListener("abort", wake!, { once: true });
@@ -119,8 +122,13 @@ export class EventsApi {
       alive();
       const chunks = opts.transport ? opts.transport(url, headers, ctrl.signal) : this.fetchChunks(url, headers, ctrl.signal);
       let buf = "";
+      let connected = false;
       for await (const chunk of chunks) {
         alive();
+        if (!connected && chunk && !opts.signal?.aborted) {
+          connected = true;
+          opts.onConnectionState?.("connected");
+        }
         buf += chunk;
         let i: number;
         while ((i = buf.search(/\r?\n\r?\n/)) >= 0) {

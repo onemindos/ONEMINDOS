@@ -16,8 +16,8 @@
 #            compared with the nightly's (promote.py digests-match), then the channel (targets first, timestamp last).
 # Publishing needs the same switch as the nightly: the online keys, the channel's committed root.json,
 # vars.ONEMIND_SECURITY_PUBLISH == "true" and dry_run unticked. Never runs on a PR. No RAUC key is read anywhere here.
-# The phone app has its own workflow, release-android.yml. The 6-hourly timestamp job in security-nightly.yml keeps
-# every published channel fresh, this one included.
+# The phone app has its own workflow, release-android.yml. The timestamp job in security-nightly.yml renews
+# every published channel, this one included, every 3 hours, best effort.
 name: release
 
 on:
@@ -42,6 +42,7 @@ permissions:
 concurrency:
   group: security-channel          # one writer for every channel: the nightly, its timestamp job and promotions
   cancel-in-progress: false
+  queue: max
 
 jobs:
   gate:

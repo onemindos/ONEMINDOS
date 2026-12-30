@@ -1,0 +1,129 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+import Site from '../../layouts/Site.astro';
+import { features } from '../../data/features';
+import { fields } from '../../data/fields';
+import { fieldVideos, founderUrl } from '../../data/experience.mjs';
+import { PRODUCT_NAME } from '../../brand.mjs';
+import { stateLabel } from '../../data/status';
+import Screen from '../../components/Screen.astro';
+import Illustration from '../../components/Illustration.astro';
+
+export function getStaticPaths() {
+  return fields.map((field, i) => ({ params: { slug: field.slug }, props: { field, next: fields[(i+1)%fields.length] } }));
+}
+const { field, next } = Astro.props;
+const video = fieldVideos[field.slug];
+const base = import.meta.env.BASE_URL;
+---
+<Site title={field.name} description={field.lead} current="fields">
+  <article>
+    <section class="hero">
+      <div class="wrap">
+        <div class="hero-copy">
+          <a href={base + 'fields/'}>All fields</a>
+          <h1 class="display">{field.name}</h1>
+          <p class="lede">{field.lead}</p>
+          <a class="btn btn-act" href="#example">{field.headline}</a>
+        </div>
+        <div class="illustration">
+          {video?.src ? (
+            <video controls playsinline preload="none"
+              aria-label={field.name} crossorigin={video.captions ? 'anonymous' : undefined}>
+              <source src={video.src} />
+              {video.captions && <track kind="captions" src={video.captions} srclang="en" label="English" />}
+            </video>
+          ) : field.slug === 'agriculture' ? <Illustration scene="grower" eager /> :
+            field.slug === 'home-education' ? <Screen name="approvals" eager /> :
+            field.slug === 'defense' ? <Screen name="overview" eager /> :
+            <Screen name="market" eager />}
+        </div>
+      </div>
+    </section>
+    <section class="sec sec-stone" id="example">
+      <div class="wrap field-steps">
+        <div class="stack">
+          <h2 class="display">{field.example}</h2>
+          <p class="sub">{PRODUCT_NAME} developer build</p>
+          {field.slug === 'agriculture' && <Screen name="greenhouse" />}
+        </div>
+        <ol>
+          {field.steps.map(([title, state, text])=>(
+            <li data-state={state}><span>{stateLabel[state]}</span><h3>{title}</h3><p>{text}</p></li>
+          ))}
+        </ol>
+      </div>
+      <nav class="wrap in-use" aria-label="Features in this example">
+        <strong>Features in this example</strong>
+        {field.features.map(id => <a href={base + 'features/' + id + '/'}>{features[id].name}</a>)}
+      </nav>
+    </section>
+    <section class="sec">
+      <div class="wrap field-steps">
+        <div class="stack">
+          <p class="eyebrow">Example workflow</p>
+          <h2 class="display">{field.headline}</h2>
+        </div>
+        <div class="stack">
+          <p class="eyebrow">What we’re building</p>
+          <p class="lede">{field.work}</p>
+          <nav aria-label="Related resources">
+            {field.links.map(([label,path])=><a href={base + path}>{label}</a>)}
+          </nav>
+        </div>
+      </div>
+    </section>
+    <section class="sec sec-stone">
+      <div class="wrap field-steps">
+        <div class="stack">
+          <h2 class="display">{field.ask}</h2>
+          <div class="actions">
+            <a class="btn btn-act" href={base + 'contact/'}>Work with us</a>
+            <a class="btn btn-line" href={founderUrl}>Meet the founder</a>
+          </div>
+        </div>
+        <a class="next" href={base + 'fields/' + next.slug + '/'}>
+          <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d={next.icon}/></svg>
+          <span>Next field<strong>{next.name}</strong></span>
+        </a>
+      </div>
+    </section>
+  </article>
+</Site>
+<style>
+  .hero {padding-block:1rem}
+  .illustration {width:100%; min-width:0}
+  video { width: 100%; aspect-ratio: 16/9; }
+  .hero-copy > a:first-child, nav a, li span { color: var(--accent); }
+  .hero-copy > a:first-child { min-height: 44px; display: inline-flex; align-items: center; }
+  li span { display: block; font: 500 .92rem/1.45 var(--body); margin-bottom: .4rem; }
+  .hero-copy { container-type: inline-size; grid-template-columns: minmax(0,1fr); }
+  h1.display { font-size: min(11cqi, clamp(2.2rem, 6.1vw, 5rem)); }
+  .hero .wrap { padding-block: 2rem; }
+  .hero .btn { line-height: 1.35; border-radius: 1.4rem; }
+  .field-steps { display: grid; gap: clamp(2rem,5vw,5rem); align-items: center; }
+  .stack { gap: 1.4rem; }
+  section { scroll-margin-top: 4.5rem; }
+  ol { list-style: none; margin: 0; padding: 0; counter-reset: step; }
+  li { padding: 1.5rem 0 1.5rem 3.3rem; border-top: 1px solid var(--line); position: relative; }
+  li::before { counter-increment: step; content: counter(step,decimal-leading-zero); position: absolute; left: 0; color: var(--accent); font: 500 1.2rem var(--body); }
+  h3, strong { font: 700 1.65rem/1.1 var(--display); margin-bottom: .5rem; }
+  li p { color: var(--soft); }
+  nav { display: flex; flex-wrap: wrap; gap: .2rem 1.5rem; }
+  .in-use { margin-top: 2.5rem; padding-top: 1.4rem; border-top: 1px solid var(--line); align-items: center; }
+  .in-use strong { font-size: 1.05rem; margin: 0 auto 0 0; }
+  nav a { display: inline-flex; align-items: center; min-height: 44px; }
+  .next { display: grid; grid-template-columns: 3.5rem minmax(0, 1fr); gap: .8rem; align-items: center; color: var(--accent); text-decoration: none; }
+  strong { color: var(--text); display: block; margin: .4rem 0 0; overflow-wrap: anywhere; font-size: clamp(1.25rem,2.2vw,1.9rem); }
+  .next:hover strong { color: var(--accent); }
+  @media (max-width: 899px) {
+    .illustration { width: min(100%,30rem); justify-self: center; }
+    .field-steps { grid-template-columns: minmax(0,1fr); }
+  }
+  @media (min-width: 900px) {
+    .hero .wrap { min-height: min(60svh,38rem); grid-template-columns: minmax(0,.85fr) minmax(0,1.15fr); gap: 1rem; }
+    .hero h1 { font-size: min(11cqi, clamp(2.5rem,5.6vw,5rem)); line-height: 1.02; }
+    .field-steps { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    #example .stack { position: sticky; top: 5.5rem; align-self: start; }
+  }
+</style>

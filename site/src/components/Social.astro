@@ -1,0 +1,51 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+import brand from '../brand.mjs';
+import Icons from './Icons.astro';
+interface Props {
+  title: string;
+  description: string;
+  home?: boolean;
+  noindex?: boolean;
+  post?: { headline: string; date: Date; author: string };
+}
+const { title, description, home, noindex, post } = Astro.props;
+const url = (path: string) => new URL(import.meta.env.BASE_URL + path, Astro.site).href;
+const canonical = new URL(Astro.url.pathname, Astro.site).href;
+const alt = brand.name + ' · ' + brand.tagline + '. Developer preview with a desktop hub by a window.';
+const publisher = {
+  '@type': 'Organization', '@id': url('#publisher'), name: brand.shortName, logo: url('apple-touch-icon.png'),
+};
+const schema = home ? {
+  '@type': 'WebSite', name: brand.name, url: canonical, description, publisher,
+} : post && {
+  '@type': 'BlogPosting', headline: post.headline, url: canonical, mainEntityOfPage: canonical,
+  description, datePublished: post.date.toISOString(), image: url('social.png'),
+  author: { '@type': 'Organization', name: post.author }, publisher,
+};
+---
+<title>{title}</title>
+<meta name="description" content={description} />
+{noindex && <meta name="robots" content="noindex" />}
+<link rel="canonical" href={canonical} />
+<Icons />
+<meta name="theme-color" content={brand.themeColor} />
+<meta property="og:type" content={post ? 'article' : 'website'} />
+{post && <meta property="article:published_time" content={post.date.toISOString()} />}
+<meta property="og:url" content={canonical} />
+<meta property="og:site_name" content={brand.name} />
+<meta property="og:title" content={title} />
+<meta property="og:description" content={description} />
+<meta property="og:image" content={url('social.png')} />
+<meta property="og:image:alt" content={alt} />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content={title} />
+<meta name="twitter:description" content={description} />
+<meta name="twitter:image" content={url('social.png')} />
+<meta name="twitter:image:alt" content={alt} />
+<link rel="alternate" type="application/rss+xml" title={brand.name + ' Blog'} href={url('rss.xml')} />
+{schema && !noindex && <script type="application/ld+json" set:html={
+  JSON.stringify({ '@context': 'https://schema.org', ...schema }).replaceAll('<', '\\u003c')
+} />}

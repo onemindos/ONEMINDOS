@@ -66,17 +66,22 @@ export interface SummaryInput {
   offlineNodes: number;
   unhealthyApps: number;
   hubLive: boolean;
+  /** The hub answers, but a list is long overdue. */
+  late?: boolean;
+  /** A list has not loaded, so nothing here may say that everything runs. */
+  missing?: boolean;
 }
 
 /** One calm line: what needs the person first, then what is not fine, else "all running". */
 export function summaryLine(s: SummaryInput): string {
-  if (!s.hubLive) return 'The hub is not answering. Everything below is its last known state.';
+  if (!s.hubLive) return `The hub is ${s.late ? 'slow to answer' : 'not answering'}. Everything below is its last known state.`;
   const parts: string[] = [];
   if (s.waiting) parts.push(`${s.waiting} ${s.waiting === 1 ? 'request needs' : 'requests need'} your decision`);
   if (s.unhealthyApps) parts.push(`${s.unhealthyApps} ${s.unhealthyApps === 1 ? 'app is' : 'apps are'} unhealthy`);
   // "1 stale and 1 offline node": the noun agrees with the last number said.
   const nodeBits = [s.staleNodes && `${s.staleNodes} stale`, s.offlineNodes && `${s.offlineNodes} offline`].filter(Boolean);
   if (nodeBits.length) parts.push(`${nodeBits.join(' and ')} ${(s.offlineNodes || s.staleNodes) === 1 ? 'node' : 'nodes'}`);
+  if (s.missing) parts.push('some of Home has not loaded yet');
   if (!parts.length) return 'Everything is running. Nothing needs you.';
   const [first, ...rest] = parts;
   const head = first!.charAt(0).toUpperCase() + first!.slice(1);

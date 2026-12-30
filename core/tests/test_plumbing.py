@@ -370,7 +370,7 @@ def test_publish_event_reaches_real_nats(settings, clock, executor):
     import threading
     import time
 
-    import nats
+    from onemind_core.bus import connect  # its flush() returns only once the SUB is live
 
     url = os.environ.get("ONEMIND_TEST_NATS_URL")
     if not url:
@@ -379,7 +379,7 @@ def test_publish_event_reaches_real_nats(settings, clock, executor):
     ready, stop = threading.Event(), threading.Event()
 
     async def side_channel():
-        nc = await nats.connect(url)
+        nc = await connect(url)
 
         async def on_event(msg):
             received.append(msg.data)

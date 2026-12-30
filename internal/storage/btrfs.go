@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,9 +24,34 @@ const (
 	StateProtected   State = "protected"   // every chunk has two or more copies on different disks
 	StateUnprotected State = "unprotected" // one copy only (single or dup): a disk failure loses data
 	StateDegraded    State = "degraded"    // a member is missing, or chunks written while degraded need repair
-	StateUnavailable State = "unavailable" // nothing mounted at the path, or not btrfs
+	StateUnavailable State = "unavailable" // missing mount or unexpected filesystem
+	StateExt4        State = "ext4"        // writable /data on a plain ext4 image
 	StateUnsupported State = "unsupported" // raid5/raid6: never offered, needs the owner's attention
 )
+
+// BtrfsMounted keeps plain ext4 out of mirror plans and the operations journal.
+func (m *Mirror) BtrfsMounted() bool {
+	return m.State != StateUnavailable && m.State != StateExt4
+}
+
+// Only images built for ext4 should accept it. The assembler stamps the
+// board in the read-only image. Missing or unknown boards fail closed.
+func (c *Collector) expectsExt4() bool {
+	data, err := os.ReadFile(c.OSRelease)
+	if err != nil {
+		return false
+	}
+	for line := range strings.SplitSeq(string(data), "\n") {
+		if board, ok := strings.CutPrefix(line, "ONEMIND_BOARD="); ok {
+			switch strings.Trim(board, "\"") {
+			case "arm64-efi", "rpi5", "jetson-orin", "vm", "vm-do", "cloud", "cloud-aws", "cloud-azure", "cloud-gcp", "cloud-hetzner":
+				return true
+			}
+			return false
+		}
+	}
+	return false
+}
 
 // Member is one device of the btrfs filesystem.
 type Member struct {
@@ -95,10 +121,10 @@ func (c *Collector) MirrorStatus(ctx context.Context, mount string) (*Mirror, er
 		m.State, m.Reasons = StateUnavailable, []string{"nothing is mounted at " + mount}
 		return m, nil
 	}
-	if err := parseFindmnt(out, m); err != nil {
+	if err := c.parseFindmnt(out, m); err != nil {
 		return nil, err
 	}
-	if m.State == StateUnavailable {
+	if !m.BtrfsMounted() {
 		return m, nil
 	}
 	for _, step := range []struct {
@@ -134,7 +160,7 @@ func (c *Collector) MirrorStatus(ctx context.Context, mount string) (*Mirror, er
 	return m, nil
 }
 
-func parseFindmnt(data []byte, m *Mirror) error {
+func (c *Collector) parseFindmnt(data []byte, m *Mirror) error {
 	var doc struct {
 		Filesystems []struct {
 			Source, FSType, Options, UUID string
@@ -142,6 +168,15 @@ func parseFindmnt(data []byte, m *Mirror) error {
 	}
 	if err := json.Unmarshal(data, &doc); err != nil {
 		return fmt.Errorf("findmnt JSON: %w", err)
+	}
+	if len(doc.Filesystems) == 1 && doc.Filesystems[0].FSType == "ext4" && m.Mount == "/data" {
+		f := doc.Filesystems[0]
+		opts := strings.Split(f.Options, ",")
+		if slices.Contains(opts, "rw") && !slices.Contains(opts, "ro") && c.expectsExt4() {
+			m.Source, m.UUID, m.MountOptions = f.Source, f.UUID, opts
+			m.State, m.Reasons = StateExt4, []string{"plain ext4 without btrfs snapshots or mirroring"}
+			return nil
+		}
 	}
 	if len(doc.Filesystems) == 0 || doc.Filesystems[0].FSType != "btrfs" {
 		m.State, m.Reasons = StateUnavailable, []string{m.Mount + " is not a btrfs filesystem"}

@@ -14,7 +14,7 @@ const MAP_SLOT = 1; // zero-based: second, after Home
  * Until the Map screen is registered, the dock still links slot 2 to /map (the router sends an unknown path back to
  * the desktop, so the link is harmless). Once a `map` screen exists its own nav item, title and role gate win.
  */
-export const MAP_PLACEHOLDER: NavItem = { id: 'map', label: 'Map', href: MAP_PATH, icon: 'network' };
+export const MAP_PLACEHOLDER: NavItem = { id: 'map', label: 'OneMap', href: MAP_PATH, icon: 'network' };
 
 /** Pinned apps that stay beside the run bar; the rest move into "More". */
 export const APPS_BESIDE_RUN_BAR = 2;

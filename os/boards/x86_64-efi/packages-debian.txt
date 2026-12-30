@@ -20,7 +20,20 @@ labwc xdg-desktop-portal xdg-desktop-portal-wlr waybar fuzzel mako-notifier gree
 # 68 packages, about 63 MiB installed. The image build re-checks the binaries (post-install.sh).
 thunar thunar-archive-plugin tumbler ffmpegthumbnailer xarchiver xfconf gvfs gvfs-backends gvfs-daemons gvfs-fuse
 glib-networking libglib2.0-bin libnss-mdns shared-mime-info desktop-file-utils xdg-utils xdg-desktop-portal-gtk
+# GIO desktop-entry catalogue for OneMind Apps. The sign-in screen below also supplies Python GI and GTK.
+gir1.2-glib-2.0
 adwaita-icon-theme unzip zip 7zip foot
+# What a double-click opens (WO-119; etc/xdg/mimeapps.list says which kind goes where): Ristretto for pictures, with the
+# gdk-pixbuf loaders for an iPhone's HEIC (heif-gdk-pixbuf, AVIF too) and for WebP, which it only suggests; Mousepad for
+# text; mpv for film and sound. PDF stays with Chromium (evince would add 20 packages for the same). notify-send,
+# from the small Wayland tools below, says when the box has no program for an office file. None of them brings a service.
+# Measured from the trixie package index, on top of the lists here: these five add 23 packages, 29.3 MB installed,
+# 5.1 MB as packages.
+ristretto heif-gdk-pixbuf webp-pixbuf-loader mousepad mpv
+# The bar's icons (vendored Phosphor SVGs, waybar image modules) and every SVG icon GTK draws are read through the
+# gdk-pixbuf SVG loader, which librsvg2-common ships. It is only a Recommends of GTK and the icon theme, and Recommends
+# are off, so without it the bar drew no icons on the Latitude 5540 (issue #2340). The build checks the loader.
+librsvg2-common
 # I17: the screen that blanks, wakes and remembers monitors. All seven are small Wayland tools (measured 1.9 MB with
 # --no-install-recommends; Recommends turned that into 425 MB, and the image's apt config keeps Recommends off,
 # os/rootfs/sources/configure-apt.sh): kanshi (monitor profiles on hot-plug), wlr-randr (modes and rotation, and the
@@ -28,14 +41,37 @@ adwaita-icon-theme unzip zip 7zip foot
 # wl-clipboard (the clipboard) and grim (screenshots, for the first-boot check). Settings: GET and PUT
 # /v1/system/display; the session runs them (onemind-display.service).
 brightnessctl grim kanshi swayidle wl-clipboard wlopm wlr-randr
+# WO-75: wlrctl (MIT, 0.1 MB, no service) brings a window of the browser, terminal or file manager to the front when
+# OneMind's dock on the box's own screen asks for a program that is already open (onemind-desktop program-request).
+wlrctl
 # Worklist 60: the screen lock. swaylock (Debian, MIT) draws the lock over labwc (ext-session-lock-v1) when swayidle's
 # timer fires or an owner locks the screen; its PAM file (etc/pam.d/swaylock) checks the typed password with the
 # gateway (pam_exec, libpam-modules, already on the image), so the owner's own OneMind password unlocks it.
 swaylock
+# WO-72: the sign-in screen that shows first (swaylock is its fallback; it cannot draw words or ask for a name). It is
+# our own program on the same session lock, through Debian's GTK 3 binding for it. libgtk-session-lock0 is named here
+# because the binding's package does not depend on it. From the trixie package index, on top of this image's lists:
+# 10 packages, 2.2 MB on the box, 0.5 MB in the update file (GTK 3, python3 and python3-gi are already here). None starts
+# a service.
+gir1.2-gtk-3.0 gir1.2-gtksessionlock-0.1 libgtk-session-lock0 python3-gi
 # I13: offline spoken alerts (`onemind say`, internal/say). espeak-ng with its voice data is 27.8 MB measured (research
 # DEBIAN-PACKAGES.md row 11, not 3.8); the sound goes out through PipeWire's pw-cat (audio line below). Debian's "piper" is a gaming-mouse
 # tool, not speech, and speech-dispatcher (28.5 MB) is skipped on purpose: espeak-ng is called directly.
 espeak-ng
+# Typefaces, so every name on the box's screen can be read. Inter is OneMind's own (the bar, launcher, messages and GTK
+# programs name it), JetBrains Mono is the terminal's, Noto Core covers the world's scripts, Noto Color Emoji the emoji,
+# Unifont Chinese, Japanese and Korean (2 MB, where fonts-noto-cjk is 90 MB), Liberation keeps office papers' layout.
+fonts-inter fonts-jetbrains-mono fonts-liberation fonts-noto-color-emoji fonts-noto-core fonts-unifont
+# Small Wayland tools, present but not wired: nothing starts them and no key opens them until their own work lands.
+# One exception: notify-send. onemind-no-office says with it that the box has no program for an office file (WO-119),
+# onemind-desktop that OneMind's window did not open because the screen could not be locked first.
+# slurp picks a part of the screen, swappy marks a picture up, wf-recorder records, cliphist keeps what was copied,
+# wlsunset warms the colours, wob draws a level bar, notify-send (libnotify-bin) sends a message from a script and
+# xdg-user-dirs names the usual folders (post-install.sh masks its login start).
+# Left out on purpose: wdisplays (changes the screens past the gateway; the Display page uses kanshi and wlr-randr),
+# xdg-terminal-exec (one more way to open a terminal) and lxpolkit (needs polkitd, which first-boot check F24 forbids).
+# Measured from the trixie package index: these 14 add 22 packages, 126 MB installed, about 35 MB in the update file.
+cliphist libnotify-bin slurp swappy wf-recorder wlsunset wob xdg-user-dirs
 # Audio and Bluetooth for a box with its own screen (Step 3, issue #786 streamed desktop apps; the kiosk is
 # onemind-kiosk.service). Cloud boards and the other server boards never get these. Same list as rpi5.
 # PipeWire (sound server for the screen session and streamed apps; pipewire-pulse speaks the PulseAudio protocol that

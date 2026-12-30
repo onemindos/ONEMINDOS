@@ -7,6 +7,7 @@ import { App } from '../App';
 import { DEMO_TOKENS } from '../api/fixtures';
 import { MockApi } from '../api/mock';
 import { SessionProvider } from '../session';
+import { withClassicDesktop } from '../test/spacesHub';
 
 type Tip = components['schemas']['TipView'];
 
@@ -63,7 +64,7 @@ function mount(route: string, tip = market, packed = true) {
         return Response.json({ error: 'not_found', message: 'Route missing' }, { status: 404 });
     }
   });
-  vi.stubGlobal('fetch', fetch);
+  vi.stubGlobal('fetch', withClassicDesktop(fetch));
   window.sessionStorage.setItem('onemind.token', 'owner-demo');
   const user = userEvent.setup();
   render(<MemoryRouter initialEntries={[route]}><SessionProvider deps={{

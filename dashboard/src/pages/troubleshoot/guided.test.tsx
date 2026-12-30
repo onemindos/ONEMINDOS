@@ -18,7 +18,7 @@ const bundle = {
   nodes: privateValues, redaction: { rules: ['email'], found: { email: 2 } }, future_field: privateValues,
 };
 
-function mount(token = 'owner-demo', version = '0.1.0') {
+function mount(token = 'owner-demo', version = '0.1.0', storage = { state: 'critical', summary: privateValues[1] }) {
   let state = 'awaiting_approval';
   const action = () => ({ id: 'request-1', type: 'app.restart', state, params: { app_id: 'notes' },
     expires_at: '2099-01-01T00:00:00Z', plan_sha256: 'plan-a' });
@@ -30,7 +30,7 @@ function mount(token = 'owner-demo', version = '0.1.0') {
     const data = (() => {
       switch (path) {
         case '/v1/status':
-          return Object.fromEntries(keys.map(k => [k, { state: k === 'storage' ? 'critical' : k === 'mesh' ? 'unknown' : 'ok', summary: privateValues[1] }]));
+          return Object.fromEntries(keys.map(k => [k, k === 'storage' ? storage : { state: k === 'mesh' ? 'unknown' : 'ok', summary: privateValues[1] }]));
         case '/v1/alerts': return [{ id: 'alert-1', title: 'Notes needs a restart', state: 'open', fix: { type: 'app.restart' } }];
         case '/v1/alerts/alert-1/fix':
         case '/v1/actions/request-1': return action();
@@ -55,6 +55,15 @@ function mount(token = 'owner-demo', version = '0.1.0') {
 }
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+it('shows the healthy ext4 note outside the list of problems', async () => {
+  const summary = 'The data disk uses ext4. Btrfs snapshots and mirroring are unavailable.';
+  mount('owner-demo', '0.1.0', { state: 'ok', summary });
+  const note = await screen.findByText('Storage: ' + summary);
+  expect(note).toBeVisible();
+  expect(note.closest('li')).toBeNull();
+  expect(screen.queryByText(/storage: critical/i)).toBeNull();
+});
 
 it('files one fix, shows its pending action, and tracks actual progress after the human approves', async () => {
   const sign = vi.spyOn(credentials, 'getPasskey').mockResolvedValue({ id: 'signed-test-assertion' });

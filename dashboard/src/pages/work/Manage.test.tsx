@@ -7,6 +7,7 @@ import { App } from '../../App';
 import { DEMO_TOKENS } from '../../api/fixtures';
 import { MockApi } from '../../api/mock';
 import { SessionProvider } from '../../session';
+import { withClassicDesktop } from '../../test/spacesHub';
 
 const task = { id: 'tsk_1', project_id: 'prj_1', revision: 3, title: 'Pay rent', body: '', status: 'todo', priority: 4, labels: [], assignee: null,
   due_at: null, section_id: null, repeat: null, dependencies: [], updated_at: '2026-11-25T15:00:00Z' };
@@ -16,7 +17,7 @@ type Call = { method: string; path: string; body: Record<string, unknown> | unde
 function mount(extra?: (c: Call) => Response | undefined, tasks: () => unknown[] = () => [task], reads?: Call[]) {
   const calls: Call[] = [];
   const projects = [{ id: 'prj_1', name: 'Home', ai_access: 'none' }];
-  vi.stubGlobal('fetch', vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+  vi.stubGlobal('fetch', withClassicDesktop(vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const u = new URL(String(url));
     const c: Call = { method: init?.method ?? 'GET', path: u.pathname, body: init?.body ? JSON.parse(String(init.body)) : undefined, headers: new Headers(init?.headers) };
     if (c.method !== 'GET') calls.push(c); else reads?.push(c);
@@ -29,7 +30,7 @@ function mount(extra?: (c: Call) => Response | undefined, tasks: () => unknown[]
     if (c.method === 'PATCH' && c.path === '/v1/work/projects/prj_1') return json({ id: 'prj_1', ...c.body });
     if (c.method === 'DELETE') return new Response(null, { status: 204 });
     return json({ error: 'not_found', message: c.path }, 404);
-  }));
+  })));
   window.sessionStorage.setItem('onemind.token', 'owner-demo');
   render(<MemoryRouter initialEntries={['/work']}><SessionProvider deps={{ mock: false, makeApi: () => new MockApi('owner-demo'), knownPrincipal: () => DEMO_TOKENS['owner-demo'] }}><App mock={false} /></SessionProvider></MemoryRouter>);
   return calls;

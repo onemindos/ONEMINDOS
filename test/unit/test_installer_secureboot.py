@@ -2,7 +2,8 @@
 """USB installer Secure Boot enrolment (Lane S part S-F; CRITERIA-INSTALLER.md section 4): signature lists, the
 setup-mode writes in order, read-back checks, putting variables back when a write fails, and the menu question.
 A refused write cannot happen under OVMF, so this file is where that rule is held (criteria section 4)."""
-import base64, datetime, hashlib, os, struct, subprocess, sys, tempfile, unittest, uuid
+import base64, datetime, hashlib, os, shutil, struct, subprocess, sys, tempfile, unittest, uuid
+from pathlib import Path
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -25,7 +26,10 @@ class Fw(sb.Efivars):
     """An edk2-like firmware in memory: in setup mode it takes unsigned writes of PK, KEK, db and dbx; writing PK
     ends setup mode; an empty payload deletes. refuse={name: n}: the n-th write of that name fails (n=1 first)."""
 
-    def __init__(self, setup=True, secure=0, defaults=True, refuse=None, drop=None):
+    def __init__(self, setup=True, secure=0, defaults=True, refuse=None, drop=None, self_signed_pk=False):
+        # self_signed_pk: edk2 built with PcdRequireSelfSignedPk=TRUE (Debian 13's OVMF) refuses an unsigned PK in
+        # setup mode with EFI_SECURITY_VIOLATION, which efivarfs turns into EACCES (CI I6, 2026-12-18).
+        self.self_signed_pk, self.signatures = self_signed_pk, {}
         self.vars = {"SetupMode": bytes([1 if setup else 0]), "SecureBoot": bytes([secure])}
         if not setup:
             self.vars["PK"] = sb.esl([b"someone-elses-pk"])
@@ -44,10 +48,13 @@ class Fw(sb.Efivars):
         self.log.append(name)
         if self.refuse.get(name) == self.count[name]:
             raise OSError(22, "Invalid argument")
-        assert attrs == sb.ATTRS and data[16:20] == struct.pack("<I", 24), "time-based authenticated write"
+        assert attrs == sb.ATTRS, "time-based authenticated write"
+        _, sig, payload = sb.split_auth2(data)
+        self.signatures[name] = sig
         if self.vars["SetupMode"] != b"\x01":
             raise OSError(1, "Operation not permitted: user mode needs a signed update")
-        payload = data[40:]
+        if name == "PK" and payload and self.self_signed_pk and not sig:
+            raise OSError(13, "Permission denied")
         if not payload:
             self.vars.pop(name, None)
             if name == "PK":
@@ -185,7 +192,7 @@ class Enrol(unittest.TestCase):
 
 
 class InstallerStep(unittest.TestCase):
-    """onemind_installer.secureboot_step: one console line, never an exception, Secure Boot off on any problem."""
+    """The completion line reports existing Secure Boot or explains the result of enrolment."""
 
     def step(self, fw, wanted=True, certs=CERTS, signed=True):
         runs = []
@@ -199,7 +206,7 @@ class InstallerStep(unittest.TestCase):
             return ins.secureboot_step("/dev/x", wanted, ev=fw, certs=certs), runs
 
     def test_each_state_says_why_and_stays_off(self):
-        for fw, why in ((Fw(setup=False, secure=1), "already on"), (Fw(setup=False), "not in setup mode"),
+        for fw, why in ((Fw(setup=False), "not in setup mode"),
                         (sb.Efivars(os.path.join(ROOT, "no-such-dir")), "UEFI mode")):
             line, runs = self.step(fw)
             self.assertTrue(line.startswith("secure boot: not enrolled ("), line)
@@ -209,6 +216,15 @@ class InstallerStep(unittest.TestCase):
         self.assertIn("no Secure Boot keys", self.step(Fw(), certs={})[0])
         line, runs = self.step(Fw(), wanted=False)
         self.assertIn("you chose not to", line)
+        self.assertEqual(runs, [])
+
+    def test_already_on_reports_secure_boot_and_preserves_the_firmware(self):
+        fw = Fw(setup=False, secure=1)
+        before = fw.vars.copy()
+        line, runs = self.step(fw, wanted=None)
+        self.assertEqual(line, "secure boot: already on (existing firmware keys kept)")
+        self.assertEqual(fw.vars, before)
+        self.assertEqual(fw.log, [])
         self.assertEqual(runs, [])
 
     def test_enrols_only_a_boot_file_its_keys_signed(self):
@@ -269,6 +285,40 @@ class Menu(unittest.TestCase):
 
 
 class Stick(unittest.TestCase):
+    def test_explicit_enrollment_checks_every_staged_certificate(self):
+        builder = Path(INST, "build.sh").read_text()
+        start = builder.index("SBD=$T/usr/share/onemind-installer/secureboot")
+        end = builder.index('mkdir -p "$W/esp/EFI/BOOT"', start)
+        stage_certificates = builder[start:end]
+        trust = Path(ROOT, "os", "secureboot", "trust")
+        with tempfile.TemporaryDirectory() as temp:
+            rehearsal = Path(temp, "rehearsal")
+            subprocess.run(
+                [sys.executable, "-I", Path(ROOT, "os", "assemble", "sbrelease.py"),
+                 "throwaway", "--dir", rehearsal],
+                check=True, capture_output=True,
+            )
+            for throwaway in (None, "PK.crt", "KEK.crt", "db.crt", "db-image.crt"):
+                with self.subTest(throwaway=throwaway):
+                    case = Path(temp, throwaway or "ceremony")
+                    enroll = case / "enroll"
+                    image = case / "image"
+                    enroll.mkdir(parents=True)
+                    image.mkdir()
+                    for name in ("PK.crt", "KEK.crt", "db.crt"):
+                        source = rehearsal / "db.crt" if throwaway == name else trust / name
+                        shutil.copyfile(source, enroll / name)
+                    if throwaway == "db-image.crt":
+                        shutil.copyfile(rehearsal / "db.crt", image / "db.crt")
+                    subprocess.run(
+                        ["sh", "-eu", "-c", stage_certificates],
+                        env=dict(os.environ, SRC=ROOT, T=str(case), IMGDIR=str(image), SB_ENROL=str(enroll),
+                                 SB_CERT=str(enroll / "db.crt"), SB_KEY=str(rehearsal / "db.key")),
+                        check=True, capture_output=True,
+                    )
+                    destination = case / "usr/share/onemind-installer/secureboot"
+                    self.assertEqual(sb.load_certs(str(destination))["throwaway"], throwaway is not None)
+
     def test_build_signs_the_stick_and_never_keeps_a_private_key(self):
         b = open(os.path.join(INST, "build.sh")).read()
         self.assertIn("uki.build_uki", b)
@@ -317,6 +367,111 @@ class Stick(unittest.TestCase):
         self.assertIn(f"{hashlib.sha256(crit).hexdigest()}  CRITERIA-INSTALLER.md", reg)
         for want in ("## 4. Amendment 2026-12-02", "| I6 |", "| I7 |", "| I8 |", "test_installer_secureboot.py"):
             self.assertIn(want, crit.decode())
+
+
+def _openssl():
+    return shutil.which("openssl")
+
+
+@unittest.skipUnless(_openssl(), "needs openssl")
+class SelfSignedPk(unittest.TestCase):
+    """PK.auth: the PK write signed by the PK key itself, for firmware that wants it (Debian's OVMF does)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        d = cls.tmp.name
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-sha256",
+                        "-keyout", os.path.join(d, "PK.key"), "-out", os.path.join(d, "PK.crt"),
+                        "-subj", "/O=OneMind TEST (throwaway)/CN=test-PK"], check=True, capture_output=True)
+        cls.crt = os.path.join(d, "PK.crt")
+        cls.der = sb.pem_to_der(open(cls.crt).read())
+        cls.t = datetime.datetime(2026, 12, 19, 6, 0, 0, tzinfo=datetime.timezone.utc)
+        cls.blob = sb.make_pk_auth(os.path.join(d, "PK.key"), cls.crt, os.path.join(d, "PK.auth"), cls.t)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_pk_auth_holds_the_pk_and_a_bare_sha256_signed_data(self):
+        stamp, sig, payload = sb.split_auth2(self.blob)
+        self.assertEqual(open(os.path.join(self.tmp.name, "PK.auth"), "rb").read(), self.blob)
+        self.assertEqual(stamp, sb.efi_time(self.t))
+        self.assertEqual(payload, sb.esl([self.der]))
+        # edk2 (AuthService.c) wants SignedData without the ContentInfo wrapper, SHA-256 OID at offset 13.
+        self.assertEqual(sig[0], 0x30)
+        self.assertEqual(sig[13:22], bytes.fromhex("608648016503040201"))
+
+    def test_the_signature_verifies_over_the_uefi_signed_bytes(self):
+        _, sig, payload = sb.split_auth2(self.blob)
+        def tlv(tag, body):
+            n = len(body)
+            ln = bytes([n]) if n < 0x80 else bytes([0x80 | ((n.bit_length() + 7) // 8)]) + n.to_bytes((n.bit_length() + 7) // 8, "big")
+            return bytes([tag]) + ln + body
+        wrapped = tlv(0x30, bytes.fromhex("06092a864886f70d010702") + tlv(0xA0, sig))
+        d = self.tmp.name
+        open(os.path.join(d, "sig.der"), "wb").write(wrapped)
+        open(os.path.join(d, "data"), "wb").write(sb.signed_data("PK", sb.efi_time(self.t), payload))
+        r = subprocess.run(["openssl", "smime", "-verify", "-binary", "-inform", "DER", "-in", os.path.join(d, "sig.der"),
+                            "-content", os.path.join(d, "data"), "-certfile", self.crt, "-CAfile", self.crt,
+                            "-purpose", "any", "-out", os.devnull], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(sb.bare_signed_data(wrapped), sig)          # unwrap is what make_pk_auth did
+
+    def test_firmware_that_wants_a_self_signed_pk(self):
+        certs = dict(CERTS, PK=self.der)
+        fw = Fw(self_signed_pk=True)                                  # without PK.auth: refused, put back (CI I6)
+        with self.assertRaises(sb.EnrolError) as cm:
+            sb.enrol(fw, sb.build_plan(fw, certs, vm=lambda: False))
+        self.assertIn("Permission denied", str(cm.exception))
+        self.assertIn("put back: dbx, KEK, db", str(cm.exception))
+        fw = Fw(self_signed_pk=True)                                  # with PK.auth: enrolled, PK written as signed
+        plan = sb.build_plan(fw, dict(certs, PK_auth=self.blob), vm=lambda: False)
+        self.assertIn("PK self-signed", plan["note"])
+        self.assertEqual(sb.enrol(fw, plan), ["db", "KEK", "dbx", "PK"])
+        self.assertEqual(fw.vars["SetupMode"], b"\x00")
+        self.assertEqual(sb.entries(fw.vars["PK"]), {(sb.CERT_X509, self.der)})
+        self.assertEqual(fw.signatures["PK"], sb.split_auth2(self.blob)[1])
+        self.assertEqual(fw.signatures["db"], b"")                   # db, KEK, dbx stay unsigned
+
+    def test_a_pk_auth_for_another_pk_is_refused_before_any_write(self):
+        fw = Fw(self_signed_pk=True)
+        with self.assertRaises(sb.EnrolError):
+            sb.build_plan(fw, dict(CERTS, PK_auth=self.blob), vm=lambda: False)   # CERTS' PK is not this one
+        unsigned = sb.auth2(sb.esl([self.der]), self.t)
+        with self.assertRaises(sb.EnrolError):
+            sb.build_plan(fw, dict(CERTS, PK=self.der, PK_auth=unsigned), vm=lambda: False)
+        self.assertEqual(fw.log, [])
+
+    def test_load_certs_reads_pk_auth(self):
+        with tempfile.TemporaryDirectory() as d:
+            for n, der in (("PK.crt", self.der), ("KEK.crt", KEK), ("db.crt", DB1)):
+                open(os.path.join(d, n), "w").write(PEM(der))
+            self.assertIsNone(sb.load_certs(d)["PK_auth"])
+            open(os.path.join(d, "PK.auth"), "wb").write(self.blob)
+            self.assertEqual(sb.load_certs(d)["PK_auth"], self.blob)
+
+    def test_build_sh_makes_and_carries_pk_auth(self):
+        b = open(os.path.join(INST, "build.sh")).read()
+        throwaway = b[b.index('elif [ -f "$IMGDIR/db.crt" ]'):b.index("# The image's own db certificate")]
+        self.assertIn('sb_enrol.make_pk_auth', throwaway)
+        self.assertLess(throwaway.index("make_pk_auth"), throwaway.index("THROWAWAY"))
+        self.assertIn('"$W/sbkeys/PK.key" "$W/sbkeys/PK.crt" "$SBD/PK.auth"', throwaway)
+        self.assertIn('cp "$IMGDIR/secureboot/PK.auth" "$SBD/"', b)
+        self.assertIn('cp "$SB_ENROL/PK.auth" "$SBD/"', b)
+        self.assertIn(" PK.auth ", b[b.index("SBNAMES="):b.index("\n", b.index("SBNAMES="))])
+
+
+class Workflow(unittest.TestCase):
+    def test_the_installer_secure_boot_step_is_blocking(self):
+        # I6 and I8 passed on CI with PR #2450: from then on a failed enrolment or a refused signed stick fails CI.
+        import yaml
+        wf = yaml.safe_load(open(os.path.join(ROOT, ".github", "workflows", "image.yml")))
+        steps = [s for j in wf["jobs"].values() for s in j.get("steps", [])
+                 if "make installer-sb-test" in s.get("run", "")]
+        self.assertEqual(len(steps), 1)
+        self.assertNotIn("continue-on-error", steps[0])
+        self.assertNotIn("if", steps[0])
 
 
 class Harness(unittest.TestCase):

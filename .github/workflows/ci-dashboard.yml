@@ -34,12 +34,9 @@ concurrency:
 jobs:
   dashboard:
     if: ${{ !github.event.pull_request.draft }}
-    # CI-10 (#299): arm64-safe, no secrets. Local Mac runner when LOCAL_RUNNER=on and the event is trusted
-    # (never a fork PR); otherwise GitHub-hosted. docs/learning/self-hosted-runner.md
-    # merge_group only runs code already approved into the queue, so it is always trusted (no fork check); MQ_RUNNER unset keeps the old routing.
     # Stays on main's routing (not the droplets): its vitest timing tests failed on droplets twice in train/ci run 47347202486
     # (KioskCard, then OwnerControls.live and screens.test at 6-17 s), so CI speed-up 2 keeps this job hosted.
-    runs-on: ${{ (vars.MQ_RUNNER == 'on' && github.event_name == 'merge_group') && fromJSON('["self-hosted","onemind-mq"]') || (vars.LOCAL_RUNNER == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && fromJSON('["self-hosted","onemind-local"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     defaults:
       run:
         working-directory: dashboard

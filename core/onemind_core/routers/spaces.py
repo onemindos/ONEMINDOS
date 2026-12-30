@@ -9,7 +9,7 @@ from ..auth import Principal
 from ..context import Gateway
 from ..errors import ApiError, error_responses
 from ..identity.scopes import register_route_scope
-from ..spaces import SpacesDocument, SpacesStore
+from ..spaces import SpacesDocument, SpacesStore, desktop_view
 
 ORDER = 216
 PATH = "/v1/me/spaces"
@@ -47,7 +47,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
     @app.get(PATH, operation_id="me.spaces.get", tags=["me"], response_model=SpacesDocument,
              responses={200: ETAG_HEADER, **error_responses(401, 403)}, openapi_extra=SECURITY)
     def read(response: Response, p: Principal = Depends(person)) -> SpacesDocument:
-        return send(response, *spaces.get(p.id))
+        current, revision = spaces.get(p.id, role=p.role)
+        return send(response, desktop_view(current, p.role, fresh=revision == 0), revision)
 
     @app.put(PATH, operation_id="me.spaces.save", tags=["me"], response_model=SpacesDocument,
              responses={200: ETAG_HEADER, **error_responses(401, 403, 412, 422, 428)},
@@ -55,17 +56,27 @@ def register(app: FastAPI, gw: Gateway) -> None:
                                                         "schema": {"type": "string"},
                                                         "description": "The latest ETag from /v1/me/spaces."}]})
     def save(body: SpacesDocument, request: Request, response: Response, p: Principal = Depends(person)) -> SpacesDocument:
+        """New or changed layouts accept at most eight windows. Existing larger layouts can be kept unchanged.
+
+        A larger layout that is left out of the list is kept as well.
+        """
         match = request.headers.get("If-Match")
         if match is None:
             raise ApiError(428, "conflict", "send the ETag you read in If-Match", reason="precondition_required")
-        current, revision = spaces.get(p.id)
-        if match.strip() != etag(current, revision):
+        current, revision = spaces.get(p.id, role=p.role)
+        if match.strip() != etag(desktop_view(current, p.role, fresh=revision == 0), revision):
             raise stale()
         try:
             document = body.preserve_saved_layouts(current)
         except ValidationError as error:
+            if any(e["loc"][-1:] == ("saved_layouts",) for e in error.errors(include_input=False)):
+                raise ApiError(422, "conflict", "A Space can keep up to nine saved layouts",
+                               reason="invalid_saved_layout") from error
             raise ApiError(422, "conflict", "active_layout_id must reference a saved layout in this Space",
                            reason="invalid_saved_layout") from error
+        if document.has_new_large_layout(current):
+            raise ApiError(422, "conflict", "New or changed layouts can save up to eight windows",
+                           reason="invalid_saved_layout")
         keep = {space.id for space in document.spaces}
         # Read the field set from the request body: the merged document always carries display_pins.
         pins = body.display_pins if "display_pins" in body.model_fields_set else current.display_pins
@@ -82,4 +93,4 @@ def register(app: FastAPI, gw: Gateway) -> None:
             raise stale()
         # Names and contents of a person's Spaces do not go into the audit log.
         gw.audit.append("spaces.updated", p.as_dict(), None, {"revision": revision + 1})
-        return send(response, saved, revision + 1)
+        return send(response, desktop_view(saved, p.role), revision + 1)

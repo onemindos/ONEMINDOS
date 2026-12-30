@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# Only the running agent starts this. Give the confined heartbeat a yes/no
+# answer without granting it write access to the container runtime socket.
+[Unit]
+Description=Local worker engine readiness socket
+PartOf=k3s-agent.service
+
+[Socket]
+ListenStream=/run/onemind/agent-engine.sock
+SocketMode=0600
+Accept=yes
+MaxConnections=4

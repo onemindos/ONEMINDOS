@@ -1,0 +1,68 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+import { PRODUCT_NAME } from '../brand.mjs';
+
+// Selected severity rankings from figure 3 of the Global Risks Report 2026.
+const horizons = [
+  { year: 2028, term: 'Two years', risks: [
+    [2, 'False or misleading information'], [4, 'Extreme weather'], [6, 'Cyber insecurity'],
+  ] },
+  { year: 2036, term: 'Ten years', risks: [
+    [1, 'Extreme weather'], [5, 'Harmful outcomes of AI'], [6, 'Natural resource shortages'],
+  ] },
+];
+---
+<section class="sec" id="global-risks" aria-labelledby="risks-heading">
+  <div class="wrap comparison">
+    <div class="stack">
+      <p class="eyebrow">Global risks</p>
+      <h2 class="display" id="risks-heading">Why build for local control?</h2>
+      <p class="lede">Imagine sharing a map of local water sources with your neighbors. Who can edit it? If you’re away, who knows how to restore a copy?</p>
+      <p class="sub">We’re building {PRODUCT_NAME} as an open system you can run locally. The goal is to keep family files private, set permissions for what you share and teach a neighbor how to recover that map.</p>
+      <a href={import.meta.env.BASE_URL+'docs/guides/backups/'}>See how backups work today →</a>
+    </div>
+    <div class="survey">
+      <p>In its 2026 report, the World Economic Forum asked over 1,300 experts to rate global risks. These selected rankings measure potential severity. They don’t predict likelihood or timing.</p>
+      <div class="timeline">
+        {horizons.map(({year, term, risks}) => (
+          <div class="horizon">
+            <h3>{year} <span>{term}</span></h3>
+            <ul role="list">
+              {risks.map(([rank, risk]) => <li><b>#{rank}</b> {risk}</li>)}
+            </ul>
+          </div>
+        ))}
+      </div>
+      <p class="sources">
+        <a href="https://www.weforum.org/publications/global-risks-report-2026/">Global Risks Report 2026, figure 3 ↗</a>
+        <span>Comparison inspired by <a href="https://www.regenvillages.com/">ReGen Villages ↗</a></span>
+      </p>
+    </div>
+  </div>
+</section>
+<style>
+  .comparison {display:grid; grid-template-columns:minmax(0, 4fr) minmax(0, 6fr); gap:clamp(2rem,5vw,5rem); align-items:center}
+  .stack a {font-weight:600; justify-self:start}
+  .survey {color:var(--soft); text-wrap:pretty}
+  .timeline {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); margin:2rem 0 1.4rem}
+  .horizon {position:relative; border-top:1px solid #555; padding-top:1rem}
+  .horizon::before {content:''; position:absolute; top:-.3rem; left:0; width:.55rem; height:.55rem; border-radius:50%; background:var(--red)}
+  h3 {font-size:clamp(2rem,3.2vw,3rem); color:var(--text); display:flex; flex-wrap:wrap; align-items:baseline; gap:.2em .6rem}
+  h3 span {font-size:.92rem; font-weight:500; color:var(--muted); letter-spacing:-.01em}
+  ul {list-style:none; margin:1rem 0 0; padding:0; display:grid; gap:.65rem}
+  li {display:flex; line-height:1.35; gap:.5em; padding-right:.6rem}
+  b {min-width:1.5em; font-weight:600; color:var(--text); font-variant-numeric:tabular-nums}
+  .sources {display:flex; flex-wrap:wrap; gap:.35rem 1rem; font-size:.82rem; color:var(--muted)}
+  .sources a {color:inherit}
+  @media(max-width:64rem) {
+    .comparison {grid-template-columns:minmax(0,1fr)}
+    .survey {max-width:46rem}
+  }
+  @media(max-width:38rem) {
+    .timeline {grid-template-columns:minmax(0,1fr); margin:1.5rem 0 1.25rem .3rem}
+    .horizon {border-top:0; border-left:1px solid #555; padding:0 0 1.75rem 1.2rem}
+    .horizon:last-child {padding-bottom:0}
+    .horizon::before {left:-.31rem; top:.8rem}
+    ul {margin-top:.75rem}
+  }
+</style>

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { describe, expect, it, vi } from 'vitest';
-import { openApp } from './openApp';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { openApp, openScreenApp } from './openApp';
 
 function fakeWindow() {
   const tab = { opener: 'x' as unknown, location: { href: '' }, close: vi.fn() };
@@ -30,5 +30,20 @@ describe('openApp (UMB-P02)', () => {
     const open = vi.fn(() => null);
     await openApp({ openAppSession: async () => {} }, 'https://x.onemind.local/', { open } as unknown as Pick<Window, 'open'>);
     expect(open).toHaveBeenLastCalledWith('https://x.onemind.local/', '_blank', 'noopener');
+  });
+});
+
+describe("openScreenApp, on the box's own screen", () => {
+  const dom = (globalThis as unknown as { jsdom: { reconfigure(o: { url: string }): void } }).jsdom;
+  const before = window.location.href;
+  afterEach(() => { dom.reconfigure({ url: before }); vi.restoreAllMocks(); });
+
+  it('opens nothing for a name that is no app id, or on a page at any other address', async () => {
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    await expect(openScreenApp('memos', 'Memos')).rejects.toThrow('own screen');
+    dom.reconfigure({ url: 'http://localhost:8080/' });
+    for (const id of ['', '../v1/me', 'Memos', 'a.b']) await expect(openScreenApp(id, 'x')).rejects.toThrow('own screen');
+    expect(open).not.toHaveBeenCalled();
+    await expect(openScreenApp('memos', 'Memos')).rejects.toThrow('Allow the app window');
   });
 });

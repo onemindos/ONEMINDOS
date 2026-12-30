@@ -1,6 +1,6 @@
 ---
 title: Security
-description: What OneMind protects today, what it does not protect yet, and the plan.
+description: What PRODUCT_NAME protects today, what it does not protect yet, and the plan.
 status: mixed
 ---
 
@@ -42,7 +42,7 @@ These are **v0 shortcuts**, written down so nobody mistakes them for features:
 
 - **Secure Boot, TPM-sealed disk keys and a verified root.** The disk layout and boot loader are being chosen now so these can be added later without repartitioning.
 - **App sandboxing** by default: restricted Pod Security, default-deny network egress, AppArmor; a gVisor sandbox for untrusted or AI-generated code.
-- **EU Cyber Resilience Act**: OneMind counts as an operating system, an "important product". The update policy (automatic security updates on by default, easy opt-out) is designed with that in mind.
+- **EU Cyber Resilience Act**: PRODUCT_NAME counts as an operating system, an "important product". The update policy (automatic security updates on by default, easy opt-out) is designed with that in mind.
 
 ## Reporting a problem
 

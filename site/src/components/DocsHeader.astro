@@ -1,0 +1,16 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+import Search from '@astrojs/starlight/components/Search.astro';
+import Navigation from './Navigation.astro';
+---
+<Navigation><Search /></Navigation>
+
+<script>
+  import '../scripts/scroll-focus';
+  // Match the accessible name to the platform-specific shortcut Starlight displays.
+  const search = document.querySelector('site-search button[data-open-modal]');
+  if (search) {
+    const keys = [...search.querySelectorAll('kbd kbd')].map(key => key.textContent);
+    search.setAttribute('aria-label', [search.getAttribute('aria-label'),...keys].join(' '));
+  }
+</script>

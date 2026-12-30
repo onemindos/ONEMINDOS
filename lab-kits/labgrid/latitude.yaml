@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+imports:
+  - latitude_strategy.py
+targets:
+  main:
+    resources:
+      RemotePlace:
+        name: latitude-5540
+    drivers:
+      LatitudePowerDriver:
+        cmd_on: /usr/local/bin/latitude-control on
+        cmd_off: /usr/local/bin/latitude-control off
+        cmd_cycle: /usr/local/bin/latitude-control cycle
+      LatitudeConsoleDriver:
+        cmd: /usr/local/bin/latitude-control sol
+      LatitudeStrategy: {}
+options:
+  coordinator_address: 127.0.0.1:20408

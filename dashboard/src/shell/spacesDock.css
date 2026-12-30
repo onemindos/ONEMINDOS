@@ -1,47 +1,163 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-.dsk-dock-spaces {
-  border-radius: var(--om-radius-lg);
-  background: var(--dsk-glass-strong);
+/* The shell paints the Space behind the masked content and the dock. */
+.dsk:has(> .dsk-space-wallpaper) { isolation: isolate; }
+.dsk-space-wallpaper {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
 }
-.dsk-dock-spaces .dsk-dock-label {
+.dsk:has(> .dsk-space-wallpaper)::after { content: none; }
+/* It covers the whole screen, so the wallpaper from Settings is not painted a second time under it. */
+body:has(.dsk-space-wallpaper) > .om-cz-wallpaper { display: none; }
+
+.dsk-dock-space {
+  position: fixed;
+  z-index: var(--om-z-nav);
+  bottom: calc(var(--dsk-dock-bottom) + env(safe-area-inset-bottom, 0px));
+  left: max(var(--om-space-2), env(safe-area-inset-left, 0px));
+  right: max(var(--om-space-2), env(safe-area-inset-right, 0px));
+  pointer-events: none;
+}
+
+@media (min-width: 1025px) {
+  .dash-desktop[data-jobs] .dsk-dock-space {
+    margin-inline: calc(var(--dsk-pill-w) + var(--om-space-4));
+  }
+  .dash-desktop:has(.dsk-dock-space[data-box-screen]) ~ .om-toasts { bottom: 114px; }
+}
+
+.dash-desktop .dsk-dock-space .dsk-dock-spaces {
+  position: static;
+  pointer-events: auto;
+  box-sizing: border-box;
+  max-width: 100%;
+  overflow: visible;
+  gap: 0;
+  padding: 4px 8px;
+  border: 1px solid var(--om-color-border);
+  border-radius: 14px;
+  background: var(--om-color-surface-raised);
+  box-shadow: var(--om-shadow-3);
+}
+
+.dsk-dock-spaces .dsk-dock-group { gap: 0; }
+.dsk-dock-spaces .dsk-dock-sep {
+  width: 1px;
+  height: 28px;
+  margin-inline: 4px;
+  background: var(--om-color-border);
+}
+.dsk-dock-spaces .dsk-dock-item {
+  display: flex;
+  justify-content: center;
+  width: var(--spaces-dock-tile);
+  min-width: 0;
+  min-height: 44px;
+  gap: 2px;
+  padding: 3px 2px 7px;
+  border-radius: var(--om-radius-sm);
+}
+.dsk-dock-spaces .dsk-dock-item:is(:hover, :focus-visible),
+.dsk-dock-overflow .dsk-dock-item:is(:hover, :focus-visible) {
+  background: var(--om-color-accent-soft);
+}
+.dsk-dock-spaces .dsk-dock-item:focus-visible,
+.dsk-dock-overflow .dsk-dock-item:focus-visible {
+  outline: 2px solid var(--om-color-focus);
+  outline-offset: -2px;
+}
+.dsk-dock-spaces .dsk-dock-item > :first-child,
+.dsk-dock-overflow .dsk-dock-item > :first-child { transform: none; }
+.dsk-dock-spaces .dsk-tile-more {
+  box-sizing: border-box;
+  width: calc(var(--spaces-dock-tile) - 12px);
+  height: calc(var(--spaces-dock-tile) - 12px);
+}
+.dsk-dock-spaces .dsk-dock-label,
+.dsk-dock-overflow .dsk-dock-label {
   position: static;
   width: auto;
   height: auto;
   clip: auto;
+  max-width: 100%;
+  font-size: var(--om-font-size-xs);
 }
 .dsk-dock-spaces .dsk-tile-mark { background: white; }
-.dsk-dock-spaces [data-screen] { color: white; background: var(--spaces-tile, var(--om-color-surface-raised)); }
-.dsk-dock-spaces [data-screen='home'] { --spaces-tile: #2f6f76; }
-.dsk-dock-spaces [data-screen='map'] { --spaces-tile: #387a46; }
-.dsk-dock-spaces [data-screen='approvals'] { --spaces-tile: #1e6870; }
-.dsk-dock-spaces [data-screen='files'] { --spaces-tile: #3b7dd8; }
-.dsk-dock-spaces [data-screen='market'] { --spaces-tile: #ad5825; }
-.dsk-dock-spaces [data-screen='backups'] { --spaces-tile: #5b6470; }
-.dsk-dock-spaces [data-screen='machines'] { --spaces-tile: #3a4446; }
-.dsk-dock-spaces [data-screen='fabric'] { --spaces-tile: #0d1424; }
+.dsk-dock-spaces [data-screen] { color: white; background: var(--spaces-tile, var(--om-color-dock-tile)); }
 .dsk-dock-spaces [data-screen='trash'] { --spaces-tile: #626e6a; }
-.dsk-dock-spaces [data-open]:not([aria-current]) .dsk-dock-label::after {
+/* The box's own programs, on its own screen (WO-75). */
+.dsk-dock-spaces [data-program='browser'] [data-screen] { --spaces-tile: #2b5c9e; }
+.dsk-dock-spaces [aria-busy='true'] { opacity: 0.6; } /* on its way: a browser takes a few seconds to draw its window */
+/* "The browser did not open." stands above the dock there (106px with its gap, and some air), not on the tile to press again. */
+@media (min-width: 1025px) {
+  .dash-desktop:has(.dsk-dock-spaces[data-box-screen]) ~ .om-toasts { bottom: 114px; }
+}
+.dsk-dock-spaces .dsk-dock-tooltip {
+  display: none;
+  position: absolute;
+  z-index: 1;
+  bottom: calc(100% + var(--om-space-2));
+  left: 50%;
+  translate: -50%;
+  width: max-content;
+  max-width: min(14rem, calc(100vw - 24px));
+  overflow-wrap: anywhere;
+  padding: var(--om-space-1) var(--om-space-2);
+  border: 1px solid var(--om-color-border);
+  border-radius: var(--om-radius-sm);
+  background: var(--om-color-surface-raised);
+  color: var(--om-color-text);
+  box-shadow: var(--om-shadow-3);
+  font-size: var(--om-font-size-sm);
+  pointer-events: none;
+}
+.dsk-dock-spaces .dsk-dock-item:is(:hover, :focus-visible):not([aria-expanded='true']) .dsk-dock-tooltip {
+  display: block;
+}
+/* Keep edge labels in view when the row fills a phone. */
+.dsk-dock-spaces > .dsk-dock-item .dsk-dock-tooltip { left: auto; right: 0; translate: none; }
+.dsk-dock-spaces .dsk-dock-group:first-child li:first-child .dsk-dock-tooltip { left: 0; translate: none; }
+
+.dsk-dock-spaces .dsk-dock-item[data-open]::after,
+.dsk-dock-overflow .dsk-dock-item[data-open]::after {
   content: '';
   position: absolute;
-  inset: auto auto 1px 50%;
-  translate: -50%;
-  width: 4px;
-  height: 4px;
+  bottom: 2px;
+  width: 5px;
+  height: 5px;
   border-radius: 50%;
   background: var(--om-color-text-muted);
 }
-/* Running and recent places (not pinned): a little quieter than the pins, so the pinned row still reads as home. */
-.dsk-dock-spaces li[data-dynamic] .dsk-dock-label { font-style: italic; }
-.dsk-dock-spaces li[draggable='true'] { cursor: grab; }
-.dsk-dock-menu {
-  position: fixed; z-index: calc(var(--om-z-nav) + 5); display: flex; flex-direction: column; min-width: 12rem; padding: var(--om-space-1);
-  border-radius: var(--om-radius-md); background: var(--om-color-surface-raised); color: var(--om-color-text);
-  border: 1px solid var(--om-color-border); box-shadow: 0 12px 32px -12px rgb(0 0 0 / 0.55);
+.dsk-dock-spaces .dsk-dock-item[aria-current='page']:not([data-open])::after { content: none; }
+.dsk-dock-spaces .dsk-dock-item[data-open][aria-current='page']::after,
+.dsk-dock-overflow .dsk-dock-item[data-open][aria-current='page']::after { background: var(--om-color-focus); }
+.dsk-dock-spaces [aria-busy='true'] { opacity: 0.6; }
+.dsk-dock-spaces li[draggable] .dsk-dock-item { cursor: grab; }
+
+.dsk-dock-overflow ul { list-style: none; margin: 0; padding: 0; }
+.dsk-dock-overflow ul + ul { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--om-color-border); }
+.dsk-dock-overflow .dsk-dock-item {
+  display: flex;
+  align-items: center;
+  flex-direction: row;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 4px 16px 4px 6px;
+  gap: 8px;
+  border-radius: var(--om-radius-sm);
 }
-.dsk-dock-menu button {
-  all: unset; box-sizing: border-box; cursor: pointer; min-height: 40px; padding: 0 var(--om-space-3); border-radius: var(--om-radius-sm);
-  display: flex; align-items: center;
+.dsk-dock-overflow .dsk-dock-item[data-open]::after { right: 6px; bottom: auto; }
+.dsk-dock-overflow .dsk-dock-item:not([data-open])::after,
+.dsk-dock-overflow .dsk-dock-tooltip { display: none; }
+.dsk-dock-overflow .dsk-dock-label { font-size: var(--om-font-size-sm); white-space: normal; }
+.dsk-dock-overflow .dsk-badge { position: static; margin-left: auto; }
+
+@media (forced-colors: active) {
+  .dsk-dock-space .dsk-dock-spaces { background: Canvas; color: CanvasText; border-color: CanvasText; }
+  .dsk-dock-spaces .dsk-dock-sep { background: CanvasText; }
+  .dsk-dock-spaces .dsk-dock-item[data-open]::after,
+  .dsk-dock-overflow .dsk-dock-item[data-open]::after { background: Highlight; forced-color-adjust: none; }
 }
-.dsk-dock-menu button:hover:not(:disabled), .dsk-dock-menu button:focus-visible { background: var(--om-color-accent-soft); }
-.dsk-dock-menu button:focus-visible { outline: 2px solid var(--om-color-focus); outline-offset: -2px; }
-.dsk-dock-menu button:disabled { opacity: 0.5; cursor: default; }

@@ -8,6 +8,7 @@ import { SessionProvider } from '../../session';
 import { MockApi } from '../../api/mock';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { openScreen, renderApp } from '../../test/helpers';
+import { newSpacesDocument, spacesResponse } from '../../test/spacesHub';
 import { personStorage } from '../../data/prefs';
 import { HOME_COLUMN } from './store';
 
@@ -52,13 +53,41 @@ it('keeps both routes mounted, restores their geometry, and closes only the focu
   expect(screen.getByRole('region', { name: 'Approvals' })).toBeInTheDocument();
 });
 
+it('keeps the text typed in the first window when the ninth and the twelfth open', async () => {
+  const user = userEvent.setup();
+  const rect = { x: 0, y: 0, width: 50, height: 50 };
+  personStorage('owner')!.setItem('shell.windows', JSON.stringify(
+    ['/approvals', '/files', '/backups', '/updates', '/network', '/storage', '/usage', '/market'].map(path => ({ path, rect }))));
+  renderApp({ token: 'owner-demo' });
+  const market = await screen.findByRole('region', { name: 'Market' });
+  const search = await within(market).findByRole('searchbox');
+  await user.type(search, 'garden');
+  for (const name of [/^Activity/, /^Automation/, /^Settings/, /^Fabric/]) await openScreen(user, name);
+  await waitFor(() => expect(document.querySelectorAll('[data-window-id]')).toHaveLength(12));
+  expect(search).toBeInTheDocument();
+  expect(search).toHaveValue('garden');
+}, 30_000);
+
 it('drops unknown and restricted screens from a simple person’s saved session', async () => {
   const rect = { x: 0, y: 0, width: 80, height: 80 };
   personStorage('sam')!.setItem('shell.windows', JSON.stringify(['/gone', '/sources', '/settings/users', '/settings/removed', '/nodes', '/market'].map(path => ({ path, rect }))));
   renderApp({ token: 'guest-demo' });
   await screen.findByRole('region', { name: 'Market' });
-  expect(screen.queryByRole('region', { name: 'Nodes' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Fabric' })).toBeNull();
   expect(personStorage('sam')!.getItem('shell.windows')).not.toMatch(/gone|sources|settings|nodes/);
+});
+
+it.each([['guest-demo', 'sam'], ['child-demo', 'kai']])('keeps the Fabric window of %s when another one opens, and after a reload', async (token, person) => {
+  const user = userEvent.setup();
+  const first = renderApp({ token, route: '/fabric' });
+  await screen.findByRole('region', { name: 'Fabric' });
+  await openScreen(user, /Market/);
+  await screen.findByRole('region', { name: 'Market' });
+  expect(screen.getByRole('region', { name: 'Fabric' })).toBeInTheDocument();
+  expect(personStorage(person)!.getItem('shell.windows')).toMatch(/\/fabric/);
+  first.unmount();
+  renderApp({ token });
+  expect(await screen.findByRole('region', { name: 'Fabric' })).toBeInTheDocument();
 });
 
 it('restores just the top screen on a narrow display', async () => {
@@ -72,6 +101,9 @@ it('restores just the top screen on a narrow display', async () => {
 
 it('follows browser history and restores the same owner under a newly issued token', async () => {
   const user = userEvent.setup();
+  // The classic desktop keeps one stack of windows. It is the person's saved choice, which only the box can confirm.
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => new URL(String(url), window.location.origin).pathname === '/v1/me/spaces'
+    ? spacesResponse(newSpacesDocument({ classic_desktop: true })) : Response.json({}, { status: 404 })));
   const deps = { mock: false, knownPrincipal: () => undefined, makeApi: () => new MockApi('owner-demo') };
   const visit = (token: string, path: string) => {
     sessionStorage.setItem('onemind.token', token);
@@ -79,6 +111,7 @@ it('follows browser history and restores the same owner under a newly issued tok
     return render(<BrowserRouter><SessionProvider deps={deps}><App mock={false} /></SessionProvider></BrowserRouter>);
   };
   const first = visit('first-test-session', '/approvals?highlight=test');
+  await screen.findByRole('button', { name: /screens and apps/ }); // the classic dock: the saved choice has arrived
   await screen.findByRole('region', { name: 'Approvals' });
   await openScreen(user, /Market/);
   expect(location.pathname).toBe('/market');

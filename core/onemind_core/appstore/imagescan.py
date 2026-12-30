@@ -79,6 +79,12 @@ IMAGES_DIR, CLAM_DIR = "/cache/images", "/cache/clamav"
 # not count it; a suppressed CVE id is still kept (vex_suppressed_cves) so a KEV CVE is never hidden.
 VEX_MAP, VEX_DIR = "onemind-vex", "/vex"
 CLAM_SYNC_EVERY_S = 86400.0  # fresh ClamAV signatures at most a day old
+# freshclam is tried at most this often per scan, with these pauses between tries (issue: e2e 409 scan_unavailable
+# "ClamAV signature update failed: ERROR: Initialization error!"). A run that failed for a moment (the CDN, the
+# network, the volume) gets another go before the approval is refused; a CDN cool-down (HTTP 429/403) or a run that
+# hit its deadline is not retried. Every failure still ends in ScanError: nothing unscanned runs.
+CLAM_SYNC_ATTEMPTS = 3
+CLAM_SYNC_BACKOFF_S = (20.0, 60.0)
 ARCHES = {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64"}
 INDEX_TYPES = ("application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json")
 DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
@@ -88,8 +94,61 @@ DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 CLAMSCAN = ('clamscan --stdout --recursive --infected --alert-exceeds-max=yes --database=' + CLAM_DIR
             + ' --tempdir=/tmp --max-filesize=4000M --max-scansize=4000M --max-files=1000000 "$1"; rc=$?; '
             + 'rm -rf ' + IMAGES_DIR + '/*; [ "$rc" -le 1 ] && exit 0; exit "$rc"')
-FRESHCLAM = ('mkdir -p ' + CLAM_DIR + ' && printf "DatabaseDirectory ' + CLAM_DIR + '\\nDatabaseMirror database.clamav.net\\n"'
-             + ' > /tmp/freshclam.conf && exec freshclam --stdout --config-file=/tmp/freshclam.conf')
+# freshclam writes the signatures through a second mount of the same volume at /var/lib/clamav (#2399). A host that
+# has Debian/Ubuntu's clamav-freshclam package enforces the AppArmor profile /usr/bin/freshclam on every process that
+# runs that path from an unconfined container, ours included. That profile only lets freshclam write under
+# /var/lib/clamav/**, so at /cache/clamav it is denied creating freshclam.dat and stops with "Initialization error!"
+# (seen on every R530 CI runner: apparmor="DENIED" operation="mknod" profile="/usr/bin/freshclam"
+# name="/cache/clamav/freshclam.dat"). CLAM_SYNC_DIR is the same folder as CLAM_DIR, where clamscan reads it.
+# A run that was killed leaves its download folder (tmp.<random>) behind on the volume: drop those first.
+CLAM_MOUNT = "/var/lib/clamav"
+CLAM_SYNC_DIR = CLAM_MOUNT + "/clamav"
+FRESHCLAM = ('mkdir -p ' + CLAM_SYNC_DIR + ' && rm -rf ' + CLAM_SYNC_DIR + '/tmp.* && printf "DatabaseDirectory '
+             + CLAM_SYNC_DIR + '\\nDatabaseMirror database.clamav.net\\n" > /tmp/freshclam.conf'
+             + ' && exec freshclam --stdout --config-file=/tmp/freshclam.conf')
+
+# A ClamAV signature mirror on the owner's network (ONEMIND_APPSTORE_CLAMAV_MIRROR; issue #2399 follow-up): an
+# http(s) URL with an IPv4 address and an optional port, for example a cvdupdate server or a plain folder of
+# daily/main/bytecode.cvd behind a web server. freshclam then downloads from it (PrivateMirror) instead of the
+# internet CDN. It weakens nothing: freshclam checks the ClamAV signing key on every .cvd it downloads and refuses one
+# that does not verify ("Can't verify database integrity"), whichever server sent it. The address must be a literal
+# IPv4 address so the box can allow exactly that address and port to the signature update and nothing else.
+MIRROR_RE = re.compile(r"^(https?)://((?:[0-9]{1,3}\.){3}[0-9]{1,3})(?::([0-9]{1,5}))?/?$")
+CLAM_MIRROR_POLICY = "clam-mirror"
+
+
+def parse_mirror(url: str) -> tuple[str, str, int] | None:
+    """(scheme, IPv4 address, port) of a ClamAV mirror URL, None for "" (the internet CDN). ValueError otherwise."""
+    if not url:
+        return None
+    m = MIRROR_RE.match(url)
+    if not m or any(int(o) > 255 for o in m.group(2).split(".")):
+        raise ValueError("ONEMIND_APPSTORE_CLAMAV_MIRROR must be http(s)://<IPv4 address>[:port]")
+    port = int(m.group(3) or (443 if m.group(1) == "https" else 80))
+    if not 1 <= port <= 65535:
+        raise ValueError("ONEMIND_APPSTORE_CLAMAV_MIRROR has a port outside 1-65535")
+    return m.group(1), m.group(2), port
+
+
+def freshclam_command(mirror: str = "") -> str:
+    """The signature update: from the internet CDN (FRESHCLAM), or with a mirror only from that mirror."""
+    found = parse_mirror(mirror)
+    if found is None:
+        return FRESHCLAM
+    scheme, ip, port = found
+    return FRESHCLAM.replace("DatabaseMirror database.clamav.net", f"PrivateMirror {scheme}://{ip}:{port}")
+
+
+def clam_mirror_policy_doc(mirror: str = "") -> dict:
+    """Lets the signature update pod (and no other) reach the mirror's one address and port. Without a mirror the
+    policy allows nothing (NetworkPolicies only add allowances), so removing the setting removes the allowance."""
+    found = parse_mirror(mirror)
+    egress = [] if found is None else [{"to": [{"ipBlock": {"cidr": f"{found[1]}/32"}}],
+                                        "ports": [{"protocol": "TCP", "port": found[2]}]}]
+    return {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
+            "metadata": {"name": CLAM_MIRROR_POLICY, "namespace": NAMESPACE, "labels": _labels("policy")},
+            "spec": {"podSelector": {"matchLabels": {"app.kubernetes.io/component": "clamsync"}},
+                     "policyTypes": ["Egress"], "egress": egress}}
 
 # Private, link-local and carrier-grade-NAT ranges the scan Job may never reach (built from parts so no
 # address literal sits in the source).
@@ -204,6 +263,14 @@ def job_doc(name: str, kind: str, image: str, args: list[str], *, deadline_s: in
             },
         },
     }
+
+
+def clamsync_doc(name: str, mirror: str = "") -> dict:
+    """The ClamAV signature update (from the owner's mirror when one is set, see freshclam_command): the cache volume
+    is also mounted at CLAM_MOUNT, where a host's freshclam AppArmor profile lets freshclam write (see FRESHCLAM)."""
+    doc = job_doc(name, "clamsync", CLAMAV_IMAGE, [], command=["sh", "-c", freshclam_command(mirror)], deadline_s=900)
+    doc["spec"]["template"]["spec"]["containers"][0]["volumeMounts"].append({"name": "cache", "mountPath": CLAM_MOUNT})
+    return doc
 
 
 def vex_args(vex: tuple[str, ...] | list[str] = ()) -> list[str]:
@@ -471,6 +538,7 @@ class KubeJobImageScanner:
     _clam_at: float | None = field(default=None, repr=False)  # monotonic time of the last ClamAV signature update
     vex: dict[str, str] = field(default_factory=dict)  # the release's mirrored VEX documents (set_vex)
     arch: str = field(default_factory=host_arch)  # the CPU arch the box scans for (the hub; task 9 adds a node)
+    clam_mirror: str = ""  # ONEMIND_APPSTORE_CLAMAV_MIRROR: freshclam's only source when set (parse_mirror)
 
     # -- kubectl plumbing
     def _kc(self, *args: str, stdin: str | None = None, timeout: float = 60) -> subprocess.CompletedProcess:
@@ -491,7 +559,7 @@ class KubeJobImageScanner:
 
     def ensure_namespace(self) -> None:
         if not self._ready:
-            self._apply(namespace_docs() + [offline_policy_doc()])
+            self._apply(namespace_docs() + [offline_policy_doc(), clam_mirror_policy_doc(self.clam_mirror)])
             self._ready = True
 
     def _run_job(self, doc: dict, wait_s: int, containers: tuple[str, ...] = (),
@@ -648,11 +716,7 @@ class KubeJobImageScanner:
                 if not ok:
                     raise ScanError(f"could not copy {short} to this box: {_last(out)}")
                 if self._clam_at is None or self._clock() - self._clam_at > CLAM_SYNC_EVERY_S:
-                    ok, out = self._run_job(job_doc(self._job_name("clamsync", ref), "clamsync", CLAMAV_IMAGE, [],
-                                                    command=["sh", "-c", FRESHCLAM], deadline_s=900), 900)
-                    if not ok:
-                        raise ScanError(f"ClamAV signature update failed: {_last(out)}")
-                    self._clam_at = self._clock()
+                    self._clam_sync(ref)
                 ok, logs = self._offline(ref)
                 if not ok and _db_missing(logs["vuln"]) and not self._synced:
                     self._sync_locked()  # first use: the pinned Trivy database, then offline from then on
@@ -673,6 +737,25 @@ class KubeJobImageScanner:
             hits = f"{short}: {entry['clamav']['infected']} malware hit(s)"
             result, detail = "fail", (hits + ("; " + detail if result == "fail" else ""))[:300]
         return result, detail, {"arch_digest": arch_digest, "entry": entry, "sbom": sbom}
+
+    def _clam_sync(self, ref: str) -> None:
+        """Fresh ClamAV signatures on the volume, or ScanError with freshclam's own reason (never a pass).
+
+        freshclam prints the cause first and its summary last ("ERROR: Initialization error!" says nothing), so
+        the error keeps every ERROR/WARNING line. A failed run is tried again after a pause, up to
+        CLAM_SYNC_ATTEMPTS, except when the CDN put this address on cool-down or the run hit its deadline."""
+        why, tries = "no output", 0
+        for tries in range(1, CLAM_SYNC_ATTEMPTS + 1):
+            ok, out = self._run_job(clamsync_doc(self._job_name("clamsync", ref), self.clam_mirror), 900)
+            if ok:
+                self._clam_at = self._clock()
+                return
+            why = freshclam_reason(out)
+            log.warning("ClamAV signature update failed (try %d of %d): %s", tries, CLAM_SYNC_ATTEMPTS, why)
+            if _clam_no_retry(out) or tries == CLAM_SYNC_ATTEMPTS:
+                break
+            self._sleep(CLAM_SYNC_BACKOFF_S[min(tries, len(CLAM_SYNC_BACKOFF_S)) - 1])
+        raise ScanError(f"ClamAV signature update failed ({tries} {'try' if tries == 1 else 'tries'}): {why}")
 
     def _provenance(self, ref: str, claim: prov.Claim, trusted_root: str | None) -> str:
         """verified | refused for a P1 claim; ScanError when the box cannot tell (never a pass)."""
@@ -746,14 +829,38 @@ def _db_missing(out: str) -> bool:
     return "skip-db-update" in low or "first run" in low or ("db" in low and "no such file" in low)
 
 
+# freshclam's own noise on every run: an older ClamAV than the newest release is not why a run failed.
+_FRESHCLAM_NOISE = ("installation is outdated", "local version:", "don't panic")
+
+
+def freshclam_reason(out: str | None) -> str:
+    """The ERROR and WARNING lines of a failed freshclam run, in order and once each (cause first, summary
+    last), or its last line when it printed none. At most 280 characters, cut at the end."""
+    lines = [ln.strip() for ln in (out or "").splitlines() if ln.strip()]
+    said = [ln for ln in lines if ln.upper().startswith(("ERROR", "WARNING", "LIBCLAMAV ERROR"))
+            and not any(n in ln.lower() for n in _FRESHCLAM_NOISE)]
+    text = " | ".join(dict.fromkeys(said)) if said else _last(out)
+    return text if len(text) <= 280 else text[:277] + "..."
+
+
+def _clam_no_retry(out: str | None) -> bool:
+    """True when another freshclam run now cannot help: the CDN refused this address (429/403, cool-down)
+    or the run hit its deadline."""
+    low = (out or "").lower()
+    return "cool-down" in low or "error code 429" in low or "error code 403" in low or "did not finish within" in low
+
+
 def _last(text: str | None) -> str:
     lines = [ln for ln in (text or "").strip().splitlines() if ln.strip()]
     return (lines[-1] if lines else "no output")[:200]
 
 
-def make_image_scanner(mode: str, executor_name: str, kubectl: str) -> Any:
+def make_image_scanner(mode: str, executor_name: str, kubectl: str, clam_mirror: str = "") -> Any:
     """`none` | `kubernetes` | `auto` (kubernetes when the gateway applies apps through kubectl)."""
     from .sources import NoImageScanner
 
     use = mode == "kubernetes" or (mode == "auto" and executor_name == "kubernetes")
-    return KubeJobImageScanner(kubectl=kubectl) if use else NoImageScanner()
+    if not use:
+        return NoImageScanner()
+    parse_mirror(clam_mirror)  # a bad mirror setting stops the gateway at start, never at the first scan
+    return KubeJobImageScanner(kubectl=kubectl, clam_mirror=clam_mirror)

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# Set ListenAddress to CT 100's LAN address and append AllowUsers root@<CT120-LAN-IP>.
+Port 2222
+HostKey /etc/ssh/ssh_host_ed25519_key
+AuthorizedKeysFile /etc/onemind-latitude/authorized_keys
+PermitRootLogin forced-commands-only
+AuthenticationMethods publickey
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+DisableForwarding yes
+PermitTTY no
+PermitUserRC no
+ForceCommand /opt/onemind-latitude/meshcentral-dispatch.sh

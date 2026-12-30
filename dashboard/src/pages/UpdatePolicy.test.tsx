@@ -8,6 +8,7 @@ import { App } from '../App';
 import { DEMO_TOKENS } from '../api/fixtures';
 import { MockApi } from '../api/mock';
 import { SessionProvider } from '../session';
+import { withClassicDesktop } from '../test/spacesHub';
 
 const knobs = { window_id: 'win_nightly', cool_off_hours: 48, same_major_only: true, backoff_after_failures: 3, ai_schedule: { enabled: false, tz: 'box', off: [{ days: ['mon'], start: '23:00', end: '07:00' }] } };
 const policy = { ...knobs, customized: false, updated_at: null, updated_by: null, paused_apps: [{ app_id: 'whoami', failures: 3 }] };
@@ -47,7 +48,7 @@ function mount(token: 'owner-demo' | 'adult-demo' = 'owner-demo') {
     if (path === '/v1/update-policy/resume') return response({ ...policy, paused_apps: [] });
     return response(policy);
   });
-  vi.stubGlobal('fetch', fetch);
+  vi.stubGlobal('fetch', withClassicDesktop(fetch));
   window.sessionStorage.setItem('onemind.token', token);
   render(<MemoryRouter initialEntries={['/updates']}><SessionProvider deps={{ mock: false, makeApi: () => new MockApi(token), knownPrincipal: () => DEMO_TOKENS[token] }}><App mock={false} /></SessionProvider></MemoryRouter>);
   return calls;

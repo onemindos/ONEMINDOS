@@ -1,41 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 import { uuid4 } from '@onemind/sdk';
-import { Button, Dialog } from '@onemind/ui';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router';
+import { Button } from '@onemind/ui';
+import { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router';
 import { applySavedLayout, MAX_SAVED_LAYOUTS, type SavedSpaceLayout, type Space, type SpaceWindow } from './model';
 
 export interface LayoutWindows {
-  captureWindows: () => SpaceWindow[];
-  restoreWindows: (windows: SpaceWindow[]) => boolean;
+  /** The windows for the hub, and how many this browser keeps for this layout. */
+  captureWindows: (layoutId: string) => { windows: SpaceWindow[]; all: number };
+  restoreWindows: (layout: SavedSpaceLayout) => boolean;
 }
 
-export function SavedLayouts({ space, change, captureWindows, restoreWindows }: LayoutWindows & {
-  space: Space;
-  change: (space: Space) => void;
-}) {
-  const [saving, setSaving] = useState(false);
-  const [name, setName] = useState('');
+/** Puts a saved layout back. Its shortcuts, Ctrl+Alt+1 to 9, work wherever the person is. */
+export function useSavedLayouts(space: Space | undefined, change: (space: Space) => void, restoreWindows: LayoutWindows['restoreWindows']) {
   const navigate = useNavigate();
-  const { pathname } = useLocation();
-  const layouts = space.saved_layouts;
-  const selected = layouts?.find(layout => layout.id === space.active_layout_id);
-  const applied = useRef<string | undefined>(undefined);
-  const cleanName = name.trim();
-  const existing = layouts?.find(layout => layout.name.toLowerCase() === cleanName.toLowerCase());
-  const atLimit = (layouts?.length ?? 0) >= MAX_SAVED_LAYOUTS;
-
-  useEffect(() => {
-    if (selected && applied.current !== selected.id && (pathname === '/' || pathname === '/spaces') && restoreWindows(selected.windows)) {
-      applied.current = selected.id;
-    }
-  }, [pathname, restoreWindows, selected]);
-
   const apply = useCallback((layout: SavedSpaceLayout) => {
-    if (restoreWindows(layout.windows)) applied.current = layout.id;
+    if (!space) return;
+    restoreWindows(layout);
     change(applySavedLayout(space, layout));
-  }, [change, restoreWindows, space]);
+    // The layout brings its own windows: the desktop has the focus, whichever window had it before.
+    void navigate('/');
+  }, [change, navigate, restoreWindows, space]);
 
+  const layouts = space?.saved_layouts;
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       if (!event.altKey || !event.ctrlKey || event.metaKey || event.shiftKey || event.defaultPrevented || document.querySelector('[aria-modal=true]')) return;
@@ -46,41 +33,51 @@ export function SavedLayouts({ space, change, captureWindows, restoreWindows }: 
       event.preventDefault();
       event.stopPropagation();
       apply(layout);
-      navigate('/');
     }
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
-  }, [apply, layouts, navigate]);
+  }, [apply, layouts]);
+  return apply;
+}
+
+/** The saved layouts in "Edit this Space": go back to one, or keep how the Space is now under a name. */
+export function SavedLayouts({ space, change, captureWindows, apply }: {
+  space: Space;
+  change: (space: Space) => void;
+  captureWindows: LayoutWindows['captureWindows'];
+  apply: (layout: SavedSpaceLayout) => void;
+}) {
+  const [name, setName] = useState('');
+  const [saved, setSaved] = useState('');
+  const layouts = space.saved_layouts ?? [];
+  const cleanName = name.trim();
+  const existing = layouts.find(layout => layout.name.toLowerCase() === cleanName.toLowerCase());
+  const atLimit = layouts.length >= MAX_SAVED_LAYOUTS;
 
   function save() {
     const { kind, layout, split, wallpaper, slots, display_id } = space;
+    const id = existing?.id ?? uuid4();
+    const { windows, all } = captureWindows(id);
     const snapshot: SavedSpaceLayout = {
-      id: existing?.id ?? uuid4(), name: cleanName, kind, layout, split, wallpaper, slots,
-      display_id: display_id ?? null, windows: captureWindows(),
+      id, name: cleanName, kind, layout, split, wallpaper, slots,
+      display_id: display_id ?? null, windows,
     };
-    applied.current = snapshot.id;
     change({ ...space, active_layout_id: snapshot.id, saved_layouts: existing
-      ? layouts?.map(item => item.id === existing.id ? snapshot : item)
-      : [...(layouts ?? []), snapshot] });
-    setSaving(false);
+      ? layouts.map(item => item.id === existing.id ? snapshot : item)
+      : [...layouts, snapshot] });
+    setSaved(`Saved as ${cleanName}.${all > windows.length ? ` Here it opens all ${all} windows, on another device the ${windows.length} used last.` : ''}`);
+    setName('');
   }
 
-  return <div className="spaces-layout-controls">
-    <select aria-label="Saved layout" value={selected?.id ?? ''} onChange={event => {
-      const layout = layouts?.find(item => item.id === event.currentTarget.value);
-      if (layout) apply(layout);
-    }}>
-      <option value="" disabled>Current layout</option>
-      {layouts?.map((layout, index) => <option value={layout.id} key={layout.id}>{layout.name} (Ctrl+Alt+{index + 1})</option>)}
-    </select>
-    <Button variant="secondary" size="sm" onClick={() => { setName(''); setSaving(true); }}>Save current as layout</Button>
-    {selected && <Button variant="secondary" size="sm" onClick={() => apply(selected)}>Reset to saved</Button>}
-    <Dialog open={saving} title="Save current as layout" onClose={() => setSaving(false)}>
-      <form onSubmit={event => { event.preventDefault(); if (cleanName && (!atLimit || existing)) save(); }}>
-        <div className="spaces-form"><label>Layout name <input autoFocus required value={name} maxLength={80} onChange={event => setName(event.currentTarget.value)} /></label></div>
-        {atLimit && <p>This space has nine layouts. Enter an existing name to update it.</p>}
-        <div className="spaces-actions"><Button type="submit" disabled={!cleanName || (atLimit && !existing)}>{existing ? 'Update saved layout' : 'Save layout'}</Button></div>
-      </form>
-    </Dialog>
-  </div>;
+  return <>
+    {layouts.length > 0 && <div className="spaces-actions" role="group" aria-label="Saved layouts">
+      {layouts.map((layout, index) => <Button key={layout.id} size="sm" variant="secondary" aria-pressed={layout.id === space.active_layout_id} title={`Ctrl+Alt+${index + 1}`}
+        onClick={() => apply(layout)}>{layout.name}</Button>)}
+    </div>}
+    <form className="spaces-save-layout" onSubmit={event => { event.preventDefault(); if (cleanName && (!atLimit || existing)) save(); }}>
+      <label>Keep this layout as <input aria-label="Layout name" value={name} maxLength={80} onChange={event => { setName(event.currentTarget.value); setSaved(''); }} /></label>
+      <Button type="submit" size="sm" variant="secondary" disabled={!cleanName || (atLimit && !existing)}>{existing ? 'Update saved layout' : 'Save layout'}</Button>
+    </form>
+    <p className="om-hint" role="status">{saved || (atLimit ? 'This Space has nine layouts. Enter an existing name to update it.' : 'Panels, windows and wallpaper as they are now.')}</p>
+  </>;
 }

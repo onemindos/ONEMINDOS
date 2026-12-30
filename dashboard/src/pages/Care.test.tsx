@@ -6,6 +6,7 @@ import { App } from '../App';
 import { DEMO_TOKENS } from '../api/fixtures';
 import { MockApi } from '../api/mock';
 import { SessionProvider } from '../session';
+import { newSpacesDocument, spacesResponse } from '../test/spacesHub';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -17,7 +18,7 @@ it('opens Settings > Care, shows gateway evidence and files only a pending backu
       { id: 'backup', state: 'finding', detail: 'No successful backup for music.', fix: 'backup.run' },
       { id: 'drill', state: 'unavailable', detail: 'No restore drill report is mounted.', fix: null },
     ]);
-    if (path === '/v1/me/spaces') return Response.json({}, { status: 404 }); // the shell's desktop choice, not a Care request
+    if (path === '/v1/me/spaces') return spacesResponse(newSpacesDocument({ classic_desktop: true })); // the shell's desktop choice, not a Care request
     writes.push(path);
     expect(path).toBe('/v1/backups/runs');
     expect(JSON.parse(String(init.body))).toMatchObject({ scope: 'box', approve: false });

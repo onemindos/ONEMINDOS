@@ -14,7 +14,7 @@ import { NodeCard, type NodeSummary } from './NodeCard';
 import { FreshnessPill, StatusPill } from './StatusPill';
 import { StatusGlyph } from './StatusGlyph';
 import componentStyles from '../styles/components.css?raw';
-import { Table } from './Table';
+import { Table, TableScroll } from './Table';
 import { ToastProvider, TOAST_MS, useToast } from './Toast';
 import { TrustCard, type AppTrust } from './TrustCard';
 
@@ -234,6 +234,21 @@ describe('Table', () => {
     expect(firstCell()).toBe('Bravo');
     await noAxeViolations(container);
   });
+  it('scrolls inside a named part that the keyboard reaches, so the page never slides', async () => {
+    const { container } = render(<Table caption="Things" rows={rows} rowKey={(r) => r.id} columns={[{ key: 'name', header: 'Name' }]} />);
+    const part = screen.getByRole('group', { name: 'Things' });
+    expect(part).toContainElement(screen.getByRole('table', { name: 'Things' }));
+    expect(part).toHaveClass('om-table-wrap');
+    expect(componentStyles).toMatch(/\.om-table-wrap \{ overflow-x: auto; \}/);
+    await userEvent.tab();
+    expect(part).toHaveFocus();
+    await noAxeViolations(container);
+  });
+  it('gives a hand-made table the same part', async () => {
+    render(<TableScroll label="Backups of this box"><table><tbody><tr><td>Monday</td></tr></tbody></table></TableScroll>);
+    await userEvent.tab();
+    expect(screen.getByRole('group', { name: 'Backups of this box' })).toHaveFocus();
+  });
   it('renders the empty state', () => {
     render(<Table caption="Things" rows={[]} rowKey={() => ''} columns={[]} empty={<EmptyState title="Nothing yet" />} />);
     expect(screen.getByText('Nothing yet')).toBeInTheDocument();
@@ -335,6 +350,24 @@ describe('Toast', () => {
     act(() => screen.getByRole('button', { name: 'Dismiss: Install failed' }).click());
     expect(screen.queryByText('Install failed')).toBeNull();
     vi.useRealTimers();
+  });
+});
+
+describe('Toast with two buttons', () => {
+  it('names each button for a screen reader and closes after one is used', () => {
+    const open = vi.fn();
+    const show = vi.fn();
+    function Shower() {
+      const t = useToast();
+      return <Button onClick={() => t.show({ title: 'report.pdf is in your Files', actions: [{ label: 'Open', name: 'Open report.pdf', onClick: open }, { label: 'Show', name: 'Show report.pdf', onClick: show }] })}>Go</Button>;
+    }
+    render(<ToastProvider><Shower /></ToastProvider>);
+    act(() => screen.getByRole('button', { name: 'Go' }).click());
+    expect(screen.getByRole('button', { name: 'Open report.pdf' })).toHaveTextContent('Open');
+    act(() => screen.getByRole('button', { name: 'Show report.pdf' }).click());
+    expect(show).toHaveBeenCalledTimes(1);
+    expect(open).not.toHaveBeenCalled();
+    expect(screen.queryByText('report.pdf is in your Files')).toBeNull();
   });
 });
 

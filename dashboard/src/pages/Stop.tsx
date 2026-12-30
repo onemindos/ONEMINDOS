@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useState } from 'react';
-import type { components } from '@onemind/sdk';
 import { Button, Card, PageHeader, StatusPill } from '@onemind/ui';
 import type { MachineRecord } from '../api/types';
 import type { SessionInfo, TokenInfo } from '../api/wiring';
+import { resumeCancelledMessage, STOP_NOT_TAKEN } from '../data/agentStop';
 import { useHub } from '../data/hub';
 import { useGateway } from '../lib/gateway';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
+import { useNamedStopTargets } from '../shell/stop/namedStops';
 import { useStopControls, type Change } from '../shell/stop/StopControls';
 import { StopHolds } from './StopHolds';
 import { StopMotion } from './StopMotion';
@@ -26,22 +27,18 @@ function StopPanel({ state }: { state: NonNullable<ReturnType<typeof useStopCont
   const { token } = useSignedIn();
   const sdk = useGateway(token);
   const hub = useHub();
+  const named = useNamedStopTargets(owner);
   const inventory = usePoll(async () => !owner ? undefined : Promise.allSettled([
-    sdk.call<components['schemas']['GeoSite'][]>({ method: 'GET', path: '/v1/sites' }),
     sdk.call<MachineRecord[]>({ method: 'GET', path: '/v1/machines' }),
     sdk.call<SessionInfo[]>({ method: 'GET', path: '/v1/auth/sessions' }),
     sdk.call<TokenInfo[]>({ method: 'GET', path: '/v1/tokens' }),
     sdk.network.view(),
   ] as const), owner ? 60_000 : 0);
   const [group, setGroup] = useState<Group | ''>('');
-  const [place, setPlace] = useState('');
-  const [legacy, setLegacy] = useState(false);
-  const [duration, setDuration] = useState('resume');
-  const timed = duration !== 'resume';
   const global = kill.error || pending === 'all' ? undefined : kill.data?.on;
-  const [sites, machines, sessions, tokens, network] = inventory.data ?? [];
-  const siteChoices = sites?.status === 'fulfilled' && Array.isArray(sites.value) ? sites.value : [];
-  const groups = group ? [group] : GROUPS;
+  // A refused stop can be pressed again even while the state cannot be read: stopping only takes access away.
+  const stopAgain = failed?.stopRefused === true && global !== true;
+  const [machines, sessions, tokens, network] = inventory.data ?? [];
   const rows: Record<Group, Row[]> = {
     'AI agents': (agents.data ?? []).map(item => {
       const known = typeof item.cancelled === 'boolean' && !agents.error;
@@ -53,8 +50,9 @@ function StopPanel({ state }: { state: NonNullable<ReturnType<typeof useStopCont
         status: known ? item.cancelled ? 'Cancelled' : blocked ? 'Requests blocked' : 'Not cancelled' : undefined,
       };
     }),
-    Apps: (hub.apps.data ?? []).filter(item => item.installed).map(item => ({ key: item.id, title: item.name || item.id })),
-    Machines: from(machines, item => ({ key: item.name, title: item.name })),
+    Apps: (hub.apps.data ?? []).filter(item => item.installed && !named.app.ids.includes(`app:${item.id}`))
+      .map(item => ({ key: item.id, title: item.name || item.id })),
+    Machines: from(machines, item => ({ key: item.name, title: item.name })).filter(item => !named.machine.ids.includes(`machine:${item.key}`)),
     Automations: (rules.data ?? []).map(item => {
       const known = typeof item.enabled === 'boolean' && !rules.error;
       return {
@@ -78,58 +76,60 @@ function StopPanel({ state }: { state: NonNullable<ReturnType<typeof useStopCont
     'Sessions and tokens': sessions?.status === 'rejected' || tokens?.status === 'rejected',
     Network: network?.status === 'rejected' || (network?.status === 'fulfilled' && network.value.available !== true),
   };
-  const unresolved = (name: Group) => name === 'AI agents' ? agents.loading
-    : name === 'Automations' ? rules.loading
-    : name === 'Apps' ? hub.apps.loading : owner && inventory.loading;
+  const available = GROUPS.map(name => ({ name, items: rows[name].filter(item => owner && item.change) }))
+    .filter(section => section.items.length > 0);
+  const selected = available.length > 1 && available.some(section => section.name === group) ? group : '';
+  const unavailable = new Map<string, number>();
+  for (const name of GROUPS) {
+    for (const item of rows[name]) {
+      if (owner && item.change) continue;
+      const label = `${item.title} · ${name}`;
+      unavailable.set(label, (unavailable.get(label) ?? 0) + 1);
+    }
+  }
+  const unavailableCount = [...unavailable.values()].reduce((total, count) => total + count, 0);
+  const unconfirmed = GROUPS.filter(name => sourceUnavailable[name]);
 
   return <div className="dash-stack">
-    <PageHeader title="Stop" lede="Review what the hub can pause or block and what it confirms." />
-    <Card title="Agent kill switch">
-      <p>STOP EVERYTHING blocks AI agent requests and approvals. Already dispatched work may continue.</p>
+    <PageHeader title="Stop" lede="Stop AI, apps, virtual machines or everything that moves. Stopping works at once. To go on, the box asks who you are." />
+    <Card title="Stop all AI">
+      <p>No AI agent can ask for or start anything new. Work already handed out may still finish.</p>
       <p>{pending === 'all' ? 'Waiting for confirmation…'
         : global === undefined ? (kill.loading ? 'Checking the hub…' : 'State unconfirmed')
-        : global ? 'AI agent requests blocked · confirmed' : 'AI agent requests available · confirmed'}</p>
+        : global ? 'AI agents are stopped' : 'AI agents may work now'}</p>
       {!owner && <p>Only the hub owner can stop or resume items.</p>}
       {owner && <div className="dash-actions">
-        <Button variant="danger" disabled={timed || global !== false || !!pending} onClick={() => setConfirm({ kind: 'all', stop: true })}>STOP EVERYTHING</Button>
+        <Button variant="danger" disabled={(global !== false && !stopAgain) || !!pending} onClick={() => setConfirm({ kind: 'all', stop: true })}>Stop all AI</Button>
         {global && <Button variant="secondary" disabled={!!pending} onClick={() => setConfirm({ kind: 'all', stop: false })}>Resume AI agents</Button>}
         <Button variant="ghost" disabled={!!pending} onClick={() => { void kill.reload(); void agents.reload(); void rules.reload(); void inventory.reload(); }}>Check hub state</Button>
       </div>}
-      {failed && <p role="alert">Stop change unconfirmed. {failed}</p>}
+      {failed?.resumeCancelled
+        ? !pending && <p role="status">{resumeCancelledMessage(global)}</p>
+        : failed && <p role="alert">Stop change unconfirmed. {stopAgain ? STOP_NOT_TAKEN : failed.message}</p>}
     </Card>
-    {owner && <StopHolds />}
+    {owner && <StopHolds named={named} />}
     {owner && <StopMotion />}
-    <div className="stop-filters">
-      <label>Group <select value={group} onChange={event => setGroup(event.currentTarget.value as Group | '')}>
-        <option value="">All groups</option>{GROUPS.map(item => <option key={item}>{item}</option>)}
+    {available.length > 1 && <div className="stop-filters">
+      <label>Group <select value={selected} onChange={event => setGroup(event.currentTarget.value as Group | '')}>
+        <option value="">All groups</option>{available.map(({ name }) => <option key={name}>{name}</option>)}
       </select></label>
-      <label>Place <select value={place} onChange={event => setPlace(event.currentTarget.value)}>
-        <option value="">All places</option>{siteChoices.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-      </select></label>
-      <label>Duration <select value={duration} onChange={event => setDuration(event.currentTarget.value)}>
-        <option value="15">15 minutes</option><option value="60">1 hour</option><option value="resume">Until resume</option>
-      </select></label>
-      <label><input type="checkbox" checked={legacy} onChange={event => setLegacy(event.currentTarget.checked)} /> Started by Legacy</label>
-    </div>
-    {timed && <p role="status">Timed stops are not available yet. Choose Until resume to use Stop.</p>}
-    {/* TODO(spaces): Use hub-verified place and Legacy provenance once the gateway reports them for these resources. */}
-    {legacy || place
-      ? <p role="status">{legacy ? 'No items are confirmed as started by Legacy.' : 'No Stop items have a confirmed association with this place.'}</p>
-      : groups.map(name => <Card title={name} key={name}>
-        {sourceUnavailable[name] && <p role="status">Hub state unconfirmed for this group.</p>}
-        {rows[name].length === 0 ? <p>{unresolved(name) ? 'Checking the hub…' : 'No items reported. Stop controls are not available yet.'}</p>
-          : <ul className="stop-rows">{rows[name].map(item => <li key={item.key}>
-            <strong>{item.title}</strong>
-            <StatusPill dot={false} tone={item.stopped === true && pending !== item.key ? 'bad' : 'neutral'}
-              label={pending === item.key ? 'Waiting for confirmation' : item.status ? `${item.status} · confirmed` : 'Unconfirmed'} />
-            {owner && item.change
-              ? <Button size="sm" variant={item.change.stop ? 'danger' : 'secondary'} disabled={!!pending || (timed && item.change.stop)}
-                onClick={() => setConfirm(item.change)} aria-label={`${item.change.stop ? (item.change.kind === 'agent' ? 'Cancel' : 'Pause') : 'Resume'} ${item.title}`}>
-                {item.change.stop ? (item.change.kind === 'agent' ? 'Cancel agent' : 'Pause') : 'Resume'}
-              </Button>
-              : <span className="om-hint">Stop not available yet</span>}
-          </li>)}</ul>}
-      </Card>)}
+    </div>}
+    {available.filter(section => !selected || section.name === selected).map(({ name, items }) => <Card title={name} key={name}>
+      <ul className="stop-rows">{items.map(({ key, title, stopped, change, status }) => change && <li key={key}>
+        <strong>{title}</strong>
+        <StatusPill dot={false} tone={stopped === true && pending !== key ? 'bad' : 'neutral'}
+          label={pending === key ? 'Waiting for confirmation' : status ? `${status} · confirmed` : 'Unconfirmed'} />
+        <Button size="sm" variant={change.stop ? 'danger' : 'secondary'} disabled={!!pending}
+          onClick={() => setConfirm(change)} aria-label={`${change.stop ? (change.kind === 'agent' ? 'Cancel' : 'Pause') : 'Resume'} ${title}`}>
+          {change.stop ? (change.kind === 'agent' ? 'Cancel agent' : 'Pause') : 'Resume'}
+        </Button>
+      </li>)}</ul>
+    </Card>)}
+    {unconfirmed.length > 0 && <p role="status">Hub state unconfirmed for {unconfirmed.join(', ')}.</p>}
+    {unavailableCount > 0 && <details className="stop-targets">
+      <summary>Stop not available yet ({unavailableCount})</summary>
+      <ul>{[...unavailable].map(([label, count]) => <li key={label}>{label}{count > 1 && ` × ${count}`}</li>)}</ul>
+    </details>}
   </div>;
 }
 

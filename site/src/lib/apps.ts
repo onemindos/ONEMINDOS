@@ -2,6 +2,7 @@
 // Build-time apps catalog: reads apps/<id>/onemind.app.yaml (contract sdk/contracts/poc-v0.md §4,
 // §9.3, §11.2) and apps/<id>/scan.json when present (§11.1). Nothing here is hand-maintained:
 // adding an app directory adds a catalog page on the next build.
+import { PRODUCT_NAME } from '../brand.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parse } from 'yaml';
@@ -189,7 +190,7 @@ export function loadApps(now = new Date()): App[] {
       id: md.id as string,
       name: md.name as string,
       version: String(md.version),
-      description: md.description as string,
+      description: (md.description as string).replace('your OneMind ', 'your ' + PRODUCT_NAME + ' hub '),
       category: (md.category as string) ?? 'other',
       license: md.license as string,
       source: md.source as string,

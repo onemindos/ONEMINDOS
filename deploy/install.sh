@@ -35,6 +35,7 @@ NATS_STATE=/var/lib/onemind-nats
 CACHE=/var/cache/onemind
 TOOLS=$PREFIX/toolchain
 BIN=/usr/local/bin
+K3S_DB=/var/lib/rancher/k3s/server/db/state.db  # the k3s datastore (kine on SQLite)
 BANNER="unsupported developer install, no OS rollback"
 
 ROLE="" HUB="" JOIN="" HUB_ADDR="" BOX="" LAN_ADDR="" REACH=lan PUBLIC_ADDR="" UNINSTALL=0 PURGE=0 ONEMINDD_BIN="" BOX_RECOVERY_BIN="" DASH_DIST="" BIND="127.0.0.1" FORCE_OS=0
@@ -582,9 +583,9 @@ k3s_server() {
 
 # H-12: `secrets-encryption: true` encrypts what is written from now on. Secrets written before
 # it was turned on (an install from before this change) stay in clear until rewritten, so they
-# are rewritten once.
+# are rewritten once, one by one, and then every Secret is checked in the datastore itself (#2398).
 secrets_encryption_check() {
-  local st="" i
+  local st="" i list plain s
   for i in $(seq 1 30); do
     st=$("$BIN/k3s" secrets-encrypt status 2>/dev/null || true)
     printf '%s' "$st" | grep -q 'Encryption Status: Enabled' && break
@@ -593,19 +594,53 @@ secrets_encryption_check() {
   printf '%s' "$st" | grep -q 'Encryption Status: Enabled' \
     || die "k3s secrets encryption is not enabled (k3s secrets-encrypt status)"
   if [ ! -f "$ETC/k3s-secrets-reencrypted" ]; then
-    log "k3s: rewriting existing Secrets so they are stored encrypted"
-    # k3s itself updates a few Secrets right after start (the node password), so a replace of a
-    # stale copy can answer "Conflict". Read again and retry; replacing is safe to repeat.
-    local ok=""
-    for i in 1 2 3 4 5; do
-      if "$BIN/k3s" kubectl get secrets -A -o json | "$BIN/k3s" kubectl replace -f - >/dev/null; then
-        ok=1; break
-      fi
-      sleep 2
-    done
-    [ -n "$ok" ] || die "rewriting existing Secrets failed"
-    : > "$ETC/k3s-secrets-reencrypted"
+    # First run: every Secret the API knows, whatever the datastore check says.
+    list=$("$BIN/k3s" kubectl get secrets -A -o jsonpath='{range .items[*]}{.metadata.namespace}{"/"}{.metadata.name}{"\n"}{end}') \
+      || die "listing Secrets to rewrite them encrypted failed"
+  else
+    list=$(secrets_unencrypted) || die "cannot read the k3s datastore $K3S_DB to check that Secrets are encrypted"
   fi
+  if [ -n "$list" ]; then
+    log "k3s: rewriting existing Secrets so they are stored encrypted"
+    for s in $list; do secret_rewrite "$s" || die "rewriting Secret $s so it is stored encrypted failed"; done
+  fi
+  plain=$(secrets_unencrypted) || die "cannot read the k3s datastore $K3S_DB to check that Secrets are encrypted"
+  [ -z "$plain" ] || die "Secrets still stored in clear in the k3s datastore: $(printf '%s' "$plain" | tr '\n' ' ')"
+  : > "$ETC/k3s-secrets-reencrypted"
+}
+
+# Rewrite one Secret ($1 = namespace/name) so the API server stores it again, now encrypted.
+# k3s updates some Secrets itself right after start (the node password), so a replace of the copy
+# just read can answer "Conflict": read that one Secret again and replace it again, a few times
+# with a short backoff. A Secret deleted in the meantime is no longer stored, so it is done.
+secret_rewrite() {
+  local ns=${1%%/*} name=${1#*/} i json err=""
+  for i in 1 2 3 4 5 6; do
+    if json=$("$BIN/k3s" kubectl -n "$ns" get secret "$name" -o json 2>/dev/null); then
+      err=$(printf '%s\n' "$json" | "$BIN/k3s" kubectl replace -f - 2>&1 >/dev/null) && return 0
+    else
+      err=$("$BIN/k3s" kubectl -n "$ns" get secret "$name" -o name 2>&1 || true)
+      case "$err" in *NotFound*) return 0 ;; esac
+    fi
+    sleep "$i"
+  done
+  warn "Secret $1: $err"
+  return 1
+}
+
+# Print namespace/name of every live Secret whose newest row in the k3s datastore (kine on
+# SQLite) does not start with the encryption envelope "k8s:enc:" (the evidence the image check F6
+# uses). Fails when the datastore cannot be read or holds no Secret at all, so a wrong path never
+# passes as "nothing in clear". Older revisions of a rewritten Secret are dropped by kine compaction.
+secrets_unencrypted() {
+  local out
+  [ -s "$K3S_DB" ] || return 1
+  out=$(sqlite3 -readonly -batch -noheader "$K3S_DB" \
+    "SELECT CASE WHEN hex(substr(k.value, 1, 8)) = hex('k8s:enc:') THEN 'E' ELSE 'P' END || ' ' || substr(k.name, 19)
+       FROM kine k JOIN (SELECT MAX(id) AS id FROM kine WHERE name LIKE '/registry/secrets/%' GROUP BY name) m
+         ON k.id = m.id WHERE k.deleted = 0;") || return 1
+  printf '%s\n' "$out" | grep -q '^[EP] ' || return 1
+  printf '%s\n' "$out" | sed -n 's/^P //p'
 }
 
 # k3s waits for this machine's mesh address before it starts (NETWORKING.md §5.2).

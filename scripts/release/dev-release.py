@@ -5,9 +5,9 @@
   dev-release.py --dl DIR --out DIR --sha GIT_SHA --date YYYYMMDD
 
 DIR holds the downloaded artifacts of one successful image.yml run on main. The downloads someone
-actually wants (three images, the update bundles of the two update-capable boards, vm-do and the
-x86_64-efi installer board, and each board's dev CA certificate) go flat into --out with an
-update-compat-<board>.json per board, a SHA256SUMS and a NOTES.md that says, first, that this is a
+actually wants (two images, the update bundles of the x86_64-efi installer board and its dev CA
+certificate) go flat into --out with an update-compat-<board>.json per board, a SHA256SUMS and a
+NOTES.md that says, first, that this is a
 development build with throwaway keys. The tag name is printed on the last line (`dev-<date>-<sha7>`).
 Exit 2 and nothing published if a download is missing or too big for a GitHub release asset.
 This is not release.yml: it never signs, never makes keys, and release.yml still refuses `-dev` builds.
@@ -20,26 +20,22 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 WANTED = [
     ("mac", re.compile(r"^onemind-arm64-efi-[\w.-]+\.qcow2$"), "Apple Silicon Mac in UTM (docs/see-onemind/mac-utm.md)"),
     ("beelink", re.compile(r"^onemind-installer-amd64-[\w.-]+\.img\.xz$"), "x86-64 PC from a USB stick (docs/see-onemind/beelink-usb.md)"),
-    ("droplet", re.compile(r"^onemind-vm-do-[\w.-]+\.qcow2$"), "DigitalOcean custom image (lab-kits/LT-DO-01)"),
-    # The update test (lab-kits/LT-DO-01 D5, R530 lab) needs the signed-by-the-throwaway-CA bundles and that CA.
-    ("update-bundle", re.compile(r"^onemind-vm-do-[\w.-]+(?<!-next)\.raucb$"), "RAUC update bundle, the version the droplet image boots (update tests)"),
-    ("update-next", re.compile(r"^onemind-vm-do-[\w.-]+-next\.raucb$"), "RAUC update bundle, the next version to install over it (update tests)"),
-    ("dev-ca", re.compile(r"^dev-ca\.cert\.pem$"), "throwaway dev CA certificate that signed both bundles (public part only; no key)"),
-    # The installer stick (the Dell, a Beelink) carries the x86_64-efi image. Its own throwaway CA is not the droplet's,
-    # so its bundles and CA come from the stick's artifact folder (image.yml, installer job) and are kept apart.
+    # No DigitalOcean droplet image (vm-do) since 2026-12-08: the founder stopped every cloud image build, so image.yml
+    # no longer makes it and a dev build no longer carries it or its update bundles (lab-kits/LT-DO-01 and test/fleet
+    # used them; they need another image before they can run on a new build).
+    # The installer stick (the Dell, a Beelink) carries the x86_64-efi image. Its bundles and its throwaway CA come from
+    # the stick's artifact folder (image.yml, installer job): every board's folder holds a dev-ca.cert.pem of its own.
     ("update-bundle-x86_64-efi", re.compile(r"^onemind-x86_64-efi-[\w.-]+(?<!-next)\.raucb$"), "RAUC update bundle for a box installed from the USB stick (x86_64-efi): the version the stick installs"),
     ("update-next-x86_64-efi", re.compile(r"^onemind-x86_64-efi-[\w.-]+-next\.raucb$"), "RAUC update bundle for a box installed from the USB stick: the next version to install over it"),
     ("dev-ca-x86_64-efi", re.compile(r"^dev-ca\.cert\.pem$"), "throwaway dev CA certificate of the USB-stick image (public part only; no key)"),
 ]
 # image.yml uploads the whole out/image-<board>/ folder, and dev-image.sh puts dev-ca.cert.pem in every one,
 # so the bundles and the CA only count when they sit in their own board's artifact folder.
-SCOPE = {w: "image-debian-vm-do" for w in ("update-bundle", "update-next", "dev-ca")}
-SCOPE.update({w: "installer-debian-x86_64" for w in ("update-bundle-x86_64-efi", "update-next-x86_64-efi", "dev-ca-x86_64-efi")})
-# Name in the release when it differs from the name in the artifact (two CAs, one flat folder).
+SCOPE = {w: "installer-debian-x86_64" for w in ("update-bundle-x86_64-efi", "update-next-x86_64-efi", "dev-ca-x86_64-efi")}
+# Name in the release when it differs from the name in the artifact (the board's name stays in the CA's file name).
 RENAME = {"dev-ca-x86_64-efi": "dev-ca-x86_64-efi.cert.pem"}
 # The boards a box can take an update on from a dev release: (board, bundle key, next key, CA key).
 UPDATE_BOARDS = [
-    ("vm-do", "update-bundle", "update-next", "dev-ca"),
     ("x86_64-efi", "update-bundle-x86_64-efi", "update-next-x86_64-efi", "dev-ca-x86_64-efi"),
 ]
 MAX_ASSET = 2 * 1024**3 - 1   # GitHub release assets stop at 2 GiB
@@ -189,7 +185,7 @@ def notes(tag, rows):
         "# DEVELOPMENT BUILD. NOT FOR PRODUCTION.", "",
         "Built automatically from `main` with **throwaway signing keys** and a throwaway certificate authority. "
         "It is for looking at OneMind, not for anything you care about: no Secure Boot, no signed updates, "
-        "no support. Never put real family data on it. The RAUC update bundles and `dev-ca.cert.pem` are signed by that "
+        "no support. Never put real family data on it. The RAUC update bundles and `dev-ca-x86_64-efi.cert.pem` are signed by that "
         "throwaway CA, so they only install on dev images from the same build, and they stay that way until the "
         "signing ceremony (#153). A box installed from the USB stick takes the `-next` bundle of its own build "
         "(see `update-compat-x86_64-efi.json`), never a bundle from another build.", "",

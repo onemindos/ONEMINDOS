@@ -5,6 +5,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { cx } from '../lib/cx';
+import { AppIcon } from '../components/AppIcon';
 import { StatusPill } from '../components/StatusPill';
 import { ShellIcon } from './icons';
 import { flatten, isPaletteHotkey, moveActive, parseQuery, searchCommands, type PaletteCommand } from './palette';
@@ -211,9 +212,11 @@ export function CommandPalette({ open, onClose, commands, onRun, recent, state =
                   onMouseMove={() => active !== i && setActive(i)}
                   onClick={() => run(c)}
                 >
-                  <span className={cx('oms-option-icon', c.request && 'oms-option-icon-req')}>
-                    <ShellIcon name={c.icon} size={18} />
-                  </span>
+                  {c.appIcon ? <AppIcon {...c.appIcon} size={34} /> : (
+                    <span className={cx('oms-option-icon', c.request && 'oms-option-icon-req')}>
+                      <ShellIcon name={c.icon} size={18} />
+                    </span>
+                  )}
                   <span className="oms-option-text">
                     <span className="oms-option-title">
                       <Highlight text={c.title} query={query} />

@@ -1332,12 +1332,16 @@ def ensure_rescue_tls(p: Paths) -> None:
 # ------------------------------------------------------------------ configure
 def set_kiosk(p: Paths, on: bool) -> None:
     """Create or remove the kiosk flag. The folder belongs to the gateway user (it switches the flag over the
-    API), so a flag made here as root stays removable by it. onemind-kiosk.path applies the change."""
+    API), so a flag made here as root stays removable by it. onemind-kiosk.path applies the change.
+    A choice the box already has touches nothing: that watch also fires on a chmod or chown that changes nothing, and
+    restarts the screen, whose browser is the one waiting for the owner token (WO-06)."""
     if on:
         os.makedirs(p.kiosk_dir, mode=0o755, exist_ok=True)
-        os.chmod(p.kiosk_dir, 0o755)        # the unit's UMask=0077 would make it 0700: the kiosk user must see the flag
+        st = os.stat(p.kiosk_dir)
+        if (st.st_mode & 0o7777) != 0o755:  # the unit's UMask=0077 makes it 0700: the kiosk user must see the flag
+            os.chmod(p.kiosk_dir, 0o755)
         ids = onemind_ids()
-        if ids:
+        if ids and (st.st_uid, st.st_gid) != ids:
             os.chown(p.kiosk_dir, *ids)
         write(p.kiosk_flag, "on\n", 0o644, ids)
     else:
@@ -1686,6 +1690,12 @@ def ensure_files_history(p: Paths, ids: tuple[int, int] | None) -> None:
 
 
 def ensure_builtin_app_storage(p: Paths, ids: tuple[int, int] | None) -> None:
+    """Make the folder the built-in apps (Notes, Calendar, ...) keep their records in: <storage>/apps, the gateway's own.
+
+    On btrfs, <storage> is the mounted @storage subvolume and keeps the mode it has. On ext4 it is a plain folder made
+    here, and on every boot it is set to root:onemind 0710: the gateway (user and group onemind) must pass through it
+    to reach apps, and nobody else needs to. Without that, this unit's UMask=0077 left it root 0700 and every built-in
+    app answered 503 storage_unavailable. Setting it on each boot also repairs boxes set up before the fix."""
     apps = os.path.join(p.storage, "apps")
     plain = os.path.join(p.storage, ".onemind-plain-storage")
     if any(os.path.islink(path) for path in (p.storage, apps, plain)):
@@ -1693,7 +1703,7 @@ def ensure_builtin_app_storage(p: Paths, ids: tuple[int, int] | None) -> None:
         return
     if not os.path.exists(p.storage):
         # Older ext4 images have no @storage mount point. Keep the same data layout on ext4.
-        os.makedirs(p.storage, mode=0o755)
+        os.makedirs(p.storage, mode=0o710)
         with open(plain, "x", encoding="utf-8"):
             pass
     if not (os.path.isdir(os.path.join(p.storage, ".snapshots")) or os.path.isfile(plain)):
@@ -1702,6 +1712,10 @@ def ensure_builtin_app_storage(p: Paths, ids: tuple[int, int] | None) -> None:
     os.makedirs(apps, mode=0o700, exist_ok=True)
     if ids:
         os.chown(apps, *ids, follow_symlinks=False)
+        if os.path.isfile(plain):
+            os.chown(p.storage, -1, ids[1], follow_symlinks=False)  # the group only: root stays the owner
+            os.chmod(p.storage, 0o710)
+            os.chmod(apps, 0o700)
 
 
 def ensure_pim_dav_root(p: Paths) -> None:
@@ -1756,6 +1770,19 @@ def ensure_voice(p: Paths) -> None:
     Raspberry Pi image), no line, and the gateway says honestly that there is no voice."""
     if os.path.isfile(p.espeak) and os.access(p.espeak, os.X_OK):
         _append_missing(os.path.join(p.etc, "gateway.env"), "ONEMIND_LEGACY_SPEECH_ENGINE", VOICE_ENV)
+
+
+def ensure_state_folder(p: Paths) -> None:
+    """On every boot, first: make /data/onemind/firstboot 0711 before anything is written into it. The box's screen
+    (onemind-display boot-lock, user onemind-kiosk) decides whether to lock by looking for state.json in it, and a
+    folder it may not enter counts as set up (fail closed). This unit's UMask=0077 made the folder root 0700 when
+    the kiosk marker was written on a fresh box, so a box with no role and no owner locked its screen and hid the
+    setup code (R530 boot-lock check of #2387, 2026-12-14). 0711: the screen may enter, not list; every file in it
+    is 0644 or the gateway's to read anyway (state.json, trial.json, the markers)."""
+    folder = os.path.dirname(p.state)
+    os.makedirs(folder, mode=0o711, exist_ok=True)
+    if not os.path.islink(folder):
+        os.chmod(folder, 0o711)
 
 
 def ensure_flags_readable(p: Paths) -> None:
@@ -1822,6 +1849,10 @@ def start_units(p: Paths, st: dict) -> None:
 
 
 def apply(p: Paths) -> int:
+    try:
+        ensure_state_folder(p)             # before any marker is written: the screen must see that state.json is missing
+    except OSError as exc:                 # never blocks boot: the screen then locks (fail closed), as before
+        log(f"first-boot folder not made readable: {exc.__class__.__name__}")
     st = load_state(p)
     if st:
         msg = f"ONEMIND-FIRSTBOOT: already configured role={st['role']} node_id={st.get('node_id', '?')}"

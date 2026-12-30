@@ -35,6 +35,22 @@ class InstanceName(BaseModel):
     name: str
 
 
+class InstanceAddress(BaseModel):
+    """GET /v1/instance/address: the box's own name on the home network. Installed apps open below it, at <app>.<name>."""
+
+    name: str
+    url: str
+
+
+class DevLayer(BaseModel):
+    """GET /v1/instance/dev-layer: whether lab dev code (scripts/lab-dev.sh) runs on this box, readable before sign-in."""
+
+    active: bool
+    parts: list[str]
+    # Set while `lab-dev.sh unlock` lets the box's admin use sudo without a password (UTC, RFC 3339); else null.
+    unlocked_until: str | None = None
+
+
 class PrincipalRef(BaseModel):
     """{id, kind, role} of contract §3; kind and role may gain values (§12.1). An action's
     `requested_by` carries only {id, kind} (§12.4), so role is optional."""

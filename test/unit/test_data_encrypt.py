@@ -755,7 +755,7 @@ class Reseal(unittest.TestCase):
     def test_reseal_is_a_documented_subcommand(self):
         src = rd("os/rootfs/layers/base/usr/lib/onemind/data_encrypt.py")
         self.assertIn('sys.argv[1:] == ["reseal"]', src)
-        self.assertIn("usage: data-encrypt [recover-kit | reseal]", src)
+        self.assertIn("usage: data-encrypt [recover-kit | reseal | kit-handoff]", src)
 
 
 class Main(unittest.TestCase):
@@ -998,6 +998,126 @@ class RecoveryKit(unittest.TestCase):
                 for secret in (RECOVERY, PASSPHRASE):
                     self.assertNotIn(secret, repr(printed.call_args_list))
                     self.assertNotIn(secret, repr(runner.lines()))
+
+
+class KitHandoff(unittest.TestCase):
+    """#2341: a hub restarted before its first owner finished setup gets the disk recovery key for the kit back."""
+
+    def handoff(self, setup="pending", disk=None, key_text=None, tpm=True, runner=None):
+        disk = {"state": "encrypted", "unlock": "tpm2", "tpm2": True} if disk is None else disk
+        runner = runner or FakeRunner()
+        asked = []
+        actual_exists = os.path.exists
+        with tempfile.TemporaryDirectory() as d:
+            key, state = Path(d) / "data-recovery-key", Path(d) / "data-crypt.json"
+            if disk is not False:
+                state.write_text(json.dumps(disk))
+            if key_text is not None:
+                key.write_text(key_text)
+            with mock.patch.multiple(de, RUN=d, RECOVERY_FILE=str(key), STATE=str(state)), \
+                 mock.patch.object(de.os.path, "exists", side_effect=lambda p: tpm if p == de.TPM_DEV
+                                   else actual_exists(p)), \
+                 mock.patch.object(de, "luks_member", return_value="/dev/nvme0n1p7"), \
+                 mock.patch("builtins.print") as printed:
+                self.assertEqual(de.kit_handoff(runner=runner, state_of=lambda: asked.append(1) or setup), 0)
+            made = key.read_text() if key.exists() else None
+            mode = key.stat().st_mode & 0o777 if key.exists() else None
+        return runner, made, mode, asked, repr(printed.call_args_list)
+
+    def test_unfinished_setup_gets_a_new_key_from_the_tpm_and_the_gateway_restarts(self):
+        for setup in ("unclaimed", "pending"):
+            with self.subTest(setup=setup):
+                runner, made, mode, _, logged = self.handoff(setup=setup)
+                self.assertEqual(runner.lines(), [
+                    "systemd-cryptenroll --unlock-tpm2-device=auto --recovery-key /dev/nvme0n1p7",
+                    "systemctl --no-block restart onemind-gateway.service"])
+                self.assertEqual(made, RECOVERY + "\n")
+                self.assertEqual(mode, 0o600)
+                # the key goes to the RAM file only: never a command line, stdin or the journal
+                self.assertNotIn(RECOVERY, repr(runner.calls))
+                self.assertNotIn(RECOVERY, logged)
+
+    def test_after_setup_or_without_an_answer_nothing_changes(self):
+        for setup in ("ready", None):
+            with self.subTest(setup=setup):
+                runner, made, _, asked, _ = self.handoff(setup=setup)
+                self.assertEqual(runner.calls, [])
+                self.assertIsNone(made)
+                self.assertEqual(asked, [1])
+
+    def test_the_first_boot_handoff_is_left_alone(self):
+        runner, made, _, asked, _ = self.handoff(key_text=RECOVERY + "\n")
+        self.assertEqual((runner.calls, asked, made), ([], [], RECOVERY + "\n"))
+
+    def test_an_emptied_handoff_still_counts_as_lost(self):
+        # the gateway empties the file when setup finishes; only the gateway's answer decides
+        runner, made, _, _, _ = self.handoff(setup="ready", key_text="")
+        self.assertEqual((runner.calls, made), ([], ""))
+        runner, made, _, _, _ = self.handoff(setup="pending", key_text="")
+        self.assertEqual(made, RECOVERY + "\n")
+
+    def test_only_a_disk_the_tpm_opened(self):
+        for disk, tpm in (({"state": "plain", "fs": "btrfs"}, True), ({"state": "locked"}, True),
+                          ({"state": "encrypted", "unlock": "recovery-key"}, True),
+                          ({"state": "encrypted", "unlock": "passphrase"}, False),
+                          ({"state": "encrypted", "unlock": "tpm2"}, False), (False, True), ([], True)):
+            with self.subTest(disk=disk, tpm=tpm):
+                runner, made, _, asked, _ = self.handoff(disk=disk, tpm=tpm)
+                self.assertEqual((runner.calls, made, asked), ([], None, []))
+
+    def test_a_refused_enrollment_hands_off_nothing(self):
+        runner, made, _, _, _ = self.handoff(runner=FakeRunner(fail="systemd-cryptenroll"))
+        self.assertEqual(runner.lines(), ["systemd-cryptenroll --unlock-tpm2-device=auto --recovery-key /dev/nvme0n1p7"])
+        self.assertIsNone(made)
+        runner, made, _, _, _ = self.handoff(runner=FakeRunner(enroll_out="no key here"))
+        self.assertNotIn("systemctl --no-block restart onemind-gateway.service", runner.lines())
+        self.assertIsNone(made)
+
+    def test_setup_state_reads_the_gateway_and_waits_for_it(self):
+        class Reply:
+            def __init__(self, body):
+                self.body = body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self, n):
+                return self.body
+
+        urls, replies = [], [OSError("refused"), OSError("refused"), Reply(b'{"state": "pending", "screen": true}')]
+
+        def opener(url, timeout):
+            urls.append(url)
+            r = replies.pop(0)
+            if isinstance(r, Exception):
+                raise r
+            return r
+        slept = []
+        self.assertEqual(de.setup_state(opener=opener, sleep=slept.append, wait=60), "pending")
+        self.assertEqual(urls, ["http://127.0.0.1:8080/v1/auth/setup/status"] * 3)
+        self.assertEqual(slept, [3, 3])
+        for body in (b'{"state": "owned"}', b"not json", b"[1]"):
+            with self.subTest(body=body):
+                self.assertIsNone(de.setup_state(opener=lambda u, timeout, b=body: Reply(b), sleep=slept.append, wait=0))
+
+        def down(url, timeout):
+            raise OSError("refused")
+        self.assertIsNone(de.setup_state(opener=down, sleep=lambda s: None, wait=0))
+
+    def test_unit_is_pulled_in_by_the_gateway_on_a_hub_only_and_never_fails_the_boot(self):
+        units = Path(ROOT, "os/rootfs/layers/onemind/usr/lib/systemd/system")
+        u = (units / "onemind-data-kit-handoff.service").read_text()
+        self.assertRegex(u, r"(?m)^ExecStart=-/usr/lib/onemind/data-encrypt kit-handoff$")
+        self.assertRegex(u, r"(?m)^After=onemind-gateway\.service onemind-data-encrypt\.service$")
+        self.assertRegex(u, r"(?m)^RemainAfterExit=yes$")          # the restart it causes does not run it again
+        self.assertIn("ConditionPathExists=/data/onemind/etc/gateway.env", u)
+        self.assertNotRegex(u, r"(?m)^(Requires|BindsTo|WantedBy)=")
+        self.assertRegex((units / "onemind-gateway.service").read_text(),
+                         r"(?m)^Wants=onemind-data-kit-handoff\.service$")
+        self.assertIn('sys.argv[1:] == ["kit-handoff"]', rd("os/rootfs/layers/base/usr/lib/onemind/data_encrypt.py"))
 
 
 class Wiring(unittest.TestCase):

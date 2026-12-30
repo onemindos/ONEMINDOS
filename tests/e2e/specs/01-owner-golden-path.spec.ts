@@ -4,7 +4,7 @@
  * request an install, approve it, see it succeed, remove it again. All through the dashboard;
  * REST is only used to cross-check what the screen says.
  */
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { APPROVE_TIMEOUT_MS, hubEnv, type HubEnv } from '../lib/env';
 import { skipUnlessExpected } from '../lib/expected';
 import { Hub } from '../lib/hub';
@@ -23,11 +23,20 @@ test.beforeAll(async ({ request }) => {
   if ((await hub.app(E.app)).installed) await hub.requestAndApprove('app.remove', E.app, APPROVE_TIMEOUT_MS);
 });
 
+/** The Market's list of apps. An open Market window comes back where it was left; on an app's own page its "Market" link leads to the list. */
+async function marketList(page: Page): Promise<void> {
+  await navTo(page, 'Market');
+  const market = page.getByRole('region', { name: 'Market', exact: true });
+  const toList = market.getByRole('link', { name: 'Market', exact: true });
+  await expect(toList.or(market.getByRole('article').first()).first()).toBeVisible();
+  if (await toList.isVisible()) await toList.click();
+}
+
 test('a wrong token is refused on the sign-in screen', async ({ page }) => {
   await page.goto('/');
   await openTokenForm(page);
   await page.getByLabel('Access token').fill('not-a-real-token-0000000000000000');
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
   await expect(page.getByRole('alert')).toHaveText('That token was not accepted by the hub.');
 });
 
@@ -52,8 +61,10 @@ test('the owner signs in and sees the hub node online', async ({ page, request }
   const node = (await hub.nodes()).find((n) => n.role === 'hub' && n.status === 'online')!;
 
   await signIn(page, E.ownerToken);
-  await navTo(page, 'Nodes');
-  const card = page.getByRole('article', { name: node.hostname, exact: true });
+  await navTo(page, 'Fabric');
+  const fabric = page.getByRole('region', { name: 'Fabric', exact: true });
+  await fabric.getByRole('navigation', { name: 'Fabric' }).getByRole('link', { name: 'Computers', exact: true }).click();
+  const card = fabric.getByRole('article', { name: node.hostname, exact: true });
   await expect(card).toBeVisible();
   await expect(card).toContainText('Hub');
   await expect(card).toContainText('Online');
@@ -108,7 +119,13 @@ test('the owner requests the install, approves it and sees it succeed', async ({
   expect(done.state).toBe('succeeded');
   expect((await hub.app(E.app)).installed).toBe(true);
 
+  // The Market window comes back on the app's own page, where the request was made: it says there that the app is on the box.
   await navTo(page, 'Market');
+  const market = page.getByRole('region', { name: 'Market', exact: true });
+  await expect(market.getByRole('heading', { level: 1, name: app.name, exact: true })).toBeVisible();
+  await expect(market.getByRole('button', { name: 'Open', exact: true })).toBeEnabled();
+  await expect(market.getByRole('button', { name: `Install ${app.name}` })).toHaveCount(0);
+  await marketList(page);
   const mcard = page.getByRole('article', { name: app.name, exact: true });
   await expect(mcard).toContainText('Installed');
   await expect(mcard.getByRole('button', { name: `Remove ${app.name}` })).toBeEnabled();
@@ -120,7 +137,7 @@ test('the owner removes the app again', async ({ page, request }) => {
   expect(app.installed).toBe(true);
 
   await signIn(page, E.ownerToken);
-  await navTo(page, 'Market');
+  await marketList(page);
   await page.getByRole('article', { name: app.name, exact: true }).getByRole('button', { name: `Remove ${app.name}` }).click();
   const review = page.getByRole('dialog', { name: 'Review app request' });
   await expect(review).toContainText('Nothing runs now.');
@@ -130,6 +147,6 @@ test('the owner removes the app again', async ({ page, request }) => {
   expect(await approveOnScreen(page, `Remove ${E.app}`, APPROVE_TIMEOUT_MS)).toBe(`Remove ${E.app}: succeeded.`);
   expect((await hub.app(E.app)).installed).toBe(false);
 
-  await navTo(page, 'Market');
+  await marketList(page);
   await expect(page.getByRole('article', { name: app.name, exact: true }).getByRole('button', { name: `Install ${app.name}` })).toBeEnabled();
 });

@@ -21,7 +21,7 @@
 .dash-display > p { align-self: start; margin: 0; }
 .dash-display-grid { flex: 1; display: grid; min-width: 0; gap: var(--om-space-3); grid-auto-rows: minmax(0, 1fr); }
 .dash-display-grid:not([data-layout='one']) { grid-template-columns: minmax(0, var(--display-split)) minmax(0, var(--display-rest)); }
-.dash-display-panel { display: grid; align-content: start; gap: var(--om-space-3); min-width: 0; overflow: auto; }
+.dash-display-panel { container: om-page / inline-size; display: grid; align-content: start; gap: var(--om-space-3); min-width: 0; overflow: auto; }
 @media (max-width: 700px) {
   .dash-display-grid { display: flex; flex-direction: column; }
 }

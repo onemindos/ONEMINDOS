@@ -1,0 +1,103 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+import { getImage } from 'astro:assets';
+import approvals from '../assets/screens/demo-approvals.webp';
+import greenhouse from '../assets/screens/demo-greenhouse.webp';
+import overview from '../assets/screens/demo-overview.webp';
+import fabric from '../assets/screens/demo-fabric.webp';
+
+const demos = { approvals, greenhouse, overview, fabric };
+// Public, cropped sources only. Keep their provenance visible in every view.
+const screens = {
+  apps: ['hub-launcher',1680,872,'Apps launcher showing a grid of app tiles above the dock'],
+  detail: ['hub-apps-detail',841,438,'Detail of the first rows of the Apps launcher'],
+  market: ['hub-market',1394,550,'Market with apps and options to request an install'],
+  approvals: ['demo-approvals',1600,995,'Needs you panel with a sample request to install ntfy'],
+  greenhouse: ['demo-greenhouse',1600,995,'Greenhouse Space showing a humidity change, a proposed vent adjustment and tasks'],
+  fabric: ['demo-fabric',1600,995,'Sample Fabric diagram showing connections to the message bus'],
+  overview: ['demo-overview',1600,995,'Sample overview of a home, greenhouse and barn on a map'],
+} as const;
+interface Props { name: keyof typeof screens; eager?: boolean; crop?: boolean }
+const {name,eager = false, crop = false} = Astro.props;
+const [file,width,height,alt] = screens[name];
+const demo = demos[name as keyof typeof demos];
+const label = demo ? 'Spaces demo · sample data' : 'Hub screenshot';
+const preview = demo && await getImage({
+  src: demo, widths: [400, 640, 900, 1200], format: 'webp', quality: 88,
+});
+const path = import.meta.env.BASE_URL + 'screens/';
+const src = demo?.src ?? path + file + '.webp';
+---
+<figure data-screen={name}>
+  <a href={src} aria-label={'Enlarge ' + alt + ' · ' + label}>
+    <picture>
+      {name === 'apps' && crop && <source media="(max-width: 38rem)" srcset={path+'hub-apps-detail.webp'} width="841" height="438" />}
+      {preview && <source srcset={preview.srcSet.attribute} sizes="(max-width:52rem) 95vw, (max-width:85rem) 55vw, 740px" />}
+      <img src={src} alt={alt} width={width} height={height} loading={eager?'eager':'lazy'} decoding="async" />
+    </picture>
+    <span class="expand" aria-hidden="true">Enlarge <svg width="15" height="15" viewBox="0 0 18 18" stroke="currentColor" fill="none" stroke-width="1.8"><path d="M2 8V2h6m2 0h6v6m0 2v6h-6m-2 0H2v-6"/></svg></span>
+  </a>
+  <figcaption>{label}</figcaption>
+  <dialog aria-label={label + ' · ' + alt}>
+    <div class="tools">
+      <span>{label}</span>
+      <button type="button" data-zoom aria-pressed="false">Zoom in</button>
+      <button type="button" data-close autofocus>Close ×</button>
+    </div>
+    <div class="canvas" tabindex="0" role="region" aria-label="Image. Use the arrow keys to pan when zoomed."></div>
+  </dialog>
+</figure>
+<script>
+  for (const figure of document.querySelectorAll('[data-screen]')) {
+    const open = figure.querySelector('a')!;
+    const dialog = figure.querySelector('dialog')!;
+    const canvas = dialog.querySelector<HTMLElement>('.canvas')!;
+    const zoom = dialog.querySelector<HTMLButtonElement>('[data-zoom]')!;
+    function enlarge(active: boolean) {
+      canvas.classList.toggle('magnified', active);
+      zoom.setAttribute('aria-pressed', String(active));
+      zoom.textContent = active ? 'Fit image' : 'Zoom in';
+      canvas.scrollTo(0,0);
+    }
+    open.addEventListener('click', event => {
+      if (!dialog.showModal || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      event.preventDefault();
+      if (!canvas.children.length) {
+        const full = new Image();
+        full.alt = open.querySelector('img')!.alt;
+        full.src = open.href;
+        canvas.append(full);
+      }
+      enlarge(false);
+      dialog.showModal();
+    });
+    zoom.addEventListener('click', () => {
+      enlarge(!canvas.classList.contains('magnified'));
+      canvas.focus();
+    });
+    dialog.querySelector('[data-close]')!.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close() });
+    dialog.addEventListener('close', () => open.focus({preventScroll:true}));
+  }
+</script>
+<style>
+  figure {position:relative; min-width:0; width:100%; display:flex; flex-direction:column-reverse}
+  a {display:block; text-decoration:none; color:white; cursor:zoom-in; border-radius:.6rem}
+  picture,img {display:block; width:100%}
+  img {border-radius:.6rem; outline:1px solid #ffffff24}
+  figcaption,.expand {color:#c3c3c6; font-size:.82rem; min-height:44px; display:flex; align-items:center}
+  .expand {position:absolute; top:0; right:0; color:#fff; font-weight:600; gap:.45rem}
+  a:hover .expand {color:var(--accent)}
+  figcaption {padding-right:6rem; pointer-events:none}
+  dialog {width:96vw; max-width:100rem; max-height:94dvh; padding:0; border:1px solid #444; background:#111; border-radius:.7rem}
+  dialog::backdrop {background:#000e}
+  .tools {display:flex; align-items:center; gap:.45rem; padding:.5rem; flex-wrap:wrap; font-size:.9rem}
+  .tools span {margin-right:auto; padding:.25rem}
+  button {border:1px solid #555; background:#222; padding:.45rem .8rem; border-radius:.35rem; min-height:44px}
+  .canvas {overflow:auto; max-height:calc(94dvh - 7rem); overscroll-behavior:contain}
+  .canvas:focus-visible {outline-offset:-4px}
+  .canvas :global(img) {margin:auto; width:100%; max-height:calc(94dvh - 8rem); object-fit:contain}
+  .canvas.magnified :global(img) {max-width:none; max-height:none; width:max(170%,82rem)}
+  :global(html:has(dialog[open])) {overflow:hidden}
+  @media(max-width:24rem) {figcaption,.expand {font-size:.73rem}}
+</style>

@@ -29,9 +29,15 @@ CACHED_WORKFLOWS = ("image.yml", "battery.yml", "reproducible.yml")
 # Every test target each job ran when the cache went in. Removing one is a test-coverage change: it needs its own PR.
 TEST_STEPS = {
     ("image.yml", "image"): ["image", "convert", "rpi5-check", "imager-json"],
-    ("image.yml", "smoke"): ["fixtures", "firstboot", "bootlock", "rollback"],
+    # BUILD ONCE (test/qemu/CRITERIA.md section 11): the smoke legs' two fixture builds run once in their own jobs,
+    # with the same commands (test/qemu/smoke_legs.py check_build_job proves it); the legs keep every test target.
+    ("image.yml", "smoke"): ["firstboot", "bootlock", "rollback", "powercut"],
+    ("image.yml", "build-fixtures"): ["fixtures"],
+    ("image.yml", "build-fixtures-grub"): ["fixtures"],
+    ("image.yml", "build-secureboot-image"): ["secureboot-image"],
     ("image.yml", "dataenc"): ["fixtures", "dataenc"],
-    ("image.yml", "cloud"): ["cloud-image", "cloud-test"],
+    # ("image.yml", "cloud"): ["cloud-image", "cloud-test"] left with the cloud images: founder decision of 2026-12-08
+    # ("remove the cloud image from being built, period"), made in its own PR (ci/drop-cloud-images) as the rule asks.
     ("image.yml", "installer"): ["image", "installer", "installer-test"],
     ("battery.yml", "battery"): ["fixtures", "firstboot", "secureboot-test", "firewall", "battery"],
     ("reproducible.yml", "repro"): ["repro-check"],
@@ -72,13 +78,14 @@ class WorkflowWiring(unittest.TestCase):
                     self.assertNotIn("type=gha", cmd, f"{wf}:{name}: inline gha flags are inert in a run step")
                     ro = "--read-only" in cmd.split(" -- ")[0]
                     self.assertEqual(ro, (wf, name) in READ_ONLY, f"{wf}:{name}: read-only mode changed")
-        self.assertGreaterEqual(seen, 12)
+        self.assertGreaterEqual(seen, 11)     # 12 with the cloud job's rootfs build, removed 2026-12-08
 
     def test_the_scopes_stay_per_board_and_runner(self):
         img = (WF / "image.yml").read_text()
         for scope in ("rootfs-debian-${{ matrix.board }}", "tools-${{ matrix.runner }}", "rootfs-debian-x86_64-efi",
-                      "tools-ubuntu-24.04", "rootfs-debian-cloud"):
+                      "tools-ubuntu-24.04"):
             self.assertIn(f"buildx-cache.sh {scope} ", img)
+        self.assertNotIn("rootfs-debian-cloud", img)     # no cloud image is built (founder, 2026-12-08)
         bat = (WF / "battery.yml").read_text()
         self.assertIn("buildx-cache.sh rootfs-${{ inputs.leg }}-${{ inputs.board }} --", bat)
         self.assertIn("buildx-cache.sh tools-${{ inputs.runner }} --", bat)

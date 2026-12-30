@@ -6,7 +6,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { OneMind, OneMindError, uuid4, type components } from '@onemind/sdk';
-import { Button, Card, Dialog, PageHeader } from '@onemind/ui';
+import { Button, Card, Dialog } from '@onemind/ui';
 import { ApiError } from '../api/types';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
@@ -35,7 +35,7 @@ async function call<T>(sdk: OneMind, method: 'GET' | 'POST' | 'PUT', path: strin
 
 export function Library() {
   const { token, person, mock } = useSignedIn();
-  if (mock) return <><PageHeader title="Offline library" /><p role="status">Connect to a real hub to manage offline content. Demo mode has no Kiwix catalogue.</p></>;
+  if (mock) return <><h2>Offline library</h2><p role="status">Connect to a real hub to manage offline content. Demo mode has no Kiwix catalogue.</p></>;
   return <LiveLibrary key={person} token={token} />;
 }
 
@@ -78,7 +78,10 @@ function LiveLibrary({ token }: { token: string }) {
   });
 
   return <div className="dash-stack">
-    <PageHeader title="Offline library" lede="Wikipedia and reference books served by the Kiwix app, readable without internet. Sizes come from the live Kiwix catalogue; every change waits for the owner's approval." />
+    <div>
+      <h2>Offline library</h2>
+      <p>Wikipedia and reference books served by the Kiwix app, readable without internet. Sizes come from the live Kiwix catalogue. Every change waits for the owner's approval.</p>
+    </div>
     {note && <p role="status">{note}</p>}
     {receipt && <p role="status">Request {receipt} filed. Nothing downloads until it is approved. <Link to={href.approval(receipt)}>Open request in Approvals</Link></p>}
     <Dialog role="alertdialog" open={proposal !== undefined} onClose={() => { if (!busy) setProposal(undefined); }}

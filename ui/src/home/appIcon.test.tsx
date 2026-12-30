@@ -3,11 +3,11 @@ import { fireEvent, render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 describe('AppIcon (CRITIQUE #20)', () => {
-  it('is one tile for Home and the Store: same hue and monogram for the same app', async () => {
+  it('is one tile for Home and the Store: same category gradient and glyph for the same app', async () => {
     const { AppIcon } = await import('../components/AppIcon');
     const { AppTile } = await import('../store/bits');
     const { AppGlyph } = await import('./parts');
-    const app = { id: 'home-assistant', name: 'Home Assistant' };
+    const app = { id: 'home-assistant', name: 'Home Assistant', category: 'home' } as const;
     const { container } = render(
       <>
         <AppIcon app={app} size={40} />
@@ -19,13 +19,22 @@ describe('AppIcon (CRITIQUE #20)', () => {
     expect(tiles).toHaveLength(3);
     const hues = new Set(Array.from(tiles, (t) => t.getAttribute('data-hue')));
     expect(hues.size).toBe(1);
-    tiles.forEach((t) => expect(t).toHaveTextContent('HA'));
+    const glyphs = new Set(Array.from(tiles, (t) => t.querySelector('svg')?.outerHTML));
+    expect(glyphs.size).toBe(1);
+    tiles.forEach((t) => {
+      expect(t.querySelector('svg')).toBeInTheDocument();
+      expect(t.textContent).toBe('');
+    });
   });
 
-  it('uses neutral initials for all missing or unsafe catalogue icons', async () => {
+  it('uses the generic category glyph for missing or unsafe catalogue icons', async () => {
     const { AppIcon } = await import('../components/AppIcon');
     const { container } = render(<><AppIcon app={{ id: 'alpha', name: 'Alpha' }} /><AppIcon app={{ id: 'beta', name: 'Beta', icon: 'javascript:invalid' }} /></>);
-    for (const tile of container.querySelectorAll('.om-app-icon')) expect(tile).toHaveAttribute('data-hue', 'slate');
+    for (const tile of container.querySelectorAll('.om-app-icon')) {
+      expect(tile).toHaveAttribute('data-hue', 'other');
+      expect(tile.querySelector('svg')).toBeInTheDocument();
+      expect(tile.textContent).toBe('');
+    }
     expect(container.querySelector('img')).toBeNull();
   });
 
@@ -43,7 +52,8 @@ describe('AppIcon (CRITIQUE #20)', () => {
     expect(imgs[0]).toHaveAttribute('src', '/icons/c.png');
     fireEvent.error(imgs[0]!);
     expect(container.querySelector('img')).toBeNull();
-    expect(container.lastElementChild).toHaveTextContent('C');
-    expect(container.lastElementChild).toHaveAttribute('data-hue', 'slate');
+    expect(container.lastElementChild?.querySelector('svg')).toBeInTheDocument();
+    expect(container.lastElementChild?.textContent).toBe('');
+    expect(container.lastElementChild).toHaveAttribute('data-hue', 'other');
   });
 });

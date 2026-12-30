@@ -4,6 +4,8 @@ package host
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"net/http"
 
 	"github.com/onemindos/onemindos/internal/flatpak"
@@ -18,7 +20,7 @@ type FlatpakManager interface {
 	Install(ctx context.Context, id string) error
 	Update(ctx context.Context, id string) error
 	Remove(ctx context.Context, id string) error
-	Launch(ctx context.Context, id, where string) error
+	Launch(ctx context.Context, id, where, launchGeneration string) error
 	Sources(ctx context.Context) ([]string, error)
 	TrustSource(ctx context.Context, name string) error
 	UntrustSource(ctx context.Context, name string) error
@@ -86,7 +88,15 @@ func (s *Server) flatpakRoutes(mux *http.ServeMux) {
 		if !s.flatpakReady(w) {
 			return
 		}
-		if err := s.S.Flatpak.Launch(r.Context(), r.PathValue("id"), r.URL.Query().Get("where")); err != nil {
+		var body struct {
+			LaunchGeneration string `json:"launch_generation"`
+		}
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128))
+		if err := decoder.Decode(&body); err != nil && err != io.EOF {
+			s.flatpakError(w, "launch", &flatpak.Refusal{Reason: "not_opened", Message: "The app did not open."})
+			return
+		}
+		if err := s.S.Flatpak.Launch(r.Context(), r.PathValue("id"), r.URL.Query().Get("where"), body.LaunchGeneration); err != nil {
 			s.flatpakError(w, "launch", err)
 			return
 		}

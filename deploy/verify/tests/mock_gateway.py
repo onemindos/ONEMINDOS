@@ -34,6 +34,8 @@ BUGS = {
     "no-idempotency": "the same idempotency key makes a new action",
     "params-changed": "the stored params differ from the request",
     "install-fails": "an approved install ends failed",
+    "scan-unavailable": "the on-box scan cannot finish: approve answers 409 stale_precondition, scan_unavailable",
+    "scan-stale": "the app's scan record is too old: approve answers 409 stale_precondition",
     "no-online-node": "every node is offline",
     "leak-ip": "nodes carry an IP address",
     "bad-board": "a board value outside the contract",
@@ -176,6 +178,13 @@ class Hub:
                 if exp < now() and self.bug != "no-expiry":
                     a["state"] = "expired"
                     return 409, {"error": "expired", "message": "expires_at has passed"}
+                if a["type"] == "app.install" and self.bug == "scan-unavailable":
+                    return 409, {"error": "stale_precondition", "reason": "scan_unavailable",
+                                 "message": "app needs a fresh scan and the on-box scan could not finish: ClamAV "
+                                            "signature update failed. Nothing unscanned runs"}
+                if a["type"] == "app.install" and self.bug == "scan-stale":
+                    return 409, {"error": "stale_precondition",
+                                 "message": "app was last scanned 8 days ago; a scan newer than 7 days is required"}
                 a["decided_by"] = {"id": who["id"], "kind": who["kind"]}
                 app = a["params"].get("app_id")
                 if self.bug == "install-fails":

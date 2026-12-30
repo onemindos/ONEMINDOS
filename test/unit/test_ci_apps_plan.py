@@ -327,6 +327,65 @@ class Wiring(unittest.TestCase):
         self.assertEqual(gate.verdict(failed, 1)["informational"], [f"{self.wf['name']}=failure"])
 
 
+@unittest.skipUnless(shutil.which("jq") and shutil.which("bash"), "needs jq and bash")
+class R530Split(unittest.TestCase):
+    """2026-12-19 (founder): the gate runs GitHub-hosted; only apps in R530_ONLY_APPS go to gate-kvm, and only under
+    the R530 routing guard. Runs the plan step's own script with a stub planner: every planned app must land in
+    exactly one list, none may be added, and an unknown app id in a manual run must fail the plan."""
+
+    @classmethod
+    def setUpClass(cls):
+        wf, _ = load_workflow()
+        cls.step = next(s for s in wf["jobs"]["plan"]["steps"] if s.get("id") == "changed")
+
+    def run_plan(self, planned, heavy, r530_ok, requested=""):
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp) / "python3"
+            # `python3 -I -c 'import yaml'` succeeds; `python3 -I sdk/tools/app-select plan ...` prints the plan.
+            stub.write_text('#!/bin/sh\nif [ "$2" = "-c" ]; then exit 0; fi\nprintf \'%s\\n\' "$FAKE_PLAN"\n')
+            stub.chmod(0o755)
+            out = Path(tmp) / "out"
+            out.touch()
+            env = {"PATH": f"{tmp}:{os.environ['PATH']}", "FAKE_PLAN": json.dumps(planned), "GITHUB_OUTPUT": str(out),
+                   "GITHUB_EVENT_NAME": "workflow_dispatch", "RUNNER_TEMP": tmp, "BASE_REF": "", "BASE_SHA": "",
+                   "HEAD_SHA": "", "R530_ONLY_APPS": heavy, "R530_OK": r530_ok, "REQUESTED": requested}
+            proc = subprocess.run(["bash", "-c", self.step["run"]], env=env, capture_output=True, text=True)
+            lines = dict(line.split("=", 1) for line in out.read_text().splitlines() if "=" in line)
+            return proc.returncode, {k: json.loads(v) for k, v in lines.items()}
+
+    def test_every_planned_app_runs_exactly_once(self):
+        planned = ["alpha", "beta", "frigate", "gamma", "home-assistant"]
+        for ok in ("true", "false"):
+            for heavy in ("", "frigate home-assistant", " frigate  unplanned "):
+                with self.subTest(r530_ok=ok, heavy=heavy):
+                    rc, got = self.run_plan(planned, heavy, ok)
+                    self.assertEqual(rc, 0)
+                    self.assertEqual(sorted(got["apps"] + got["apps_r530"]), planned)
+                    self.assertFalse(set(got["apps"]) & set(got["apps_r530"]))
+                    self.assertLessEqual(set(got["apps_r530"]), set(heavy.split()))
+                    if ok != "true":
+                        self.assertEqual(got["apps_r530"], [], "without the R530 guard every app runs hosted")
+
+    def test_the_r530_list_goes_to_gate_kvm_under_the_guard(self):
+        rc, got = self.run_plan(["alpha", "frigate"], "frigate", "true")
+        self.assertEqual((rc, got["apps"], got["apps_r530"]), (0, ["alpha"], ["frigate"]))
+
+    def test_an_empty_plan_stays_empty(self):
+        rc, got = self.run_plan([], "frigate", "true")
+        self.assertEqual((rc, got["apps"], got["apps_r530"]), (0, [], []))
+
+    def test_a_manual_run_can_name_apps_and_unknown_ids_fail(self):
+        rc, got = self.run_plan(["alpha", "beta", "frigate"], "frigate", "true", requested=" beta frigate ")
+        self.assertEqual((rc, got["apps"], got["apps_r530"]), (0, ["beta"], ["frigate"]))
+        rc, got = self.run_plan(["alpha", "beta"], "", "false", requested="beta nosuchapp")
+        self.assertNotEqual(rc, 0)
+        self.assertNotIn("apps", got)
+
+    def test_only_a_manual_run_reads_the_requested_ids(self):
+        self.assertEqual(self.step["env"]["REQUESTED"],
+                         "${{ github.event_name == 'workflow_dispatch' && inputs.apps || '' }}")
+
+
 class SharedInputs(unittest.TestCase):
     """The shared input list is complete for the gate job, and every input triggers the workflow."""
 

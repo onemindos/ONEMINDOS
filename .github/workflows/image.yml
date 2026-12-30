@@ -2,35 +2,28 @@
 # Images per board from one Containerfile (brief 30 D-B1.5, D-B2.1, D-B2.2), then the battery.
 # Debian 13 only (D-007). Artifacts are development images signed with throwaway keys.
 name: image
+run-name: "${{ github.event.action == 'labeled' && (github.event.label.name == 'image:full' && 'image: force full' || 'image: unrelated label') || (github.event_name == 'pull_request' && format('image | {0}:{1} | {2}', github.event.action, github.event.pull_request.updated_at, github.event.pull_request.title)) || '' }}"
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    # The `!` patterns (founder, 2026-12-05) leave out files under os/ that nothing in the image build, the smoke or the
-    # battery reads: the update and ceremony guides at the top of os/update/ (os/update/*.md), the ceremony records,
-    # the update tools' own unit tests (run by unit tests, not here) and the ceremony rehearsal stand-ins (used only by
-    # scripts/ceremony-guide.py). A PR that changes only these no longer starts ~80 minutes of image build and boot
-    # tests. GitHub applies the patterns in order, the last match wins. Pushes, the nightly and dispatches keep the full
-    # list, so main still builds on every such change. scripts/ci-image-scope.py NOT_IMAGE lists the same patterns;
-    # test/unit/test_image_trigger_paths.py checks both.
-    paths: ['os/**', 'test/qemu/**', 'test/printing/**', 'cmd/**', 'internal/**', 'core/**', 'dashboard/**', 'ui/src/**', 'apps/**', 'go.mod', 'go.sum', '.dockerignore', 'Makefile', '.github/workflows/image.yml', '.github/workflows/battery.yml', '!os/update/*.md', '!os/update/ceremony-records/**', '!os/update/tests/**', '!os/update/rehearsal-standins.py']
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
   push:
     branches: [main, release/next]
     paths: ['os/**', 'test/qemu/**', 'test/printing/**', 'cmd/**', 'internal/**', 'core/**', 'dashboard/**', 'ui/src/**', 'apps/**', 'go.mod', 'go.sum', '.dockerignore', 'Makefile', '.github/workflows/image.yml', '.github/workflows/battery.yml']
-  # Nightly, 3:17 AM ET (08:17 UTC in winter, 09:17 in summer; off the hour on purpose). Builds tier 1 + 2.
+  # Nightly, 3:17 AM ET (08:17 UTC in winter, 09:17 in summer; off the hour on purpose). Builds tier 1.
   schedule:
     - cron: '17 8 * * *'
   workflow_dispatch:
     inputs:
       full:
-        description: 'Also build tier 3 (vm-do, rpi5, aws, azure, gcp, hetzner) and run the vm-do and arm64-efi batteries'
+        description: 'Full run: also build arm64-efi and rpi5 and run the arm64-efi battery (a dev build needs such a run)'
         type: boolean
         default: false
       trial:
-        description: 'Also make the trial VM files (UTM bundle for Apple-silicon Macs, OVA, VHDX, qcow2) from the tier 1 + 2 builds'
+        description: 'Also make the trial VM files (OVA, VHDX, qcow2; with full also the UTM bundle for Apple-silicon Macs) from this run''s builds'
         type: boolean
         default: false
       # Fast rerun of one failing area (founder, 2026-12-04): run only this leg on the chosen ref, nothing else (no
-      # image, cloud, installer, dataenc or tier 3 jobs, no aggregate checks). Smoke legs: firstboot, rollback,
+      # image, installer, dataenc or tier 3 jobs, no aggregate checks). Smoke legs: firstboot, rollback,
       # powercut, bootlock. Battery legs: battery-boot, battery-tests, battery-secureboot-1..3 (test/qemu/battery_legs.py).
       # `all` (the default, and every push, pull request and nightly run) runs everything as before.
       only:
@@ -47,51 +40,63 @@ permissions:
 #     image x86_64-efi, the installer job (x86 USB installer), smoke (first boot F0-F4 + boot menu lock),
 #     battery x86_64-efi up to T5 (with first boot and its firewall check), run as parallel legs (see `battery`
 #     and `battery-secureboot`).
-#   Tier 2 (same runs): image arm64-efi, image vm (generic VM), cloud proxmox.
-#   Tier 3 (ONLY workflow_dispatch with full=true): images vm-do and rpi5 (rpi5 has no QEMU boot: structure check
-#     + LT-PI5-01), clouds aws, azure, gcp, hetzner, and the vm-do and arm64-efi batteries. Jetson is tier 3 too
-#     and is not built here yet.
+#   TWO TIERS SINCE 2026-12-08 (founder: "remove the cloud image from being built, period ... focus on the
+#     foundation images"). Tier 1 above is all that a pull request, a push and the nightly build and test here, and all
+#     that a release ships (x86_64-efi and its installer stick). Tier 2 is every other board: arm64-efi, vm, vm-do
+#     (DigitalOcean), the cloud images (proxmox, aws, gcp, azure, hetzner), rpi5, jetson-orin and the GPU and realtime
+#     variants. Tier 2 never gates a merge or a release; boards-weekly.yml builds every tier 2 board once a week and
+#     one named board on demand. Their board folders, os/cloud/ and the make targets stay in the repo.
+#   A FULL DISPATCH (workflow_dispatch with full=true) still adds, here: images arm64-efi and rpi5 (rpi5 has no QEMU
+#     boot: structure check + LT-PI5-01) and the arm64-efi battery, because a dev build (dev-build.yml) and the UTM
+#     trial bundle are made from one such run. Nothing else builds them in this workflow.
 #   dataenc stays manual (dispatch) as before.
 # The arm64-efi battery (T1) is tier 3 for now, not tier 2: F11 (time_to_dashboard 93.9 s against the 90 s budget)
 # failed on the hosted arm64 runner. TODO: investigate that runner's speed (the budget is NOT to be changed);
 # move the arm64-efi battery into the always-on matrix once F11 passes there. The arm64-efi IMAGE still builds.
-# PARALLEL, NOT SERIAL (founder, 2026-12-02: CI wall-clock time held merges for hours). battery, cloud and installer
+# PARALLEL, NOT SERIAL (founder, 2026-12-02: CI wall-clock time held merges for hours). battery and installer
 # need only `scope`, not `smoke`: they start together with smoke instead of after it. They used to wait so that a
 # broken image failed once in smoke instead of in every heavy job; that saved runner minutes but cost about 95 minutes
-# of wall-clock time on every run, and the runner pool now has room. Nothing flows from smoke to them: each heavy job
-# builds its own rootfs and tools image. The x86_64-efi battery is also split into legs that run side by side (first
+# of wall-clock time on every run, and the runner pool now has room. Nothing flows from smoke to them. Since
+# 2026-12-13 (BUILD ONCE, below) the rootfs, the fixtures and the Secure Boot test image are built once per run by the
+# build-* jobs and checked by SHA-256 in each job that boots them; each heavy job still builds its own tools image.
+# The x86_64-efi battery is also split into legs that run side by side (first
 # boot + firewall, Secure Boot, the T tests): every step still runs once per run, with the same commands and the same
 # pass/fail rules (battery.yml, input `part`). Measured on PR #1458 (run 46965171641): smoke 95 min, then the serial
 # battery 190 min, about 4 h 45 min in all; in parallel the run is as long as its longest job (the T-test leg).
 # A dev build needs the tier 3 artifacts, so it must come from a full dispatch run (see dev-build.yml); the ordinary
-# tier 1 + 2 runs do not carry them. These images never ship: security-nightly.yml builds, release.yml promotes.
+# runs (tier 1 only) do not carry them. These images never ship: security-nightly.yml builds, release.yml promotes.
 # Concurrency: a newer push to the same PR cancels that PR's superseded run (different PRs have different refs, so
-# they never cancel each other); a newer push to release/next cancels the superseded release/next run; runs on
-# main, the nightly schedule and manual dispatches are never cancelled (each gets its own group).
+# they never cancel each other); a newer push to release/next cancels the superseded release/next run. On main one run
+# goes at a time (WO-85): the one that runs goes on to its end, and of those that wait only the newest stays, so a commit
+# that was already replaced may have no run of its own. The nightly schedule and manual dispatches are never cancelled or
+# held (each gets its own group).
 concurrency:
-  group: image-${{ github.event_name == 'pull_request' && github.ref || (github.event_name == 'push' && github.ref == 'refs/heads/release/next' && 'release-next') || github.run_id }}
+  group: image-${{ github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'image:full') && github.ref || (github.event_name == 'push' && github.ref == 'refs/heads/release/next' && 'release-next') || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main') || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/release/next') }}
 # Build cache (os/rootfs/buildx-cache.sh): every image build reads the GitHub Actions cache; pushes, the nightly and
 # manual runs also write it. Pull requests write none, so they cannot push the base branch's layers out of the 10 GB.
 env:
+  REQUIRE_PREBUILT: '1'
   BUILDX_CACHE_WRITE: ${{ contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) }}
 jobs:
-  # CI-14 (leap run): which part of this workflow the PR needs (scripts/ci-image-scope.py). A PR that only
-  # changes the image's payload (core/, dashboard/, ui/src/, apps/, sdk/) gets the x86_64-efi first-boot smoke
-  # (the gateway really starts on the image) plus e2e.yml's golden path; the tier 1 + 2 image builds, battery,
-  # cloud and installer jobs run for OS PRs, on every push and on every dispatch. Tier 3 only on a full dispatch.
+  # WO-145: only the trusted default-branch policy can spare a PR build or its boot legs.
   scope:
-    if: ${{ !github.event.pull_request.draft }}
-    runs-on: ${{ (vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || 'ubuntu-24.04' }}
+    if: ${{ !github.event.pull_request.draft && (github.event.action != 'labeled' || github.event.label.name == 'image:full') }}
+    runs-on: ${{ (vars.R530_IMAGE == 'on' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
     outputs:
-      os: ${{ steps.s.outputs.os }}
+      os: ${{ steps.s.outputs.mode != 'payload' && steps.s.outputs.mode != 'rootfs' && steps.s.outputs.mode != 'none' && 'true' || 'false' }}
+      smoke: ${{ steps.s.outputs.mode != 'rootfs' && steps.s.outputs.mode != 'none' && 'true' || 'false' }}
+      rootfs: ${{ steps.s.outputs.mode != 'none' && 'true' || 'false' }}
       full: ${{ steps.full.outputs.full }}
       battery: ${{ steps.legs.outputs.battery }}
       secureboot: ${{ steps.legs.outputs.secureboot }}
+      # Whether this run's heavy jobs run on the R530 pool: scope's runs-on is the same selection as theirs, so its own
+      # runner tells. The R530 CAP's max-parallel limits apply only then (HOSTED, below the R530 CAP comment).
+      r530: ${{ runner.environment == 'self-hosted' && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - id: full
@@ -104,20 +109,38 @@ jobs:
           else
             echo full=false | tee -a "$GITHUB_OUTPUT"
           fi
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        if: github.event_name == 'pull_request'
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: image-policy
+          sparse-checkout: scripts/ci-image-scope.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
       - id: s
-        name: OS change or payload only?
+        if: github.event_name == 'pull_request'
+        name: Classify the ready PR using the default-branch policy
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          FORCE_FULL: ${{ github.event.label.name == 'image:full' }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then echo os=true | tee -a "$GITHUB_OUTPUT"; exit 0; fi
-          # Any API error (even on a later page, after earlier pages printed) means os=true. A rename also
-          # lists its old path, so moving a file out of os/ still counts as an OS change.
-          if ! gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate \
-               --jq '.[] | .filename, (.previous_filename // empty)' > files.txt; then
-            echo os=true | tee -a "$GITHUB_OUTPUT"; exit 0
+          if [ "$FORCE_FULL" != true ]; then
+            python3 -I image-policy/scripts/ci-image-scope.py < /dev/null >> "$GITHUB_OUTPUT"
           fi
-          python3 -I scripts/ci-image-scope.py < files.txt | tee -a "$GITHUB_OUTPUT"
+      - name: Summarize the image coverage
+        if: github.event_name == 'pull_request'
+        env:
+          MODE: ${{ steps.s.outputs.mode }}
+        run: |
+          case "$MODE" in
+            none) echo 'No system file changed: the image is tested on main and in the release.' ;;
+            payload) echo 'Rootfs and boot smoke run here. Battery and installer run on main.' ;;
+            rootfs) echo 'Rootfs is built here. The full image and boot legs run on main and in the release.' ;;
+            *) echo 'The full image checks run here.' ;;
+          esac >> "$GITHUB_STEP_SUMMARY"
       # The battery matrices (test/qemu/battery_legs.py, the one list of legs): boot, tests and the Secure Boot legs,
       # plus the tier 3 boards on a full dispatch; with the dispatch input `only`, just that one leg.
       - id: legs
@@ -125,32 +148,401 @@ jobs:
         env:
           FULL: ${{ steps.full.outputs.full }}
           ONLY: ${{ inputs.only }}
-        run: python3 -I test/qemu/battery_legs.py matrix --full "$FULL" --only "${ONLY:-all}" | tee -a "$GITHUB_OUTPUT"
+        # The event decides the data-failure tests (CRITERIA-DATAFAIL.md section 5): pull_request and merge_group run
+        # them in their own datafail leg, every other event in the tests leg after T5 (section 1).
+        run: python3 -I test/qemu/battery_legs.py matrix --full "$FULL" --only "${ONLY:-all}" --event "$GITHUB_EVENT_NAME" | tee -a "$GITHUB_OUTPUT"
       # Lane S (D-019): the signed-UKI route is the x86_64-efi default, so its Secure Boot test (SB1-SB9) runs in every
       # x86_64-efi battery, i.e. on every OS change, not only when the Secure Boot files change.
-  image:
+  # BUILD ONCE, CHECK BEFORE USE (2026-12-13, test/qemu/CRITERIA.md section 11). Until now every leg built its own
+  # rootfs (11 times a run), the same signed-UKI-route fixtures (5 times), the GRUB-route fixtures and the Secure Boot
+  # test image (3 times): about 20 heavy builds, 18 of them repeats, all at once on the same disks. On the R530's HDD
+  # pool that took 50-75 minutes a build (PR #2383, run 49133358936) against 9-22 on a hosted runner. Now each is built
+  # ONCE per run by the jobs below with exactly the command the legs ran, packed sparse, published as a one-day
+  # artifact. Each job publishes its artifact ID and payload SHA-256. Consumers resolve that ID within this run and
+  # verify the payload before any suite uses it. Builds retained from a previous attempt are addressable by their ID.
+  # R530 CAP (run 50261988188): at most 4 heavy R530 jobs at once. Six heavy jobs started together there (image, the
+  # Secure Boot image, installer, fixtures, GRUB fixtures, dataenc) and the R530's disks could not feed them: three
+  # 12 GB downloads in a row came back truncated on runner 06, dataenc waited out a 30-minute harness timeout and the
+  # GRUB fixtures ran past 180 minutes. The rootfs is built first, alone; then four lanes, each a chain of `needs:`,
+  # so the cap holds whatever each job takes:
+  #   lane 1: build-fixtures-grub, then smoke (max-parallel 2, sharing lane 4)
+  #   lane 2: build-fixtures, then battery (max-parallel 1), then dataenc
+  #   lane 3: build-secureboot-image, then battery-secureboot (max-parallel 1)
+  #   lane 4: installer, then image, then smoke (with lane 1)
+  # Every job keeps its tests and criteria; only the start order changes, and nothing waits for the smoke. Jobs that
+  # move a file over 4 GB (the fixture sets, the Secure Boot image) and dataenc run on the runners labelled
+  # onemind-r530-tank (runners 01-05, disks on the R530's tank pool); light jobs keep plain onemind-r530.
+  # HOSTED (2026-12-19, approved by Zeus through Legacy AI): the image jobs and the battery legs run on GitHub-hosted
+  # ubuntu-24.04 (4 cores, 16 GB, KVM, 145 GB disk) unless the repo variable R530_IMAGE is 'on' (the local build path:
+  # the same jobs, commands and checks on our own hardware). The CAP above was for the R530's disks, so the
+  # max-parallel limits apply only when scope says the run is on the R530 (scope output r530); hosted, every leg starts
+  # at once: smoke 4, battery 3 (boot, tests and on pull requests datafail; arm64-efi on a full dispatch), Secure
+  # Boot 3. A run's peak is then about 12 hosted jobs, inside the org's 20. Measured before (PR #2450, run 50455598019, hosted with the CAP): 154 min, the
+  # battery tests leg (79 min) waiting for the boot leg (38). The `needs:` order of lane 4 stays: on hosted it is off the
+  # critical path (rootfs 4 + fixtures 28 + tests 79 min).
+  # Fetch the architecture-independent inputs once. Only trusted main events
+  # publish the durable cache. Builders always consume the same-run artifact.
+  basemap-inputs:
     needs: scope
-    if: ${{ !github.event.pull_request.draft && needs.scope.outputs.os == 'true' && (inputs.only || 'all') == 'all' }}
+    if: ${{ !github.event.pull_request.draft && needs.scope.outputs.rootfs == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - id: key
+        run: |
+          mkdir .basemap-inputs
+          printf 'value=%s\n' "$(sh os/rootfs/fetch-basemap.sh --place-cache-key)" >> "$GITHUB_OUTPUT"
+      - id: restore
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            .basemap-inputs/cities1000.zip
+            .basemap-inputs/admin1.txt
+          key: ${{ steps.key.outputs.value }}
+      - name: Prepare and verify pinned place inputs
+        env:
+          CACHE_MATCH: ${{ steps.restore.outputs.cache-matched-key }}
+          CACHE_KEY: ${{ steps.key.outputs.value }}
+        run: |
+          if [ -n "$CACHE_MATCH" ]; then
+            [ "$CACHE_MATCH" = "$CACHE_KEY" ] || exit 1
+          else
+            sh os/rootfs/fetch-basemap.sh --prepare-places "$PWD/.basemap-inputs"
+          fi
+          sh os/rootfs/fetch-basemap.sh --verify-places "$PWD/.basemap-inputs"
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        if: ${{ steps.restore.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule') }}
+        with:
+          path: |
+            .basemap-inputs/cities1000.zip
+            .basemap-inputs/admin1.txt
+          key: ${{ steps.key.outputs.value }}
+      - id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: basemap-inputs-${{ github.run_attempt }}
+          path: |
+            .basemap-inputs/cities1000.zip
+            .basemap-inputs/admin1.txt
+          include-hidden-files: true
+          retention-days: 3
+          if-no-files-found: error
+
+  build-rootfs:
+    name: build-once (rootfs)
+    needs: [scope, basemap-inputs]
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.scope.outputs.rootfs == 'true' }}
+    runs-on: ${{ (vars.R530_IMAGE == 'on' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
+    timeout-minutes: 90
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.sum.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # Peak disk use from real runs (scripts/ci-disk-peak.sh): samples the free space for the whole job.
+      - name: Disk use sampler
+        run: sh scripts/ci-disk-peak.sh start
+      - name: Free disk space
+        if: runner.environment == 'github-hosted'
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
+      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+      # Lets `docker buildx` in run steps reach the GitHub Actions cache (without it buildx skips type=gha silently).
+      - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
+      - id: places
+        uses: ./.github/actions/fetch-basemap-inputs
+        with:
+          artifact-id: ${{ needs.basemap-inputs.outputs.artifact_id }}
+      - name: Build rootfs (x86_64-efi)
+        env:
+          BASEMAP_INPUTS: ${{ steps.places.outputs.path }}
+        run: |
+          mkdir -p out
+          sh os/rootfs/buildx-cache.sh rootfs-debian-x86_64-efi -- docker buildx build -f os/rootfs/Containerfile --target rootfs --progress plain \
+            --build-context "basemap-inputs=$BASEMAP_INPUTS" --build-arg REQUIRE_BASEMAP_INPUTS=1 \
+            --build-arg BOARD=x86_64-efi $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
+            --output type=tar,dest=out/rootfs-debian-x86_64-efi.tar .
+      - name: SHA-256
+        id: sum
+        shell: bash
+        run: sh test/qemu/built-once.sh sum out/rootfs-debian-x86_64-efi.tar | tee -a "$GITHUB_OUTPUT"
+      - id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: built-once-rootfs-x86_64-efi-${{ github.run_attempt }}
+          path: out/rootfs-debian-x86_64-efi.tar
+          retention-days: 1
+          compression-level: 1
+          if-no-files-found: error
+      - name: Peak disk use
+        if: always()
+        run: sh scripts/ci-disk-peak.sh report
+  build-rootfs-arm64:
+    name: build-once (arm64 rootfs)
+    needs: [scope, basemap-inputs]
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.scope.outputs.full == 'true' && (inputs.only || 'all') == 'all' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.sum.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Free disk space
+        if: runner.environment == 'github-hosted'
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
+      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+      # Lets `docker buildx` in run steps reach the GitHub Actions cache (without it buildx skips type=gha silently).
+      - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
+      - id: places
+        uses: ./.github/actions/fetch-basemap-inputs
+        with:
+          artifact-id: ${{ needs.basemap-inputs.outputs.artifact_id }}
+      - name: Build rootfs (arm64-efi)
+        env:
+          BASEMAP_INPUTS: ${{ steps.places.outputs.path }}
+        run: |
+          mkdir -p out
+          sh os/rootfs/buildx-cache.sh rootfs-debian-arm64-efi -- docker buildx build -f os/rootfs/Containerfile --target rootfs --progress plain \
+            --build-context "basemap-inputs=$BASEMAP_INPUTS" --build-arg REQUIRE_BASEMAP_INPUTS=1 \
+            --build-arg BOARD=arm64-efi $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
+            --output type=tar,dest=out/rootfs-debian-arm64-efi.tar .
+      - name: SHA-256
+        id: sum
+        shell: bash
+        run: sh test/qemu/built-once.sh sum out/rootfs-debian-arm64-efi.tar | tee -a "$GITHUB_OUTPUT"
+      - id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: built-once-rootfs-arm64-efi-${{ github.run_attempt }}
+          path: out/rootfs-debian-arm64-efi.tar
+          retention-days: 1
+          compression-level: 1
+          if-no-files-found: error
+  build-fixtures:
+    name: Fixtures
+    # The signed-UKI-route fixtures with their T0 build checks (t0.json goes with the set; run-tests.py reads it):
+    # smoke firstboot, rollback and power cut, battery boot and tests. battery.yml's own line for x86_64-efi to T5,
+    # `make fixtures BOARD=x86_64-efi LEG=debian UPTO=T5`, is the same build (LEG defaults to debian).
+    needs: [scope, build-rootfs]
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.scope.outputs.smoke == 'true' && needs.build-rootfs.result == 'success' && contains(fromJSON('["all","firstboot","rollback","powercut","battery-boot","battery-tests"]'), inputs.only || 'all') }}
+    runs-on: ${{ (vars.R530_IMAGE == 'on' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530-tank"]') || 'ubuntu-24.04' }}
+    # Limit (only catches a hang; no criterion): run 50188766375 on the R530 under the real concurrency (fixtures, GRUB
+    # fixtures, installer, dataenc, image and Secure Boot image at once; this runner's disk on the 2-HDD pool) took
+    # 77 min to build and was cancelled at 90 while packing (about 10 min), with the upload still to go (about 5):
+    # about 97 min loaded against 50-52 unloaded (#2383). Run 50261988188 (six heavy jobs at once, runner 06 on the
+    # 2-HDD pool) took 131 min in all. 200 is 1.5 times that, and the R530 CAP above keeps the load lower.
+    timeout-minutes: 200
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # Peak disk use from real runs (scripts/ci-disk-peak.sh): samples the free space for the whole job.
+      - name: Disk use sampler
+        run: sh scripts/ci-disk-peak.sh start
+      - name: Free disk space
+        if: runner.environment == 'github-hosted'
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
+      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+      # Lets `docker buildx` in run steps reach the GitHub Actions cache (without it buildx skips type=gha silently).
+      - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
+      - name: Rootfs as built once (checksum)
+        uses: ./test/qemu/fetch-build
+        with:
+          kind: rootfs-x86_64-efi
+          artifact-id: ${{ needs.build-rootfs.outputs.artifact_id }}
+          sha256: ${{ needs.build-rootfs.outputs.sha256 }}
+      - name: Build tools image
+        run: |
+          sh os/rootfs/buildx-cache.sh tools-ubuntu-24.04 -- docker buildx build -f os/rootfs/Containerfile --target tools --progress plain \
+            $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
+            --load -t onemind-tools:ci .
+      - name: Fixtures
+        run: make fixtures BOARD=x86_64-efi UPTO=T5 TOOLS=onemind-tools:ci
+      - name: Pack (sparse) with its SHA-256
+        id: pack
+        shell: bash
+        run: |
+          if [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then deploy/ci/own-r530-output.sh; else sudo chown -R "$(id -u):$(id -g)" out; fi
+          rm -f out/rootfs-*.tar   # room for the archive; the rootfs is build-rootfs's artifact
+          sh test/qemu/built-once.sh pack fixtures-uki built-once/fixtures-uki.tar | tee -a "$GITHUB_OUTPUT"
+      - id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: built-once-fixtures-uki-${{ github.run_attempt }}
+          path: built-once/fixtures-uki.tar
+          retention-days: 1
+          compression-level: 1
+          if-no-files-found: error
+      - name: Peak disk use
+        if: always()
+        run: sh scripts/ci-disk-peak.sh report
+  build-fixtures-grub:
+    name: GRUB-route fixtures for the boot menu lock
+    needs: [scope, build-rootfs]
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.scope.outputs.smoke == 'true' && needs.build-rootfs.result == 'success' && contains(fromJSON('["all","bootlock"]'), inputs.only || 'all') }}
+    runs-on: ${{ (vars.R530_IMAGE == 'on' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530-tank"]') || 'ubuntu-24.04' }}
+    # Limit (only catches a hang; no criterion): unloaded on the R530 the step took 75 min (run 49133358936). Under the
+    # real concurrency (run 50188766375, 2-HDD pool) it had built 6 of its 8 bundles at 85 min when 90 cancelled it:
+    # about 105 min for the build, plus pack and upload (about 15): about 120 loaded. Run 50261988188 (six heavy jobs
+    # at once, runner 07 on the 2-HDD pool): build 125, pack 27, and the upload still running when 180 stopped it,
+    # about 185 in all. 280 is 1.5 times that, and the R530 CAP above keeps the load lower.
+    timeout-minutes: 280
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # Peak disk use from real runs (scripts/ci-disk-peak.sh): samples the free space for the whole job.
+      - name: Disk use sampler
+        run: sh scripts/ci-disk-peak.sh start
+      - name: Free disk space
+        if: runner.environment == 'github-hosted'
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
+      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+      # Lets `docker buildx` in run steps reach the GitHub Actions cache (without it buildx skips type=gha silently).
+      - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
+      - name: Rootfs as built once (checksum)
+        uses: ./test/qemu/fetch-build
+        with:
+          kind: rootfs-x86_64-efi
+          artifact-id: ${{ needs.build-rootfs.outputs.artifact_id }}
+          sha256: ${{ needs.build-rootfs.outputs.sha256 }}
+      - name: Build tools image
+        run: |
+          sh os/rootfs/buildx-cache.sh tools-ubuntu-24.04 -- docker buildx build -f os/rootfs/Containerfile --target tools --progress plain \
+            $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
+            --load -t onemind-tools:ci .
+      - name: GRUB-route fixtures for the boot menu lock
+        run: make fixtures BOARD=x86_64-efi UPTO=T1 SECUREBOOT=0 TOOLS=onemind-tools:ci
+      - name: Pack (sparse) with its SHA-256
+        id: pack
+        shell: bash
+        run: |
+          if [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then deploy/ci/own-r530-output.sh; else sudo chown -R "$(id -u):$(id -g)" out; fi
+          rm -f out/rootfs-*.tar   # room for the archive; the rootfs is build-rootfs's artifact
+          sh test/qemu/built-once.sh pack fixtures-grub built-once/fixtures-grub.tar | tee -a "$GITHUB_OUTPUT"
+      - id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: built-once-fixtures-grub-${{ github.run_attempt }}
+          path: built-once/fixtures-grub.tar
+          retention-days: 1
+          compression-level: 1
+          if-no-files-found: error
+      - name: Peak disk use
+        if: always()
+        run: sh scripts/ci-disk-peak.sh report
+  build-secureboot-image:
+    name: Secure Boot test image
+    # The Secure Boot legs' image (SB1-SB9, U1-U5, RS1-RS5 all boot copies of it), as `make secureboot-test` built it.
+    needs: [build-rootfs, scope]
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.build-rootfs.result == 'success' && needs.scope.outputs.os == 'true' && needs.scope.outputs.secureboot != '[]' }}
+    runs-on: ${{ (vars.R530_IMAGE == 'on' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530-tank"]') || 'ubuntu-24.04' }}
+    # Limit (only catches a hang; no criterion): run 50188766375 took 56 min (27 build, 9 pack, 15 upload) on a runner
+    # on the larger disk pool; the same run's image build was 2.6 times slower on the 2-HDD pool (57 against 22 min),
+    # which puts this job near 100 min there. 150 is 1.5 times that.
+    timeout-minutes: 150
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # Peak disk use from real runs (scripts/ci-disk-peak.sh): samples the free space for the whole job.
+      - name: Disk use sampler
+        run: sh scripts/ci-disk-peak.sh start
+      - name: Free disk space
+        if: runner.environment == 'github-hosted'
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
+      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+      # Lets `docker buildx` in run steps reach the GitHub Actions cache (without it buildx skips type=gha silently).
+      - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
+      - name: Rootfs as built once (checksum)
+        uses: ./test/qemu/fetch-build
+        with:
+          kind: rootfs-x86_64-efi
+          artifact-id: ${{ needs.build-rootfs.outputs.artifact_id }}
+          sha256: ${{ needs.build-rootfs.outputs.sha256 }}
+      - name: Build tools image
+        run: |
+          sh os/rootfs/buildx-cache.sh tools-ubuntu-24.04 -- docker buildx build -f os/rootfs/Containerfile --target tools --progress plain \
+            $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
+            --load -t onemind-tools:ci .
+      - name: Secure Boot test image
+        run: make secureboot-image BOARD=x86_64-efi TOOLS=onemind-tools:ci
+      - name: Pack (sparse) with its SHA-256
+        id: pack
+        shell: bash
+        run: |
+          if [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then deploy/ci/own-r530-output.sh; else sudo chown -R "$(id -u):$(id -g)" out; fi
+          rm -f out/rootfs-*.tar   # room for the archive; the rootfs is build-rootfs's artifact
+          sh test/qemu/built-once.sh pack secureboot-image built-once/secureboot-image.tar | tee -a "$GITHUB_OUTPUT"
+      - id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: built-once-secureboot-image-${{ github.run_attempt }}
+          path: built-once/secureboot-image.tar
+          retention-days: 1
+          compression-level: 1
+          if-no-files-found: error
+      - name: Peak disk use
+        if: always()
+        run: sh scripts/ci-disk-peak.sh report
+  image:
+    # R530 CAP lane 4: after the installer (see R530 CAP at build-rootfs).
+    needs: [scope, build-rootfs, build-rootfs-arm64, installer, basemap-inputs]
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.scope.outputs.os == 'true' && (inputs.only || 'all') == 'all' }}
     strategy:
       fail-fast: false
       matrix:
-        # tier 1 + 2: x86_64-efi, vm, arm64-efi. full dispatch adds tier 3: vm-do, rpi5 (no QEMU boot: structure check + LT-PI5-01)
-        include: ${{ fromJSON(needs.scope.outputs.full == 'true' && '[{"board":"x86_64-efi","runner":"ubuntu-24.04"},{"board":"vm","runner":"ubuntu-24.04"},{"board":"arm64-efi","runner":"ubuntu-24.04-arm"},{"board":"vm-do","runner":"ubuntu-24.04"},{"board":"rpi5","runner":"ubuntu-24.04-arm"}]' || '[{"board":"x86_64-efi","runner":"ubuntu-24.04"},{"board":"vm","runner":"ubuntu-24.04"},{"board":"arm64-efi","runner":"ubuntu-24.04-arm"}]') }}
-    # CI-14: x86 + KVM on the onemind-kvm pool (R530 VMs, DigitalOcean droplets) when KVM_RUNNER=on and the event is trusted (allow-list); else GitHub-hosted
-    runs-on: ${{ (matrix.runner == 'ubuntu-24.04' && vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || matrix.runner }}
+        # tier 1: x86_64-efi. A full dispatch adds arm64-efi and rpi5 (no QEMU boot: structure check + LT-PI5-01).
+        include: ${{ fromJSON(needs.scope.outputs.full == 'true' && '[{"board":"x86_64-efi","runner":"ubuntu-24.04"},{"board":"arm64-efi","runner":"ubuntu-24.04-arm"},{"board":"rpi5","runner":"ubuntu-24.04-arm"}]' || '[{"board":"x86_64-efi","runner":"ubuntu-24.04"}]') }}
+    runs-on: ${{ (matrix.runner == 'ubuntu-24.04' && vars.R530_IMAGE == 'on' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || matrix.runner }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # Peak disk use from real runs (scripts/ci-disk-peak.sh): samples the free space for the whole job.
+      - name: Disk use sampler
+        run: sh scripts/ci-disk-peak.sh start
       - name: Free disk space
         if: runner.environment == 'github-hosted'
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
       # Lets `docker buildx` in run steps reach the GitHub Actions cache (without it buildx skips type=gha silently).
       - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
+      # x86 and arm64 consume the matching rootfs. Pi has a single consumer.
+      - name: Rootfs as built once (x86_64-efi)
+        if: matrix.board == 'x86_64-efi'
+        uses: ./test/qemu/fetch-build
+        with:
+          kind: rootfs-x86_64-efi
+          artifact-id: ${{ needs.build-rootfs.outputs.artifact_id }}
+          sha256: ${{ needs.build-rootfs.outputs.sha256 }}
+      - name: Rootfs as built once (arm64-efi)
+        if: matrix.board == 'arm64-efi'
+        uses: ./test/qemu/fetch-build
+        with:
+          kind: rootfs-arm64-efi
+          artifact-id: ${{ needs.build-rootfs-arm64.outputs.artifact_id }}
+          sha256: ${{ needs.build-rootfs-arm64.outputs.sha256 }}
+      - id: places
+        uses: ./.github/actions/fetch-basemap-inputs
+        if: matrix.board == 'rpi5'
+        with:
+          artifact-id: ${{ needs.basemap-inputs.outputs.artifact_id }}
       - name: Build rootfs
+        if: matrix.board == 'rpi5'
+        env:
+          BASEMAP_INPUTS: ${{ steps.places.outputs.path }}
         run: |
           mkdir -p out
           sh os/rootfs/buildx-cache.sh rootfs-debian-${{ matrix.board }} -- docker buildx build -f os/rootfs/Containerfile --target rootfs --progress plain \
+            --build-context "basemap-inputs=$BASEMAP_INPUTS" --build-arg REQUIRE_BASEMAP_INPUTS=1 \
             --build-arg BOARD=${{ matrix.board }} $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
             --output type=tar,dest=out/rootfs-debian-${{ matrix.board }}.tar .
       - name: Build tools image
@@ -160,14 +552,14 @@ jobs:
             --load -t onemind-tools:ci .
       - name: Licence gate and debsecan (Lane I packages, task I29)
         run: |
-          # Only what the gate reads, extracted as the runner user (no sudo: this job also runs on the onemind-kvm pool).
+          # Only what the gate reads, extracted as the runner user (no sudo: this job also runs on the R530 pool).
           L="$RUNNER_TEMP/licence"; rm -rf "$L"; mkdir -p "$L/rootfs" "$L/out"
           tar -xf out/rootfs-debian-${{ matrix.board }}.tar -C "$L/rootfs" --no-same-owner --no-same-permissions \
             var/lib/dpkg/status usr/lib/onemind/packages.txt usr/share/doc
           models=(); for f in apps/*/models/models.yaml apps/voice/voices.yaml; do [ -f "$f" ] && models+=(--models "/src/$f"); done
           run() { docker run --rm --user "$(id -u):$(id -g)" -v "$PWD":/src:ro -v "$L/rootfs":/rootfs:ro -v "$L/out":/out "$@"; }
           # The gate reads only the image and the repo: no network. It fails the build on a non-open licence.
-          run --network none onemind-tools:ci python3 -I /src/os/update/licence-gate.py --rootfs /rootfs "${models[@]}" \
+          run --network none onemind-tools:ci python3 -I /src/os/update/licence-gate.py --rootfs /rootfs --board "${{ matrix.board }}" "${models[@]}" \
             --out /out/licences-${{ matrix.board }}.json --markdown /out/licences-${{ matrix.board }}.md
           # debsecan: the image's dpkg status against the Debian security tracker. A report, not a gate (Trivy + the
           # Debian VEX gate the release in security-nightly); an unreachable tracker is written down, never hidden.
@@ -183,16 +575,16 @@ jobs:
           path: ${{ runner.temp }}/licence/out/
           retention-days: 14
           if-no-files-found: ignore
-      # x86_64-efi builds its default boot route, the signed-UKI route (Lane S, D-019; throwaway db key). vm and
-      # arm64-efi stay on GRUB: the vm image is the GRUB-route x86 image (the route vm, cloud, cloud-proxmox, the GPU
-      # variant and the realtime board keep).
+      # x86_64-efi builds its default boot route, the signed-UKI route (Lane S, D-019; throwaway db key). arm64-efi
+      # and rpi5 (full dispatch) stay on GRUB, the route the tier 2 boards keep (vm, the cloud images, the GPU variant
+      # and the realtime board; boards-weekly.yml builds those).
       - name: Assemble (throwaway dev keys, destroyed in the container)
         run: make image BOARD=${{ matrix.board }} TOOLS=onemind-tools:ci VERSION=0.1.0-dev.${{ github.run_number }}
       - name: Boot route (x86_64-efi signed-UKI route with its db certificate; every other board GRUB, without one)
         run: |
           if [ "${{ matrix.board }}" = x86_64-efi ]; then test -s out/image-x86_64-efi/db.crt
           else test ! -e "out/image-${{ matrix.board }}/db.crt"; fi
-      - name: Convert (raw.xz; VM formats for vm / vm-do)
+      - name: Convert (raw.xz; qcow2 for arm64-efi)
         run: |
           rm -f out/rootfs-*.tar
           make convert BOARD=${{ matrix.board }} TOOLS=onemind-tools:ci
@@ -213,12 +605,15 @@ jobs:
           path: out/image-${{ matrix.board }}/
           retention-days: 14
           compression-level: 0
+      - name: Peak disk use
+        if: always()
+        run: sh scripts/ci-disk-peak.sh report
   # Lane L1: trial VM files for people who want to try OneMind in a VM (UTM on an Apple-silicon Mac, VirtualBox or
   # VMware via OVA, Hyper-V via VHDX). Converts the artifacts the image job just built; nothing is rebuilt. Runs on
   # push to main, the nightly and a dispatch that ticks `trial`, never on a pull request, so a PR's image time does
   # not grow. Development images with throwaway keys: uploaded as workflow artifacts only (no release, no signing).
   trial:
-    needs: [image]
+    needs: [scope, image]
     if: ${{ !cancelled() && !github.event.pull_request.draft && needs.image.result == 'success' && (github.event_name == 'schedule' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.trial)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -227,7 +622,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        board: [x86_64-efi, arm64-efi]
+        # arm64-efi (the UTM bundle) only when this run built it: a full dispatch. Every other run builds x86_64-efi only.
+        board: ${{ fromJSON(needs.scope.outputs.full == 'true' && '["x86_64-efi","arm64-efi"]' || '["x86_64-efi"]') }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Free disk space
@@ -248,41 +644,49 @@ jobs:
           compression-level: 0
   # Smoke: one x86_64-efi first boot (F0-F4, test/qemu/CRITERIA-FIRSTBOOT.md) plus the printing, rollback, power-cut and
   # boot-lock checks. It also runs on payload-only PRs, where the heavy jobs are skipped. Since 2026-12-02 it runs
-  # beside battery, cloud and installer, not before them (see PARALLEL, NOT SERIAL at the top).
+  # beside battery and installer, not before them (see PARALLEL, NOT SERIAL at the top).
   # SMOKE LEGS (founder, 2026-12-03; fast pipeline approved 2026-12-02 on proven coverage equality): the same suites,
-  # commands and pass criteria as the single serial job, run as four legs side by side, one VM per onemind-kvm runner.
+  # commands and pass criteria as the single serial job, run as four legs side by side, one VM per R530 runner.
   # The one list of cases and the leg assignment live in test/qemu/smoke_legs.py; the `ci` unit job checks this job
   # against it (test/unit/test_smoke_legs.py: no case missing, repeated or added, no dependent cases split, the serial
   # job's exact commands), and the job named `smoke` (smoke-gate, below) checks that the legs' results.json files
   # together hold every case exactly once. A suite (one harness run, one VM) is never split: its cases build on each
-  # other's state (F27 on the box F26 left). Every leg builds its own rootfs and tools image like the battery legs.
+  # other's state (F27 on the box F26 left). Every leg builds its tools image and checks the rootfs and fixtures
+  # the build-* jobs made once (BUILD ONCE, above) by SHA-256 before it boots them, like the battery legs.
   # Timing (run 47159585455 attempt 2, one droplet): serial 2 h 13 min = setup + rootfs 8.5, print check 5.8,
   # fixtures 25.3, first boot 19.1, rollback 11.5, power cut 21.1, GRUB-route fixtures 35.9, boot lock 5.5.
   # Expected legs: firstboot 53, rollback (+ print check) 51, powercut 55, bootlock 50 min: about 55-60 min in all.
   # The dispatch input `only` may name one smoke leg: then the matrix is that leg alone (test/unit/test_smoke_legs.py
   # checks that `all`, every push and every pull request, still gets exactly smoke_legs.py LEGS).
   smoke:
-    if: ${{ !github.event.pull_request.draft && contains(fromJSON('["all","firstboot","rollback","powercut","bootlock"]'), inputs.only || 'all') }}
+    # !cancelled(): the legs run even when a build-once job failed or was skipped, and then fail at their checksum
+    # step, so a broken build shows up red in every leg that needed it instead of as a quietly skipped leg.
+    # R530 CAP lanes 1 and 4: after the GRUB fixtures (lane 1) and the image (lane 4), two legs at a time.
+    needs: [scope, build-rootfs, build-fixtures, build-fixtures-grub, image]
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.scope.outputs.smoke == 'true' && contains(fromJSON('["all","firstboot","rollback","powercut","bootlock"]'), inputs.only || 'all') }}
     name: smoke-leg (${{ matrix.leg }})
     strategy:
       fail-fast: false
+      max-parallel: ${{ needs.scope.outputs.r530 == 'true' && 2 || 4 }}   # R530 CAP: lanes 1 and 4; hosted: all four legs
       matrix:
         leg: ${{ fromJSON((inputs.only || 'all') == 'all' && '["firstboot","rollback","powercut","bootlock"]' || format('["{0}"]', inputs.only)) }}
-    # CI-14: x86 + KVM on the onemind-kvm pool (R530 VMs, DigitalOcean droplets) when KVM_RUNNER=on and the event is trusted (allow-list); else GitHub-hosted
-    runs-on: ${{ (vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ (vars.R530_IMAGE == 'on' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530-tank"]') || 'ubuntu-24.04' }}
     # 120: a leg takes about 50-55 minutes on a droplet (the serial job, 2 h 13 min, had 150). Still more than double,
     # so a busy KVM host never turns a pass into a cancel. A broken image still fails early: test/qemu/firstboot.py
     # has its own per-step timeouts (10 to 15 minutes).
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # Peak disk use from real runs (scripts/ci-disk-peak.sh): samples the free space for the whole job.
+      - name: Disk use sampler
+        run: sh scripts/ci-disk-peak.sh start
       - name: Free disk space
         if: runner.environment == 'github-hosted'
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
       - name: KVM
         run: |
           if [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
-            test -c /dev/kvm && test -w /dev/kvm || { echo "::error::onemind-kvm runner cannot use /dev/kvm"; exit 1; }
+            test -c /dev/kvm && test -w /dev/kvm || { echo "::error::R530 runner cannot use /dev/kvm"; exit 1; }
           elif [ -e /dev/kvm ]; then
             echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
             sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
@@ -291,12 +695,15 @@ jobs:
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
       # Lets `docker buildx` in run steps reach the GitHub Actions cache (without it buildx skips type=gha silently).
       - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
-      - name: Build rootfs (x86_64-efi)
-        run: |
-          mkdir -p out
-          sh os/rootfs/buildx-cache.sh rootfs-debian-x86_64-efi -- docker buildx build -f os/rootfs/Containerfile --target rootfs --progress plain \
-            --build-arg BOARD=x86_64-efi $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
-            --output type=tar,dest=out/rootfs-debian-x86_64-efi.tar .
+      # Built once by build-rootfs (BUILD ONCE above); only the print check reads the rootfs itself. The fixture legs
+      # get their fixtures ready-made, so they need no rootfs.
+      - name: Rootfs as built once (x86_64-efi)
+        if: matrix.leg == 'rollback'
+        uses: ./test/qemu/fetch-build
+        with:
+          kind: rootfs-x86_64-efi
+          artifact-id: ${{ needs.build-rootfs.outputs.artifact_id }}
+          sha256: ${{ needs.build-rootfs.outputs.sha256 }}
       # The marker results.json (case PRINT) is written only after check.py exited 0, so the gate can count the case.
       - name: Verify device TLS and owner-only print release
         if: matrix.leg == 'rollback'
@@ -313,11 +720,17 @@ jobs:
             --load -t onemind-tools:ci .
       # The fixtures follow the board's boot route (Lane S part S-K, CRITERIA.md section 5): x86_64-efi makes
       # signed-UKI-route fixtures (throwaway db key, booted with Secure Boot off), so first boot, rollback and power cut
-      # run on the route the box ships. GRUB coverage: the boot menu lock below on SECUREBOOT=0 fixtures, the vm-do
-      # battery, and the Ubuntu-leg nightly. The bootlock leg makes only the GRUB-route fixtures.
+      # run on the route the box ships. GRUB coverage: the boot menu lock below on SECUREBOOT=0 fixtures and the
+      # Ubuntu-leg nightly (the vm-do battery left with the cloud images, 2026-12-08).
+      # Made once by build-fixtures (`make fixtures BOARD=x86_64-efi UPTO=T5 TOOLS=onemind-tools:ci`, its T0 checks in
+      # t0.json); this leg checks the SHA-256 the build job published and the set's SHA256SUMS before it boots anything.
       - name: Fixtures
         if: matrix.leg == 'firstboot' || matrix.leg == 'rollback' || matrix.leg == 'powercut'
-        run: make fixtures BOARD=x86_64-efi UPTO=T5 TOOLS=onemind-tools:ci
+        uses: ./test/qemu/fetch-build
+        with:
+          kind: fixtures-uki
+          artifact-id: ${{ needs.build-fixtures.outputs.artifact_id }}
+          sha256: ${{ needs.build-fixtures.outputs.sha256 }}
       - name: First boot into OneMind (F0-F4)
         if: matrix.leg == 'firstboot'
         run: make firstboot BOARD=x86_64-efi FUPTO=F4 TOOLS=onemind-tools:ci
@@ -332,10 +745,15 @@ jobs:
         if: matrix.leg == 'powercut'
         run: make powercut BOARD=x86_64-efi TOOLS=onemind-tools:ci
       # The boot menu lock tests GRUB's menu, which the signed-UKI route does not have (vm, cloud, the GPU variant and
-      # the realtime board still ship it). It needs GRUB-route fixtures, made in its own leg: no KVM, container time.
+      # the realtime board still ship it). It needs the GRUB-route fixtures.
+      # Made once by build-fixtures-grub (`make fixtures BOARD=x86_64-efi UPTO=T1 SECUREBOOT=0 TOOLS=onemind-tools:ci`).
       - name: GRUB-route fixtures for the boot menu lock
         if: matrix.leg == 'bootlock'
-        run: make fixtures BOARD=x86_64-efi UPTO=T1 SECUREBOOT=0 TOOLS=onemind-tools:ci
+        uses: ./test/qemu/fetch-build
+        with:
+          kind: fixtures-grub
+          artifact-id: ${{ needs.build-fixtures-grub.outputs.artifact_id }}
+          sha256: ${{ needs.build-fixtures-grub.outputs.sha256 }}
       # Boot menu lock (B1-B6, test/qemu/CRITERIA-BOOTLOCK.md): `e` at GRUB asks for a login.
       - name: Boot menu lock (B1-B6)
         if: matrix.leg == 'bootlock'
@@ -364,6 +782,9 @@ jobs:
             test/qemu/trim-log.sh --tail 400 $d/serial.log > $d/serial-tail.log
             rm -f $d/serial.log
           fi
+      - name: Peak disk use
+        if: always()
+        run: sh scripts/ci-disk-peak.sh report
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -384,8 +805,8 @@ jobs:
   # a failed or cancelled leg must turn this red, never `skipped`. Light job: a checkout, a download and Python.
   smoke-gate:
     name: smoke
-    needs: smoke
-    if: ${{ always() && !github.event.pull_request.draft && (inputs.only || 'all') == 'all' }}
+    needs: [scope, smoke]
+    if: ${{ always() && !github.event.pull_request.draft && needs.scope.outputs.smoke == 'true' && (inputs.only || 'all') == 'all' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -406,16 +827,26 @@ jobs:
   # (Actions > image > Run workflow on the branch) until the data layout default flips to luks2; CI is saturated
   # and this is a 45-minute KVM job. Its first run is the first time this code boots anywhere.
   dataenc:
-    if: ${{ github.event_name == 'workflow_dispatch' && !github.event.pull_request.draft && (inputs.only || 'all') == 'all' }}
-    runs-on: ${{ (vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || 'ubuntu-24.04' }}
+    # R530 CAP lane 2: after the battery legs (see R530 CAP at build-rootfs).
+    needs: [build-rootfs, battery]
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' && !github.event.pull_request.draft && (inputs.only || 'all') == 'all' }}
+    runs-on: ${{ (vars.R530_IMAGE == 'on' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530-tank"]') || 'ubuntu-24.04' }}
     # 90 + 30: F46 (CRITERIA-FIRSTBOOT.md section 43) adds two legs of two boots each and hashes about 21 GiB twice per leg.
-    timeout-minutes: 120
+    # Limit (only catches a hang; no criterion; every case keeps its own boot timeouts): on the R530 under the real
+    # concurrency (run 50188766375) fixtures took 40 min and the suite passed E1-E9 and F45A in 77 min, each boot
+    # 5-8 min, before 120 cancelled it in F45B with ES1-ES3, F46, R1 and R2 still to run: about 175 min in all (fixtures
+    # took 64 min on 2026-12-13). Hosted it takes 52 min, DigitalOcean 75-93. 270 is 1.5 times the loaded figure and
+    # stays under the 360-minute ceiling of a GitHub-hosted job (the fallback runner).
+    timeout-minutes: 270
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # Peak disk use from real runs (scripts/ci-disk-peak.sh): samples the free space for the whole job.
+      - name: Disk use sampler
+        run: sh scripts/ci-disk-peak.sh start
       - name: KVM
         run: |
           if [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
-            test -c /dev/kvm && test -w /dev/kvm || { echo "::error::onemind-kvm runner cannot use /dev/kvm"; exit 1; }
+            test -c /dev/kvm && test -w /dev/kvm || { echo "::error::R530 runner cannot use /dev/kvm"; exit 1; }
           elif [ -e /dev/kvm ]; then
             echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
             sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
@@ -423,12 +854,12 @@ jobs:
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
       # Lets `docker buildx` in run steps reach the GitHub Actions cache (without it buildx skips type=gha silently).
       - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
-      - name: Build rootfs (x86_64-efi)
-        run: |
-          mkdir -p out
-          sh os/rootfs/buildx-cache.sh rootfs-debian-x86_64-efi --read-only -- docker buildx build -f os/rootfs/Containerfile --target rootfs --progress plain \
-            --build-arg BOARD=x86_64-efi $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
-            --output type=tar,dest=out/rootfs-debian-x86_64-efi.tar .
+      - name: Rootfs as built once (x86_64-efi)
+        uses: ./test/qemu/fetch-build
+        with:
+          kind: rootfs-x86_64-efi
+          artifact-id: ${{ needs.build-rootfs.outputs.artifact_id }}
+          sha256: ${{ needs.build-rootfs.outputs.sha256 }}
       - name: Build tools image
         run: |
           sh os/rootfs/buildx-cache.sh tools-ubuntu-24.04 --read-only -- docker buildx build -f os/rootfs/Containerfile --target tools --progress plain \
@@ -452,6 +883,9 @@ jobs:
             out/dataenc-x86_64-efi/results.json
             out/dataenc-x86_64-efi/serial-trimmed.log
           retention-days: 14
+      - name: Peak disk use
+        if: always()
+        run: sh scripts/ci-disk-peak.sh report
   # The battery, in legs that run side by side (battery.yml, input `part`). x86_64-efi to T5 is two legs here:
   # `boot` (fixtures, first boot F0-F4, firewall FW1-FW4) and `tests` (fixtures, the T tests up to T5); its Secure Boot
   # part (SB1-SB9, the UKI-route flows U1-U5, the rescue system RS1-RS5) is the battery-secureboot legs below.
@@ -462,12 +896,13 @@ jobs:
   # run on the battery's own disk and VM after the others (pre-registered, CRITERIA-DATAFAIL.md section 1).
   battery:
     name: battery-leg (${{ matrix.label }})
-    if: ${{ !github.event.pull_request.draft && needs.scope.outputs.os == 'true' && needs.scope.outputs.battery != '[]' }}
-    needs: scope
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.scope.outputs.os == 'true' && needs.scope.outputs.battery != '[]' }}
+    needs: [scope, build-fixtures, build-rootfs-arm64]
     strategy:
       fail-fast: false
+      max-parallel: ${{ needs.scope.outputs.r530 == 'true' && 1 || 3 }}   # R530 CAP lane 2: one leg at a time; hosted: all legs
       matrix:
-        # always x86_64-efi to T5 (legs boot + tests). Full dispatch (tier 3) adds vm-do and arm64-efi (T1: its F11
+        # always x86_64-efi to T5 (legs boot + tests). Full dispatch (tier 3) adds arm64-efi (T1: its F11
         # time_to_dashboard failed at 93.9 s against 90 s on the hosted arm64 runner; investigate, do not change the budget).
         include: ${{ fromJSON(needs.scope.outputs.battery) }}
     uses: ./.github/workflows/battery.yml
@@ -479,6 +914,11 @@ jobs:
       firstboot: ${{ matrix.firstboot }}
       secureboot: false   # the x86_64-efi Secure Boot part is battery-secureboot; the other boards never ran it
       firewall: ${{ matrix.firewall }}
+      # CRITERIA-DATAFAIL.md: `after` (section 1) unless this is a pull_request or merge_group run (section 5)
+      datafail: ${{ matrix.datafail || 'after' }}
+      # A failed producer must fail its consumers, never fall back to a local build.
+      built_once: ${{ (matrix.board == 'x86_64-efi' && needs.build-fixtures.outputs.sha256 || matrix.board == 'arm64-efi' && needs.build-rootfs-arm64.outputs.sha256) || 'missing' }}
+      built_once_id: ${{ matrix.board == 'x86_64-efi' && needs.build-fixtures.outputs.artifact_id || matrix.board == 'arm64-efi' && needs.build-rootfs-arm64.outputs.artifact_id || '' }}
   # The Secure Boot part of the x86_64-efi battery, as parallel legs (founder, 2026-12-04): it was the slowest job of
   # every image run (133 min on main, run 47237421807: rootfs 22, SB1-SB9 68 with the Secure Boot test image, U1-U5 35,
   # RS1-RS5 8). test/qemu/battery_legs.py holds the one list of its cases and the leg assignment, balanced by measured
@@ -486,14 +926,15 @@ jobs:
   # the same flags, and the job named `battery-secureboot` (below) checks the legs' results.json files together hold
   # every SB and U case once, all PASS. SB1-SB9 and U1-U5 block, the rescue system (RS1-RS5) does not until its first
   # green run, all as battery.yml has them. Lane S (D-019): it runs in every x86_64-efi battery, i.e. on every OS
-  # change, like the battery itself (scope no longer has an `sb` output). Each leg builds its own rootfs and Secure
-  # Boot test image: no leg waits for another.
+  # change, like the battery itself (scope no longer has an `sb` output). Each leg checks the Secure Boot test image
+  # build-secureboot-image made once (BUILD ONCE, above) by SHA-256; no leg waits for another leg.
   battery-secureboot:
     name: battery-leg (secureboot, ${{ matrix.shard }}/${{ matrix.of }})
-    if: ${{ !github.event.pull_request.draft && needs.scope.outputs.os == 'true' && needs.scope.outputs.secureboot != '[]' }}
-    needs: scope
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.scope.outputs.os == 'true' && needs.scope.outputs.secureboot != '[]' }}
+    needs: [scope, build-secureboot-image]
     strategy:
       fail-fast: false
+      max-parallel: ${{ needs.scope.outputs.r530 == 'true' && 1 || 3 }}   # R530 CAP lane 3: one leg at a time; hosted: all three
       matrix:
         include: ${{ fromJSON(needs.scope.outputs.secureboot) }}
     uses: ./.github/workflows/battery.yml
@@ -505,6 +946,9 @@ jobs:
       secureboot: true
       cases: ${{ matrix.cases }}
       shard: ${{ matrix.shard }}
+      # The Secure Boot test image build-secureboot-image made once, checked against this SHA-256.
+      built_once: ${{ needs.build-secureboot-image.outputs.sha256 || 'missing' }}
+      built_once_id: ${{ needs.build-secureboot-image.outputs.artifact_id }}
   # The check named `battery-secureboot`: green only when every Secure Boot leg passed AND their results.json files
   # together hold every SB and U case of test/qemu/battery_legs.py exactly once, each PASS (RS1-RS5 are reported, not
   # required, as in battery.yml). always(): a failed or cancelled leg must turn this red, never `skipped`. Light job.
@@ -528,93 +972,20 @@ jobs:
           python3 -I test/qemu/battery_legs.py union battery-secureboot-evidence || ok=1
           if [ "$LEGS_RESULT" != success ]; then echo "::error::Secure Boot legs: needs.battery-secureboot.result=$LEGS_RESULT"; ok=1; fi
           exit $ok
-  # Cloud images (docs/leap/core/CLOUD-IMAGES.md): one `cloud` rootfs, one image per cloud in the format
-  # that cloud imports, then the cloud test on that exact artifact (test/qemu/CRITERIA-CLOUD.md).
-  # Uploading to a cloud account is never done here (os/cloud/*-import.sh, run by the owner).
-  cloud:
-    if: ${{ !github.event.pull_request.draft && needs.scope.outputs.os == 'true' && (inputs.only || 'all') == 'all' }}
-    needs: scope   # not smoke: it starts beside smoke (PARALLEL, NOT SERIAL at the top)
-    strategy:
-      fail-fast: false
-      matrix:
-        # tier 2: proxmox. Full dispatch (tier 3) adds aws, gcp, azure, hetzner.
-        cloud: ${{ fromJSON(needs.scope.outputs.full == 'true' && '["proxmox","aws","gcp","azure","hetzner"]' || '["proxmox"]') }}
-    # CI-14: x86 + KVM on the onemind-kvm pool (R530 VMs, DigitalOcean droplets) when KVM_RUNNER=on and the event is trusted (allow-list); else GitHub-hosted
-    runs-on: ${{ (vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || 'ubuntu-24.04' }}
-    timeout-minutes: 150
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Free disk space
-        if: runner.environment == 'github-hosted'
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost || true
-          df -h /
-      - name: KVM
-        run: |
-          if [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
-            test -c /dev/kvm && test -w /dev/kvm || { echo "::error::onemind-kvm runner cannot use /dev/kvm"; exit 1; }
-          elif [ -e /dev/kvm ]; then
-            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-            sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
-          fi
-          ls -l /dev/kvm 2>/dev/null && echo "accel: kvm" || echo "accel: tcg (no /dev/kvm on this runner)"
-      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
-      # Lets `docker buildx` in run steps reach the GitHub Actions cache (without it buildx skips type=gha silently).
-      - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
-      - name: Build the cloud rootfs
-        run: |
-          mkdir -p out
-          sh os/rootfs/buildx-cache.sh rootfs-debian-cloud -- docker buildx build -f os/rootfs/Containerfile --target rootfs --progress plain \
-            --build-arg BOARD=cloud $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
-            --output type=tar,dest=out/rootfs-debian-cloud.tar .
-      - name: Build tools image
-        run: |
-          sh os/rootfs/buildx-cache.sh tools-ubuntu-24.04 -- docker buildx build -f os/rootfs/Containerfile --target tools --progress plain \
-            $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
-            --load -t onemind-tools:ci .
-      - name: Assemble and package (throwaway dev keys, destroyed in the container)
-        run: |
-          make cloud-image CLOUD=${{ matrix.cloud }} TOOLS=onemind-tools:ci VERSION=0.1.0-dev.${{ github.run_number }}
-          rm -f out/rootfs-*.tar
-      - name: Cloud test (C0-C6 on the artifact)
-        run: make cloud-test CLOUD=${{ matrix.cloud }} TOOLS=onemind-tools:ci
-      - name: Summary; keep only the compressed artifacts
-        if: always()
-        run: |
-          d=out/cloudboot-${{ matrix.cloud }}
-          if [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then deploy/ci/own-r530-output.sh; else sudo chmod -R a+rw out; fi
-          if [ -f $d/results.json ]; then python3 -I test/qemu/summary.py $d/results.json >> "$GITHUB_STEP_SUMMARY"; fi
-          # The masked last 400 lines too: the AWS C1 flake hangs before any evidence line is printed.
-          if [ -f $d/serial.log ]; then
-            test/qemu/trim-log.sh $d/serial.log > $d/serial-trimmed.log
-            test/qemu/trim-log.sh --tail 400 $d/serial.log > $d/serial-tail.log
-            test/qemu/trim-log.sh --diag $d/serial.log > $d/serial-diag.log
-            rm -f $d/serial.log
-          fi
-          rm -rf $d/work
-          rm -f out/image-cloud-${{ matrix.cloud }}/*.raw out/image-cloud-${{ matrix.cloud }}/*.vhd
-          cat out/image-cloud-${{ matrix.cloud }}/SHA256SUMS || true
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: always()
-        with:
-          name: image-debian-cloud-${{ matrix.cloud }}
-          path: |
-            out/image-cloud-${{ matrix.cloud }}/
-            out/cloudboot-${{ matrix.cloud }}/
-          retention-days: 14
-          compression-level: 0
   # USB installer (os/boards/installer-x86_64/README.md): the x86_64-efi image packed onto a live
   # stick, then I1-I5 (test/qemu/CRITERIA-INSTALLER.md): boot the stick, install to an NVMe disk
   # through the menu, verify, reboot into OneMind. KVM here; TCG runs exceed the write budget.
   installer:
     # tier 1 (see the rule at the top): every run that builds images
-    if: ${{ !github.event.pull_request.draft && needs.scope.outputs.os == 'true' && (inputs.only || 'all') == 'all' }}
-    needs: scope   # not smoke: it starts beside smoke (PARALLEL, NOT SERIAL at the top)
-    # CI-14: x86 + KVM on the onemind-kvm pool (R530 VMs, DigitalOcean droplets) when KVM_RUNNER=on and the event is trusted (allow-list); else GitHub-hosted
-    runs-on: ${{ (vars.KVM_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))) && fromJSON('["self-hosted","onemind-kvm"]') || 'ubuntu-24.04' }}
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.scope.outputs.os == 'true' && (inputs.only || 'all') == 'all' }}
+    needs: [scope, build-rootfs]   # not smoke: it starts beside smoke (PARALLEL, NOT SERIAL at the top)
+    runs-on: ${{ (vars.R530_IMAGE == 'on' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # Peak disk use from real runs (scripts/ci-disk-peak.sh): samples the free space for the whole job.
+      - name: Disk use sampler
+        run: sh scripts/ci-disk-peak.sh start
       - name: Free disk space
         if: runner.environment == 'github-hosted'
         run: |
@@ -623,7 +994,7 @@ jobs:
       - name: KVM
         run: |
           if [ "$RUNNER_ENVIRONMENT" = self-hosted ]; then
-            test -c /dev/kvm && test -w /dev/kvm || { echo "::error::onemind-kvm runner cannot use /dev/kvm"; exit 1; }
+            test -c /dev/kvm && test -w /dev/kvm || { echo "::error::R530 runner cannot use /dev/kvm"; exit 1; }
           elif [ -e /dev/kvm ]; then
             echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
             sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
@@ -632,12 +1003,16 @@ jobs:
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
       # Lets `docker buildx` in run steps reach the GitHub Actions cache (without it buildx skips type=gha silently).
       - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
-      - name: Build the x86_64-efi rootfs and tools image
+      # The rootfs build-rootfs made once (BUILD ONCE above), checked against its SHA-256. The stick's image and its
+      # throwaway CA are still made here (`make image` below): only bundles built with that CA can update its box.
+      - name: Rootfs as built once (x86_64-efi)
+        uses: ./test/qemu/fetch-build
+        with:
+          kind: rootfs-x86_64-efi
+          artifact-id: ${{ needs.build-rootfs.outputs.artifact_id }}
+          sha256: ${{ needs.build-rootfs.outputs.sha256 }}
+      - name: Build the x86_64-efi tools image
         run: |
-          mkdir -p out
-          sh os/rootfs/buildx-cache.sh rootfs-debian-x86_64-efi --read-only -- docker buildx build -f os/rootfs/Containerfile --target rootfs --progress plain \
-            --build-arg BOARD=x86_64-efi $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
-            --output type=tar,dest=out/rootfs-debian-x86_64-efi.tar .
           sh os/rootfs/buildx-cache.sh tools-ubuntu-24.04 --read-only -- docker buildx build -f os/rootfs/Containerfile --target tools --progress plain \
             $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
             --load -t onemind-tools:ci .
@@ -649,9 +1024,8 @@ jobs:
       - name: Installer test (I1-I5, I7)
         run: make installer-test BOARD=installer-x86_64 TOOLS=onemind-tools:ci
       - name: Installer Secure Boot test (I6 enrolment in setup mode, I8 signed stick)
-        # New in Lane S part S-F: not blocking until I6 and I8 have passed on CI (then drop this line, as PR #1607
-        # does for the SB step). The verdicts are in the step summary either way.
-        continue-on-error: true
+        # Blocking since I6 and I8 passed on CI (PR #2450, image run 50455598019): an enrolment failure fails the job.
+        # The verdicts are in the step summary either way.
         run: make installer-sb-test BOARD=installer-x86_64 TOOLS=onemind-tools:ci
       - name: Keep the update bundles and the dev CA of this stick's image (same throwaway CA as the stick; see os/boards/installer-x86_64/UPDATES.md)
         if: success()
@@ -694,3 +1068,6 @@ jobs:
             out/test-installer-x86_64/
           retention-days: 14
           compression-level: 0
+      - name: Peak disk use
+        if: always()
+        run: sh scripts/ci-disk-peak.sh report

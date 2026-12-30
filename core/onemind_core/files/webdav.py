@@ -62,7 +62,7 @@ from ..sections import config_section
 from . import paths
 from .apppasswords import CREATE_ROLES, PIM_SCOPE, AppPasswordRow, AppPasswords
 from .errors import FilesError, conflict, denied
-from .preview import guess_mime
+from .preview import legacy_mime
 from .service import FilesService
 from .store import new_id
 
@@ -271,7 +271,7 @@ class WebDav:
             props.append("<D:resourcetype><D:collection/></D:resourcetype>")
         else:
             props += ["<D:resourcetype/>", f"<D:getcontentlength>{st.st_size}</D:getcontentlength>",
-                      f"<D:getcontenttype>{escape(guess_mime(name))}</D:getcontenttype>"]
+                      f"<D:getcontenttype>{escape(legacy_mime(name))}</D:getcontenttype>"]
         if st:
             props += [f"<D:getlastmodified>{http_date(st.st_mtime)}</D:getlastmodified>",
                       f"<D:creationdate>{datetime.fromtimestamp(st.st_mtime, UTC).strftime('%Y-%m-%dT%H:%M:%SZ')}</D:creationdate>",
@@ -334,7 +334,7 @@ class WebDav:
                 raise DavError(405, "a folder has no content", {"Allow": ALLOW}) from None
             raise
         start, end, status = 0, st.st_size - 1, 200
-        info = {"Content-Type": guess_mime(t.parts[-1]), "Last-Modified": http_date(st.st_mtime),
+        info = {"Content-Type": legacy_mime(t.parts[-1]), "Last-Modified": http_date(st.st_mtime),
                 "ETag": f'"{st.st_mtime_ns:x}-{st.st_size:x}"', "Accept-Ranges": "bytes"}
         rng = headers.get("range", "")
         if rng.startswith("bytes=") and "," not in rng and st.st_size:

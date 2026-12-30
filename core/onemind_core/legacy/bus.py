@@ -7,6 +7,7 @@ from contextlib import aclosing, suppress
 from datetime import UTC, datetime
 from uuid import uuid4
 
+from anyio import CancelScope
 from nats.errors import Error as NatsError
 from nats.micro import ServiceConfig, add_service
 from nats.micro.service import EndpointConfig
@@ -172,10 +173,17 @@ class LegacyBus:
             reason = "interrupted"
             raise
         finally:
-            if self.runs is not None and ticket in self.runs.live:
-                # Counts only, never the text: the ledger is not a second copy of the chat.
-                await asyncio.shield(self._close_run(ticket, chunks, size, outcome, reason))
             self.pending.pop(key, None)
-            if task and not task[0].done():
-                task[0].cancel()
-            await sub.unsubscribe()
+            with CancelScope(shield=True):
+                try:
+                    if task and not task[0].done():
+                        task[0].cancel()
+                        with suppress(asyncio.CancelledError):
+                            await task[0]
+                finally:
+                    try:
+                        if self.runs is not None and ticket in self.runs.live:
+                            # The ledger keeps counts without chat text.
+                            await self._close_run(ticket, chunks, size, outcome, reason)
+                    finally:
+                        await sub.unsubscribe()

@@ -1,6 +1,6 @@
 ---
 title: Try it on a Mac
-description: Run a practice OneMind hub on a Mac with Docker, with nothing reachable from the network.
+description: Run a practice PRODUCT_NAME hub on a Mac with Docker, with nothing reachable from the network.
 status: works-today
 ---
 

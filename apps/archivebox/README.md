@@ -8,7 +8,7 @@ Self-hosted web archive: saves pages you choose as HTML, PDF, screenshots and me
 | | |
 |---|---|
 | Version | 0.9.77 (upstream release `v0.9.77`, published 2026-10-27) |
-| Licence | `MIT`, Market class **L1** (licence gate, scan of 2026-11-25) |
+| Licence | `MIT`, Market class **L1** (licence gate, scan of 2026-12-13) |
 | Tier | `blocked` (set by CI: sdk/tools/app-gate) |
 | Quality | `none` (computed by the gate from its evidence, never set by hand) |
 | Category | news |
@@ -55,6 +55,7 @@ ArchiveBox saves web pages you choose so they stay readable after the site chang
 - **Why it can run non-root:** the image sets no `USER`, but its entrypoint (`bin/docker_entrypoint.sh` at v0.9.77) has an explicit non-root path: when it is not root it skips every `chown`, only checks that the folders it needs are writable, and runs as the current user. The image's `Dockerfile` already gives those folders (`/opt/archivebox`, the home folder, `/tmp/archivebox`) to UID/GID 911. So the pod runs as 911, and `fsGroup: 911` makes the data volume writable.
 - **Data:** the whole collection (database, config, every snapshot) lives on the PVC `archivebox-data` (20Gi) at `/data`.
 - **Private by default:** `PUBLIC_INDEX=False` and `PUBLIC_ADD_VIEW=False`, so visitors without an account can neither browse the archive nor add links (upstream's default for the index is public).
+- **Nothing sent to archive.org:** `ARCHIVEDOTORG_ENABLED=False`. Upstream's default is to submit every URL you archive to the Internet Archive's Wayback Machine ([README at v0.9.77](https://github.com/ArchiveBox/ArchiveBox/blob/v0.9.77/README.md), [abx-plugins 1.13.578 `archivedotorg/config.json`](https://github.com/ArchiveBox/abx-plugins/blob/v1.13.578/abx_plugins/plugins/archivedotorg/config.json): `default: true`), and upstream's [Security Overview](https://github.com/ArchiveBox/ArchiveBox/blob/v0.9.77/docs/Security-Overview.md) warns that secret tokens in those URLs become public there. OneMind keeps the archive on the box, so this is off.
 - The root filesystem stays writable (the entrypoint writes under `/opt/archivebox`, the home folder and `/tmp`). RuntimeDefault seccomp, no privilege escalation, all capabilities dropped, no service-account token.
 - **Chromium sandbox:** the image sets `CHROME_SANDBOX=false`, so Chromium's own sandbox is off and the container (non-root, no capabilities, own namespace) is the boundary around pages it loads. Only archive sites you trust that far.
 - Probes: `GET /health/` with the Host header `admin.archivebox.localhost:5797`, as in upstream's own health check (the server routes by host name). The startup probe allows 10 minutes for the first `archivebox init`.
@@ -83,10 +84,10 @@ Source: [ArchiveBox wiki, Docker](https://github.com/ArchiveBox/ArchiveBox/wiki/
 
 ## Latest security scan
 
-Scanned 2026-11-25T05:28:32Z by `sdk/tools/app-gate`: **fail**. Licence `MIT` class L1; smoke test skipped.
+Scanned 2026-12-13T19:36:28Z by `sdk/tools/app-gate`: **fail**. Licence `MIT` class L1; smoke test fail.
 
 | Image | Archs | CRITICAL (with fix) | HIGH | ClamAV | Secrets | cosign |
 |---|---|---|---|---|---|---|
-| `docker.io/archivebox/archivebox:0.9.77@sha256:f63170551ec48d7aa087c71e2d093156dbf4b4ed8680e2f97f22483e3bc71e55` | amd64, arm64 | 21 (11) | 618 | 0 infected (daily-28193) | 2 | unsigned |
+| `docker.io/archivebox/archivebox:0.9.77@sha256:f63170551ec48d7aa087c71e2d093156dbf4b4ed8680e2f97f22483e3bc71e55` | amd64, arm64 | 25 (22) | 881 | 0 infected (daily-28210) | 2 | unsigned |
 
 Trivy 0.76.2. A CRITICAL with a fix available fails the gate; other findings are recorded.

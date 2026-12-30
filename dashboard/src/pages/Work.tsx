@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
+import screen from '../screens/work/screen';
 import { useEffect, useState, type FormEvent } from 'react';
 import { OneMind, OneMindError, type operations } from '@onemind/sdk';
 import { Button, Card, PageHeader } from '@onemind/ui';
+import { Link } from 'react-router';
 import { Projects } from '../apps/projects/Projects';
 import { usePoll } from '../lib/hooks';
 import { uuidv4 } from '../lib/uuid';
 import { useSignedIn } from '../session';
 import { useGateway } from '../lib/gateway';
 import { TaskTools } from './work/Manage';
+import { completeWorkTask, type Task } from './work/tasks';
 
-type Task = operations['work.task_get']['responses'][200]['content']['application/json'];
 type QuickAdd = operations['work.quick_add']['requestBody']['content']['application/json'];
 type Parsed = operations['work.parse']['responses'][200]['content']['application/json'];
 
@@ -125,7 +127,7 @@ function WorkList({ client }: { client: OneMind }) {
       setKey(undefined);
       await tasks.reload();
     } catch (error) {
-      setProblem(error instanceof OneMindError && error.status === 403 ? 'Your account cannot save Work tasks.'
+      setProblem(error instanceof OneMindError && error.status === 403 ? 'Your account cannot save project tasks.'
         : error instanceof OneMindError && error.status === 422 ? 'That line could not be read. Check the project name and the date.'
           : 'The task could not be saved. You can retry.');
     } finally {
@@ -148,10 +150,7 @@ function WorkList({ client }: { client: OneMind }) {
   async function finish(task: Task) {
     setProblem('');
     try {
-      await client.call<Task>({
-        method: 'PATCH', path: `/v1/work/projects/${encodeURIComponent(task.project_id)}/tasks/${encodeURIComponent(task.id)}`,
-        body: { status: 'done' }, headers: { 'If-Match': String(task.revision) },
-      });
+      await completeWorkTask(client, task);
       await tasks.reload();
     } catch (error) {
       setProblem(error instanceof OneMindError && error.status === 409
@@ -162,7 +161,7 @@ function WorkList({ client }: { client: OneMind }) {
 
   const current = VIEWS.find((v) => v.id === view)!;
   const rows = tasks.data?.view === view ? tasks.data.rows : undefined;
-  if (tasks.data?.denied) return <p role="status">Your account does not have access to Work.</p>;
+  if (tasks.data?.denied) return <p role="status">Your account does not have access to Projects.</p>;
   return (
     <Card title="Tasks">
       <form className="dash-actions" onSubmit={(event) => void add(event)}>
@@ -203,8 +202,8 @@ export function Work() {
   const client = useGateway(token);
   return (
     <div className="dash-stack">
-      <PageHeader title="Work" />
-      {mock ? <p>Connect to a hub to open Work.</p> : (
+      <PageHeader title={screen.title} actions={!mock && <Link to="/daily-ops">Daily Ops</Link>} />
+      {mock ? <p>Connect to a hub to open Projects.</p> : (
         <div key={person} className="dash-stack">
           <Projects client={client} personId={principal?.id} />
           <WorkList client={client} />

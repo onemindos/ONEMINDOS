@@ -1,21 +1,34 @@
 # SPDX-License-Identifier: Apache-2.0
 """The PC desktop keeps the kiosk's local sign-in and isolates browser state."""
 import configparser
+import json
 import os
 from pathlib import Path
+import re
 import runpy
+import socket
 import subprocess
 import sys
 import tempfile
 import tomllib
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+from urllib.parse import urlsplit
+from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parents[2]
 LAYERS = ROOT / "os/rootfs/layers"
 LAYER = LAYERS / "desktop-pc"
 LAUNCHER = LAYER / "usr/lib/onemind/onemind-desktop"
 KIOSK = LAYERS / "onemind/usr/lib/onemind"
+GENERATION = "a" * 32
+LIVE_SEAT = {"state": "live", "owner": True, "launch_generation": GENERATION}
+
+
+def window_name(command):
+    """The Wayland app id Chromium gives the window of this command: host, "_" and path, each "/" as "_", and the profile."""
+    address = urlsplit(next(a for a in command if a.startswith("--app=")).removeprefix("--app="))
+    return f"chrome-{address.hostname or ''}_{address.path.replace('/', '_')}-Default"
 
 
 class Desktop(unittest.TestCase):
@@ -38,6 +51,18 @@ class Desktop(unittest.TestCase):
             self.assertIn("--ozone-platform=wayland", command)
             self.assertIn("--disable-background-networking", command)
             self.assertNotIn("--no-sandbox", command)
+
+    def test_dashboard_fallback_requires_a_confirmed_failed_desktop_handoff(self):
+        fallback = self.launcher["dashboard_fallback"]
+        self.assertFalse(fallback({}))
+        self.assertFalse(fallback({"state": "waiting", "pending": False}))
+        for state in ("setup", "switching", "ended", "live"):
+            self.assertFalse(fallback({"state": state, "pending": False, "fallback": True}))
+        self.assertFalse(fallback({"state": "waiting", "pending": True, "fallback": True}))
+        self.assertTrue(fallback({"state": "waiting", "pending": False, "fallback": True}))
+        self.assertFalse(fallback({"state": "locked", "pending": False}))
+        self.assertTrue(fallback({"state": "locked", "pending": False, "fallback": True}))
+        self.assertEqual(self.launcher["FALLBACK_URL"], "http://localhost:8080/?kiosk=1&desktop-fallback=1")
 
     def test_desktop_keeps_the_seat_runtime_and_cleans_up_the_profile(self):
         main = self.launcher["main"]
@@ -167,6 +192,33 @@ class KeepScreen(unittest.TestCase):
         self.assertNotIn(self.SAFE, [c[0] for c in self.calls])
         self.assertEqual(self.sleeps, [2, 5, 2, 5])
 
+    def test_a_sign_out_leaves_a_mark_the_greeter_can_read_and_a_failure_does_not(self):
+        """Issue #2385: after `labwc --exit` the safe screen said THE SCREEN COULD NOT START. A clean end marks the
+        sign-out (mode 0644 despite the session's umask 0077, for greetd's _greetd account); every start clears it."""
+        import stat as st
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            mark = os.path.join(d, "ended")
+            old = os.umask(0o077)
+            try:
+                with patch("sys.stderr"):
+                    self.assertEqual(self.launcher["keep_screen"](self.LABWC, {}, run=lambda argv, **kw: type(
+                        "R", (), {"returncode": 0})(), sleep=self.sleeps.append, clock=lambda: 0.0, rounds=1,
+                        ended=mark), 0)
+            finally:
+                os.umask(old)
+            self.assertEqual(open(mark).read(), "signed-out\n")
+            self.assertEqual(st.S_IMODE(os.stat(mark).st_mode), 0o644)
+            with patch("sys.stderr"):
+                self.launcher["keep_screen"](self.LABWC, {}, run=lambda argv, **kw: type("R", (), {"returncode": 1})(),
+                                             sleep=self.sleeps.append, clock=lambda: 0.0, rounds=1, ended=mark)
+            self.assertFalse(os.path.exists(mark))                 # a start clears it; a failure leaves none
+        self.assertEqual(self.launcher["SESSION_ENDED"], "/run/onemind-session/ended")
+        self.assertIn("d /run/onemind-session 0755 onemind-kiosk onemind-kiosk -",
+                      (LAYER / "usr/lib/tmpfiles.d/onemind-desktop.conf").read_text().splitlines())
+        session = (LAYER / "usr/share/wayland-sessions/onemind-desktop.desktop").read_text()
+        self.assertIn("Exec=/usr/lib/onemind/onemind-desktop", session)
+
     def test_greetd_auto_login_and_choices_use_the_same_unprivileged_launcher(self):
         config = tomllib.loads((LAYER / "etc/greetd/config.toml").read_text())
         self.assertEqual(config["terminal"], {"vt": 7, "switch": True})
@@ -181,7 +233,7 @@ class KeepScreen(unittest.TestCase):
 
     def test_native_desktop_is_packaged_only_for_the_pc_screen_board(self):
         rootfs = (ROOT / "os/rootfs/Containerfile").read_text()
-        self.assertIn("COPY os/rootfs/layers/desktop-pc/ /tmp/onemind/desktop-pc/", rootfs)
+        self.assertIn("COPY --from=image-context /image-context/layers/desktop-pc/ /tmp/onemind/desktop-pc/", rootfs)
         scripts = list((ROOT / "os/boards").glob("*/post-install.sh"))
         installers = [p.parent.name for p in scripts if "cp -a /tmp/onemind/desktop-pc/. /" in p.read_text()]
         self.assertEqual(installers, ["x86_64-efi"])
@@ -219,29 +271,40 @@ class EverydayApps(unittest.TestCase):
                "ONEMIND_DESKTOP_PROFILE": "/run/user/965/x/browser", "XDG_RUNTIME_DIR": "/run/user/965"}
         seen = []
 
-        def run(argv, *, env, check):
+        def run(argv, *, env, check, timeout):
             seen.append(argv)
             return type("ProcessResult", (), {"returncode": 0})()
 
-        with patch("subprocess.run", side_effect=run), patch("os.execve") as execve:
-            self.assertEqual(self.launcher["launch"]("browser", ["https://example.org"], env), 0)
+        with (tempfile.TemporaryDirectory(prefix="onemind-desktop-") as folder,
+              patch("subprocess.run", side_effect=run), patch("os.execve") as execve,
+              patch.dict(self.launcher["launch"].__globals__, launch_seat=Mock(return_value=LIVE_SEAT))):
+            ready = Path(folder) / "screen-ready"
+            ready.write_text("locked\n")
+            self.assertEqual(self.launcher["launch"]("browser", ["https://example.org"], dict(env, ONEMIND_SCREEN_READY=str(ready))), 0)
         execve.assert_not_called()
         argv = seen[0]
         self.assertEqual(argv[:3], ["/usr/bin/systemd-run", "--user", "--collect"])
         self.assertIn("--property=UMask=0027", argv)  # worklist 60: the gateway can read what it saves for quarantine
+        self.assertTrue(any(a.startswith("--slice=onemind-seat-") for a in argv))
+        self.assertIn("--service-type=exec", argv)
+        self.assertNotIn("--no-block", argv)
+        self.assertTrue(any(a.startswith("--property=ExecCondition=/usr/lib/onemind/onemind-desktop check-launch ") for a in argv))
         self.assertIn("--setenv=WAYLAND_DISPLAY=wayland-0", argv)
         self.assertIn("--setenv=HOME=/home/onemind-kiosk", argv)
         self.assertFalse(any("ONEMIND_DESKTOP_PROFILE" in a for a in argv))    # the dashboard's private profile stays its own
         self.assertEqual(argv[argv.index("--") + 1], "/usr/bin/chromium")
 
-    def test_without_a_user_manager_the_app_still_opens(self):
-        def run(argv, *, env, check):
-            return type("ProcessResult", (), {"returncode": 1})()
-
-        with patch("subprocess.run", side_effect=run), patch("os.execve") as execve:
-            self.launcher["launch"]("terminal", [], {"HOME": "/home/onemind-kiosk"})
-        execve.assert_called_once()
-        self.assertEqual(execve.call_args.args[0], "/usr/bin/foot")
+    def test_without_a_user_manager_the_app_cannot_escape_the_managed_slice(self):
+        with (tempfile.TemporaryDirectory(prefix="onemind-desktop-") as folder,
+              patch("subprocess.run", return_value=Mock(returncode=1)) as run, patch("os.execve") as execve,
+              patch.dict(self.launcher["launch"].__globals__, launch_seat=Mock(return_value=LIVE_SEAT))):
+            ready = Path(folder) / "screen-ready"
+            ready.write_text("locked\n")
+            self.assertEqual(self.launcher["launch"]("terminal", [], {"ONEMIND_SCREEN_READY": str(ready)}), 1)
+        start, stop = [call.args[0] for call in run.call_args_list]
+        unit = next(arg.removeprefix("--unit=") for arg in start if arg.startswith("--unit="))
+        self.assertEqual(stop, ["/usr/bin/systemctl", "--user", "--no-block", "stop", unit])
+        execve.assert_not_called()
 
     def test_first_login_seeds_downloads_and_the_onemind_files_bookmarks(self):
         seed = self.launcher["seed_home"]
@@ -304,6 +367,10 @@ class EverydayApps(unittest.TestCase):
         self.assertLessEqual({"thunar", "tumbler", "xfconf", "gvfs", "gvfs-backends", "gvfs-daemons", "gvfs-fuse",
                               "glib-networking", "libnss-mdns", "xdg-desktop-portal-gtk", "foot", "xdg-utils"}, pkgs)
         self.assertNotIn("thunar-volman", pkgs)      # plugged-in drives never open by themselves
+        # Issue #2340: the bar's SVG icons are drawn by gdk-pixbuf's SVG loader, a Recommends only (Recommends are off).
+        self.assertIn("librsvg2-common", pkgs)
+        self.assertIn("grep -q 'image/svg+xml' /usr/lib/x86_64-linux-gnu/gdk-pixbuf-2.0/2.10.0/loaders.cache",
+                      (ROOT / "os/boards/x86_64-efi/post-install.sh").read_text().splitlines())
         portals = configparser.ConfigParser()
         portals.read(LAYER / "etc/xdg/xdg-desktop-portal/labwc-portals.conf")
         self.assertEqual(dict(portals["preferred"]), {"default": "none", "org.freedesktop.impl.portal.filechooser": "gtk"})
@@ -328,6 +395,64 @@ class EverydayApps(unittest.TestCase):
         self.assertEqual(gtk["Settings"]["gtk-theme-name"], "OneMind")
         self.assertTrue((LAYER / "usr/share/themes/OneMind/gtk-3.0/gtk.css").is_file())
 
+    # WO-102: Debian's typefaces and small desktop tools, only on the PC image.
+    TYPEFACES = {"fonts-inter", "fonts-jetbrains-mono", "fonts-liberation", "fonts-noto-color-emoji",
+                 "fonts-noto-core", "fonts-unifont"}
+    TOOLS = {"cliphist", "libnotify-bin", "slurp", "swappy", "wf-recorder", "wlsunset", "wob", "xdg-user-dirs"}
+
+    def test_typefaces_and_small_tools_are_on_the_pc_image_only_and_licence_watched(self):
+        def names(path):
+            return [word for line in path.read_text().splitlines() for word in line.partition("#")[0].split()]
+
+        wanted = self.TYPEFACES | self.TOOLS
+        self.assertEqual(len(wanted), 14)
+        pc = ROOT / "os/boards/x86_64-efi/packages-debian.txt"
+        watch = names(ROOT / "os/update/licence-watch.txt")
+        for package in sorted(wanted):
+            self.assertEqual(names(pc).count(package), 1, package)
+            self.assertEqual(watch.count(package), 1, package)
+        # wdisplays goes past the gateway, xdg-terminal-exec is one more way to a terminal, lxpolkit needs polkitd (F24).
+        left_out = {"wdisplays", "xdg-terminal-exec", "lxpolkit", "polkitd"}
+        self.assertFalse(left_out & (set(names(pc)) | set(watch)))
+        lists = {*(ROOT / "os/boards").glob("*/*.txt"), *(ROOT / "os/rootfs/packages").glob("*.txt")} - {pc}
+        self.assertGreater(len(lists), 5)
+        for path in sorted(lists):
+            self.assertFalse((wanted | left_out) & set(names(path)), path)
+
+    def test_the_desktop_uses_one_typeface_and_the_terminal_its_own(self):
+        xdg = LAYER / "etc/xdg"
+        css = (xdg / "waybar/onemind.css").read_text()
+        self.assertIn('* { font-family: "Inter"; font-size: 12px; }', css.splitlines())
+        self.assertIn('#clock { font-feature-settings: "tnum"; }', css.splitlines())   # the minute never moves the bar
+        for file, line in (("fuzzel/fuzzel.ini", "font=Inter:size=11"), ("mako/onemind.conf", "font=Inter 11"),
+                           ("gtk-3.0/settings.ini", "gtk-font-name=Inter 11"),
+                           ("onemind-foot/foot.ini", "font=JetBrains Mono:size=11")):
+            self.assertIn(line, (xdg / file).read_text().splitlines(), file)
+        for path in xdg.rglob("*"):
+            if path.is_file():
+                self.assertNotIn("DejaVu", path.read_text(), path)
+        # fontconfig never reports a missing typeface, so the image build compares its answers.
+        build = (ROOT / "os/boards/x86_64-efi/post-install.sh").read_text()
+        self.assertIn("for want in 'Inter=Inter' 'emoji=Noto Color Emoji' 'JetBrains Mono=JetBrains Mono'; do", build)
+        self.assertIn("got=$(fc-match -f '%{family[0]}' \"${want%%=*}\")", build)
+
+    def test_the_small_tools_start_nothing_by_themselves(self):
+        build = (ROOT / "os/boards/x86_64-efi/post-install.sh").read_text().splitlines()
+        named = next(i for i, line in enumerate(build)
+                     if line.startswith('login_start="app-$(systemd-escape xdg-user-dirs)@autostart.service"'))
+        self.assertEqual(build[named + 1:named + 3], [
+            'systemctl --global mask "$login_start"',
+            'test "$(readlink "/etc/systemd/user/$login_start")" = /dev/null'])
+        # No key, no autostart line, no bar button and no unit of the desktop names one of them: no copy history either.
+        commands = {"cliphist", "notify-send", "slurp", "swappy", "wf-recorder", "wlsunset", "wob", "xdg-user-dirs-update"}
+        pattern = re.compile(r"(?<![\w-])(%s)(?![\w-])" % "|".join(sorted(commands)))
+        # Two files may name one tool: the message that no program opens an office file yet (WO-119), and the one that
+        # OneMind's window did not open because the screen could not be locked first.
+        found = {str(path.relative_to(LAYER)): set(pattern.findall(path.read_text()))
+                 for path in LAYER.rglob("*") if path.is_file() and path.parent.name != "__pycache__"}     # Python's own, left by a test that ran a file
+        self.assertEqual({path: names for path, names in found.items() if names},
+                         {"usr/lib/onemind/onemind-no-office": {"notify-send"}, "usr/lib/onemind/onemind-desktop": {"notify-send"}})
+
     def test_the_bar_is_decluttered_and_launches_the_everyday_apps_with_vendored_icons(self):
         """Founder 2026-12-06: a decluttered top bar and a dock of Files, Terminal, Browser and the dashboard."""
         import json
@@ -346,7 +471,8 @@ class EverydayApps(unittest.TestCase):
         self.assertLessEqual(len(shown), 10)
         commands = {name: bar[name]["on-click"] for name in shown if name.startswith("image#")}
         self.assertEqual(commands["image#dashboard"], "/usr/lib/onemind/onemind-desktop dashboard")
-        self.assertEqual(commands["image#apps"], "/usr/bin/fuzzel")
+        self.assertEqual(commands["image#apps"], "/usr/lib/onemind/onemind-desktop launcher")
+        self.assertEqual(commands["image#session"], "/usr/lib/onemind/onemind-desktop open sign-out")
         self.assertEqual(commands["image#alerts"], "/usr/bin/makoctl restore")
         # Debian-native tools only: every command runs a packaged binary or OneMind's own launcher.
         packages = (ROOT / "os/boards/x86_64-efi/packages-debian.txt").read_text()
@@ -388,6 +514,165 @@ class EverydayApps(unittest.TestCase):
         self.assertIn('ONEMIND_CONFIG=$XDG_RUNTIME_DIR/onemind/config.yaml', text)
 
 
+class OpensFiles(unittest.TestCase):
+    """WO-119: a double-click opens the file in a program of the box, and never runs a text. The image build asks GIO
+    itself about every type (post-install.sh), and F87 asks it on a booted desktop."""
+    APPS = LAYER / "usr/local/share/applications"
+    PICTURES, BROWSER, MEDIA = "org.xfce.ristretto.desktop", "chromium.desktop", "mpv.desktop"
+    EDITOR, NO_OFFICE = "org.xfce.mousepad.desktop", "onemind-no-office.desktop"
+    WRITER, CALC, IMPRESS = (f"org.libreoffice.LibreOffice.{part}.desktop" for part in ("writer", "calc", "impress"))
+    OOXML, ODF = "application/vnd.openxmlformats-officedocument.", "application/vnd.oasis.opendocument."
+    # Every kind of the order, under the name Debian 13's shared-mime-info gives it.
+    WANT = {
+        PICTURES: ("image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/tiff", "image/heif",
+                   "image/avif", "image/svg+xml"),
+        BROWSER: ("application/pdf", "text/html", "application/xhtml+xml"),
+        MEDIA: ("audio/mpeg", "audio/mp4", "audio/ogg", "audio/x-vorbis+ogg", "audio/x-opus+ogg", "audio/flac",
+                "audio/vnd.wave", "video/mp4", "video/quicktime", "video/x-matroska", "video/webm", "video/vnd.avi"),
+        EDITOR: ("text/plain", "text/csv", "text/markdown", "text/x-log", "application/json", "application/xml",
+                 "application/yaml", "application/x-shellscript", "text/x-python", "text/x-python3", "application/x-desktop"),
+        WRITER: ("application/msword", OOXML + "wordprocessingml.document", ODF + "text"),
+        CALC: ("application/vnd.ms-excel", OOXML + "spreadsheetml.sheet", ODF + "spreadsheet"),
+        IMPRESS: ("application/vnd.ms-powerpoint", OOXML + "presentationml.presentation", ODF + "presentation"),
+    }
+
+    def entry(self, name):
+        parser = configparser.ConfigParser(interpolation=None)
+        parser.optionxform = str
+        self.assertEqual(parser.read(self.APPS / name), [str(self.APPS / name)], f"{name} is not on the image")
+        return parser["Desktop Entry"]
+
+    def claims(self, name):
+        return [t for t in self.entry(name).get("MimeType", "").split(";") if t]
+
+    def defaults(self):
+        parser = configparser.ConfigParser(interpolation=None, delimiters=("=",))
+        parser.read(LAYER / "etc/xdg/mimeapps.list")
+        return dict(parser["Default Applications"])
+
+    def packages(self, board="x86_64-efi"):
+        lines = (ROOT / f"os/boards/{board}/packages-debian.txt").read_text().splitlines()
+        return {word for line in lines for word in line.split("#", 1)[0].split()}
+
+    def test_every_kind_of_file_has_a_program_whose_entry_exists(self):
+        defaults = self.defaults()
+        for name, types in self.WANT.items():
+            for mime in types:
+                with self.subTest(type=mime):
+                    self.assertEqual(defaults.get(mime), name)
+                    if name.startswith("org.libreoffice."):     # not on the image: the message answers until it is
+                        self.assertIn(mime, self.claims(self.NO_OFFICE))
+        # And the other way round: no type is given to a program the image does not have.
+        packaged = {"thunar.desktop": "thunar"}
+        for mime, name in defaults.items():
+            with self.subTest(type=mime):
+                if name in packaged:
+                    self.assertIn(packaged[name], self.packages())
+                elif not name.startswith("org.libreoffice."):
+                    self.assertNotEqual(self.entry(name).get("Hidden"), "true")
+
+    def test_f87_asks_the_booted_desktop_about_the_same_types(self):
+        fb = runpy.run_path(str(ROOT / "test/qemu/firstboot.py"))
+        defaults = self.defaults()
+        for name, types in fb["F87_TYPES"].items():
+            for mime in types:
+                if name == "xarchiver.desktop":     # archives stay with the package's own entry
+                    self.assertNotIn(mime, defaults)
+                elif name == self.NO_OFFICE:
+                    self.assertTrue(defaults[mime].startswith("org.libreoffice."), mime)
+                else:
+                    self.assertEqual(defaults[mime], name)
+
+    def test_names_a_person_knows_and_one_editor_in_the_list(self):
+        for name, shown in ((self.PICTURES, "Picture Viewer"), (self.EDITOR, "Text Editor"),
+                            (self.MEDIA, "Media Player"), (self.BROWSER, "Web Browser")):
+            entry = self.entry(name)
+            self.assertEqual(entry["Name"], shown)
+            self.assertNotIn("NoDisplay", entry)
+        # The box's downloads are governed by the browser policy; the comment no longer names one folder.
+        self.assertEqual(self.entry(self.BROWSER)["Comment"], "Browse the web and read PDF files")
+        settings = self.entry("org.xfce.mousepad-settings.desktop")
+        self.assertEqual((settings["Hidden"], settings["NoDisplay"]), ("true", "true"))
+        self.assertEqual(self.entry(self.NO_OFFICE)["NoDisplay"], "true")
+
+    def test_every_program_starts_through_the_launcher_that_is_shut_before_the_unlock(self):
+        for name, program in ((self.PICTURES, "/usr/bin/ristretto %U"), (self.EDITOR, "/usr/bin/mousepad %U"),
+                              (self.MEDIA, "/usr/bin/mpv --player-operation-mode=pseudo-gui -- %U")):
+            self.assertEqual(self.entry(name)["Exec"], f"/usr/lib/onemind/onemind-desktop run {program}")
+            self.assertEqual(self.entry(name)["Terminal"], "false")
+
+    def test_a_text_opens_in_the_editor_and_never_runs(self):
+        self.assertIn("text/plain", self.claims(self.EDITOR))
+        # A playlist is a text that can point anywhere on the internet: the player does not claim one.
+        self.assertFalse([t for t in self.claims(self.MEDIA) if "mpegurl" in t or "scpls" in t or "playlist" in t])
+        self.assertTrue(all(t.startswith(("audio/", "video/")) or t == "application/ogg" for t in self.claims(self.MEDIA)))
+        # Thunar runs a script on a double-click only when this setting says so; no one at the screen can change it.
+        self.locked("thunar", ["misc-exec-shell-scripts-by-default"], "THUNAR_EXECUTE_SHELL_SCRIPT_NEVER")
+
+    def test_the_picture_viewer_cannot_set_a_wallpaper(self):
+        self.locked("ristretto", ["desktop", "type"], "none")
+
+    def locked(self, channel, path, value):
+        import xml.etree.ElementTree as ET
+        node = ET.parse(LAYER / f"etc/xdg/xfce4/xfconf/xfce-perchannel-xml/{channel}.xml").getroot()
+        self.assertEqual(node.get("name"), channel)
+        for part in path:
+            node = next(p for p in node.findall("property") if p.get("name") == part)
+        self.assertEqual((node.get("type"), node.get("value")), ("string", value))
+        # xfconf knows user names and @groups only; naming root refuses every other account.
+        self.assertEqual(node.get("unlocked"), "root")
+
+    def test_an_office_file_without_an_office_program_gives_one_message(self):
+        script = LAYER / "usr/lib/onemind/onemind-no-office"
+        self.assertTrue(os.access(script, os.X_OK))
+        self.assertEqual(self.entry(self.NO_OFFICE)["Exec"], "/usr/lib/onemind/onemind-no-office %F")
+        with tempfile.TemporaryDirectory() as tmp:
+            said = Path(tmp) / "said"
+            notify = Path(tmp) / "notify-send"
+            notify.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" "--" >> "{said}"\n')
+            notify.chmod(0o755)
+            stand_in = Path(tmp) / "no-office"
+            text = script.read_text()
+            self.assertEqual(text.count("/usr/bin/notify-send"), 1)
+            stand_in.write_text(text.replace("/usr/bin/notify-send", str(notify)))
+            for files, kind in ((["/h/a letter.docx"], "Word"), (["/h/OLD.DOC"], "Word"), (["/h/sums.xlsx"], "Excel"),
+                                (["/h/talk.ppt"], "PowerPoint"), (["/h/talk.odp"], "OpenDocument"),
+                                (["/h/no ending"], "office"), ([], "office"),
+                                (["/h/$(touch x).docx", "/h/b.xlsx"], "Word")):
+                with self.subTest(files=files):
+                    said.unlink(missing_ok=True)
+                    self.assertEqual(subprocess.run(["/bin/sh", str(stand_in), *files], cwd=tmp).returncode, 0)
+                    self.assertEqual(said.read_text().splitlines(), [
+                        "--app-name=OneMind", "--expire-time=10000", f"This box has no program for {kind} files yet.",
+                        "LibreOffice opens them. An owner can add it under Desktop apps.", "--"])
+            self.assertFalse((Path(tmp) / "x").exists())
+
+    def test_a_song_shows_its_name_and_controls(self):
+        conf = configparser.ConfigParser(interpolation=None, delimiters=("=",))
+        conf.read(LAYER / "etc/mpv/mpv.conf")
+        song = conf["song"]
+        self.assertEqual(song["script-opts-append"], "osc-visibility=always")
+        self.assertEqual(song["profile-restore"], "copy")       # a film after a song gets its own look back
+        self.assertIn("albumart", song["profile-cond"])
+
+    def test_the_programs_are_on_the_pc_only_and_the_build_checks_them(self):
+        added = {"ristretto", "heif-gdk-pixbuf", "webp-pixbuf-loader", "mousepad", "mpv", "libnotify-bin"}
+        self.assertLessEqual(added, self.packages())
+        for board in (p.parent.name for p in (ROOT / "os/boards").glob("*/packages-debian.txt")):
+            if board != "x86_64-efi":
+                self.assertFalse(added & self.packages(board), board)
+        self.assertLessEqual(added, set((ROOT / "os/update/licence-watch.txt").read_text().split()))
+        post = (ROOT / "os/boards/x86_64-efi/post-install.sh").read_text()
+        for name in (self.PICTURES, self.EDITOR, self.MEDIA, self.NO_OFFICE, "org.xfce.mousepad-settings.desktop"):
+            self.assertIn(f"$own/{name}", post)
+        for part in ("for type in heic avif webp tiff; do grep -q \"image/$type\"", "update-desktop-database $own",
+                     "opens application/zip xarchiver.desktop", "/usr/share/mime/subclasses",
+                     "mpv --show-profile=song"):
+            self.assertIn(part, post)
+        # The cache is made before anything asks GIO: without it GIO sees none of the MimeType lines above.
+        self.assertLess(post.index("update-desktop-database $own"), post.index("opens \"$type\" \"$entry\""))
+
+
 class NativeApps(unittest.TestCase):
     """Flatpak apps on the box's own screen (founder, 2026-12-06: "Flatpak should be working too")."""
 
@@ -423,15 +708,20 @@ class NativeApps(unittest.TestCase):
         self.assertIn("launch-prefix=/usr/lib/onemind/onemind-desktop run", fuzzel)
         seen = []
 
-        def run(argv, *, env, check):
+        def run(argv, *, env, check, timeout):
             seen.append(argv)
             return type("ProcessResult", (), {"returncode": 0})()
 
         exported = ["/usr/bin/flatpak", "run", "--branch=stable", "--arch=x86_64", "--command=obsidian", "md.obsidian.Obsidian"]
-        with (patch.object(sys, "argv", [str(LAUNCHER), "run", *exported]),
-              patch.dict(os.environ, WAYLAND_DISPLAY="wayland-0", XDG_DATA_DIRS="/data/onemind/flatpak/exports/share:/usr/share"),
-              patch("os.geteuid", return_value=965), patch("subprocess.run", side_effect=run)):
-            self.assertEqual(self.launcher["main"](), 0)
+        with tempfile.TemporaryDirectory(prefix="onemind-desktop-") as tmp:
+            ready = Path(tmp) / "screen-ready"   # an owner unlocked the screen (issue #2330)
+            ready.write_text("locked\n")
+            with (patch.object(sys, "argv", [str(LAUNCHER), "run", *exported]),
+                  patch.dict(os.environ, WAYLAND_DISPLAY="wayland-0", ONEMIND_SCREEN_READY=str(ready),
+                             XDG_DATA_DIRS="/data/onemind/flatpak/exports/share:/usr/share"),
+                  patch("os.geteuid", return_value=965), patch("subprocess.run", side_effect=run),
+                  patch.dict(self.launcher["main"].__globals__, launch_seat=Mock(return_value=LIVE_SEAT))):
+                self.assertEqual(self.launcher["main"](), 0)
         argv = seen[0]
         self.assertEqual(argv[:2], ["/usr/bin/systemd-run", "--user"])
         self.assertEqual(argv[argv.index("--") + 1:], exported)
@@ -451,22 +741,22 @@ class NativeApps(unittest.TestCase):
         read = self.launcher["read_launch_request"]
         with tempfile.TemporaryDirectory() as tmp:
             req, state = Path(tmp) / "screen-launch", Path(tmp) / "last"
-            req.write_text("md.obsidian.Obsidian\t1700000000000000042\n")
+            req.write_text(f"md.obsidian.Obsidian\t1700000000000000042\t{GENERATION}\n")
             now = req.stat().st_mtime
             owned_by_root = os.stat_result((*req.stat()[:4], 0, *req.stat()[5:]))
             with patch.object(Path, "stat", return_value=owned_by_root):
-                self.assertEqual(read(req, state, now + 5), "md.obsidian.Obsidian")
+                self.assertEqual(read(req, state, now + 5), ("md.obsidian.Obsidian", "1700000000000000042", GENERATION))
                 self.assertIsNone(read(req, state, now + 6))                    # the same nonce opens once
-                req.write_text("md.obsidian.Obsidian\t1700000000000000043\n")
+                req.write_text(f"md.obsidian.Obsidian\t1700000000000000043\t{GENERATION}\n")
                 self.assertIsNone(read(req, state, now + 500))                  # an old request opens nothing
-                for bad in ("--user\t1700000000000000044\n", "md.obsidian.Obsidian\n", "a b.c.D\t1700000000000000045\n",
-                            "md.obsidian.Obsidian\t-1\n"):
+                for bad in (f"--user\t1700000000000000044\t{GENERATION}\n", "md.obsidian.Obsidian\n", f"a b.c.D\t1700000000000000045\t{GENERATION}\n",
+                            f"md.obsidian.Obsidian\t-1\t{GENERATION}\n"):
                     req.write_text(bad)
                     self.assertIsNone(read(req, state, now + 5), bad)
-                req.write_text("org.gimp.GIMP\t1700000000000000050\n")
-                self.assertEqual(read(req, state, now + 5), "org.gimp.GIMP")
+                req.write_text(f"org.gimp.GIMP\t1700000000000000050\t{GENERATION}\n")
+                self.assertEqual(read(req, state, now + 5), ("org.gimp.GIMP", "1700000000000000050", GENERATION))
             # A request the session itself could have written (not owned by root) is ignored.
-            req.write_text("org.gimp.GIMP\t1700000000000000060\n")
+            req.write_text(f"org.gimp.GIMP\t1700000000000000060\t{GENERATION}\n")
             if os.geteuid() != 0:
                 self.assertIsNone(read(req, state, req.stat().st_mtime + 1))
             self.assertIsNone(read(Path(tmp) / "missing", state, now))
@@ -487,6 +777,851 @@ class NativeApps(unittest.TestCase):
         self.assertIn("d /data/onemind/desktop-session 0755 root root -", tmpfiles.splitlines())   # readable, not writable
         go = (ROOT / "internal/flatpak/flatpak.go").read_text()
         self.assertIn('ScreenLaunch = "screen-launch"', go)
+
+
+
+class BoxMenus(unittest.TestCase):
+    """WO-87: the two menus labwc draws itself, on a program's title bar and on the bare desktop, are OneMind's own.
+    labwc 0.8.3 puts its built-in menu, with Reconfigure and Exit, wherever menu.xml is missing, broken or empty."""
+
+    FOLDER = LAYER / "etc/xdg/onemind-labwc"
+    DESKTOP = "/usr/lib/onemind/onemind-desktop "
+
+    def menus(self):
+        # labwc joins the file's lines without a space before it parses them (menu.c parse_stream), so do the same.
+        root = ElementTree.fromstring((self.FOLDER / "menu.xml").read_text().replace("\n", ""))
+        self.assertEqual(root.tag, "openbox_menu")
+        self.assertEqual([(e.tag, e.attrib) for e in root], [("menu", {"id": "client-menu"}), ("menu", {"id": "root-menu"})])
+        return root
+
+    def test_both_menus_hold_exactly_the_plain_entries(self):
+        # The whole tree is compared: one more entry, action, submenu or attribute fails here.
+        def tree(e):
+            # labwc reads an action's attributes in the order they are written: its name has to come first.
+            return e.tag, list(e.attrib.items()), [tree(c) for c in e]
+
+        def item(label, name, **more):
+            return "item", [("label", label)], [("action", [("name", name), *more.items()], [])]
+
+        title_bar, desktop = self.menus()
+        self.assertEqual([tree(e) for e in title_bar], [
+            item("Maximise or restore", "ToggleMaximize"),
+            item("Minimise", "Iconify"),
+            item("Left half", "SnapToEdge", direction="left"),
+            item("Right half", "SnapToEdge", direction="right"),
+            item("Close window", "Close"),
+        ])
+        self.assertEqual([tree(e) for e in desktop], [
+            item("Open OneMind", "Execute", command=self.DESKTOP + "dashboard"),
+            item("Programs", "Execute", command=self.DESKTOP + "launcher"),
+            # labwc fills this one itself. Without a label it would leave the entry out (labwc-menu(5)).
+            ("menu", [("id", "client-list-combined-menu"), ("label", "Open windows")], []),
+        ])
+
+    def test_nothing_in_them_ends_the_session_or_goes_past_the_launcher(self):
+        elements = list(self.menus().iter())
+        actions = {e.get("name") for e in elements if e.tag == "action"}
+        self.assertEqual(actions & {"Exit", "Reconfigure", "Kill", "Debug", "ToggleDecorations"}, set())
+        for e in elements:
+            self.assertNotIn("execute", {e.tag.lower(), *(k.lower() for k in e.attrib)})   # no menu made by a program
+            if "command" in e.attrib:
+                self.assertTrue(e.get("command").startswith(self.DESKTOP), e.get("command"))
+
+    def test_the_programs_entry_opens_nothing_until_the_screen_is_unlocked(self):
+        with patch.object(sys, "path", [str(KIOSK), *sys.path]):
+            launcher = runpy.run_path(str(LAUNCHER))
+        command = next(e[0].get("command") for e in self.menus().iter("item") if e.get("label") == "Programs")
+        with tempfile.TemporaryDirectory(prefix="onemind-desktop-") as tmp:
+            ready = Path(tmp) / "screen-ready"
+            with (patch.object(sys, "argv", command.split()), patch("os.geteuid", return_value=965),
+                  patch.dict(os.environ, ONEMIND_SCREEN_READY=str(ready)),
+                  patch("os.execv", side_effect=SystemExit(0)) as execv,
+                  patch("subprocess.run", return_value=Mock(returncode=0)) as run,
+                  patch.dict(launcher["main"].__globals__, launch_seat=Mock(return_value=LIVE_SEAT))):
+                with self.assertRaises(SystemExit) as refused:
+                    launcher["main"]()
+                self.assertEqual(refused.exception.code, launcher["NOT_READY"])
+                execv.assert_not_called()
+                ready.write_text("locked\n")
+                self.assertEqual(launcher["main"](), 0)
+                self.assertEqual(run.call_args_list[0].args[0][-2:], ["--", "/usr/bin/fuzzel"])
+
+    def test_they_have_the_colours_of_the_box_bar(self):
+        lines = [line for line in (self.FOLDER / "themerc-override").read_text().splitlines()
+                 if line and not line.startswith("#")]
+        theme = dict(line.split(": ") for line in lines)
+        self.assertEqual(len(theme), len(lines))
+        self.assertTrue(all(key.startswith("menu.") and key.endswith(".color") for key in theme), theme)
+        self.assertEqual({k: theme[k] for k in ("menu.items.bg.color", "menu.items.text.color",
+                                                "menu.items.active.bg.color", "menu.items.active.text.color")},
+                         {"menu.items.bg.color": "#132229", "menu.items.text.color": "#eaf5f3",
+                          "menu.items.active.bg.color": "#27434c", "menu.items.active.text.color": "#eaf5f3"})
+        bar = (LAYER / "etc/xdg/waybar/onemind.css").read_text()
+        for key, colour in theme.items():
+            self.assertRegex(colour, r"\A#[0-9a-f]{6}\Z")
+            self.assertIn(colour, bar, key)
+
+
+class OwnPrograms(unittest.TestCase):
+    """WO-75: OneMind's page on this screen asks for the box's browser, terminal or files. The gateway leaves a note;
+    this side opens something only for a note that is the gateway's own, fresh, new and one of three words."""
+
+    NOW = 1_700_000_000
+
+    def setUp(self):
+        with patch.object(sys, "path", [str(KIOSK), *sys.path]):
+            self.launcher = runpy.run_path(str(LAUNCHER))
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.dir = Path(tmp.name)
+        self.request, self.state, self.answer = (self.dir / n for n in ("program-request", "seen", "answer"))
+        self.hub_uid = os.getuid()   # the account "onemind" is, in these tests, whoever runs them
+        lookup = patch("pwd.getpwnam", side_effect=lambda name: self.assertEqual(name, "onemind") or type(
+            "Entry", (), {"pw_uid": self.hub_uid})())
+        lookup.start()
+        self.addCleanup(lookup.stop)
+
+    def note(self, name="browser", age=0, number="1000000000000000001", text=None):
+        self.request.write_text(f"{name}\t{self.NOW - age}\t{number}\t{GENERATION}\n" if text is None else text)
+
+    def read(self):
+        return self.launcher["read_program_request"](self.request, self.state, self.NOW + 0.5)
+
+    def test_each_name_is_taken_once(self):
+        for i, name in enumerate(("browser", "terminal", "files")):
+            self.note(name, number=str(10**18 + i))
+            self.assertEqual(self.read(), (name, str(10**18 + i), GENERATION))
+            self.assertIsNone(self.read(), "the same number twice")
+        self.note("browser", number=str(10**18))
+        self.assertIsNone(self.read(), "an earlier number again")
+
+    def test_a_file_of_another_account_opens_nothing(self):
+        self.note()
+        self.hub_uid += 1
+        self.assertIsNone(self.read())
+        self.hub_uid -= 1
+        self.assertIsNotNone(self.read())   # the same file, once it is the gateway's
+
+    def test_a_box_without_the_gateways_account_opens_nothing(self):
+        self.note()
+        with patch("pwd.getpwnam", side_effect=KeyError("onemind")):
+            self.assertIsNone(self.read())
+
+    def test_an_old_note_and_one_from_the_future_open_nothing(self):
+        for age in (11, 3600, -60):
+            self.note(age=age)
+            self.assertIsNone(self.read(), age)
+        self.note(age=9)
+        self.assertIsNotNone(self.read())
+
+    def test_a_link_a_pipe_and_a_missing_note_open_nothing(self):
+        self.assertIsNone(self.read())
+        real = self.dir / "real"
+        real.write_text(f"browser\t{self.NOW}\t5\t{GENERATION}\n")
+        self.request.symlink_to(real)
+        self.assertIsNone(self.read())
+        self.request.unlink()
+        os.mkfifo(self.request)
+        self.assertIsNone(self.read())      # and it does not wait for a writer
+
+    def test_anything_but_one_of_the_three_words_opens_nothing(self):
+        t, n = self.NOW, 10**18
+        for text in (f"shell\t{t}\t{n}\t{GENERATION}\n", f"browser files\t{t}\t{n}\t{GENERATION}\n",
+                     f"../terminal\t{t}\t{n}\t{GENERATION}\n", f"files/etc\t{t}\t{n}\t{GENERATION}\n",
+                     f"Browser\t{t}\t{n}\t{GENERATION}\n", f"--version\t{t}\t{n}\t{GENERATION}\n",
+                     f"\t{t}\t{n}\t{GENERATION}\n", f"browser\t{t}\n", f"browser\t{t}\t{n}",
+                     f"browser\t{t}\t{n}\n", f"browser\t{t}\t{n}\t{GENERATION}\nterminal\t{t}\t{n + 1}\t{GENERATION}\n",
+                     f"browser\t{t}\t{n}\thttps://example.org\n", f"browser\t{t}\t-1\t{GENERATION}\n",
+                     f"browser\tnow\t{n}\t{GENERATION}\n", f"browser\t{t}\t\u0661\t{GENERATION}\n", "browser" * 40, ""):
+            self.note(text=text)
+            self.assertIsNone(self.read(), text)
+        self.assertFalse(self.state.exists())
+
+    def test_nothing_opens_when_the_number_cannot_be_kept(self):
+        self.note()
+        self.state.mkdir()
+        self.assertIsNone(self.read())
+
+    def test_nothing_opens_when_the_number_can_be_read_but_not_written(self):
+        self.note()
+        self.state.write_text("7\n")
+        with patch.object(Path, "write_text", side_effect=PermissionError):
+            self.assertIsNone(self.read())
+        self.assertIsNotNone(self.read())
+
+    def test_only_the_last_numbers_are_kept(self):
+        self.state.write_text("".join(f"{i}\n" for i in range(200)))
+        self.note()
+        self.assertIsNotNone(self.read())
+        self.assertEqual(len(self.state.read_text().split()), self.launcher["NUMBERS_KEPT"])
+
+    # ---- opening ------------------------------------------------------------------------------------------------
+
+    def press(self, name="browser", window=(), alive=True, start=0, number="1000000000000000001", seats=None):
+        """Run one note. Each window result covers one focus/find operation across the app's IDs."""
+        ran, window = [], list(window)
+        code = self.launcher["program_request"].__globals__
+        ids = (code["WINDOWS"] | code["NATIVE_WINDOWS"])[name]
+        found = False
+
+        def run(argv, *, env, check, timeout=None, stdout=None, stderr=None):
+            nonlocal found
+            ran.append(argv)
+            if argv[0] == "/usr/bin/wlrctl":
+                if argv[-1] == f"app_id:{ids[0]}":
+                    found = bool(window and window.pop(0))
+                result = 0 if found else 1
+            else:
+                result = start if argv[0] == "/usr/bin/systemd-run" else 0 if alive else 3
+            return type("ProcessResult", (), {"returncode": result})()
+
+        self.note(name, number=number)
+        directory = self.dir / "onemind-desktop-fixture"
+        directory.mkdir(mode=0o700, exist_ok=True)
+        ready = directory / "screen-ready"
+        ready.write_text("locked\n")
+        seat = Mock(return_value=LIVE_SEAT, side_effect=seats)
+        with (patch("subprocess.run", side_effect=run), patch("time.time", return_value=self.NOW),
+              patch.dict(code, PROGRAM_WINDOW_S=0.15, launch_seat=seat)):
+            self.assertEqual(self.launcher["program_request"]({"HOME": "/srv/x", "XDG_RUNTIME_DIR": str(self.dir),
+                                                               "ONEMIND_SCREEN_READY": str(ready)},
+                                                              self.request, str(self.answer)), 0)
+        return ran, self.answer.read_text() if self.answer.exists() else None
+
+    def test_held_notes_cannot_cross_a_seat_change_or_unreachable_second_check(self):
+        for i, checks in enumerate((
+            [dict(LIVE_SEAT, launch_generation="b" * 32)],
+            [dict(LIVE_SEAT, launch_generation="c" * 32)],  # same person, new cookie
+            [LIVE_SEAT, None],
+            [{"state": "locked"}],
+            [{"state": "waiting"}],
+        )):
+            number = str(10**18 + i)
+            executed, answer = self.press(number=number, seats=checks)
+            self.assertEqual(executed, [])
+            self.assertEqual(answer, f"{number} failed\n")
+
+    def test_same_session_after_unlock_can_open_a_still_fresh_note(self):
+        number = str(10**18 + 7)
+        executed, answer = self.press(number=number, window=[True], seats=[LIVE_SEAT, LIVE_SEAT])
+        self.assertEqual(executed, [["/usr/bin/wlrctl", "toplevel", "focus", "app_id:chromium"]])
+        self.assertEqual(answer, f"{number} front\n")
+
+    def test_an_open_program_comes_to_the_front_and_is_not_started_again(self):
+        ran, said = self.press("terminal", window=[True])
+        self.assertEqual(ran, [["/usr/bin/wlrctl", "toplevel", "focus", "app_id:foot"]])
+        self.assertEqual(said, "1000000000000000001 front\n")
+        self.assertEqual(self.answer.stat().st_mode & 0o777, 0o644)   # the gateway is another account
+
+    def test_a_program_that_is_not_open_is_started_with_its_fixed_command(self):
+        for i, (name, last) in enumerate((("browser", "--"), ("terminal", "--config=/etc/xdg/onemind-foot/foot.ini"), ("files", "--"))):
+            number = str(10**18 + i)
+            ran, said = self.press(name, window=[False, True], number=number)
+            self.assertEqual(said, f"{number} opened\n")
+            start = self.starts(ran)[0]
+            self.assertEqual(start[0], "/usr/bin/systemd-run")
+            self.assertEqual(start[-1], last)
+            fixed = self.launcher["app_command"](name, [], Path("/srv/x"))
+            self.assertEqual(start[-len(fixed):], fixed)
+            self.assertFalse(any(number in part or str(self.NOW) in part for argv in ran for part in argv))   # nothing of the note
+
+    def test_it_says_when_the_program_did_not_open(self):
+        self.assertEqual(self.press(start=1)[1], "1000000000000000001 failed\n")                     # the user manager refused
+        self.assertEqual(self.press(alive=False, number="2")[1], "2 failed\n")                        # it ended with no window
+        self.assertEqual(self.press(alive=True, number="3")[1], "3 opened\n")                         # a slow first start
+
+    def test_a_debian_entry_needs_an_image_approved_id_and_launches_without_arguments(self):
+        self.note("desktop:unapproved")
+        self.assertIsNone(self.read())
+        ran, said = self.press("desktop:xarchiver", window=[False, True])
+        start = self.starts(ran)[0]
+        self.assertIn("--property=ExitType=cgroup", start)
+        self.assertEqual(start[-3:], ["/usr/lib/onemind/onemind-native-apps", "open", "xarchiver"])
+        self.assertEqual(said, "1000000000000000001 opened\n")
+
+    def starts(self, ran):
+        return [argv for argv in ran if argv[0] == "/usr/bin/systemd-run"]
+
+    def test_a_second_press_while_it_is_still_starting_starts_nothing(self):
+        # A slow first start: no window for longer than one press waits (four presses gave three browser windows).
+        ran, said = self.press(number="1")
+        self.assertEqual((len(self.starts(ran)), said), (1, "1 opened\n"))
+        unit = next(a for a in self.starts(ran)[0] if a.startswith("--unit=")).removeprefix("--unit=")
+        for number in ("2", "3"):
+            ran, said = self.press(number=number)
+            self.assertEqual((self.starts(ran), said), ([], f"{number} opened\n"))
+            self.assertIn(["/usr/bin/systemctl", "--user", "--quiet", "is-active", unit], ran)   # the one it started
+        ran, said = self.press(window=[False, False, True], number="4")                            # its window arrives
+        self.assertEqual((self.starts(ran), said), ([], "4 opened\n"))
+        self.assertEqual(self.press(window=[True], number="5")[1], "5 front\n")
+
+    def test_a_press_after_that_start_has_ended_starts_it(self):
+        self.press(number="1")
+        ran, _ = self.press(alive=False, number="2")
+        self.assertEqual(len(self.starts(ran)), 1)
+
+    def test_a_program_that_is_starting_does_not_hold_up_another(self):
+        self.press("browser", number="1")
+        self.assertEqual(len(self.starts(self.press("terminal", number="2")[0])), 1)
+
+    def test_a_program_that_showed_its_window_and_was_closed_starts_again_at_once(self):
+        # Also when its process stays in the background without a window.
+        self.press("files", window=[False, True], number="1")
+        self.assertEqual(len(self.starts(self.press("files", number="2")[0])), 1)
+        self.press("files", window=[True], number="3")       # in front after a slow start, then closed
+        self.assertEqual(len(self.starts(self.press("files", number="4")[0])), 1)
+
+    def test_a_start_is_waited_for_only_a_short_while(self):
+        self.press(number="1")
+        code = self.launcher["program_request"].__globals__
+        with patch.dict(code, PROGRAM_START_S=0):
+            self.assertEqual(len(self.starts(self.press(number="2")[0])), 1)
+
+    def test_a_broken_note_of_a_start_is_not_used(self):
+        for number, text in enumerate(("", "\n", "greetd.service\t0\n", "--all\t0\n", "onemind-program-files-0123456789abcdef.service\t0\n",
+                                       "onemind-program-browser-0123456789abcdef.service\tsoon\n"), 1):
+            (self.dir / "onemind-program-browser.start").write_text(text)
+            ran, said = self.press(window=[False, True], number=str(number))
+            self.assertEqual((len(self.starts(ran)), said), (1, f"{number} opened\n"), text)
+            unit = next(arg.removeprefix("--unit=") for arg in self.starts(ran)[0] if arg.startswith("--unit="))
+            checks = [argv for argv in ran if argv[0] == "/usr/bin/systemctl"]
+            self.assertEqual(checks, [["/usr/bin/systemctl", "--user", "--quiet", "is-active", unit]], text)
+
+    def test_the_gateway_can_read_the_answer_whatever_the_sessions_umask(self):
+        before = os.umask(0o077)
+        try:
+            self.press(window=[True])
+        finally:
+            os.umask(before)
+        self.assertEqual(self.answer.stat().st_mode & 0o777, 0o644)
+
+    def test_onemind_itself_is_never_taken_for_the_browser(self):
+        # On Wayland --class does not name an --app window: Chromium makes the name from the address and the profile
+        # (seen on a real box: chrome-<host>__-Default). wlrctl compares whole names.
+        # Every address the code opens the dashboard's window with, in the order of the list.
+        opened = (self.launcher["start_url"](True), self.launcher["start_url"](False),
+                  self.launcher["handoff"].FORM.as_uri() + "#private")     # what private_launch() returns
+        windows = tuple(window_name(self.launcher["browser_args"](Path("/p"), kiosk=False, url=url)) for url in opened)
+        self.assertEqual(windows, self.launcher["DASHBOARD_WINDOWS"])
+        for url in (self.launcher["KIOSK_URL"], self.launcher["FALLBACK_URL"]):
+            self.assertEqual(window_name(self.launcher["browser_args"](Path("/p"), kiosk=False, url=url)), windows[0])
+        for window in windows:
+            self.assertNotIn(window, [w for names in self.launcher["WINDOWS"].values() for w in names])
+        desktop = (LAYER / "usr/local/share/applications/chromium.desktop").read_text()
+        self.assertIn("StartupWMClass=chromium", desktop.splitlines())
+
+    # ---- what the session offers --------------------------------------------------------------------------------
+
+    def test_the_session_offers_only_what_is_installed(self):
+        offer = self.dir / "programs"
+        with patch("os.access", side_effect=lambda path, mode: path != "/usr/bin/thunar"):
+            self.launcher["offer_programs"](str(offer))
+        self.assertEqual(offer.read_text(), "browser\nterminal\n")
+        self.assertEqual(offer.stat().st_mode & 0o777, 0o644)
+
+    def test_the_offer_is_gone_before_and_after_every_desktop(self):
+        offer, seen = self.dir / "programs", []
+        offer.write_text("browser\n")
+
+        def run(argv, *, env, check):
+            seen.append(offer.exists())
+            offer.write_text("browser\n")
+            return type("ProcessResult", (), {"returncode": 0})()
+
+        keep = self.launcher["keep_screen"]
+        with patch.dict(keep.__globals__, PROGRAMS_OFFERED=str(offer), NATIVE_OFFERED=str(self.dir / "native-apps")):
+            keep(["/usr/bin/labwc"], {}, run=run, clock=lambda: 0.0, ended=str(self.dir / "ended"))
+        self.assertEqual((seen, offer.exists()), ([False], False))
+
+    # ---- the two units and the two sides ------------------------------------------------------------------------
+
+    def test_the_units_copy_the_approved_apps_pair_but_not_its_file(self):
+        folder = LAYER / "usr/lib/systemd/user"
+        path, service, approved = (configparser.ConfigParser() for _ in range(3))
+        path.read(folder / "onemind-desktop-program.path")
+        service.read(folder / "onemind-desktop-program.service")
+        approved.read(folder / "onemind-desktop-launch.service")
+        self.assertEqual(dict(path["Path"]), {"pathchanged": self.launcher["PROGRAM_REQUEST"], "unit": "onemind-desktop-program.service"})
+        self.assertNotEqual(self.launcher["PROGRAM_REQUEST"], self.launcher["SCREEN_LAUNCH"])
+        self.assertEqual({**service["Service"], "execstart": ""}, {**approved["Service"], "execstart": ""})   # the same sandbox
+        self.assertEqual(service["Service"]["ExecStart"], "/usr/lib/onemind/onemind-desktop program-request")
+        self.assertEqual(service["Unit"]["StartLimitIntervalSec"], "0")   # quick presses never shut the path unit
+        for unit in (path, service):
+            self.assertEqual(unit["Unit"]["ConditionUser"], "onemind-kiosk")
+
+    def test_the_gateway_and_the_session_mean_the_same_files_and_words(self):
+        hub = (ROOT / "core/onemind_core/screenprograms.py").read_text()
+        for name, where in (("REQUEST", "PROGRAM_REQUEST"), ("OFFERED", "PROGRAMS_OFFERED"), ("ANSWER", "PROGRAM_ANSWER")):
+            self.assertRegex(hub, rf'(?m)^{name} = "{Path(self.launcher[where]).name}"')
+        self.assertIn(f"ProgramName = Literal[{', '.join(json.dumps(n) for n in self.launcher['WINDOWS'])}]", hub)
+        apparmor = (LAYERS / "onemind/etc/apparmor.d/onemind-gateway").read_text()
+        self.assertIn("/run/onemind-session/{programs,program-answer} r,", apparmor)   # read, never write
+        self.assertIn("/run/onemind-session/native-apps r,", apparmor)
+        display = (ROOT / "core/onemind_core/display.py").read_text()
+        for folder in (Path(self.launcher["PROGRAM_REQUEST"]).parent, Path(self.launcher["PROGRAM_ANSWER"]).parent):
+            self.assertIn(f'Path("{folder}")', display)
+
+    def test_the_image_has_the_tool_that_brings_a_window_forward(self):
+        words = re.sub(r"#.*", "", (ROOT / "os/boards/x86_64-efi/packages-debian.txt").read_text()).split()
+        self.assertIn("wlrctl", words)
+        self.assertIn("test -x /usr/bin/wlrctl", (ROOT / "os/boards/x86_64-efi/post-install.sh").read_text())
+        self.assertIn("wlrctl", (ROOT / "os/update/licence-watch.txt").read_text().splitlines())
+
+
+class StartsLocked(unittest.TestCase):
+    """Issue #2330: before anyone signs in, nothing on the box's screen opens Files, a terminal, a browser or the
+    launcher. The session starts locked (onemind-display boot-lock, swaylock) before the bar, the dashboard or any
+    app, and the launchers stay shut until that lock is up."""
+
+    def setUp(self):
+        with patch.object(sys, "path", [str(KIOSK), *sys.path]):
+            self.launcher = runpy.run_path(str(LAUNCHER))
+
+    def main(self, argv, env):
+        ran = []
+
+        def run(cmd, *, env, check, timeout=None):
+            ran.append(cmd)
+            return type("ProcessResult", (), {"returncode": 0})()
+
+        with (patch.object(sys, "argv", [str(LAUNCHER), *argv]), patch.dict(os.environ, env, clear=True),
+              patch("os.geteuid", return_value=965), patch("subprocess.run", side_effect=run),
+              patch("os.execv", side_effect=lambda path, args: ran.append(args)),
+              patch("os.execve", side_effect=lambda path, args, env: ran.append(args))):
+            try:
+                code = self.launcher["main"]()
+            except SystemExit as exc:
+                code = exc.code
+        return code, ran
+
+    def test_no_launcher_opens_anything_until_the_screen_is_unlocked(self):
+        with tempfile.TemporaryDirectory(prefix="onemind-desktop-") as tmp:
+            ready = Path(tmp) / "screen-ready"
+            env = {"WAYLAND_DISPLAY": "wayland-0", "HOME": tmp, "ONEMIND_SCREEN_READY": str(ready)}
+            asks = (["files"], ["terminal"], ["browser"], ["browser", "https://example.org"], ["launcher"],
+                    ["run", "/usr/bin/foot"], ["app", "md.obsidian.Obsidian"], ["launch-request"])
+            for argv in asks:
+                code, ran = self.main(argv, env)
+                self.assertEqual((code, ran), (self.launcher["NOT_READY"], []), argv)
+                # A session without the mark's address (not started by onemind-desktop) is shut too.
+                code, ran = self.main(argv, {k: v for k, v in env.items() if k != "ONEMIND_SCREEN_READY"})
+                self.assertEqual((code, ran), (self.launcher["NOT_READY"], []), argv)
+            ready.write_text("locked\n")   # boot-lock wrote it: the lock is up (or nobody has a password yet)
+            with patch.dict(self.launcher["main"].__globals__, launch_seat=Mock(return_value=LIVE_SEAT)):
+                code, ran = self.main(["terminal"], env)
+                self.assertEqual(code, 0)
+                self.assertEqual(ran[0][0], "/usr/bin/systemd-run")
+                code, ran = self.main(["launcher"], env)
+                self.assertEqual(ran[0][-2:], ["--", "/usr/bin/fuzzel"])
+
+    def test_every_compositor_start_begins_locked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ready = Path(tmp) / "screen-ready"
+            ready.write_text("locked\n")
+            seen = []
+
+            def run(argv, *, env, check):
+                seen.append(ready.exists())
+                ready.write_text("locked\n")   # this run's boot-lock
+                return type("ProcessResult", (), {"returncode": 1})()
+
+            with patch("sys.stderr"):
+                self.launcher["keep_screen"](["/usr/bin/labwc"], {"ONEMIND_SCREEN_READY": str(ready)}, run=run,
+                                             sleep=lambda s: None, clock=lambda: 0.0, rounds=2)
+            self.assertEqual(seen, [False, False])   # a restarted labwc never inherits the last run's unlock
+
+    def test_the_session_names_its_own_ready_mark(self):
+        with tempfile.TemporaryDirectory() as runtime:
+            seen = {}
+
+            def run(argv, *, env, check):
+                seen.update(env)
+                return type("ProcessResult", (), {"returncode": 0})()
+
+            with (patch.object(sys, "argv", [str(LAUNCHER)]),
+                  patch.dict(os.environ, XDG_RUNTIME_DIR=runtime, HOME="/nonexistent"),
+                  patch("os.geteuid", return_value=965), patch("subprocess.run", side_effect=run)):
+                self.assertEqual(self.launcher["main"](), 0)
+        mark = Path(seen["ONEMIND_SCREEN_READY"])
+        self.assertEqual(mark.name, "screen-ready")
+        self.assertTrue(mark.parent.name.startswith("onemind-desktop-"))
+        self.assertEqual(mark.parent.parent, Path(runtime))   # the session's own folder, removed when it ends
+
+    def test_autostart_locks_before_the_bar_the_dashboard_and_any_app(self):
+        lines = [line for line in (LAYER / "etc/xdg/onemind-labwc/autostart").read_text().splitlines()
+                 if line.strip() and not line.startswith("#")]
+        # The lock is the very first thing the session runs: it does not wait for the gateway.
+        self.assertEqual(lines[0], "/usr/lib/onemind/onemind-display boot-lock || { /usr/bin/labwc --exit; exit 0; }")
+        self.assertEqual(lines[1], "/usr/lib/onemind/onemind-display boot-open &")
+        for later in ("/usr/lib/onemind/onemind-panel", "/usr/bin/mako", "onemind-desktop dashboard", "onemind-lisgd",
+                      "onemind-desktop-launch.path"):
+            self.assertTrue(any(later in line for line in lines[2:]), later)
+        # Approved launches (the user manager) see the ready mark too.
+        self.assertIn("ONEMIND_SCREEN_READY", next(line for line in lines if "dbus-update-activation-environment" in line))
+        # Every key binding goes through the gated launcher, and none of those works at the lock. The only two others are
+        # the brightness keys (WO-71): one fixed command each, and the only ones that work at the lock. The whole keyboard
+        # part is compared, so another binding, a second or nested command, or another attribute fails here.
+        rc = ElementTree.parse(LAYER / "etc/xdg/onemind-labwc/rc.xml").getroot()
+        bindings = [({"key": key}, "/usr/lib/onemind/onemind-desktop " + a) for key, a in (
+            ("W-space", "launcher"), ("W-e", "files"), ("W-Return", "terminal"), ("W-b", "browser"))]
+        bindings += [({"key": key, "allowWhenLocked": "yes"}, "/usr/lib/onemind/onemind-display " + a) for key, a in (
+            ("XF86MonBrightnessUp", "brightness-up"), ("XF86MonBrightnessDown", "brightness-down"))]
+
+        def tree(e):
+            return e.tag, e.attrib, (e.text or "").strip(), [tree(c) for c in e]
+        self.assertEqual([tree(k) for k in rc.iter() if k.tag.lower() == "keyboard"], [("keyboard", {}, "", [
+            ("default", {}, "", []),
+            *(("keybind", at, "", [("action", {"name": "Execute", "command": c}, "", [])]) for at, c in bindings)])])
+        everything = [w.lower() for e in rc.iter() for w in (e.tag, *e.attrib, *e.attrib.values())]
+        self.assertEqual([everything.count(w) for w in ("keybind", "execute", "command", "allowwhenlocked")], [6, 6, 6, 2])
+
+
+class DesktopPanel(unittest.TestCase):
+    PAD = "N: input/event1\nE: ID_INPUT=1\nE: ID_INPUT_TOUCHPAD=1\n"
+    TOUCH = "N: input/event2\nE: ID_INPUT=1\nE: ID_INPUT_TOUCHSCREEN=1\n"
+
+    def setUp(self):
+        self.panel = runpy.run_path(str(LAYER / "usr/lib/onemind/onemind-panel"))
+
+    def test_only_a_device_named_a_touch_screen_keeps_the_bar(self):
+        touchscreen = self.panel["touchscreen"]
+        self.assertFalse(touchscreen(self.PAD))
+        self.assertTrue(touchscreen(self.TOUCH))
+        self.assertTrue(touchscreen(self.PAD + "\n" + self.TOUCH))
+        self.assertFalse(touchscreen("N: input/event1\nE: ID_INPUT=1\n"))
+        self.assertFalse(touchscreen(""))
+
+    @staticmethod
+    def unknown(ev, kind=""):
+        """A device without a kind, as `udevadm info --export-db` prints it: the parent input record, then its event node."""
+        at = "/devices/platform/pcspkr/input/input9"
+        parent = "" if ev is None else f'P: {at}\nM: input9\nE: PRODUCT=10/1f/1/100\nE: NAME="PC Speaker"\n{ev}E: ID_INPUT=1\n\n'
+        return f"{parent}P: {at}/event9\nM: event9\nN: input/event9\nE: DEVNAME=/dev/input/event9\nE: ID_INPUT=1\n{kind}\n"
+
+    def test_a_device_without_a_kind_never_brings_the_bar_back(self):
+        touchscreen = self.panel["touchscreen"]
+        for ev in ("E: EV=40001\n", "E: EV=b\n", "E: EV=1b\n", "E: EV=8\n", "", "E: EV=\n", "E: EV=what\n", None):
+            self.assertFalse(touchscreen(self.unknown(ev) + self.PAD), ev)
+        # A touch screen always keeps it, whatever its parent says.
+        self.assertTrue(touchscreen(self.unknown("E: EV=40001\n", "E: ID_INPUT_TOUCHSCREEN=1\n")))
+        self.assertTrue(touchscreen(self.unknown("E: EV=40001\n") + self.TOUCH))
+
+    @staticmethod
+    def matches(command, app_id, title, active, minimized=False):
+        """wlrctl 0.2.2's is_matched(): whole names; one of the app_id:, one of the title:, and every state:. It never sees
+        that a window is maximized (the protocol's number for it is 0), so unmaximized is true of every window."""
+        asked = {"app_id": [], "title": [], "state": []}
+        for word in command[3:]:
+            key, _, value = word.partition(":")
+            asked[key].append(value)
+        real = {"active": active, "inactive": not active, "minimized": minimized, "unminimized": not minimized,
+                "maximized": False, "unmaximized": True}
+        return app_id in asked["app_id"] and title in asked["title"] and all(real[state] for state in asked["state"])
+
+    def test_the_bar_goes_only_when_the_dashboard_itself_is_there(self):
+        commands, names = self.panel["watch_commands"], self.panel["dashboard_window"]()
+        lists = self.launcher_names()
+        self.assertEqual(names, ["app_id:" + name for name in lists])
+        [shown], hidden = commands(names, False), commands(names, True)
+        self.assertEqual([command[2] for command in (shown, *hidden)], ["waitfor", "waitfor", "waitfor", "wait"])
+        starting = re.search("<title>(.*)</title>", (LAYERS / "onemind/usr/share/onemind/screen/starting.html").read_text())[1]
+        form = re.search("<title>(.*)</title>", (LAYER / "usr/lib/onemind/onemind_screen_handoff.py").read_text())[1]
+        board = re.search("<title>(.*)</title>", (ROOT / "dashboard/index.html").read_text())[1]
+        for name in lists:
+            for before in (starting, form):
+                self.assertFalse(self.matches(shown, name, before, True), (name, before))      # the bar stays
+                self.assertTrue(any(self.matches(c, name, before, True) for c in hidden))      # and comes back
+            self.assertTrue(self.matches(shown, name, board, True), name)     # the page moved on: only the title changed
+            self.assertFalse(any(self.matches(c, name, board, True) for c in hidden[:2]), name)     # it waits, without a spin
+            self.assertTrue(self.matches(shown, name, board, False), name)    # another program in front changes nothing
+            self.assertFalse(any(self.matches(c, name, board, False) for c in hidden[:2]), name)
+            self.assertFalse(self.matches(shown, name, board, False, minimized=True))
+            self.assertTrue(any(self.matches(c, name, board, False, minimized=True) for c in hidden[:2]), name)
+        for other in ("chrome-localhost__app-Default", "chrome-example.org__-Default", "chromium"):    # an installed web app
+            self.assertFalse(any(self.matches(c, other, board, True) for c in (shown, *hidden)), other)
+
+    def follow(self, find, change, touch=lambda: False, popen=None):
+        """follow_desktop() itself with stand-ins for its helpers; the session ends when change() returns None. What
+        happened, in order: "shown" and "away" for each start of Waybar, and each pause in seconds."""
+        happened, over, listening = [], [False], self.panel["follow_desktop"]
+        shown, away = self.panel["BAR_SHOWN"], self.panel["BAR_AWAY"]
+        self.children = []
+
+        def start(argv, **_):
+            if popen:
+                popen(argv)
+            if argv in (shown, away):
+                happened.append("shown" if argv == shown else "away")
+            child = Mock(argv=argv)
+            child.poll.return_value = None
+            self.children.append(child)
+            return child
+
+        def watch(_session, bar, monitor, commands, longest=None):
+            result = change(bar, monitor, commands, longest)
+            over[0] = result is None
+            return result or "fault"
+
+        def rest(_session, wait=0):
+            if wait and not over[0]:
+                happened.append(wait)
+            return over[0]
+
+        with (patch.dict(listening.__globals__, {"watch_change": watch, "has_touchscreen": touch, "session_over": rest}),
+              patch("subprocess.Popen", side_effect=start), patch("subprocess.run", side_effect=find)):
+            listening(Mock())
+        return happened
+
+    @staticmethod
+    def answer(found):
+        return Mock(returncode=0 if found else 1, stderr=b"")
+
+    def test_the_bar_hides_and_comes_back_for_each_name(self):
+        """follow_desktop() itself, with every wlrctl command answered as the real program would answer it."""
+        for name in self.launcher_names():
+            steps, asked = [False, True, False], []     # there, then minimized, then there again; then the session ends
+
+            def find(argv, **_):
+                asked.append(argv)
+                return self.answer(self.matches(argv, name, "OneMind", not steps[0], steps[0]))
+
+            def change(_bar, _monitor, commands, _longest):
+                asked.extend(commands)
+                self.assertFalse(any(self.matches(c, name, "OneMind", not steps[0], steps[0]) for c in commands if c[2] == "waitfor"))
+                steps.pop(0)
+                if not steps:
+                    return None
+                self.assertTrue(any(self.matches(c, name, "OneMind", not steps[0], steps[0]) for c in commands if c[2] == "waitfor"))
+                return "windows"
+
+            self.assertEqual(self.follow(find, change), ["away", "shown", "away"], name)
+            self.assertEqual(steps, [])
+            self.assertFalse([word for argv in asked for word in argv if "maximized" in word])
+
+    def test_two_dashboard_windows_cost_one_look_a_second(self):
+        name, order = self.launcher_names()[0], []
+        windows, looks = [False, True], 5     # one there, one minimized; only the first look changes the bar
+
+        def find(argv, **_):
+            if "title:OneMind" in argv:     # a look may ask a second question: is a page before the dashboard in front?
+                order.append("look")
+            return self.answer(any(self.matches(argv, name, "OneMind", not down, down) for down in windows))
+
+        def change(_bar, _monitor, commands, _longest):
+            # The minimized window matches a command of the hidden bar as soon as it starts.
+            self.assertTrue(any(self.matches(c, name, "OneMind", not down, down) for down in windows for c in commands[:2]))
+            order.append("watch")
+            return "windows" if order.count("look") < looks else None
+
+        self.assertEqual(self.follow(find, change), ["away"] + [1] * (looks - 1))
+        self.assertEqual(order, ["look", "watch"] * looks)
+
+    def bar_after(self, *looks, still=True):
+        """follow_desktop() through one picture of the desktop after another, windows as (name, title, active, minimized).
+        Every command is answered as wlrctl 0.2.2 does. How Waybar was started after each picture; None: no watch ended,
+        so the panel did not even look. still=False: a second window makes it look once a second."""
+        starts, at = [[]], [0]
+
+        def match(argv):
+            return [window[0] for window in looks[at[0]] if self.matches(argv, *window)]
+
+        def ends(command):
+            return bool(match(command)) if command[2] == "waitfor" else not match(command)
+
+        def popen(argv):
+            if argv[0] == "/usr/bin/waybar":
+                starts[-1].append("shown" if argv == self.panel["BAR_SHOWN"] else "away")
+
+        def change(_bar, _monitor, commands, _longest):
+            if still:
+                self.assertFalse(any(ends(command) for command in commands), (looks[at[0]], commands))     # no spin
+            while at[0] + 1 < len(looks):
+                at[0] += 1
+                starts.append([])
+                if any(ends(command) for command in commands):
+                    return "windows"
+                starts[-1] = None
+            return None
+
+        self.follow(lambda argv, **_: self.answer(match(argv)), change, popen=popen)
+        return starts
+
+    def test_a_program_in_front_leaves_the_bar_away_without_a_signal(self):
+        for name in self.launcher_names():
+            alone, behind = (name, "OneMind", True, False), (name, "OneMind", False, False)
+            for title in ("foot", "OneMind", "Opening OneMind"):      # also a program that gives itself our title
+                terminal = ("foot", title, True, False)
+                self.assertEqual(self.bar_after([alone], [behind, terminal], [alone], [behind, terminal], [alone]),
+                                 [["away"], None, None, None, None])
+            # The page finished loading behind a program: the bar goes then too.
+            self.assertEqual(self.bar_after([(name, "OneMind is starting", False, False), terminal], [behind, terminal]),
+                             [["shown"], ["away"]])
+
+    def test_the_bar_is_back_when_the_dashboard_is_minimized_or_closed(self):
+        for name in self.launcher_names():
+            there, terminal = (name, "OneMind", False, False), ("foot", "foot", True, False)
+            for gone in ([(name, "OneMind", False, True)], [(name, "OneMind", False, True), terminal], [], [terminal]):
+                self.assertEqual(self.bar_after([there, terminal], gone, [there]), [["away"], ["shown"], ["away"]], gone)
+
+    def test_the_pages_before_the_dashboard_keep_the_bar(self):
+        for title in ("OneMind is starting", "Opening OneMind"):
+            for name in self.launcher_names():
+                for active in (True, False):
+                    self.assertEqual(self.bar_after([(name, title, active, False)]), [["shown"]])
+                    self.assertEqual(self.bar_after([(name, "OneMind", active, False)], [(name, title, active, False)],
+                                                    [(name, "OneMind", active, False)]), [["away"], ["shown"], ["away"]])
+
+    def test_with_two_dashboard_windows_one_that_is_there_is_enough(self):
+        one, two, _ = self.launcher_names()
+        there, down = (one, "OneMind", True, False), (two, "OneMind", False, True)
+        self.assertEqual(self.bar_after([there, (two, "OneMind", False, False)], [(two, "OneMind", True, False)]),
+                         [["away"], None])                     # two there, one closes
+        self.assertEqual(self.bar_after([down], [there]), [["shown"], ["away"]])
+        for title in ("OneMind is starting", "Opening OneMind"):   # a page before it, in front of a dashboard
+            behind, before = (one, "OneMind", False, False), (two, title, True, False)
+            for after in ([behind], [behind, (two, "OneMind", True, False)]):
+                self.assertEqual(self.bar_after([behind, before], after), [["shown"], ["away"]], after)
+            self.assertEqual(self.bar_after([behind, before], [there, (two, title, False, False)], still=False), [["shown"], ["away"]])
+            self.assertEqual(self.bar_after([there], [behind, before]), [["away"], ["shown"]])
+
+    @staticmethod
+    def launcher_names():
+        return runpy.run_path(str(LAYER / "usr/lib/onemind/onemind_desktop_lifecycle.py"))["DASHBOARD_WINDOWS"]
+
+    def test_the_find_that_hides_the_bar_asks_for_the_dashboards_title(self):
+        asked = []
+        self.assertEqual(self.follow(lambda argv, **_: asked.append(argv) or self.answer(False), lambda *_: None), ["shown"])
+        [shown] = self.panel["watch_commands"](self.panel["dashboard_window"](), False)
+        self.assertEqual(asked, [[*shown[:2], "find", *shown[3:]]])
+
+    def test_labwc_has_one_rule_for_each_name_of_the_dashboards_window(self):
+        lists = self.launcher_names()
+        rules = ElementTree.parse(LAYER / "etc/xdg/onemind-labwc/rc.xml").getroot().find("windowRules")
+        ours = [rule for rule in rules if rule.get("identifier") != "onemind-dashboard"]
+        self.assertEqual([rule.attrib for rule in ours],
+                         [{"identifier": name, "type": "normal", "serverDecoration": "no"} for name in lists])
+        self.assertEqual([[action.attrib for action in rule] for rule in ours], [[{"name": "Maximize"}]] * len(lists))
+        self.assertFalse([name for name in lists if set(name) & set("*?[\\")])    # labwc reads the name as a shell pattern
+
+    def in_front(self, argv, **_):
+        return self.answer(self.matches(argv, self.launcher_names()[0], "OneMind", True))
+
+    def rounds(self, *ends):
+        """The watch ends with each of these in turn, then the session is over. Keeps how long each may last at most."""
+        left, self.longest = list(ends), []
+
+        def change(_bar, _monitor, _commands, longest):
+            self.longest.append(longest)
+            return left.pop(0) if left else None
+        return change
+
+    def test_a_real_touch_screen_keeps_the_bar_as_long_as_it_is_plugged_in(self):
+        answers = [self.PAD, self.PAD + "\n" + self.TOUCH, self.PAD]
+        self.assertEqual(self.follow(self.in_front, self.rounds("devices", "devices"),
+                                     touch=lambda: self.panel["touchscreen"](answers.pop(0))), ["away", "shown", "away"])
+        self.assertEqual(answers, [])
+
+    def test_a_composite_device_plugged_in_and_out_leaves_the_bar_away(self):
+        nodes = "\n".join(f"P: /devices/usb/input/input{n}/event{n}\nN: input/event{n}\nE: ID_INPUT=1\n" for n in (20, 21, 22))
+        parents = "\n".join(f"P: /devices/usb/input/input{n}\nE: EV=1f\n" for n in (20, 21, 22))
+        named = nodes.replace("ID_INPUT=1", "ID_INPUT=1\nE: ID_INPUT_MOUSE=1")
+        answers = [self.PAD, self.PAD + "\n" + parents, self.PAD + "\n" + nodes, self.PAD + "\n" + parents + "\n" + nodes,
+                   self.PAD + "\n" + named, self.PAD]
+        self.assertEqual(self.follow(self.in_front, self.rounds(*["devices"] * 5),
+                                     touch=lambda: self.panel["touchscreen"](answers.pop(0))), ["away"])
+        self.assertEqual(answers, [])
+
+    def test_a_question_without_an_answer_keeps_the_bar_and_is_asked_again(self):
+        late = subprocess.TimeoutExpired("wlrctl", 2)
+        for failure in (late, OSError(), Mock(returncode=-9, stderr=b""), Mock(returncode=1, stderr=b"no interface")):
+            for times in (1, 10):
+                with self.subTest(failure=failure, times=times):
+                    looks = [None, *[failure] * times, None, "gone"]
+
+                    def find(argv, **_):
+                        if "title:OneMind" not in argv:
+                            return self.answer(False)
+                        now = looks.pop(0)
+                        if isinstance(now, Exception):
+                            raise now
+                        return now or self.in_front(argv) if now != "gone" else self.answer(False)
+
+                    # The bar follows the window again after it, and nothing in between touches it.
+                    self.assertEqual(self.follow(find, self.rounds("windows", *["time"] * times, "windows")), ["away", 1, "shown"])
+                    pauses = [1, 2, 4, 8, 10, 10, 10, 10, 10, 10][:times]
+                    self.assertEqual(self.longest, [None, *pauses, None, None])
+
+    def test_udev_without_an_answer_keeps_the_bar_and_is_asked_again(self):
+        for times in (1, 10):
+            answers = [False, *[subprocess.TimeoutExpired("udevadm", 2)] * times, True]
+            self.assertEqual(self.follow(self.in_front, self.rounds("devices", *["time"] * times),
+                                         touch=Mock(side_effect=answers)), ["away", "shown"])
+        # Never an answer: the window alone decides.
+        self.assertEqual(self.follow(self.in_front, self.rounds("time", "time"), touch=Mock(side_effect=OSError)), ["away"])
+
+    def test_a_lost_helper_is_started_again_with_a_growing_pause(self):
+        self.assertEqual(self.follow(self.in_front, self.rounds(*["fault"] * 6, "devices", "fault")),
+                         ["away", 1, 2, 4, 8, 10, 10, 1])     # a good round begins the pauses anew
+        # udevadm monitor ended: a new one, and the devices are asked for again. The bar is not touched.
+        touch = Mock(return_value=False)
+
+        def change(_bar, monitor, _commands, _longest):
+            if monitor.poll() is not None or len([c for c in self.children if c.argv[0] == "/usr/bin/udevadm"]) == 2:
+                return None
+            monitor.poll.return_value = 1
+            return "fault"
+        self.assertEqual(self.follow(self.in_front, change, touch=touch), ["away", 1])
+        self.assertEqual(touch.call_count, 2)
+
+        def no_udevadm(argv):
+            if argv[0] == "/usr/bin/udevadm":
+                raise FileNotFoundError
+        self.assertEqual(self.follow(self.in_front, self.rounds("time", "windows"), popen=no_udevadm), ["away", 1])
+        self.assertEqual(self.longest, [1, 2, 4])
+
+    def test_waybar_that_ends_is_started_again_in_the_same_state(self):
+        for find, state in ((self.in_front, "away"), (lambda *_, **__: self.answer(False), "shown")):
+            left = [1, 2, 3]
+
+            def change(bar, _monitor, _commands, _longest):
+                if not left:
+                    return None
+                left.pop()
+                bar.poll.return_value = 139
+                return "fault"
+            self.assertEqual(self.follow(find, change), [state, 1, state, 2, state, 4, state])
+
+    def test_screens_are_not_asked_for_and_the_bar_that_is_away_is_away_on_each(self):
+        asked = []
+        self.assertEqual(self.follow(lambda argv, **_: asked.append(argv) or self.in_front(argv), self.rounds("devices"),
+                                     popen=asked.append), ["away"])
+        self.assertFalse([argv for argv in asked if "output" in argv or any("drm" in word for word in argv)])
+        away = (LAYER / "etc/xdg/waybar/onemind.conf.away").read_text()
+        self.assertEqual(json.loads("\n".join(line for line in away.splitlines() if not line.startswith("//"))),
+                         {"include": [self.panel["BAR_SHOWN"][2]], "start_hidden": True})
+        self.assertEqual(self.panel["BAR_AWAY"][2], "/etc/xdg/waybar/onemind.conf.away")
+
+    @unittest.skipUnless(hasattr(os, "pidfd_open"), "Linux only")
+    def test_the_watch_itself(self):
+        """watch_change() and session_over() with real processes, pipes and a real socket."""
+        watch, over = self.panel["watch_change"], self.panel["session_over"]
+        ours, theirs = socket.socketpair()
+        quiet, bar = ["/usr/bin/env", "sleep", "30"], subprocess.Popen(["/bin/sleep", "30"])
+        monitor = subprocess.Popen(["/bin/cat"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.addCleanup(lambda: [(c.kill(), c.wait()) for c in (bar, monitor)] + [ours.close(), theirs.close(), monitor.stdout.close()])
+        self.assertEqual(watch(ours, bar, monitor, [quiet], 0.05), "time")
+        self.assertEqual(watch(ours, bar, None, [quiet, ["/bin/sh", "-c", "exit 0"]]), "windows")
+        self.assertEqual(watch(ours, bar, None, [["/usr/bin/env", "false", "waitfor"]]), "fault")
+        os.write(monitor.stdin.fileno(), b"UDEV add")
+        self.assertEqual(watch(ours, bar, monitor, [quiet]), "devices")
+        monitor.stdin.close()
+        self.assertEqual(watch(ours, bar, monitor, [quiet]), "fault")
+        bar.kill()
+        self.assertEqual(watch(ours, bar, None, [quiet]), "fault")
+        self.assertFalse(over(ours))
+        theirs.close()
+        self.assertTrue(over(ours))
+        self.assertEqual(watch(ours, None, None, [quiet]), "fault")
 
 
 if __name__ == "__main__":

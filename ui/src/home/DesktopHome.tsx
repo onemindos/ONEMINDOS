@@ -12,11 +12,10 @@ import './desktopHome.css';
 import { Button } from '../components/Button';
 import { Icon } from '../components/Icon';
 import { cx } from '../lib/cx';
-import { freshness } from '../lib/freshness';
-import { formatAgo, secondsSince } from '../lib/time';
 import type { ActionSummary } from '../components/ApprovalCard';
 import { greetingParts } from './greeting';
-import { HomeWeather, HUB_LIMITS } from './HomeScreen';
+import { HomeWeather } from './HomeScreen';
+import { CONNECTING, HubLine, hubView, NEVER_HEARD, notLoaded } from './HubLine';
 import { addWidget, hasWidget, MAX_PINNED, MAX_WIDGETS, togglePin, type HomeLayout } from './layout';
 import { AppGlyph, nodeFreshness } from './parts';
 import type { HomeData } from './types';
@@ -56,14 +55,16 @@ export interface DesktopSummary {
 }
 
 /** Two sentences: what needs the person (bold), then what is not fine, else that everything else runs. */
-export function desktopSummary(s: { waiting: number; staleNodes: number; offlineNodes: number; unhealthyApps: number; connecting: boolean; answering: boolean }): DesktopSummary {
-  if (s.connecting) return { lead: 'Connecting to the hub.', rest: '' };
-  if (!s.answering) return { lead: 'The hub is not answering.', rest: 'Everything here is its last known state.' };
-  const lead = s.waiting ? `${s.waiting} ${s.waiting === 1 ? 'request needs' : 'requests need'} you.` : 'Nothing needs you.';
+export function desktopSummary(s: { waiting: number; staleNodes: number; offlineNodes: number; unhealthyApps: number; connecting: boolean; answering: boolean; late?: boolean; neverHeard?: boolean; requestsMissing?: boolean; missing?: boolean }): DesktopSummary {
+  if (s.connecting) return { lead: CONNECTING, rest: '' };
+  if (s.neverHeard) return NEVER_HEARD;
+  if (!s.answering) return { lead: `The hub is ${s.late ? 'slow to answer' : 'not answering'}.`, rest: 'Everything here is its last known state.' };
+  const lead = s.waiting ? `${s.waiting} ${s.waiting === 1 ? 'request needs' : 'requests need'} you.` : s.requestsMissing ? 'Your requests have not loaded yet.' : 'Nothing needs you.';
   const bits: string[] = [];
   if (s.unhealthyApps) bits.push(`${s.unhealthyApps} ${s.unhealthyApps === 1 ? 'app is' : 'apps are'} unhealthy`);
   if (s.staleNodes) bits.push(`${s.staleNodes} ${s.staleNodes === 1 ? 'machine is' : 'machines are'} late with a heartbeat`);
   if (s.offlineNodes) bits.push(`${s.offlineNodes} ${s.offlineNodes === 1 ? 'machine is' : 'machines are'} offline`);
+  if (!bits.length && s.missing) return { lead, rest: s.requestsMissing ? '' : 'Some of Home has not loaded yet.' };
   if (!bits.length) return { lead, rest: s.waiting ? 'Everything else is running.' : 'Everything is running.' };
   const text = bits.join(' and ');
   return { lead, rest: `${text.charAt(0).toUpperCase()}${text.slice(1)}.` };
@@ -75,27 +76,39 @@ export function DesktopHome({ data, now, timeZone, personName, layout, onLayoutC
   const tilesHead = useId();
   const links = useMemo(() => ({ ...DEFAULT_LINKS, ...linkOverrides }), [linkOverrides]);
 
-  const hubAge = secondsSince(data.hub.observed_at, now);
-  const hubLive = freshness(hubAge, HUB_LIMITS) === 'live';
-  const neverSeen = !Number.isFinite(hubAge) || !(Date.parse(data.hub.observed_at) > 0);
-  const connecting = [data.nodes, data.apps, data.approvals].every((s) => s.state === 'loading');
+  const hub = data.hub;
+  const { live, neverHeard, ago, tilesNow } = hubView(hub, now);
+  const late = hub.state === 'late';
+  // For the first second Home says nothing about connecting; after a pause its last sentence stays until then.
+  const blank = hub.state === 'connecting' && !!hub.quiet && !hub.held_at;
   const apps = data.apps.state === 'ready' ? data.apps.data.filter((a) => a.installed) : [];
-  const nodeStates = (data.nodes.state === 'ready' ? data.nodes.data : []).map((n) => nodeFreshness(n, now));
+  const nodeStates = (data.nodes.state === 'ready' ? data.nodes.data : []).map((n) => nodeFreshness(n, tilesNow));
   const summary = desktopSummary({
     waiting: data.approvals.state === 'ready' ? data.approvals.data.filter((a) => a.state === 'awaiting_approval').length : 0,
     staleNodes: nodeStates.filter((s) => s === 'stale').length,
     offlineNodes: nodeStates.filter((s) => s === 'offline').length,
     unhealthyApps: apps.filter((a) => a.status === 'unhealthy').length,
-    connecting,
-    answering: hubLive && !neverSeen,
+    connecting: hub.state === 'connecting' && !hub.quiet,
+    answering: live,
+    late,
+    neverHeard,
+    requestsMissing: notLoaded(data.approvals),
+    missing: [data.nodes, data.apps, data.approvals].some(notLoaded),
   });
+  const aboutHub = !live || (hub.state === 'connecting' && !hub.quiet);
+  const sentence = (
+    <>
+      <strong>{summary.lead}</strong>
+      {summary.rest && ` ${summary.rest}`}
+    </>
+  );
   const { hello, who } = greetingParts(now, timeZone, personName);
 
   const change = (next: HomeLayout, msg: string) => {
     if (next !== layout) onLayoutChange(next);
     setAnnounce(msg);
   };
-  const ctx: WidgetContext = { data, now, hubLive, hubAgo: formatAgo(hubAge), canDecide, onApprove, onDeny, busy, links, showSource: editing, onRetry };
+  const ctx: WidgetContext = { data, now: tilesNow, clock: now, hubLive: live, hubState: hub.state, hubAgo: ago, canDecide, onApprove, onDeny, busy, links, showSource: editing, onRetry };
   const { builtin, apps: appTiles } = galleryOptions(data);
   const tray = [...builtin, ...appTiles].filter((o) => !hasWidget(layout, o.widget));
   const full = layout.widgets.length >= MAX_WIDGETS;
@@ -121,15 +134,16 @@ export function DesktopHome({ data, now, timeZone, personName, layout, onLayoutC
         <header className="omd-hero">
           <h1 className="omd-greeting">{who ? `${hello}, ${who}` : hello}</h1>
           <p className="omd-summary">
-            <strong>{summary.lead}</strong>
-            {summary.rest && ` ${summary.rest}`}
+            <HubLine state={hub.state}>{aboutHub && sentence}</HubLine>
+            {!aboutHub && !blank && sentence}
           </p>
-          {!hubLive && !connecting && (
-            <p className="omd-hubage" role="status">
+          {!live && !neverHeard && (
+            <p className="omd-hubage">
               <Icon name="alert" size={16} />
-              {neverSeen ? 'Nothing has loaded yet, so nothing here is live.' : `Last answer from the hub ${formatAgo(hubAge)}. Decisions wait until it is back.`}
+              {`Last answer from the hub ${ago}. Decisions wait until it is back.`}
             </p>
           )}
+          {neverHeard && onRetry && <Button size="sm" variant="secondary" icon="updates" className="omd-again" onClick={onRetry}>Try again</Button>}
           {data.weather && <HomeWeather reading={data.weather} now={now} />}
           {!editing && (
             <button type="button" className="omd-edit" onClick={() => setEditing(true)}>

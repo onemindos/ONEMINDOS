@@ -1,288 +1,131 @@
 ---
 // SPDX-License-Identifier: Apache-2.0
-// Landing page. Pattern (not code) from omarchy.org: install first, one command, then proof.
-// Every status below must match the docs page "What works today" (src/content/docs/docs/index.md).
-import { loadApps } from '../lib/apps';
-import brand from '../brand.generated.json';
-import '../styles/brand.generated.css';
+// W-1, W-3, W-5, W-8. Keep previous chapter links usable from the shorter home.
+import brand from '../brand.mjs';
+import Site from '../layouts/Site.astro';
+import Illustration from '../components/Illustration.astro';
+import Screen from '../components/Screen.astro';
+import HubTour from '../components/HubTour.astro';
+import GlobalRisks from '../components/GlobalRisks.astro';
+import { founderUrl } from '../data/experience.mjs';
+import data from '../data/releases.json';
+import { isStable } from '../lib/stable.mjs';
 
 const base = import.meta.env.BASE_URL;
-const REPO = 'https://github.com/onemindos/ONEMINDOS';
-const apps = loadApps();
-
-type Row = { what: string; state: 'works' | 'review' | 'building' | 'planned'; note: string };
-const rows: Row[] = [
-  { what: 'Node agent and heartbeat', state: 'works', note: 'onemindd reports board, OS, k3s and disk every 10 s; never serials, MACs or IPs.' },
-  { what: 'Approval gate and audit log', state: 'works', note: 'Every change is an action; only an owner approves; hash-chained audit.' },
-  { what: 'Dashboard', state: 'works', note: 'Home launcher, Market, Installed, Approvals, Activity, Nodes and Settings. Stale data is never shown as live.' },
-  { what: 'CLI', state: 'works', note: 'login, status, nodes, apps, actions (install, approve, deny, watch), audit verify, mcp bridge, update, node info.' },
-  { what: `Apps (${apps.length})`, state: 'works', note: apps.map((a) => a.name).join(', ') + '. Each installs only while its latest scan passes.' },
-  { what: 'One-command developer install', state: 'works', note: 'deploy/install.sh on stock Debian 13, hub or node, plus a Mac practice hub. No OS rollback.' },
-  { what: 'Scan gate, AI agents over MCP', state: 'works', note: 'No install without a fresh passing scan; agents can request, never approve.' },
-  { what: 'App intake at scale', state: 'works', note: 'Scaffolder + CI gate: licence, digest pins, Trivy, ClamAV, smoke test; daily rescan.' },
-  { what: 'OS updates with rollback', state: 'building', note: 'Update client (signed TUF channel, policy, pre-update snapshot) is on main; it needs the image. Kept only after k3s and core services prove healthy.' },
-  { what: 'OneMind image (Debian 13)', state: 'building', note: 'Read-only image built and boot-tested in CI. No download yet.' },
-  { what: 'Backups', state: 'building', note: 'restic, 3-2-1 by default, verified restores. The agent runs inside onemindd only when a settings file exists and nothing installs one yet: no backups by default.' },
-  { what: 'Multi-site fabric', state: 'building', note: 'NATS leaf nodes with store-and-forward; private mesh. On main, not switched on.' },
-  { what: 'Notifications', state: 'building', note: 'Alerts, inbox, email, webhook and ntfy channels, quiet hours on main. Matrix and Telegram still open.' },
-  { what: 'Phone apps', state: 'building', note: 'Android and iPhone app for nodes, apps, approvals and activity. On main; build it yourself, no store release.' },
-  { what: 'Plugin UI extension points', state: 'planned', note: 'Dashboard plugins on top of the same API; headless stays first-class.' },
-];
-const label = { works: 'Works today', review: 'In review', building: 'Being built', planned: 'Planned' } as const;
+const stable = (data.releases as {signed:boolean; version:string}[]).some(r => r.signed && isStable(r));
 ---
-
-<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>{brand.name}</title>
-    <meta name="description" content={`${brand.description} Apache-2.0.`} />
-    <meta name="theme-color" content={brand.themeColor} />
-    <link rel="icon" href={`${base}favicon.svg`} type="image/svg+xml" />
-    {brand.faviconPngSizes.map((s) => <link rel="icon" href={`${base}favicon-${s}.png`} sizes={`${s}x${s}`} type="image/png" />)}
-    <style is:global>
-      :root {
-        --bg: #0b0f14;
-        --panel: #121821;
-        --line: #243041;
-        --text: #e6edf3;
-        --muted: #9aa7b4;
-        --accent: var(--om-brand-accent-dark);
-        --accent-ink: var(--om-brand-accent-ink-dark);
-        --ok: #22c55e;
-        --warn: #eab308;
-        --info: #60a5fa;
-        --plan: #94a3b8;
-        --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-        color-scheme: dark;
-      }
-      @media (prefers-color-scheme: light) {
-        :root {
-          --bg: #fbfbf9;
-          --panel: #ffffff;
-          --line: #e2e5e9;
-          --text: #111827;
-          --muted: #4b5563;
-          --accent: var(--om-brand-accent-light);
-          --accent-ink: var(--om-brand-accent-ink-light);
-          --ok: #15803d;
-          --warn: #a16207;
-          --info: #1d4ed8;
-          --plan: #64748b;
-          color-scheme: light;
-        }
-      }
-      * { box-sizing: border-box; }
-      body {
-        margin: 0;
-        background: var(--bg);
-        color: var(--text);
-        font: 16px/1.6 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-      }
-      a { color: var(--accent); }
-      .wrap { max-width: 64rem; margin: 0 auto; padding: 0 16px; }
-      nav { display: flex; align-items: center; gap: 1.25rem; padding: 1rem 0; flex-wrap: wrap; }
-      nav .brand { display: flex; align-items: center; gap: 0.5rem; font-weight: 700; color: var(--text); text-decoration: none; margin-right: auto; }
-      nav a { text-decoration: none; color: var(--muted); }
-      nav a:hover { color: var(--text); }
-      header.hero { padding: 3.5rem 0 2rem; }
-      h1 { font-size: clamp(2rem, 6vw, 3.4rem); line-height: 1.1; margin: 0 0 1rem; letter-spacing: -0.02em; }
-      .lede { font-size: 1.2rem; color: var(--muted); max-width: 42rem; margin: 0 0 2rem; }
-      .install { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 1.25rem; }
-      .install h2 { margin: 0 0 0.25rem; font-size: 1rem; }
-      .install p { margin: 0.25rem 0 0.75rem; color: var(--muted); font-size: 0.95rem; }
-      pre { margin: 0; padding: 1rem; overflow-x: auto; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; font: 0.9rem/1.5 var(--mono); }
-      .warn { border-left: 3px solid var(--warn); padding: 0.25rem 0 0.25rem 0.75rem; margin-top: 1rem; color: var(--muted); font-size: 0.9rem; }
-      .ctas { display: flex; gap: 0.75rem; flex-wrap: wrap; margin-top: 1rem; }
-      .btn { display: inline-block; padding: 0.55rem 1rem; border-radius: 8px; border: 1px solid var(--line); text-decoration: none; color: var(--text); }
-      .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-      section { padding: 2.5rem 0; border-top: 1px solid var(--line); }
-      section h2 { font-size: 1.6rem; margin: 0 0 0.5rem; }
-      section > .wrap > p { color: var(--muted); max-width: 44rem; }
-      .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1rem; margin-top: 1.25rem; }
-      .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 1.1rem; }
-      .card h3 { margin: 0 0 0.4rem; font-size: 1.05rem; }
-      .card p { margin: 0; color: var(--muted); font-size: 0.95rem; }
-      table { width: 100%; border-collapse: collapse; margin-top: 1rem; font-size: 0.95rem; }
-      th, td { text-align: left; padding: 0.6rem 0.5rem; border-bottom: 1px solid var(--line); vertical-align: top; }
-      th { color: var(--muted); font-weight: 600; }
-      td.note { color: var(--muted); }
-      .tag { display: inline-block; white-space: nowrap; font-size: 0.8rem; padding: 0.05rem 0.5rem; border-radius: 999px; border: 1px solid currentColor; }
-      .tag.works { color: var(--ok); }
-      .tag.review { color: var(--warn); }
-      .tag.building { color: var(--info); }
-      .tag.planned { color: var(--plan); }
-      .flow { font: 0.95rem/1.7 var(--mono); color: var(--muted); }
-      .flow b { color: var(--text); font-weight: 600; }
-      footer { border-top: 1px solid var(--line); padding: 2rem 0 3rem; color: var(--muted); font-size: 0.9rem; }
-      footer .wrap { display: flex; gap: 1.25rem; flex-wrap: wrap; }
-      @media (max-width: 40rem) {
-        .note { display: none; }
-      }
-    </style>
-  </head>
-  <body>
-    <div class="wrap">
-      <nav aria-label="Main">
-        <a class="brand" href={base}><img src={`${base}favicon.svg`} alt="" width="24" height="24" /> {brand.name}</a>
-        <a href={`${base}docs/`}>Docs</a>
-        <a href={`${base}apps/`}>Apps</a>
-        <a href={`${base}blog/`}>Blog</a>
-        <a href={`${base}community/`}>Community</a>
-        <a href={REPO}>GitHub</a>
-      </nav>
-
-      <header class="hero">
-        <h1>Your own cloud.<br />AI can ask. Only you approve.</h1>
-        <p class="lede">
-          OneMind OS turns the machines you already own into one private cloud: apps, backups, updates and AI agents,
-          and every change a person, app or agent asks for waits for your yes. Open source, Apache-2.0.
-        </p>
-
-        <div class="install" id="install">
-          <h2>Install on Debian 13</h2>
-          <p>On a mini PC, a Raspberry Pi 5 or a cloud VM. The first machine becomes the hub.</p>
-          <pre><code>git clone {REPO}.git
-cd ONEMINDOS
-sudo deploy/install.sh --role hub</code></pre>
-          <p style="margin-top:0.75rem">Add another machine with the join token the hub prints:</p>
-          <pre><code>sudo deploy/install.sh --role node --hub http://&lt;hub&gt;:8080 --token &lt;join-token&gt;</code></pre>
-          <p class="warn">
-            This is the <strong>developer install</strong>: it upgrades packages in place on a stock OS, so nothing can
-            roll the OS back. The OneMind image, with
-            A/B updates and automatic rollback, is being built.
-          </p>
-          <div class="ctas">
-            <a class="btn primary" href={`${base}docs/getting-started/install/`}>Full install guide</a>
-            <a class="btn" href={`${base}docs/getting-started/mac/`}>Try it on a Mac first</a>
-          </div>
+<Site title={brand.tagline} description={brand.tagline+' — '+brand.description} current="home">
+  <section class="entry" id="storyboard">
+    <div class="intro" id="scattered">
+      <div class="pitch">
+        <p class="eyebrow">Developer preview</p>
+        <h1>{brand.tagline}</h1>
+        <p class="lead">{brand.description}</p>
+        <div class="actions">
+          <a class="btn" href="#hub">See the hub <svg aria-hidden="true" width="19" height="19" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.8" fill="none"><path d="M2 10h15m-6-6 6 6-6 6"/></svg></a>
+          <a class="text-link" href={base+'hardware/'}>Explore the DIY build</a>
         </div>
-      </header>
+      </div>
+      <Illustration scene="home" fill eager sizes="(max-width:48rem) 100vw, 54vw" />
     </div>
-
-    <section id="works">
-      <div class="wrap">
-        <h2>What works today</h2>
-        <p>
-          No screenshots of things that don't exist. This table is updated in the same pull request that changes a
-          status. "In review" means the code is written and waiting in an open pull request.
-        </p>
-        <table>
-          <thead><tr><th>Part</th><th>Status</th><th class="note">Details</th></tr></thead>
-          <tbody>
-            {
-              rows.map((r) => (
-                <tr>
-                  <td>{r.what}</td>
-                  <td><span class={`tag ${r.state}`}>{label[r.state]}</span></td>
-                  <td class="note">{r.note}</td>
-                </tr>
-              ))
-            }
-          </tbody>
-        </table>
-        <p><a href={`${base}docs/`}>The detailed list, with links to the code</a></p>
+    <figure class="dock" id="hands-on">
+      <img src={base+'screens/hub-dock-live.webp'} alt="The hub dock, including Apps, Approvals, Market and Files" width="1192" height="91" />
+      <figcaption>Hub screenshot · Dock</figcaption>
+    </figure>
+  </section>
+  <section id="hub" class="sec">
+    <span id="looks"></span><span id="see"></span><span id="windows"></span><span id="memory"></span>
+    <HubTour />
+  </section>
+  <section id="fields" class="sec sec-stone">
+    <span id="place"></span><span id="worlds"></span>
+    <div class="wrap field-story" id="onemap">
+      <Illustration scene="grower" />
+      <div class="stack" id="impact">
+        <p class="eyebrow">Agriculture</p>
+        <h2 class="display">What changed overnight?</h2>
+        <p class="lede">A grower sees a rise in humidity after watering. In this sample greenhouse, the assistant suggests opening the vents. The grower decides what to do next.</p>
+        <a href={base+'fields/agriculture/'}>Explore the greenhouse →</a>
+        <Screen name="greenhouse" />
       </div>
-    </section>
-
-    <section id="approve">
-      <div class="wrap">
-        <h2>The rule: AI never acts without a human yes</h2>
-        <p>
-          The rule is enforced in the OS gateway, not in a prompt. An agent can ask for a change. Only an owner can
-          approve it. Both are written to an audit log that shows if anyone edits it later.
-        </p>
-        <p class="flow">
-          <b>agent:</b> "install ntfy" → action <b>awaiting_approval</b><br />
-          <b>you:</b> approve → <b>accepted</b> → <b>dispatched</b> → <b>succeeded</b><br />
-          <b>audit:</b> requested by agent:hermes-agent · approved by person:owner
-        </p>
-        <p><a href={`${base}docs/concepts/approvals-and-agents/`}>How approvals work</a></p>
-      </div>
-    </section>
-
-    <section id="different">
-      <div class="wrap">
-        <h2>What we do differently</h2>
-        <p>
-          We took apart more than twenty home-server and edge operating systems before writing code. We copy what works.
-          Here is what we do that we found nowhere else.
-        </p>
-        <div class="grid">
-          <div class="card">
-            <h3>Approval in the OS</h3>
-            <p>Agents get their own identity and an MCP tool to request actions. There is no approve tool for them at all.</p>
-          </div>
-          <div class="card">
-            <h3>Updates that prove themselves</h3>
-            <p>A new OS copy is kept only after k3s and the core services report healthy with fresh signals. Otherwise it rolls back by itself.</p>
-          </div>
-          <div class="card">
-            <h3>A trust card on every app</h3>
-            <p>Licence read from upstream, images pinned by digest, Trivy and ClamAV results. The gateway refuses apps without a fresh passing scan.</p>
-          </div>
-          <div class="card">
-            <h3>Many machines, one OneMind</h3>
-            <p>A mini PC, a Pi and a cloud VM join one k3s cluster and report to one hub. Phones are windows into it.</p>
-          </div>
-          <div class="card">
-            <h3>Headless first</h3>
-            <p>Everything the dashboard does is a documented API call, so scripts, the CLI and agents follow the same rules.</p>
-          </div>
-          <div class="card">
-            <h3>Yours to leave</h3>
-            <p>Apache-2.0, standard Kubernetes manifests, plain restic backups. You can walk away with everything.</p>
+    </div>
+  </section>
+  <section id="machines" class="sec">
+    <span id="box"></span><span id="mesh"></span>
+    <div class="wrap" id="growth">
+      <h2 class="display">Choose your setup</h2>
+      <div class="paths">
+        <div class="stack">
+          <p class="eyebrow">Planned bundle</p>
+          <h3>Build a dedicated hub</h3>
+          <p class="sub">We’re exploring an independent bundle using the Framework Desktop DIY Edition. See how the parts fit together and how you’d carry it between rooms.</p>
+          <div class="actions">
+            <a href={base+'hardware/#parts'}>Explore the parts →</a>
+            <a class="cluster-link" href={base+'hardware/#cluster'}>AMD’s local AI example →</a>
           </div>
         </div>
-        <p style="margin-top:1rem"><a href={`${REPO}/blob/main/research-output/02-competitors/MATRIX.md`}>The competitor matrix, with sources</a></p>
-      </div>
-    </section>
-
-    <section id="apps">
-      <div class="wrap">
-        <h2>Apps</h2>
-        <p>
-          {apps.length} apps today, each with a manifest, pinned images and a trust card. The intake pipeline adds them
-          in checked batches.
-        </p>
-        <div class="grid">
-          {
-            apps.map((a) => (
-              <a class="card" href={`${base}apps/${a.id}/`} style="text-decoration:none;color:inherit">
-                <h3>{a.name}</h3>
-                <p>{a.description}</p>
-              </a>
-            ))
-          }
-        </div>
-        <p style="margin-top:1rem"><a href={`${base}apps/`}>Browse the catalog</a></p>
-      </div>
-    </section>
-
-    <section id="community">
-      <div class="wrap">
-        <h2>Build it with us</h2>
-        <p>
-          OneMind is early, and built in the open. Read the code, run it on spare hardware, open an issue when something
-          breaks.
-        </p>
-        <div class="ctas">
-          <a class="btn primary" href={REPO}>GitHub</a>
-          <a class="btn" href={`${base}blog/why-onemind/`}>Why OneMind</a>
-          <a class="btn" href={`${base}community/`}>Community</a>
+        <div class="stack" id="install">
+          <p class="eyebrow">Developer install</p>
+          <h3>Use a computer you own</h3>
+          <p class="sub">Try the developer build on a spare machine running Debian 13. You can also set up a practice hub on a Mac with Docker.</p>
+          <a href={base+'docs/getting-started/install/'}>Read the install guide →</a>
         </div>
       </div>
-    </section>
-
-    <footer>
-      <div class="wrap">
-        <span>{brand.name} · Apache-2.0</span>
-        <a href={`${base}docs/`}>Docs</a>
-        <a href={`${base}apps/`}>Apps</a>
-        <a href={`${base}docs/concepts/security/`}>Security</a>
-        <a href={REPO}>Source</a>
+    </div>
+  </section>
+  <GlobalRisks />
+  <section class="sec sec-stone" id="works">
+    <span id="together"></span><span id="gate"></span>
+    <div class="wrap progress" id="work">
+      <div class="stack" id="why">
+        <p class="eyebrow">Availability</p>
+        <h2 class="display">{stable ? 'Stable downloads' : 'Stable download coming soon'}</h2>
+        <p class="sub">{brand.name} is open source. <a href={base+'os/#works'}>See what works today</a> or meet <a id="founder" href={founderUrl}>Zeus Delacruz ↗</a>.</p>
       </div>
-    </footer>
-  </body>
-</html>
+      <div class="actions">
+        <a class="btn" href={base+(stable?'downloads/':'blog/')}>{stable?'Downloads':'Build updates'} →</a>
+        <a class="text-link" href={base+'docs/'}>Read the docs</a>
+      </div>
+    </div>
+  </section>
+</Site>
+<style>
+  .entry {max-width:104rem; margin:0 auto}
+  .intro {display:grid; grid-template-columns:46fr 54fr; border-bottom:1px solid var(--line)}
+  .pitch {padding:clamp(2rem,3.15vw,4.3rem) 3vw; align-self:center}
+  .pitch .eyebrow {font-size:clamp(.88rem,1.36vw,1.12rem)}
+  h1 {font-size:clamp(3rem,6.05vw,6.25rem); line-height:1.015; letter-spacing:-.073em; font-weight:760; margin-top:.3em; max-width:9.85ch}
+  .lead {color:#ceced1; font-size:clamp(1rem,1.61vw,1.4rem); line-height:1.55; letter-spacing:-.03em; margin:1.07em 0; text-wrap:pretty}
+  .pitch a {font-size:clamp(.86rem,1.28vw,1.07rem)}
+  .dock {padding:clamp(1rem,2.8vw,2.7rem) 4vw 0; color:#bdbdbd; font-size:.78rem; text-align:center}
+  .dock img {margin:auto; width:min(100%,66rem)}
+  .dock figcaption {margin-top:.65rem}
+  #hub {padding-top:clamp(2rem,4.2vw,4rem)}
+  .field-story,.paths {display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:clamp(2rem,5vw,5rem)}
+  .field-story {align-items:center}
+  .field-story :global(.illustration) {height:100%; min-height:26rem}
+  .field-story :global(.illustration img) {height:100%; position:absolute; object-position:1% center}
+  .paths {margin-top:2.5rem}
+  .paths .stack {border-top:1px solid #444; padding-top:1.5rem; gap:.85rem; grid-template-rows:auto auto 1fr auto}
+  .stack a {font-weight:600}
+  .paths .cluster-link {color:var(--soft); font-weight:500}
+  .paths .cluster-link:hover {color:var(--accent)}
+  .progress {display:flex; align-items:center; justify-content:space-between; gap:2rem; flex-wrap:wrap}
+  @media(max-width:60rem) {.pitch {padding:2rem 2.25vw}.pitch a {font-size:.83rem}.pitch .actions {gap:1rem}}
+  @media(max-width:48rem) {
+    .intro,.paths,.field-story {grid-template-columns:minmax(0,1fr)}
+    .pitch {padding:1.2rem 1rem 1.12rem}
+    .pitch .eyebrow {font-size:.755rem; flex-wrap:nowrap}
+    h1 {font-size:clamp(min(2.2rem,16vw),10.6vw,4rem); margin-top:.29em}
+    .lead {font-size:clamp(.93rem,3.8vw,1.16rem); line-height:1.48; margin:.86em 0}
+    .pitch .btn {padding:.6rem .87rem}
+    .pitch a {min-height:2.65rem; font-size:clamp(.78rem,3.36vw,1rem)}
+    .pitch .actions {gap:.9rem}
+    .pitch svg {width:1.2em}
+    .field-story :global(.illustration) {min-height:0; aspect-ratio:1.5}
+    .paths,.field-story {gap:1.6rem}
+    .paths .actions {row-gap:0}
+    .paths .actions a {display:inline-flex; align-items:center; min-height:44px}
+    .dock figcaption {font-size:.7rem}
+  }
+</style>

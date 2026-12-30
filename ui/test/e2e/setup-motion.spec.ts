@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Request } from '@playwright/test';
 
 const demo = 'http://127.0.0.1:4173/#/shell/onboarding-';
 // Demo pages (ui/demo/src/shell/ShellScreens.tsx, Build the map 2026-12-02): 1 welcome, 2 place and box, 3 address,
@@ -68,7 +68,16 @@ for (const width of [1440, 400]) {
 
 test('the address step moves the map offline and sends nothing anywhere', async ({ page }) => {
   const elsewhere: string[] = [];
-  page.on('request', (r) => { if (new URL(r.url()).hostname !== '127.0.0.1') elsewhere.push(r.url()); });
+  // Requests that started and have no answer yet. A finished download is not asked for: Firefox does not always report one.
+  const open = new Set<Request>();
+  let last = 0;
+  page.on('request', (r) => {
+    if (new URL(r.url()).hostname !== '127.0.0.1') elsewhere.push(r.url());
+    open.add(r);
+    last = Date.now();
+  });
+  page.on('response', (r) => open.delete(r.request()));
+  page.on('requestfailed', (r) => open.delete(r));
   await page.goto(demo + '3');
   await page.getByLabel('Your address').fill('12 Orchard Lane, Springfield');
   await page.getByRole('button', { name: 'Find it on this box' }).click();
@@ -77,8 +86,11 @@ test('the address step moves the map offline and sends nothing anywhere', async 
   await coords.fill('https://www.openstreetmap.org/#map=17/41.8902/12.4922');
   await coords.press('Enter');
   await expect(page.locator('.oms-setup-map figcaption')).toContainText('41.89020° N, 12.49220° E · from a map link you pasted');
+  const moved = Date.now();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('heading', { level: 2, name: 'Where is your place?' })).toBeVisible();
-  await page.waitForLoadState('networkidle');
+  // Half a second after the map moved, or after the last request, without a new one, so a late request counts too.
+  await expect.poll(() => ({ open: [...open].map((r) => r.url()), quiet: Date.now() - Math.max(moved, last) >= 500 }))
+    .toEqual({ open: [], quiet: true });
   expect(elsewhere).toEqual([]);
 });

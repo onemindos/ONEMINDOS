@@ -102,7 +102,7 @@ export interface OnboardingProps {
   onPhonePosition?: () => Promise<{ lat: number; lon: number } | undefined>;
   /** Where "Add map data" goes when the map tiles cannot be read. */
   mapDataHref?: string;
-  /** Starter Spaces and kits offered in the Spaces step; the step shows only with `onSaveSpace`. */
+  /** Starter Spaces offered in the Spaces step; the step shows only with `onSaveSpace`. */
   spaceKits?: SpaceKitChoice[];
   /**
    * Saves the picked kit as the person's first Space (PUT /v1/me/spaces), its place the saved site when
@@ -858,7 +858,7 @@ export function Onboarding({
               </div>
               {steps.some((x) => x.id === 'spaces') && <div>
                 <dt>First Space</dt>
-                <dd>{space ? <><strong>{space.name}</strong> · {space.placed ? 'its place is on your map' : 'no place yet'}</> : 'Not now. Add Spaces from the dock any time.'}</dd>
+                <dd>{space ? <><strong>{space.name}</strong> · {space.placed ? 'its place is on your map' : 'no place yet'}</> : 'Not now. Add Spaces any time from the bar at the top.'}</dd>
               </div>}
               <div>
                 <dt>Approvals</dt>

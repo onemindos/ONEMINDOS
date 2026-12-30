@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Latitude-only labgrid SSH bridge
+After=network-online.target nftables.service
+Wants=network-online.target
+Requires=nftables.service
+
+[Service]
+Type=exec
+OOMPolicy=continue
+Restart=on-failure
+ExecStartPre=/usr/sbin/sshd -t -f /etc/onemind-latitude/sshd_config
+ExecStartPre=/opt/onemind-latitude/ssh-ingress.sh start
+ExecStart=/usr/sbin/sshd -D -e -f /etc/onemind-latitude/sshd_config
+ExecStopPost=/opt/onemind-latitude/ssh-ingress.sh stop
+
+[Install]
+WantedBy=multi-user.target

@@ -27,13 +27,15 @@ type updateJob struct {
 	NodeID    string `json:"node_id"`
 	RolloutID string `json:"rollout_id"`
 	Version   string `json:"version"`
+	Channel   string `json:"channel,omitempty"`
 }
 
 // ListenJobs runs only in the privileged updater process. A leaf's nkey permits
 // precisely this node's subject. The pinned gateway key is independently
 // required, and the verifier persists the claim before any update is run.
 func ListenJobs(ctx context.Context, broker, nkey, nodeID string, verify *backup.JobVerifier,
-	apply func(context.Context, string) (*Result, error), log *slog.Logger,
+	apply func(context.Context, string) (*Result, error),
+	follow func(context.Context, string, string, time.Time) (*Result, error), log *slog.Logger,
 ) error {
 	if err := heartbeat.ValidateNodeID(nodeID); err != nil {
 		return err
@@ -54,11 +56,12 @@ func ListenJobs(ctx context.Context, broker, nkey, nodeID string, verify *backup
 		return err
 	}
 	defer nc.Close()
-	return listenJobs(ctx, nc, nodeID, verify, apply, log)
+	return listenJobs(ctx, nc, nodeID, verify, apply, follow, log)
 }
 
 func listenJobs(ctx context.Context, nc *nats.Conn, nodeID string, verify *backup.JobVerifier,
-	apply func(context.Context, string) (*Result, error), log *slog.Logger,
+	apply func(context.Context, string) (*Result, error),
+	follow func(context.Context, string, string, time.Time) (*Result, error), log *slog.Logger,
 ) error {
 	base := "onemind.node." + nodeID
 	sub, err := nc.SubscribeSync(base + ".job.update.apply")
@@ -92,13 +95,28 @@ func listenJobs(ctx context.Context, nc *nats.Conn, nodeID string, verify *backu
 		var job updateJob
 		decoder := json.NewDecoder(bytes.NewReader(j.Params))
 		decoder.DisallowUnknownFields()
-		if err := decoder.Decode(&job); err != nil || j.Kind != "update.apply" || j.ActionID == "" ||
-			job.NodeID != nodeID || !jobVersionRE.MatchString(job.Version) || !rolloutIDRE.MatchString(job.RolloutID) {
+		if err := decoder.Decode(&job); err != nil || job.NodeID != nodeID || !jobVersionRE.MatchString(job.Version) {
 			report("failed", "Invalid OS update offer", "bad_job")
 			continue
 		}
-		report("running", "Applying the approved OS version", "")
-		if err := applyJob(ctx, apply, job.Version, j.ExpiresAt.Add(time.Minute)); err != nil {
+		run, deadline := apply, j.ExpiresAt.Add(time.Minute)
+		switch {
+		case j.Kind == "update.apply" && j.ActionID != "" && rolloutIDRE.MatchString(job.RolloutID) && job.Channel == "":
+			// An individually approved or fleet rollout version is explicit.
+		case j.Kind == "update.auto" && j.ActionID == "" && job.RolloutID == "" &&
+			(job.Channel == ChannelSecurity || job.Channel == ChannelStable):
+			// Automatic policy is never an explicit apply. Even the verifier's
+			// clock tolerance must not extend a maintenance window.
+			deadline = j.ExpiresAt
+			run = func(ctx context.Context, version string) (*Result, error) {
+				return follow(ctx, version, job.Channel, deadline)
+			}
+		default:
+			report("failed", "Invalid OS update authorization", "bad_job")
+			continue
+		}
+		report("running", "Applying the authorized OS version", "")
+		if err := applyJob(ctx, run, job.Version, deadline); err != nil {
 			log.Warn("approved OS update failed", "job", j.ID, "err", err)
 			report("failed", "The updater could not apply the approved OS version", "apply_failed")
 		} else {

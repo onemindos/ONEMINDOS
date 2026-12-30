@@ -4,6 +4,10 @@ import pytest
 
 from conftest import OWNER
 
+# Keep optional cases out of the shard's property-evidence count when the
+# default CI environment has no fuzz dependencies.
+schemathesis = pytest.importorskip('schemathesis')
+
 
 @pytest.mark.parametrize('method,path,parameters', [
     ('POST', '/v1/tokens', {}),
@@ -12,7 +16,6 @@ from conftest import OWNER
 @pytest.mark.parametrize('mode', ['positive', 'negative'])
 def test_schemathesis_payload_checks_execute(property_resources, monkeypatch, tmp_path,
                                               method, path, parameters, mode):
-    schemathesis = pytest.importorskip('schemathesis')
     from schemathesis.config import SchemathesisConfig
     from schemathesis.core.parameters import ParameterLocation
     from schemathesis.core.failures import FailureGroup

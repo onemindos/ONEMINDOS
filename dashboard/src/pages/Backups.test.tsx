@@ -10,6 +10,7 @@ import { MockApi } from '../api/mock';
 import { SessionProvider, useSession } from '../session';
 import { ApiError } from '../api/types';
 import { usePoll } from '../lib/hooks';
+import { withClassicDesktop } from '../test/spacesHub';
 
 const token = 'owner-demo';
 const status = { health: 'ok', agent: 'ok', reason: null, last_success_at: '2026-11-14T12:00:00Z', last_verified_restore_at: null, next_run_at: null, badges: { box: { state: 'backed_up' } } };
@@ -28,7 +29,7 @@ function transport(override?: (path: string, init?: RequestInit) => Response | P
     if (path === '/v1/backups/runs') return response([{ id: 'run-1', state: 'succeeded', finished_at: '2026-11-14T12:00:00Z', error: null }]);
     return response({ error: 'not_found', message: path }, 404);
   });
-  vi.stubGlobal('fetch', fetch);
+  vi.stubGlobal('fetch', withClassicDesktop(fetch));
   return fetch;
 }
 afterEach(() => vi.unstubAllGlobals());

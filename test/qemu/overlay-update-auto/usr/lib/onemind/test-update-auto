@@ -1,0 +1,27 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+set -eu
+umask 077
+cat > /run/onemind-test-update.conf <<'CONF'
+channel=security
+url=http://127.0.0.1:8000
+check_interval=1m
+policy=notify
+CONF
+mkdir -p /data/onemind/update
+printf 'policy=auto\nwindow=02:00-05:00\n' >/data/onemind/update/owner.conf
+# Begin at 01:57 local while the absolute time used by TUF and RAUC is untouched.
+# Go's time.Local loads a zoneinfo file from TZ, so compile this fixture's offset.
+seconds=$(( (60 + 57) * 60 - $(date -u +%s) % 86400 ))
+if [ "$seconds" -lt -43200 ]; then
+    seconds=$(( seconds + 86400 ))
+fi
+sign=+
+if [ "$seconds" -lt 0 ]; then
+    sign=-
+    seconds=$(( -seconds ))
+fi
+printf 'Zone OneMindTest %s%02d:%02d:%02d - OMT\n' "$sign" "$(( seconds / 3600 ))" \
+    "$(( seconds / 60 % 60 ))" "$(( seconds % 60 ))" >/run/onemind-test-zone.src
+zic -d /run/onemind-test-zone /run/onemind-test-zone.src
+printf 'TZ=/run/onemind-test-zone/OneMindTest\n' >/run/onemind-test-update.env

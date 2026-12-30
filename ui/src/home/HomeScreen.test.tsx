@@ -222,13 +222,13 @@ describe('HomeScreen', () => {
   });
 
   it('first paint says it is connecting: no "not answering" banner and no last-known-state age from 1970', () => {
-    const { unmount } = render(<Harness data={{ ...loadingData, hub: { observed_at: new Date(0).toISOString() } }} />);
-    expect(screen.getByText('Connecting to the hub.')).toBeInTheDocument();
+    const { unmount } = render(<Harness data={{ ...loadingData, hub: { state: 'connecting' } }} />);
+    expect(screen.getByText('Connecting to your box.')).toBeInTheDocument();
     expect(screen.queryByText(/not answering|last known state/)).not.toBeInTheDocument();
     unmount();
     // Once something has answered, a silent hub is still reported as such.
-    render(<Harness data={{ ...errorData, hub: { observed_at: new Date(0).toISOString() } }} />);
-    expect(screen.getByText('The hub is not answering.', { selector: 'strong' })).toBeInTheDocument();
+    render(<Harness data={{ ...errorData, hub: { state: 'silent' } }} />);
+    expect(screen.getByText('Your box is not answering.', { selector: 'strong' })).toBeInTheDocument();
     expect(screen.getByText(/Nothing has loaded yet/)).toBeInTheDocument();
     expect(screen.queryByText(/last known state from/)).not.toBeInTheDocument();
   });

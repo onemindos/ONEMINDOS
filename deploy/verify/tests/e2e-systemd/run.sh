@@ -16,6 +16,12 @@
 #   8. verify.sh on the hub (owner + agent token files, audit file, kubernetes executor); then the
 #      owner installs the app (E2E_APP, default ntfy) through an approved action and k3s runs it
 #   9. --dry-run on the installed hub changes no file; --uninstall --purge on the node removes it all
+#  OS. the on-box scan of an image older than 7 days (CRITERIA-ONBOX-SCAN.md, OS1-OS7): before the owner's
+#      install, the hub's copy of the app's scan record is aged to 8 days and the gateway gets a ClamAV mirror,
+#      so the install must resolve, copy and scan the image on the box, with freshclam filling the real
+#      signature folder from the mirror. The mirror serves main/daily/bytecode.cvd obtained ONCE per run
+#      (E2E_CLAMAV_CACHE when it holds them, else the ClamAV CDN), each verified with sigtool (the ClamAV
+#      signing key) before use; freshclam on the box checks that key again on every file.
 #
 #   deploy/verify/tests/e2e-systemd/run.sh            # KEEP=1 leaves the containers running
 #   E2E_APP=uptime-kuma E2E_BUNDLE=out/onemind-bundle-arm64 deploy/verify/tests/e2e-systemd/run.sh
@@ -26,7 +32,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../../../.." && pwd)
 PFX=onemind-e2e
-NET=$PFX-net HUB=$PFX-hub NODE=$PFX-node
+NET=$PFX-net HUB=$PFX-hub NODE=$PFX-node CVDM=$PFX-cvd-mirror
 APP=${E2E_APP:-ntfy}
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/onemind-e2e.XXXXXX")
 RESULTS="" FAILED=0
@@ -40,7 +46,7 @@ esac
 # shellcheck disable=SC2317,SC2329  # invoked via trap (SC2317 in shellcheck <0.10, SC2329 after)
 cleanup() {
   if [ "${KEEP:-0}" != 1 ]; then
-    docker rm -f "$HUB" "$NODE" >/dev/null 2>&1 || true
+    docker rm -f "$HUB" "$NODE" "$CVDM" >/dev/null 2>&1 || true
     docker network rm "$NET" >/dev/null 2>&1 || true
   fi
   rm -rf "$WORK"
@@ -69,11 +75,46 @@ else
     || { tail -40 "$WORK/bundle.log"; exit 1; }
 fi
 
+echo "== ClamAV signatures for the on-box scan (OS1: once per run, each verified with the ClamAV signing key)"
+# The same pinned image the box's scan Job runs (core/onemind_core/appstore/imagescan.py CLAMAV_IMAGE).
+CLAMAV_IMAGE=$(sed -n 's/^CLAMAV_IMAGE = "\(.*\)"$/\1/p' "$REPO/core/onemind_core/appstore/imagescan.py")
+CVD=${E2E_CLAMAV_CACHE:-$WORK/clamav}
+mkdir -p "$CVD"
+cvd_verify() { # every file has sigtool's "Verification OK" (the ClamAV signing key) in the scanner's image
+  local db
+  for db in main daily bytecode; do
+    [ -s "$CVD/$db.cvd" ] || return 1
+    docker run --rm --network none -v "$CVD:/db:ro" --entrypoint sigtool "$CLAMAV_IMAGE" --info "/db/$db.cvd" \
+      > "$WORK/sigtool-$db.txt" 2>&1 && grep -q '^Verification OK' "$WORK/sigtool-$db.txt" || return 1
+  done
+}
+if ! cvd_verify; then
+  rm -f "$CVD"/*.cvd "$CVD"/*.cld "$CVD/freshclam.dat"
+  for try in 1 2 3; do
+    docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$CVD:/db" --entrypoint sh "$CLAMAV_IMAGE" -c \
+      'printf "DatabaseDirectory /db\nDatabaseMirror database.clamav.net\n" > /tmp/f.conf && freshclam --stdout --config-file=/tmp/f.conf' \
+      > "$WORK/freshclam-warm.log" 2>&1 && cvd_verify && break
+    tail -5 "$WORK/freshclam-warm.log"; [ "$try" = 3 ] || sleep $((try * 30))
+  done
+fi
+if cvd_verify; then
+  (cd "$CVD" && python3 -I -c 'import hashlib, sys
+for f in sys.argv[1:]: print("%s  %s" % (hashlib.sha256(open(f, "rb").read()).hexdigest(), f))' main.cvd daily.cvd bytecode.cvd) > "$WORK/cvd.sha256"
+  res PASS "OS1 main/daily/bytecode.cvd verified with the ClamAV signing key ($(sed -n 's/^Version: */daily /p' "$WORK/sigtool-daily.txt"))"
+else
+  res FAIL "OS1 main/daily/bytecode.cvd verified with the ClamAV signing key"; tail -20 "$WORK/freshclam-warm.log" 2>/dev/null || true
+fi
+
 echo "== the Debian 13 machine image"
 docker build -q -t onemind/e2e-debian13:test -f "$HERE/Dockerfile.debian13" "$HERE" >/dev/null
 docker rm -f "$HUB" "$NODE" >/dev/null 2>&1 || true
 docker network rm "$NET" >/dev/null 2>&1 || true
 docker network create "$NET" >/dev/null
+docker rm -f "$CVDM" >/dev/null 2>&1 || true
+# The mirror: a read-only folder of the three verified files over plain HTTP, the way a LAN mirror serves them.
+docker run -d --name "$CVDM" --network "$NET" --read-only --user "$(id -u):$(id -g)" -v "$CVD:/srv:ro" \
+  --entrypoint python3 onemind/e2e-debian13:test -u -m http.server 8080 --bind 0.0.0.0 --directory /srv >/dev/null
+CVDM_IP=$(docker inspect -f "{{(index .NetworkSettings.Networks \"$NET\").IPAddress}}" "$CVDM")
 
 boot() { # boot NAME: start the machine and copy the bundle (and nothing else) onto it
   # Each machine gets its own machine-id, so hub and node get different node ids (a VM cloned from
@@ -198,6 +239,58 @@ if on "$HUB" "$VERIFY_DIR/verify.sh" http://127.0.0.1:8080 --token-file /root/ow
 else
   res FAIL "verify.sh on the hub"; grep -E '^(FAIL|Summary)' "$WORK/verify.log" || tail -20 "$WORK/verify.log"
 fi
+echo "== on-box scan of an image older than 7 days (CRITERIA-ONBOX-SCAN.md)"
+# OS2: the hub's copy of the record (never the repository's) is aged to 8 days, every other field kept, and the
+# gateway reads its signatures from the run's mirror. The install below must then scan on the box.
+on "$HUB" python3 -I -c '
+import datetime, json, sys
+p = "/opt/onemind/apps/%s/scan.json" % sys.argv[1]
+j = json.load(open(p))
+j["scanned_at"] = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=8)).strftime("%Y-%m-%dT%H:%M:%SZ")
+json.dump(j, open(p, "w"), indent=2)' "$APP"
+# Section 3: the step starts from nothing. verify.sh installed the app above and may already have scanned it on the
+# box, so with the gateway stopped: its rows for the app's digests go, and so does the signature folder.
+on "$HUB" systemctl stop onemind-gateway
+# As the gateway's own user, so a journal or WAL file sqlite makes stays the gateway's.
+on "$HUB" runuser -u onemind -- python3 -I -c '
+import pathlib, re, sqlite3, sys
+text = "".join(p.read_text() for p in pathlib.Path("/opt/onemind/apps/%s/manifests" % sys.argv[1]).rglob("*.yaml"))
+pins = sorted({r.rsplit("@", 1)[1] for r in re.findall(r"[\w./:-]+@sha256:[0-9a-f]{64}", text)})
+db = sqlite3.connect("/var/lib/onemind/onemind.db")
+try:
+    n = db.execute("delete from appstore_image_scans where digest in (%s)" % ",".join("?" * len(pins)), pins).rowcount
+except sqlite3.OperationalError:
+    n = 0  # no table yet: nothing was ever scanned on this box
+db.commit()
+print("%d pinned image(s); %d earlier box scan row(s) removed" % (len(pins), n))' "$APP"
+# The scan volume is a k3s local-path volume: a folder on whichever machine (hub or node) its first scan pod ran on.
+# scanvol prints "<machine> <folder>" from the PersistentVolume, or nothing before the first scan made it.
+scanvol() {
+  # shellcheck disable=SC2016  # expanded by the hub's shell
+  on "$HUB" sh -c 'pv=$(k3s kubectl -n onemind-scan get pvc trivy-cache -o "jsonpath={.spec.volumeName}" 2>/dev/null) && [ -n "$pv" ] &&
+    k3s kubectl get pv "$pv" -o "jsonpath={.spec.nodeAffinity.required.nodeSelectorTerms[0].matchExpressions[0].values[0]} {.spec.hostPath.path}{.spec.local.path}"' 2>/dev/null || true
+}
+read -r VOL_ON VOL_DIR <<EOF_VOL || true
+$(scanvol)
+EOF_VOL
+if [ -n "${VOL_ON:-}" ] && [ -n "${VOL_DIR:-}" ]; then
+  echo "scan volume from verify.sh: $VOL_ON:$VOL_DIR (its clamav folder is removed)"
+  on "$VOL_ON" rm -rf "$VOL_DIR/clamav"
+fi
+on "$HUB" sh -c "sed -i '/^ONEMIND_APPSTORE_CLAMAV_MIRROR=/d' /etc/onemind/gateway.env && echo 'ONEMIND_APPSTORE_CLAMAV_MIRROR=http://$CVDM_IP:8080' >> /etc/onemind/gateway.env && systemctl start onemind-gateway"
+OS_T0=$(on "$HUB" date -u +%Y-%m-%dT%H:%M:%SZ)
+HEALTHY=0
+for _ in $(seq 1 60); do
+  on "$HUB" python3 -I -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8080/healthz", timeout=5)' >/dev/null 2>&1 && { HEALTHY=1; break; }
+  sleep 2
+done
+check "OS2 the hub's $APP record is a pass older than 7 days and the gateway is back with the mirror" \
+  sh -c "[ $HEALTHY = 1 ] && docker exec $HUB python3 -I -c '
+import datetime, json, sys
+j = json.load(open(\"/opt/onemind/apps/%s/scan.json\" % sys.argv[1]))
+age = datetime.datetime.now(datetime.timezone.utc) - datetime.datetime.fromisoformat(j[\"scanned_at\"].replace(\"Z\", \"+00:00\"))
+sys.exit(0 if j[\"result\"] == \"pass\" and age > datetime.timedelta(days=7) else 1)' $APP"
+
 # verify.sh removes its app at the end (its --keep clashes with the agent MCP check), so install it
 # once more the way the owner does: request app.install, approve it, then wait for k3s.
 # The plan an approval names includes the placement, which follows live node state; if that moved between the request
@@ -211,7 +304,7 @@ def call(path, body=None):
     rq = urllib.request.Request("http://127.0.0.1:8080" + path, method="POST", data=json.dumps(body or {}).encode(),
                                 headers={"Authorization": "Bearer " + tok, "Content-Type": "application/json"})
     try:
-        return 200, json.load(urllib.request.urlopen(rq, timeout=420))
+        return 200, json.load(urllib.request.urlopen(rq, timeout=1500))  # the on-box scan runs inside the request
     except urllib.error.HTTPError as e:
         text = e.read().decode("utf-8", "replace")
         print("%s %s -> HTTP %s: %s" % ("POST", path, e.code, text[:600]), file=sys.stderr)
@@ -238,6 +331,51 @@ for attempt in range(1, 4):
     sys.exit("approval refused (HTTP %s) on attempt %d: %s" % (code, attempt, blob[:300]))' "$APP"
 check "$APP becomes Available in k3s" \
   on "$HUB" k3s kubectl -n "app-$APP" wait --for=condition=Available "deploy/$APP" --timeout=300s
+check "OS3 the hub's audit log has app.scanned for $APP with result pass after OS2" on "$HUB" python3 -I -c '
+import json, sys
+app, t0 = sys.argv[1], sys.argv[2]
+hits = [r for r in map(json.loads, open("/var/lib/onemind/audit.jsonl")) if r.get("event") == "app.scanned"
+        and (r.get("data") or {}).get("app_id") == app and (r.get("data") or {}).get("result") == "pass"
+        and str(r.get("ts", "")) >= t0]
+sys.exit(0 if hits else "no app.scanned pass line for %s since %s" % (app, t0))' "$APP" "$OS_T0"
+read -r VOL_ON VOL_DIR <<EOF_VOL || true
+$(scanvol)
+EOF_VOL
+echo "scan volume: ${VOL_ON:-?}:${VOL_DIR:-?}"
+if [ -n "${VOL_ON:-}" ] && [ -n "${VOL_DIR:-}" ]; then
+  # shellcheck disable=SC2016  # $1 is the folder, expanded by the machine's shell
+  on "$VOL_ON" sh -c 'cd "$1/clamav" && sha256sum main.cvd daily.cvd bytecode.cvd && ls -l' sh "$VOL_DIR" > "$WORK/cvd.box" 2>&1 || true
+else
+  echo "no PersistentVolume for onemind-scan/trivy-cache" > "$WORK/cvd.box"
+fi
+check "OS4 freshclam filled the scan volume's clamav folder with exactly the verified files" \
+  sh -c "[ -s '$WORK/cvd.sha256' ] && grep -F -f '$WORK/cvd.sha256' '$WORK/cvd.box' | wc -l | grep -qx 3 && grep -q ' freshclam.dat\$' '$WORK/cvd.box'"
+docker logs "$CVDM" > "$WORK/mirror.log" 2>&1 || true
+check "OS5 the mirror answered 200 to GET /main.cvd, /daily.cvd and /bytecode.cvd" \
+  sh -c "for f in main daily bytecode; do grep -q \"\\\"GET /\$f.cvd HTTP/1.1\\\" 200\" '$WORK/mirror.log' || exit 1; done"
+check "OS6 a stored pass for every image $APP pins, with ClamAV signatures loaded and 0 infected" on "$HUB" runuser -u onemind -- python3 -I -c '
+import datetime, json, pathlib, re, sqlite3, sys
+app, t0 = sys.argv[1], datetime.datetime.fromisoformat(sys.argv[2].replace("Z", "+00:00"))
+text = "".join(p.read_text() for p in pathlib.Path("/opt/onemind/apps/%s/manifests" % app).rglob("*.yaml"))
+pins = {r.rsplit("@", 1)[1] for r in re.findall(r"[\w./:-]+@sha256:[0-9a-f]{64}", text)}
+db = sqlite3.connect("/var/lib/onemind/onemind.db")
+rows = {d: (res, json.loads(e), at) for d, res, e, at in db.execute("select digest, result, entry, scanned_at from appstore_image_scans")}
+bad = []
+for d in sorted(pins):
+    res, e, at = rows.get(d, (None, {}, "1970-01-01T00:00:00+00:00"))
+    at = datetime.datetime.fromisoformat(str(at).replace("Z", "+00:00"))
+    at = at if at.tzinfo else at.replace(tzinfo=datetime.timezone.utc)
+    sig = str((e.get("clamav") or {}).get("signatures") or "")
+    m = re.fullmatch(r"clamav-\S+-(\d+)", sig)
+    if res != "pass" or at < t0 or not m or int(m.group(1)) == 0 or (e.get("clamav") or {}).get("infected") != 0:
+        bad.append("%s: %s %s %s" % (d[:19], res, at.isoformat(), sig or "no signatures"))
+sys.exit(0 if pins and not bad else "pins=%d %s" % (len(pins), "; ".join(bad)[:400]))' "$APP" "$OS_T0"
+if [ "$FAILED" != 0 ]; then
+  echo "--- on-box scan: gateway journal (scan lines), the scan volume, the mirror log"
+  on "$HUB" journalctl -u onemind-gateway --no-pager -o cat 2>/dev/null | grep -iE 'scan|clam|fresh' | tail -30 || true
+  tail -12 "$WORK/cvd.box" 2>/dev/null || true
+  tail -12 "$WORK/mirror.log" 2>/dev/null || true
+fi
 
 echo "== dry run and uninstall"
 # The hub itself rewrites one checked file on its own: onemind-gateway-token.timer renews

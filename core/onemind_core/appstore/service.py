@@ -79,6 +79,7 @@ class AppStoreSettings:
     max_source_mb: int = 64           # ONEMIND_APPSTORE_MAX_SOURCE_MB
     scanner: str = "auto"             # ONEMIND_APPSTORE_SCANNER: auto | none | kubernetes (CORE-DEPLOY-2)
     system_apps_file: Path | None = None  # ONEMIND_APPSTORE_SYSTEM_APPS_FILE; default: the image's signed list
+    clamav_mirror: str = ""         # ONEMIND_APPSTORE_CLAMAV_MIRROR: http(s)://<IPv4>[:port], "" = the ClamAV CDN
 
     def validate(self) -> None:
         if not 5 <= self.fetch_timeout_s <= 900:
@@ -87,6 +88,9 @@ class AppStoreSettings:
             raise ValueError("ONEMIND_APPSTORE_MAX_SOURCE_MB must be 1-1024")
         if self.scanner not in ("auto", "none", "kubernetes"):
             raise ValueError("ONEMIND_APPSTORE_SCANNER must be auto, none or kubernetes")
+        from .imagescan import parse_mirror
+
+        parse_mirror(self.clamav_mirror)
 
 
 def new_source_id() -> str:

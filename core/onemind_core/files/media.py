@@ -27,7 +27,7 @@ MAX_INPUT = 128 * 1024 * 1024      # must match ONEMIND_MEDIA_MAX_BYTES in onemi
 MAX_JSON = 1024 * 1024
 MAX_THUMB = 4 * 1024 * 1024
 TIMEOUT_S = 40.0
-THUMB_MIN, THUMB_MAX = 64, 1024
+THUMB_MIN, THUMB_MAX = 64, 2048
 CHUNK = 1024 * 1024
 # JPEG keeps its EXIF and XMP in the header, so a head scan tells whether location could be inside.
 LOCATION_MARKERS = (b"Exif\x00\x00", b"http://ns.adobe.com/xap/1.0/")

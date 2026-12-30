@@ -1,0 +1,31 @@
+---
+// SPDX-License-Identifier: Apache-2.0
+import '@fontsource-variable/inter';
+import '../styles/site.css';
+import brand from '../brand.mjs';
+import Navigation from '../components/Navigation.astro';
+import Social from '../components/Social.astro';
+import Footer from '../components/Footer.astro';
+import Related from '../components/Related.astro';
+interface Props { title: string; description: string; current: string }
+const { title, description, current } = Astro.props;
+const heading = title + ' | ' + brand.name;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <Social title={heading} description={description} home={current === 'home'} />
+  </head>
+  <body>
+    <a href="#main" class="skip">Skip to content</a>
+    <header><Navigation /></header>
+    <main id="main" data-pagefind-body>
+      <slot />
+      {['learn','about','community','subscribe','contact','book-a-call','apps','downloads'].includes(current) && <div class="wrap"><Related page={current} /></div>}
+    </main>
+    <div class="wrap"><Footer /></div>
+    <script>import '../scripts/scroll-focus';</script>
+  </body>
+</html>

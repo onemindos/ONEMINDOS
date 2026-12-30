@@ -19,12 +19,12 @@ it('renders the Lucide interface glyphs with the existing icon accessibility con
   expect(container).toMatchSnapshot();
 });
 
-it('uses a Phosphor duotone glyph and the single manifest color', () => {
+it('uses the Phosphor duotone glyph and both stops of the shared identity', () => {
   const { container } = render(<AppIcon app={{ id: 'notes', name: 'Notes', icon: 'NotePencil', color: '#6D55C0' }} size={40} />);
   const tile = container.firstElementChild as HTMLElement;
   expect(tile).toHaveAttribute('aria-hidden', 'true');
-  expect(tile.style.getPropertyValue('--om-app-icon-a')).toBe('#6D55C0');
-  expect(tile.style.getPropertyValue('--om-app-icon-b')).toBe('#6D55C0');
+  expect(tile.style.getPropertyValue('--om-app-icon-a')).toBe('#7758d5');
+  expect(tile.style.getPropertyValue('--om-app-icon-b')).toBe('#4930a4');
   expect(tile.querySelector('svg [opacity="0.2"]')).toBeInTheDocument();
   expect(tile).toMatchSnapshot();
 });

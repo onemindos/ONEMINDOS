@@ -99,7 +99,8 @@ def test_eicar_is_held_never_reaches_files_and_the_owner_gets_an_inbox_alert(dc,
     [a] = alerts(dc)
     assert a["severity"] == "critical" and a["title"] == "Download held: eicar.com.txt"
     assert a["fix"] == {"type": "files.download.release", "params": {"download_id": h["id"], "verdict": "infected"}}
-    assert "Download held: eicar.com.txt" in inbox(dc, OWNER) and inbox(dc, ADULT) == []
+    assert "Download held: eicar.com.txt" in inbox(dc, OWNER)
+    assert inbox(dc, ADULT) == ["eicar.com.txt carries a virus. It is held."]  # WO-98: its person is told as well
     names = [e["event"] for e in audit_events(settings)]
     assert "files.download.received" in names and "files.download.quarantined" in names
     assert "files.download.delivered" not in names
@@ -170,10 +171,55 @@ def test_a_missing_or_failing_scanner_is_never_a_clean_scan(settings, clock, exe
     with client(settings, clock, executor, tmp_path, files_settings, scanner=str(tmp_path / "no-such-clamdscan")) as c:
         drop(c, "adult", "report.pdf", PDF)
         c.app.state.downloads.sweep()
-        assert downloads_folder(c) == []
-        [h] = held(c)
-        assert h["verdict"] == "unscanned" and "not installed" in h["reason"]
+        # WO-98, on the founder's reading: a document arrives on a box without a scanner, and is never called clean.
+        assert downloads_folder(c) == ["report.pdf"] and held(c) == []
+        [d] = [e["data"]["payload"] for e in audit_events(settings) if e["event"] == "files.download.delivered"]
+        assert d["verdict"] == "unscanned" and d["message"].endswith("Not checked for viruses.")
     assert scan("clamscan", Path("/x"), 5, runner=lambda *a, **k: type("R", (), {"returncode": 2, "stdout": ""})()).result == "unscanned"
+
+
+def test_without_a_scanner_programs_packed_files_and_refused_names_stay_held(settings, clock, executor, tmp_path, files_settings):
+    with client(settings, clock, executor, tmp_path, files_settings, scanner=str(tmp_path / "no-such-clamdscan")) as c:
+        drop(c, "adult", "setup.exe", b"MZ\x90\x00")
+        drop(c, "adult", "photos.zip", _zip({"a.jpg": b"\xff\xd8"}))
+        drop(c, "adult", "invoice.pdf", b"MZ\x90\x00")  # a program under a document's name
+        drop(c, "adult", "letter.docx", _zip({"[Content_Types].xml": b"<Types/>", "word/run.exe": b"MZ"}))
+        drop(c, "adult", "bad\x01name.txt", b"hello")
+        c.app.state.downloads.sweep()
+        assert downloads_folder(c) == [] and len(alerts(c)) == 5
+        verdicts = {h["name"]: h["verdict"] for h in held(c)}
+        assert {k: verdicts.pop(k) for k in ("setup.exe", "photos.zip", "invoice.pdf", "letter.docx")} == {
+            "setup.exe": "executable", "photos.zip": "archive", "invoice.pdf": "executable", "letter.docx": "archive"}
+        assert list(verdicts.values()) == ["name"]
+
+
+@pytest.mark.parametrize("script", [f"#!{sys.executable}\nimport sys\nsys.exit(2)\n", "#!/no/such/interpreter\n"])
+def test_a_scanner_that_is_there_and_fails_holds_the_pdf(settings, clock, executor, tmp_path, files_settings, script):
+    broken = tmp_path / "clamdscan"
+    broken.write_text(script)
+    broken.chmod(0o755)
+    with client(settings, clock, executor, tmp_path, files_settings, scanner=str(broken)) as c:
+        drop(c, "adult", "report.pdf", PDF)
+        c.app.state.downloads.sweep()
+        [h] = held(c)
+        assert downloads_folder(c) == [] and (h["verdict"], h["state"]) == ("unscanned", "held")
+        c.app.state.downloads.sweep()
+        assert downloads_folder(c) == [] and len(alerts(c)) == 1
+
+
+def test_an_unscanned_document_waits_for_room_and_the_inbox_says_nobody_checked_it(settings, clock, executor, tmp_path,
+                                                                                  files_settings):
+    with client(settings, clock, executor, tmp_path, files_settings, scanner=str(tmp_path / "no-such-clamdscan")) as c:
+        ok(c.put("/v1/files/quotas/adult", headers=OWNER, json={"limit_bytes": 10}))
+        drop(c, "adult", "report.pdf", PDF)
+        c.app.state.downloads.sweep()
+        [h] = held(c)
+        assert (h["verdict"], h["state"]) == ("unscanned", "waiting_for_space") and downloads_folder(c) == []
+        ok(c.put("/v1/files/quotas/adult", headers=OWNER, json={"limit_bytes": None}))
+        c.app.state.downloads.sweep()
+        assert downloads_folder(c) == ["report.pdf"] and held(c) == []
+        [n] = [n for n in ok(c.get("/v1/notifications", headers=ADULT)) if n["title"] == "Downloaded: report.pdf"]
+        assert n["body"] == "Saved to /Downloads/report.pdf in your Files. Not checked for viruses."
 
 
 def test_type_check_reads_bytes_not_only_the_name():

@@ -1,8 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { components } from '@onemind/sdk';
-import { SCREENS } from '../../screens/registry';
+import { getAppIdentity } from '@onemind/ui';
+import { appIdFor, SCREENS } from '../../screens/registry';
 
 export const panelScreen = (id: string) => SCREENS.find(screen => screen.id === id);
+
+/** A Space tab stores only a screen ID, so it cannot open a route that needs parameters. */
+export function standalonePanelScreen(id: string) {
+  const screen = panelScreen(id) ?? panelScreen(getAppIdentity(id)?.id ?? id);
+  return screen?.path.includes(':') ? undefined : screen;
+}
 
 export type SpacesDocument = components['schemas']['SpacesDocument'];
 export type Space = components['schemas']['Space'];
@@ -11,6 +18,8 @@ export type SavedSpaceLayout = components['schemas']['SavedSpaceLayout'];
 export type SpaceWindow = components['schemas']['SpaceWindow'];
 export type Layout = Space['layout'];
 
+/** The Space every person starts in: the wallpaper, the dock and the windows they put there. The hub hands it out first. */
+export const DESKTOP_ID = 'desktop';
 export const MAX_SPACES = 10;
 export const MAX_TABS = 12;
 export const MAX_SAVED_LAYOUTS = 9;
@@ -22,6 +31,8 @@ export const LAYOUTS: Record<Layout, { label: string; size: number; areas: strin
   grid: { label: 'Grid', size: 4, areas: '"a b" "c d"' },
 };
 const BY_SIZE: Layout[] = ['one', 'one', 'two', 'main-two', 'grid'];
+/** The layout that this many panels fill. */
+export const layoutFor = (count: number): Layout => BY_SIZE[count] ?? 'grid';
 export const SPLIT_MIN = 0.25;
 export const SPLIT_MAX = 0.78;
 export const clampSplit = (value: number) => Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, Math.round(value * 1000) / 1000));
@@ -42,6 +53,23 @@ export function layoutSpace(space: Space, layout: Layout): Space | undefined {
     slots[size - 1] = { ...last, tabs };
   }
   return { ...space, layout, slots, split: layout === space.layout ? space.split : layout.startsWith('main-') ? 0.66 : 0.5 };
+}
+
+/** Existing older IDs count as the same app. The stored tab still keeps its own page. */
+export function panelPlacement(space: Space, id: string): { slot: number; tab: number } | undefined {
+  const canonical = (tab: string) => appIdFor(getAppIdentity(tab)?.id ?? tab);
+  const wanted = canonical(id);
+  for (const [slot, item] of space.slots.entries()) {
+    const tab = item.tabs.findIndex(tab => canonical(tab) === wanted);
+    if (tab >= 0) return { slot, tab };
+  }
+  return undefined;
+}
+
+export function focusPanelTab(space: Space, slot: number, tab: number): Space {
+  const current = space.slots[slot];
+  if (!current?.tabs[tab] || current.active_tab === tab) return space;
+  return { ...space, slots: space.slots.map((item, index) => index === slot ? { ...item, active_tab: tab } : item) };
 }
 
 export function addPanel(space: Space, tab: string, to?: number): Space | undefined {

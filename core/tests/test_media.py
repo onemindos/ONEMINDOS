@@ -111,6 +111,9 @@ def test_files_thumbnail_and_details(mc, media):
     assert media.requests[-1][0] == "thumb 256"
     mc.get("/v1/files/thumbnail", params={**q, "size": 512}, headers=OWNER)
     assert media.requests[-1][0] == "thumb 512"
+    assert mc.get("/v1/files/thumbnail", params={**q, "size": 2048}, headers=OWNER).status_code == 200
+    assert media.requests[-1][0] == "thumb 2048"
+    assert mc.get("/v1/files/thumbnail", params={**q, "size": 2049}, headers=OWNER).status_code == 422
     assert mc.get("/v1/files/thumbnail", params={**q, "size": 10}, headers=OWNER).status_code == 422
     assert mc.get("/v1/files/thumbnail", params={**q, "path": "/Trip/notes.txt"}, headers=OWNER).status_code == 415
     assert mc.get("/v1/files/thumbnail", params={**q, "path": "/Trip/none.jpg"}, headers=OWNER).status_code == 404

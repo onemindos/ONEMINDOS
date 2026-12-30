@@ -81,7 +81,7 @@ function LivePhones({ token }: { token: string }) {
             { key: 'form', header: 'Ask', render: (p) => asking?.phone !== p.id ? null : (
               <form className="dash-actions" aria-label={`Ask ${p.label} for ${asking.sensor}`} onSubmit={(e) => { e.preventDefault(); void ask(p); }}>
                 <label>Why, in a sentence the phone's person will read
-                  <input className="om-input" value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} />
+                  <input value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} />
                 </label>
                 <Button size="sm" variant="primary" type="submit" disabled={busy || !reason.trim()}>{busy ? 'Asking…' : `Ask for ${asking.sensor}`}</Button>
                 <Button size="sm" variant="ghost" disabled={busy} onClick={() => setAsking(undefined)}>Cancel</Button>

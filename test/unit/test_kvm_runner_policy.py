@@ -1,11 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""CI-14: the x86 KVM runner (a Proxmox VE host) takes trusted, secret-free x86 jobs only.
-
-A job may pick the `onemind-kvm` runner only if (1) the choice is behind the KVM_RUNNER switch with a
-GitHub-hosted fallback, (2) a pull request from a fork can never select it, (3) nothing in the job, its
-workflow's top level, or any caller of it can read a secret or an environment, and (4) the release-signing
-path stays GitHub-hosted. The kit must give every job a fresh, destroyed VM on a network with no LAN access.
-"""
+"""CI-14 routing, secret isolation and provisioning for the R530 and the legacy KVM kit."""
 import json
 import re
 import subprocess
@@ -14,15 +8,36 @@ from pathlib import Path
 
 import yaml
 
+from test_ci_hosted_to_droplets import EVERY_VAR_ON, GUARD, HOSTED, R530, evaluate
+
 ROOT = Path(__file__).resolve().parents[2]
 WF = ROOT / ".github" / "workflows"
 KIT = ROOT / "scripts" / "ci-runner-kvm"
 SECRET_USE = re.compile(r"secrets\.(?!GITHUB_TOKEN\b)|secrets:\s*inherit|toJSON\(secrets\)", re.I)
-LABEL = "onemind-kvm"
+LABEL = "onemind-r530"
+APP_LABEL = "onemind-r530-apps"
+# 2026-12-19 (founder): ci-apps validate, plan and gate run GitHub-hosted; only gate-kvm (the apps measured not to fit a
+# hosted runner) keeps the R530 app pool.
+APP_POOL_JOBS = {"gate-kvm"}
+APP_POOL_ROUTES = {("ci-apps.yml", name) for name in APP_POOL_JOBS}
+R530_SELECTOR = """fromJSON('["self-hosted","onemind-r530"]')"""
+APP_SELECTOR = (
+    f"(vars.R530_APP_POOL == 'on' && fromJSON('[\"self-hosted\",\"onemind-r530\",\"{APP_LABEL}\"]')"
+    f" || {R530_SELECTOR})"
+)
+# R530 CAP (image.yml, run 50261988188): the jobs that move a file over 4 GB (the fixture sets, the Secure Boot
+# image) and dataenc ask for the runners on the R530's tank pool (01-05); every other R530 job keeps the plain label.
+TANK_LABEL = "onemind-r530-tank"
+TANK = ["self-hosted", TANK_LABEL]
+TANK_SELECTOR = """fromJSON('["self-hosted","onemind-r530-tank"]')"""
+TANK_ROUTES = {("image.yml", job) for job in ("build-fixtures", "build-fixtures-grub", "build-secureboot-image",
+                                              "smoke", "dataenc")}
+# battery.yml: a leg handed a build-once input by image.yml goes to the tank pool, nightly and manual legs do not.
+BATTERY_SELECTOR = f"(inputs.built_once != '' && {TANK_SELECTOR} || {R530_SELECTOR})"
 MOVED = {("ci.yml", "mqtt-bridge"), ("ci.yml", "rauc-build"), ("ci-core.yml", "test-postgresql"),
          ("ci-core.yml", "image"), ("ci-deploy.yml", "deploy-lint"),
          ("ci-deploy.yml", "e2e-systemd"), ("cli-packages.yml", "packages"), ("ci-onemindd.yml", "go"),
-         ("image.yml", "scope"), ("image.yml", "dataenc"), ("ci-apps.yml", "plan"),
+         ("image.yml", "scope"), ("image.yml", "dataenc"),
          ("go-fuzz.yml", "fuzz"), ("reproducible.yml", "repro"),
          ("net-2vm.yml", "two-vm"), ("restore-drill.yml", "restore-drill"),
          # I24: the pre-registered mesh suite boots VMs like net-2vm, with the same selection and no secret.
@@ -32,18 +47,33 @@ MOVED = {("ci.yml", "mqtt-bridge"), ("ci.yml", "rauc-build"), ("ci-core.yml", "t
          # D-044 (#1648): the desktop app's built-in mesh client, cross-built from the same pin by the same workflow;
          # Go only, no secret, no environment, nothing signed or published (ci-desktop bundles its own build).
          ("tailscale-build.yml", "meshd")}
-# CI speed-up 2 (founder go 2026-12-03, changes/ci-hosted-to-droplets.md): the heavy, frequent GitHub-hosted jobs move
-# to the standing droplets so the free plan's ~20 hosted jobs stop being the bottleneck. Fork PRs stay hosted.
-# Plain hosted before: now exactly the image.yml expression.
-MOVED |= {("ui-quality.yml", "visual")}
-# Mac-pool jobs (onemind-local) before: the droplet branch sits between the merge-queue branch and the Mac branch.
-LOCAL_THEN = {("ci.yml", "changes"), ("ci.yml", "dco"), ("ci-core.yml", "plan"),
-              ("ci-sdk.yml", "stale"), ("ci-sdk.yml", "test"), ("ui-quality.yml", "build"), ("e2e.yml", "e2e-unit"),
-              ("ci-mobile.yml", "test")}
-# DigitalOcean-pool jobs (onemind-do, CI-15) before: the same, ahead of the DO branch.
-DO_THEN = {("ci.yml", "lint"), ("ci.yml", "unit"), ("hygiene.yml", "hygiene")}
-# Required merge-queue jobs that need Docker: in the queue they try the merge-queue pool (onemind-mq) first.
-MQ_FIRST_KVM = {("ci-core.yml", "test-postgresql"), ("ci.yml", "mqtt-bridge"), ("ci.yml", "rauc-build")}
+MOVED |= {
+    ("ui-quality.yml", "visual"), ("ui-quality.yml", "build"),
+    ("ci.yml", "changes"), ("ci.yml", "dco"), ("ci.yml", "lint"), ("ci.yml", "unit"),
+    ("ci-core.yml", "plan"), ("ci-core.yml", "test"),
+    ("ci-sdk.yml", "stale"), ("ci-sdk.yml", "test"), ("hygiene.yml", "hygiene"),
+    ("e2e.yml", "e2e-unit"), ("e2e.yml", "golden-path"), ("xr-emulator.yml", "spatial"),
+    ("ci-mobile.yml", "test"), ("ci-dashboard.yml", "dashboard"), ("ci-ui.yml", "ui"),
+    ("site.yml", "build"), ("brand.yml", "sync"), ("brand.yml", "icons"),
+}
+# HOSTED (image.yml, 2026-12-19): the image jobs and the battery need a second switch, R530_IMAGE, before they pick the
+# R530; without it they run GitHub-hosted (pushes to main, the nightly and train SHAs included). The rest of the guard
+# is unchanged, so turning the switch on gives back exactly the R530 routing (the local build path).
+IMAGE_WORKFLOWS = {"image.yml", "battery.yml"}
+R530_SWITCH = "vars.R530_RUNNER == 'on'"
+IMAGE_SWITCH = "vars.R530_IMAGE == 'on' && vars.R530_RUNNER == 'on'"
+# Platform-specific fallbacks remain exactly as before.
+EXCEPTIONS = {
+    ("image.yml", "image"): ("matrix.runner == 'ubuntu-24.04'", "matrix.runner"),
+    ("ci.yml", "rauc-build"): ("matrix.runner == 'ubuntu-24.04'", "matrix.runner"),
+    ("ci-desktop.yml", "build"): ("matrix.os == 'ubuntu-24.04'", "matrix.os"),
+    ("ui-quality.yml", "browsers"): ("matrix.browser == 'chromium'", "'ubuntu-24.04'"),
+    ("battery.yml", "battery"): ("inputs.runner == 'ubuntu-24.04' && github.workflow != 'security-nightly'",
+                                 "(inputs.runner == 'ubuntu-24.04-arm' && 'ubuntu-24.04-arm') || 'ubuntu-24.04'"),
+}
+MOVED |= {("image.yml", job) for job in ("smoke", "installer")}
+# BUILD ONCE (test/qemu/CRITERIA.md section 11): the jobs that build what the legs boot, same selection as the legs.
+MOVED |= {("image.yml", job) for job in ("build-rootfs", "build-fixtures", "build-fixtures-grub", "build-secureboot-image")}
 
 # Docs fast lane (founder go 2026-12-05, scripts/docs_only.py): the required cheap jobs pick GitHub-hosted first when
 # docs-classify says the PR is documentation only. That first branch is pinned whole-string, per job, in test_docs_only.py;
@@ -69,65 +99,88 @@ def kvm_jobs():
 
 class KvmRunnerPolicy(unittest.TestCase):
     def test_the_x86_kvm_jobs_use_it(self):
-        # compose-e2e (ci-deploy.yml) stays hosted: two bake targets export the same tag, which the droplets' Docker refuses.
-        # golden-path (e2e.yml) and spatial (xr-emulator.yml) stay hosted: their harness starts an 8 GiB QEMU guest
-        # and the onemind-kvm label also lands on 8 GB hosts. Every hosted-only x86 job moved here to get past GitHub's free-plan hosted-job cap (a stated reason, not a
-        # convenience): none reads a secret or an environment, none is on the release path.
-        for want in MOVED | LOCAL_THEN | DO_THEN | {("ci-desktop.yml", "build"), ("ui-quality.yml", "browsers")}:
-            self.assertIn(want, {(wf, name) for wf, _, name, _ in kvm_jobs()})
         found = {(wf, name) for wf, _, name, _ in kvm_jobs()}
-        # merge-gate stays off the droplets on purpose: it only polls the API and sleeps, for up to 330 min per waiting
-        # PR, so on a droplet it would hold a pool slot doing no work and starve the real jobs (train/ci, #1667 review).
-        self.assertNotIn(("gate.yml", "merge-gate"), found)
-        for want in [("image.yml", "image"), ("image.yml", "smoke"), ("image.yml", "cloud"),
-                     ("image.yml", "installer"), ("battery.yml", "battery"), ("ci-apps.yml", "gate-kvm")]:
-            self.assertIn(want, found)
+        self.assertEqual(found, MOVED | EXCEPTIONS.keys() | {("ci-apps.yml", "gate-kvm")})
 
     def test_selection_is_exactly_the_reviewed_expression(self):
-        # Whole-string match, not fragments: swapping && for || or dropping the fork guard fails here.
-        trust = ("(contains(fromJSON('[\"push\",\"schedule\",\"workflow_dispatch\",\"merge_group\"]'), github.event_name) || "
-                 "(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))")
-        kvm = f"vars.KVM_RUNNER == 'on' && {trust}"
-        sel = "fromJSON('[\"self-hosted\",\"onemind-kvm\"]')"
-        # The merge queue's Docker jobs try the merge-queue pool first (MQ_RUNNER, merge_group only, so never a pull
-        # request; founder-approved 2026-12-02, changes/codex-ci-queue-speed.md); the KVM expression after it is unchanged.
-        mq = "(vars.MQ_RUNNER == 'on' && github.event_name == 'merge_group') && fromJSON('[\"self-hosted\",\"onemind-mq\"]') || "
-        mq_x86 = ("(matrix.runner == 'ubuntu-24.04' && vars.MQ_RUNNER == 'on' && github.event_name == 'merge_group') && "
-                  "fromJSON('[\"self-hosted\",\"onemind-mq\"]') || ")
-        # The Mac and DO tails of the moved jobs, unchanged (reviewed in test_local_runner_policy.py and
-        # test_do_runner_policy.py): reached only when KVM_RUNNER is off.
-        same = "(github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)"
-        local = f"(vars.%s == 'on' && {same}) && fromJSON('[\"self-hosted\",\"%s\"]') || 'ubuntu-24.04'"
-        do = f"(vars.DO_RUNNER == 'on' && {same}) && fromJSON('[\"self-hosted\",\"onemind-do\"]') || "
-        want = {
-            ("image.yml", "image"): f"${{{{ (matrix.runner == 'ubuntu-24.04' && {kvm}) && {sel} || matrix.runner }}}}",
-            ("image.yml", "smoke"): f"${{{{ ({kvm}) && {sel} || 'ubuntu-24.04' }}}}",
-            ("image.yml", "cloud"): f"${{{{ ({kvm}) && {sel} || 'ubuntu-24.04' }}}}",
-            ("image.yml", "installer"): f"${{{{ ({kvm}) && {sel} || 'ubuntu-24.04' }}}}",
-            **{k: f"${{{{ ({kvm}) && {sel} || 'ubuntu-24.04' }}}}" for k in MOVED - MQ_FIRST_KVM},
-            ("ci-core.yml", "test-postgresql"): f"${{{{ {mq}({kvm}) && {sel} || 'ubuntu-24.04' }}}}",
-            ("ci.yml", "mqtt-bridge"): f"${{{{ {mq}({kvm}) && {sel} || 'ubuntu-24.04' }}}}",
-            # rauc-build keeps its arm64 leg on GitHub-hosted arm64; only the x86 leg moves.
-            ("ci.yml", "rauc-build"): (f"${{{{ {mq_x86}(matrix.runner == 'ubuntu-24.04' && {kvm}) && {sel} || "
-                                       "matrix.runner }}"),
-            # Linux leg only; the macOS and Windows legs stay GitHub-hosted.
-            ("ci-desktop.yml", "build"): f"${{{{ (matrix.os == 'ubuntu-24.04' && {kvm}) && {sel} || matrix.os }}}}",
-            # Chromium only; WebKit and Firefox stay GitHub-hosted (timing tests failed on the droplets).
-            ("ui-quality.yml", "browsers"): f"${{{{ (matrix.browser == 'chromium' && {kvm}) && {sel} || 'ubuntu-24.04' }}}}",
-            **{k: f"${{{{ {mq}({kvm}) && {sel} || {local % ('LOCAL_RUNNER', 'onemind-local')} }}}}" for k in LOCAL_THEN},
-            **{k: (f"${{{{ {mq}({kvm}) && {sel} || {do}{local % ('LOCAL_RUNNER', 'onemind-local')} }}}}") for k in DO_THEN},
-            ("battery.yml", "battery"): (f"${{{{ (inputs.runner == 'ubuntu-24.04' && github.workflow != 'security-nightly' && "
-                                         f"{kvm}) && {sel} || inputs.runner }}}}"),
-        }
-        # ci-apps gate-kvm: a fixed runner list, with the whole trust expression in its `if` (and the hosted twin
-        # `gate` taking exactly the opposite), so the KVM job and the hosted job can never both run or both skip.
+        # Match the whole expression so a missing guard or a swapped operator fails the test.
+        want = {}
+        for key in MOVED | EXCEPTIONS.keys() | APP_POOL_ROUTES:
+            condition, fallback = EXCEPTIONS.get(key, ("", "'ubuntu-24.04'"))
+            selector = f"({condition} && {GUARD[1:]}" if condition else GUARD
+            if key in APP_POOL_ROUTES:
+                selector = selector.replace(R530_SELECTOR, APP_SELECTOR)
+            if key in TANK_ROUTES:
+                selector = selector.replace(R530_SELECTOR, TANK_SELECTOR)
+            if key == ("battery.yml", "battery"):
+                selector = selector.replace(R530_SELECTOR, BATTERY_SELECTOR)
+            if key[0] in IMAGE_WORKFLOWS:
+                selector = selector.replace(R530_SWITCH, IMAGE_SWITCH, 1)
+            want[key] = f"${{{{ {selector} || {fallback} }}}}"
         got = {(wf, name): without_docs_lane(job["runs-on"]) for wf, _, name, job in kvm_jobs()}
-        apps = yaml.safe_load((WF / "ci-apps.yml").read_text())["jobs"]
-        self.assertEqual(got.pop(("ci-apps.yml", "gate-kvm")), ["self-hosted", "onemind-kvm"])
-        self.assertTrue(apps["gate-kvm"]["if"].endswith(f"&& ({kvm}) }}}}"), apps["gate-kvm"]["if"])
-        self.assertTrue(apps["gate"]["if"].endswith(f"&& !({kvm}) }}}}"), apps["gate"]["if"])
-        self.assertEqual(apps["gate"]["runs-on"], "ubuntu-24.04")
         self.assertEqual(got, want)
+
+        # The hosted gate takes the plan's hosted list; gate-kvm takes only the R530 list, under the same guard the plan
+        # used to split it (test_ci_apps_plan.R530Split runs the split itself).
+        apps = yaml.safe_load((WF / "ci-apps.yml").read_text())["jobs"]
+        guard = GUARD.rsplit(" && fromJSON", 1)[0]
+        draft = "!github.event.pull_request.draft"
+        self.assertEqual(apps["gate-kvm"]["if"], f"${{{{ {draft} && (needs.plan.outputs.apps_r530 != '[]') && {guard} }}}}")
+        self.assertEqual(apps["gate"]["if"], f"${{{{ {draft} && (needs.plan.outputs.apps != '[]') }}}}")
+        split = next(st for st in apps["plan"]["steps"] if st.get("id") == "changed")
+        self.assertEqual(split["env"]["R530_OK"], f"${{{{ {guard} }}}}")
+        for name in ("validate", "plan", "gate"):
+            self.assertEqual(apps[name]["runs-on"], HOSTED, name)
+
+    def test_only_r530_app_jobs_opt_into_the_shared_pool(self):
+        routes = {(wf, name): job.get("runs-on") for wf, doc in workflows() for name, job in doc["jobs"].items()}
+        self.assertEqual({key for key, route in routes.items() if APP_LABEL in str(route)}, APP_POOL_ROUTES)
+        queue_ref = "refs/heads/gh-readonly-queue/main/pr-1"
+        for pool in ({}, {"R530_APP_POOL": "off"}, {"R530_APP_POOL": "on"}):
+            variables = {**EVERY_VAR_ON, **pool}
+            expected = [*R530, APP_LABEL] if pool.get("R530_APP_POOL") == "on" else R530
+            for name in APP_POOL_JOBS:
+                route = routes["ci-apps.yml", name]
+                # These event types can overlap and must all ask for the same runner labels.
+                for event in ("schedule", "workflow_dispatch", "merge_group", "pull_request"):
+                    with self.subTest(pool=pool, job=name, event=event):
+                        ref = queue_ref if event == "merge_group" else None
+                        self.assertEqual(evaluate(route, event, variables=variables, ref=ref), expected)
+                self.assertEqual(evaluate(route, "pull_request", fork=True, variables=variables), HOSTED)
+                self.assertEqual(evaluate(route, "pull_request", variables=variables, sha="b" * 40), HOSTED)
+                self.assertEqual(evaluate(route, "merge_group", variables=variables, sha="b" * 40,
+                                          ref=queue_ref), HOSTED)
+                self.assertEqual(evaluate(route, "schedule", variables=pool), HOSTED)
+
+    def test_only_the_big_file_jobs_ask_for_the_tank_pool(self):
+        routes = {(wf, name): job.get("runs-on") for wf, doc in workflows() for name, job in doc["jobs"].items()}
+        self.assertEqual({key for key, route in routes.items() if TANK_LABEL in str(route)},
+                         TANK_ROUTES | {("battery.yml", "battery")})
+        for key in TANK_ROUTES:
+            with self.subTest(job=key):
+                route = routes[key]
+                for event in ("push", "schedule", "workflow_dispatch"):
+                    self.assertEqual(evaluate(route, event, variables=EVERY_VAR_ON), TANK)
+                # The hosted fallback is unchanged: switch off, fork, or a SHA not on the train list.
+                self.assertEqual(evaluate(route, "workflow_dispatch", variables={}), HOSTED)
+                self.assertEqual(evaluate(route, "workflow_dispatch", variables={**EVERY_VAR_ON, "R530_RUNNER": "off"}),
+                                 HOSTED)
+                self.assertEqual(evaluate(route, "pull_request", fork=True, variables=EVERY_VAR_ON), HOSTED)
+                self.assertEqual(evaluate(route, "pull_request", variables=EVERY_VAR_ON, sha="b" * 40), HOSTED)
+        # The light image.yml jobs keep the plain label.
+        for name in ("scope", "build-rootfs", "installer"):
+            self.assertEqual(evaluate(routes["image.yml", name], "workflow_dispatch", variables=EVERY_VAR_ON), R530)
+        self.assertEqual(evaluate(routes["image.yml", "image"], "workflow_dispatch", variables=EVERY_VAR_ON,
+                                  matrix={"runner": HOSTED}), R530)
+        battery = routes["battery.yml", "battery"]
+        x86 = {"runner": HOSTED}
+        self.assertEqual(evaluate(battery, "workflow_dispatch", variables=EVERY_VAR_ON, workflow="image",
+                                  inputs={**x86, "built_once": "a" * 64}), TANK)
+        self.assertEqual(evaluate(battery, "schedule", variables=EVERY_VAR_ON, workflow="nightly", inputs=x86), R530)
+        self.assertEqual(evaluate(battery, "workflow_dispatch", variables={}, workflow="image",
+                                  inputs={**x86, "built_once": "a" * 64}), HOSTED)
+        self.assertEqual(evaluate(battery, "workflow_dispatch", variables=EVERY_VAR_ON, workflow="image",
+                                  inputs={"runner": "ubuntu-24.04-arm", "built_once": "a" * 64}), "ubuntu-24.04-arm")
 
     def test_gate_kvm_is_the_hosted_gate_without_its_secret(self):
         apps = yaml.safe_load((WF / "ci-apps.yml").read_text())["jobs"]
@@ -142,18 +195,18 @@ class KvmRunnerPolicy(unittest.TestCase):
         core = [s for s in kvm["steps"] if "k3d-gate" not in s.get("run", "")]
         self.assertEqual(core, steps)
         self.assertEqual(kvm["strategy"]["max-parallel"], 48)
-        self.assertEqual(hosted["strategy"]["max-parallel"], 4)
-        self.assertEqual(kvm["strategy"]["matrix"], hosted["strategy"]["matrix"])
+        self.assertEqual(hosted["strategy"]["max-parallel"], 8)
+        self.assertEqual(hosted["strategy"]["matrix"], {"app": "${{ fromJSON(needs.plan.outputs.apps) }}"})
+        self.assertEqual(kvm["strategy"]["matrix"], {"app": "${{ fromJSON(needs.plan.outputs.apps_r530) }}"})
         self.assertEqual(kvm["needs"], hosted["needs"])
 
     def test_every_self_hosted_job_is_a_reviewed_one(self):
-        # Runners carry only self-hosted + their own label, but a job asking for [self-hosted] alone
-        # would still match; every self-hosted job must be one this test or CI-10/CI-13 (test_local_runner_policy.py) reviews.
         for wf, d in workflows():
             for name, job in d["jobs"].items():
                 ro = str(job.get("runs-on", ""))
+                self.assertNotRegex(ro, r"onemind-(?:kvm|do|local|mq|gate)\b", f"{wf}:{name}")
                 if "self-hosted" in ro:
-                    self.assertTrue(LABEL in ro or "onemind-local" in ro or "onemind-gate" in ro, f"{wf}:{name} asks for an unreviewed self-hosted runner")
+                    self.assertIn(LABEL, ro, f"{wf}:{name} asks for an unreviewed self-hosted runner")
 
     def test_no_job_that_can_pick_it_can_read_a_secret(self):
         for wf, d, name, job in kvm_jobs():
@@ -185,8 +238,47 @@ class KvmRunnerPolicy(unittest.TestCase):
         for wf, _, name, _ in kvm_jobs():
             self.assertNotIn(wf, {"release.yml", "security-nightly.yml", "catalogue-publish.yml", "changes-collect.yml"})
         battery = yaml.safe_load((WF / "battery.yml").read_text())["jobs"]["battery"]["runs-on"]
-        self.assertIn("github.workflow != 'security-nightly'", battery)
+        self.assertEqual(evaluate(battery, "schedule", variables=EVERY_VAR_ON,
+                                  workflow="security-nightly", inputs={"runner": HOSTED}), HOSTED)
+        self.assertEqual(evaluate(battery, "schedule", variables=EVERY_VAR_ON,
+                                  workflow="nightly", inputs={"runner": HOSTED}), R530)
         self.assertEqual(yaml.safe_load((WF / "security-nightly.yml").read_text())["name"], "security-nightly")
+
+
+class ImageHosted(unittest.TestCase):
+    """Without R530_IMAGE every image and battery job runs GitHub-hosted, whatever the other switches say."""
+
+    def test_image_and_battery_stay_hosted_without_the_image_switch(self):
+        off = {k: v for k, v in EVERY_VAR_ON.items() if k != "R530_IMAGE"}
+        cases = [("push", {}), ("schedule", {}), ("workflow_dispatch", {}),
+                 ("workflow_dispatch", {"ref": "refs/heads/train/ci"}), ("pull_request", {})]
+        image = yaml.safe_load((WF / "image.yml").read_text())["jobs"]
+        battery = yaml.safe_load((WF / "battery.yml").read_text())["jobs"]["battery"]["runs-on"]
+        routed = [name for name, job in image.items() if LABEL in str(job.get("runs-on", ""))]
+        self.assertEqual(len(routed), 9)
+        for event, ctx in cases:
+            for name in routed:
+                with self.subTest(job=name, event=event, ctx=ctx):
+                    self.assertEqual(evaluate(image[name]["runs-on"], event, variables=off, matrix={"runner": HOSTED},
+                                              **ctx), HOSTED)
+                    self.assertEqual(evaluate(image[name]["runs-on"], event, variables={**off, "R530_IMAGE": "off"},
+                                              matrix={"runner": HOSTED}, **ctx), HOSTED)
+            for workflow in ("image", "nightly"):
+                self.assertEqual(evaluate(battery, event, variables=off, workflow=workflow,
+                                          inputs={"runner": HOSTED, "built_once": "a" * 64}, **ctx), HOSTED)
+
+    def test_the_cap_follows_the_route(self):
+        # The R530 CAP's max-parallel limits hold on the R530 route only; scope (same runs-on as the heavy jobs)
+        # reports its own runner, and hosted runs start every leg at once.
+        image = yaml.safe_load((WF / "image.yml").read_text())["jobs"]
+        self.assertEqual(image["scope"]["outputs"]["r530"],
+                         "${{ runner.environment == 'self-hosted' && 'true' || 'false' }}")
+        self.assertEqual(image["scope"]["runs-on"], image["build-rootfs"]["runs-on"])
+        for name, r530, hosted in (("smoke", 2, 4), ("battery", 1, 3), ("battery-secureboot", 1, 3)):
+            with self.subTest(job=name):
+                self.assertIn("scope", image[name]["needs"])
+                self.assertEqual(image[name]["strategy"]["max-parallel"],
+                                 f"${{{{ needs.scope.outputs.r530 == 'true' && {r530} || {hosted} }}}}")
 
 
 class Kit(unittest.TestCase):

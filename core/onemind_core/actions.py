@@ -665,7 +665,7 @@ class ActionService:
         self.agent_key_join: Callable[[str, str, object, dict], None] | None = None
         self.agent_key_leave: Callable[[str], None] | None = None
         # Gateway permissions PR 8: decide() on every filing path (permissions/engine.py), set by
-        # routers/permissions.py. Without it the older checks below still hold on their own.
+        # routers/permissions.py. Without it no rule approves anything: every request waits for a person.
         self.permissions: Any = None
         self.handlers: dict[str, ActionHandler] = {}
         # How a background feature action's run() is started after approval; tests make it synchronous.
@@ -1040,7 +1040,8 @@ class ActionService:
         """File an app.configure whose params list secret changes (routers/secrets.py, owner only).
 
         POST /v1/actions and the MCP tool cannot carry these params (ActionParams forbids them),
-        and this path is never offered to a standing approval: only a person approves it.
+        and this path is never offered to a standing approval: only a person approves it. A deny rule
+        covers it like any other request (_gate).
         """
         data = {"type": "app.configure", "params": params, "idempotency_key": idempotency_key}
         return self._audited(
@@ -1053,13 +1054,13 @@ class ActionService:
     ) -> tuple[dict, bool]:
         if not principal.is_owner:
             raise self._deny(principal, "request app.configure with secrets")
+
+        def same(stored: Action) -> bool:
+            return stored.type == "app.configure" and stored.params == params and stored.is_from(principal)
+
         existing = self.repo.get_by_idempotency_key(idempotency_key)
         if existing is not None:
-            same = (
-                existing.type == "app.configure" and existing.params == params
-                and existing.requested_by.get("id") == principal.id and existing.expires_at == utc(expires_at)
-            )
-            if not same:
+            if not same(existing) or existing.expires_at != utc(expires_at):
                 raise ApiError(409, "conflict", "idempotency_key was already used for a different request")
             return self.expire_if_due(existing).to_json(), False
         now = self.clock()
@@ -1072,13 +1073,16 @@ class ActionService:
             raise ApiError(404, "not_found", problem or "unknown app")
         if problem:
             raise ApiError(409, "stale_precondition", problem)
+        self._gate({"id": principal.id, "kind": principal.kind}, "app.configure", params, lc.TYPES["app.configure"].risk)
         action = Action(
             id=new_action_id(), type="app.configure", params=params, state="requested",
             requested_by={"id": principal.id, "kind": principal.kind}, idempotency_key=idempotency_key,
             created_at=now, updated_at=now, expires_at=expires, risk=lc.TYPES["app.configure"].risk,
         )
         stored, created = self.repo.create(action)
-        if not created:  # lost an insert race on the same idempotency key
+        if not created:  # lost an insert race on the same key; two equal taps may differ in their default expiry
+            if not same(stored):
+                raise ApiError(409, "conflict", "idempotency_key was already used for a different request")
             return self.expire_if_due(stored).to_json(), False
         self.audit.append(
             "action.requested", principal.as_dict(), stored.id,
@@ -1277,17 +1281,17 @@ class ActionService:
         """
         if not self.standing_approvals or _never_by_policy(a):
             return None
-        if self.permissions is not None:
-            try:
-                decision = self.permissions.filed(a)
-            except Exception:  # a broken engine never approves
-                log.exception("permission decision failed")
-                return None
-            if decision.outcome != "approve":
-                return None
-            step = {"permission": {"step": decision.step, "reason": decision.reason}}
-        else:
-            step = {}
+        if self.permissions is None:  # a missing engine never approves either
+            log.error("no permission engine is attached: action %s waits for a person", a.id)
+            return None
+        try:
+            decision = self.permissions.filed(a)
+        except Exception:  # a broken engine never approves
+            log.exception("permission decision failed")
+            return None
+        if decision.outcome != "approve":
+            return None
+        step = {"permission": {"step": decision.step, "reason": decision.reason}}
         tainted = plan_taint(a.plan) is not None
         # AIG-04: a requester that read third-party text waits for a person, unless the owner accepted the
         # injection risk for exactly this type on a live rule (D-028; taint.ACCEPTABLE_RISK_TYPES, checked again below).
@@ -1331,6 +1335,7 @@ class ActionService:
     def _gate(self, requested_by: dict, action_type: str, params: dict, risk: str | None, *,
               physical: bool = False, plan: dict | None = None) -> None:
         """Gateway permissions PR 8: refuse before anything is filed when decide() says so (deny first).
+        Without an engine nothing is refused here; the request is filed and waits for a person (_standing_approve).
 
         scope_ok is left at its default (True): the route's scope check already ran before this
         handler, so decide() step 4 cannot fire from here (see Facts.scope_ok)."""
@@ -1404,7 +1409,7 @@ class ActionService:
         same = (
             existing.type == req.type
             and existing.params == params
-            and existing.requested_by.get("id") == principal.id
+            and existing.is_from(principal)
             and existing.expires_at == utc(req.expires_at)
         )
         if not same:
@@ -2103,7 +2108,7 @@ class ActionService:
             raise self._deny(principal, f"request physical action {action_type}")
         existing = self.repo.get_by_idempotency_key(idempotency_key)
         if existing is not None:
-            if existing.type != action_type or existing.params != params or existing.requested_by.get("id") != principal.id:
+            if existing.type != action_type or existing.params != params or not existing.is_from(principal):
                 raise ApiError(409, "conflict", "idempotency_key was already used for a different request")
             return self.expire_if_due(existing).to_json(), False
         if pending_cap:
@@ -2149,7 +2154,7 @@ class ActionService:
         stored, created = self.repo.create(action)
         if not created:
             if (stored.type != action_type or stored.params != params
-                    or stored.requested_by.get("id") != principal.id):
+                    or not stored.is_from(principal)):
                 raise ApiError(409, "conflict", "idempotency_key was already used for a different request")
             return self.expire_if_due(stored).to_json(), False
         self.audit.append("action.requested", principal.as_dict(), stored.id, {

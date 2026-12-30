@@ -40,6 +40,13 @@ class SupplyDepotTests(unittest.TestCase):
     def test_libretranslate_model_licence_is_unverified(self):
         self.assertIn("UNVERIFIED", (ROOT / "apps/libretranslate/README.md").read_text())
 
+    def test_archivebox_never_submits_urls_to_archive_org(self):
+        # Upstream's default sends every archived URL to the Internet Archive; the box keeps it local.
+        deploy = yaml.safe_load((ROOT / "apps/archivebox/manifests/deployment.yaml").read_text())
+        container = deploy["spec"]["template"]["spec"]["containers"][0]
+        env = {e["name"]: e.get("value") for e in container.get("env", [])}
+        self.assertEqual(env.get("ARCHIVEDOTORG_ENABLED"), "False")
+
     def test_hygiene_allowlist_has_no_conflict_markers(self):
         text = (ROOT / "scripts/hygiene-allow.tsv").read_text()
         for marker in ("<<<<<<<", "=======\n", ">>>>>>>"):

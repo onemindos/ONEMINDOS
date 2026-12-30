@@ -236,5 +236,80 @@ class Menu(unittest.TestCase):
         self.assertIn("already running", text)
 
 
+
+class AfterMarkerWaitsForTheWholeLine(unittest.TestCase):
+    """test/qemu/installer.py AFTER: I5 read 'source=es' when the serial line was cut mid-read (run 50307334148)."""
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util, threading
+        spec = importlib.util.spec_from_file_location("qemu_installer", os.path.join(ROOT, "test", "qemu", "installer.py"))
+        cls.qi = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.qi)
+        cls.threading = threading
+
+    def vm(self, buf):
+        class Proc:
+            returncode = None
+            def poll(self):
+                return None
+        vm = self.qi.battery.VM.__new__(self.qi.battery.VM)
+        vm.buf, vm.pos, vm.lock, vm.proc = buf, 0, self.threading.Lock(), Proc()
+        vm.failfast, vm._watch = False, None
+        return vm
+
+    def test_partial_firstboot_line_does_not_match(self):
+        vm = self.vm("boot noise\r\nONEMIND-FIRSTBOOT: configured role=hub source=es")
+        with self.assertRaises(TimeoutError):
+            vm.expect(self.qi.AFTER, 0.3)
+
+    def test_whole_firstboot_line_matches_without_its_line_end(self):
+        for end in ("\n", "\r\n"):
+            vm = self.vm("boot noise\r\nONEMIND-FIRSTBOOT: configured role=hub source=esp extra=1" + end)
+            first = vm.expect(self.qi.AFTER, 1).group(0)
+            self.assertEqual(first, "ONEMIND-FIRSTBOOT: configured role=hub source=esp extra=1")
+            self.assertTrue(first.startswith("ONEMIND-FIRSTBOOT: configured role=hub source=esp"))   # the I5 check
+
+    def test_line_completed_later_matches_in_full(self):
+        vm = self.vm("ONEMIND-FIRSTBOOT: configured role=hub source=es")
+        def finish():
+            import time
+            time.sleep(0.3)
+            with vm.lock:
+                vm.buf += "p\r\n"
+        t = self.threading.Thread(target=finish, daemon=True); t.start()
+        self.assertEqual(vm.expect(self.qi.AFTER, 5).group(0), "ONEMIND-FIRSTBOOT: configured role=hub source=esp")
+        t.join()
+
+    def test_installer_ready_still_takes_the_restart_path(self):
+        for buf in ("ONEMIND-INSTALLER: ready", "ONEMIND-INSTALLER: ready disks=2\r\n"):
+            first = self.vm(buf).expect(self.qi.AFTER, 1).group(0)
+            self.assertEqual(first, "ONEMIND-INSTALLER: ready")
+            self.assertTrue(first.startswith("ONEMIND-INSTALLER"))
+
+
+    def test_partial_done_line_does_not_match(self):
+        # image schedule run 50321279744 (job 155224793118): I3 read "role=hu" and failed with a matching sha
+        vm = self.vm("ONEMIND-INSTALLER: verified sha256=" + "a" * 64 + " bytes=34359738368\r\n"
+                     "ONEMIND-INSTALLER: done target=/dev/nvme0n1 role=hu")
+        self.assertEqual(vm.expect(self.qi.VERIFIED, 1).group(2), "34359738368")
+        with self.assertRaises(TimeoutError):
+            vm.expect(self.qi.DONE, 0.3)
+
+    def test_whole_done_line_matches_without_its_line_end(self):
+        for end in ("\n", "\r\n"):
+            done = self.vm("ONEMIND-INSTALLER: done target=/dev/nvme0n1 role=hub name=box" + end).expect(self.qi.DONE, 1)
+            self.assertEqual(done.group(0), "ONEMIND-INSTALLER: done target=/dev/nvme0n1 role=hub name=box")
+            self.assertEqual(done.group(2), "hub")
+            self.assertIn("role=hub", done.group(0))   # the I3 check
+
+    def test_partial_numbers_do_not_match(self):
+        with self.assertRaises(TimeoutError):
+            self.vm("ONEMIND-INSTALLER: verified sha256=" + "b" * 64 + " bytes=3435").expect(self.qi.VERIFIED, 0.3)
+        with self.assertRaises(TimeoutError):
+            self.vm("ONEMIND-INSTALLER: ready disks=1").expect(self.qi.READY, 0.3)
+        self.assertEqual(self.vm("ONEMIND-INSTALLER: ready disks=12\r\n").expect(self.qi.READY, 1).group(1), "12")
+
+
 if __name__ == "__main__":
     unittest.main()

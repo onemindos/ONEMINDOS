@@ -31,6 +31,7 @@ from .store import FeatureSchema
 SCHEMA = FeatureSchema("stop")
 log = logging.getLogger(__name__)
 MINUTES = {"15m": 15, "1h": 60}
+SCOPED_CATEGORIES = {"app": ("apps", "apps"), "machine": ("machines", "virtual machines")}
 
 
 class StopRow(Base):
@@ -77,14 +78,31 @@ class StopService:
         return row.expires_at is None or utc(row.expires_at) > self.gw.clock()
 
     @staticmethod
+    def _marker(row: StopRow) -> dict | None:
+        """The exact target is private metadata on an old-reader-compatible warning."""
+        first = row.targets[0] if row.targets else None
+        if not isinstance(first, dict) or first.get("kind") != "scope":
+            return None
+        exact = first.get("exact")
+        if not isinstance(exact, dict) or exact.get("kind") not in ("app", "machine") or not isinstance(exact.get("id"), str):
+            return None
+        category, _ = SCOPED_CATEGORIES[exact["kind"]]
+        return first if row.request["scope"] == {"kind": "category", "id": category} else None
+
+    def _effective_scope(self, row: StopRow) -> dict:
+        marker = self._marker(row)
+        return marker["exact"] if marker is not None else row.request["scope"]
+
+    @staticmethod
     def _agent_matches(scope: dict, agent_id: str | None) -> bool:
         return (scope["kind"] == "everything" or scope == {"kind": "category", "id": "agents"}
                 or (agent_id is not None and scope == {"kind": "started_by", "id": agent_id}))
 
     def agent_held(self, agent_id: str | None) -> bool:
         # Stop everything cuts the agents off the bus until the owner resumes (D-029).
-        return any(self._agent_matches(row.request["scope"], agent_id)
-                   and (row.request["scope"]["kind"] == "everything" or self._timed_hold(row)) for row in self.live())
+        scopes = ((row, self._effective_scope(row)) for row in self.live())
+        return any(self._agent_matches(scope, agent_id) and (scope["kind"] == "everything" or self._timed_hold(row))
+                   for row, scope in scopes)
 
     def _action_matches(self, scope: dict, action: Action) -> bool:
         kind, ident = scope["kind"], scope["id"]
@@ -96,6 +114,10 @@ class StopService:
             return action.params.get("node_id") == ident
         if kind == "place":
             return ident in (action.params.get("place_id"), action.params.get("area_id"))
+        if kind == "app":
+            return action.type.startswith("app.") and action.params.get("app_id") == ident
+        if kind == "machine":
+            return action.type.startswith("machine.") and ident in self._machine_names(action)
         return (ident == "actions" or (ident == "agents" and is_agent(action.requested_by))
                 or (ident == "apps" and action.type.startswith("app."))
                 or (ident == "machines" and action.type.startswith("machine."))
@@ -103,7 +125,7 @@ class StopService:
 
     def action_held(self, action: Action) -> bool:
         for row in self.live():
-            scope = row.request["scope"]
+            scope = self._effective_scope(row)
             if self._action_matches(scope, action) and (self._timed_hold(row) or
                     (scope["kind"] == "everything" and is_agent(action.requested_by))):
                 return True
@@ -116,10 +138,14 @@ class StopService:
         return False
 
     def view(self, row: StopRow) -> dict:
-        return {"id": row.id, **row.request, "created_at": iso(row.created_at), "expires_at": iso(row.expires_at),
-                "resumed_at": iso(row.resumed_at), "targets": row.targets if row.targets is not None else [
-                    target("scope", row.id, False, "Stop has no completed confirmation record")],
-                "active": row.resumed_at is None and (self._timed_hold(row) or row.request["scope"]["kind"] == "everything"
+        scope = self._effective_scope(row)
+        marker = self._marker(row)
+        targets = row.targets[1:] if marker is not None else row.targets
+        if targets is None or (marker is not None and not targets):
+            targets = [target("scope", row.id, False, "Stop has no completed confirmation record")]
+        return {"id": row.id, **row.request, "scope": scope, "created_at": iso(row.created_at),
+                "expires_at": iso(row.expires_at), "resumed_at": iso(row.resumed_at), "targets": targets,
+                "active": row.resumed_at is None and (self._timed_hold(row) or scope["kind"] == "everything"
                                                        or bool(row.app_recovery or row.machine_recovery))}
 
     def listing(self) -> list[dict]:
@@ -295,27 +321,59 @@ class StopService:
             with self.gw.db.session.begin() as s:
                 replay = s.scalar(select(StopRow).where(StopRow.key == key))
                 if replay is not None:
-                    if replay.request != data or replay.owner_id != p.id:
+                    if {**replay.request, "scope": self._effective_scope(replay)} != data or replay.owner_id != p.id:
                         raise ApiError(409, "conflict", "That Idempotency-Key already names another Stop")
                     return self.view(replay)
+                self._require_target(data["scope"])
                 now, minutes = self.gw.clock(), MINUTES.get(data["duration"])
-                row = StopRow(id=new_id("stop"), key=key, owner_id=p.id, request=data, created_at=now,
+                stored, targets = self._stored_request(data)
+                row = StopRow(id=new_id("stop"), key=key, owner_id=p.id, request=stored, created_at=now,
                               expires_at=now + timedelta(minutes=minutes) if minutes is not None else None,
-                              resumed_at=None, targets=None, app_recovery=None)
+                              resumed_at=None, targets=targets, app_recovery=None)
                 s.add(row)
                 stop_id = row.id
             results = self._apply(p, ctx, data, stop_id)
             with self.gw.db.session.begin() as s:
                 row = s.get(StopRow, stop_id)
-                row.targets = results
+                marker = self._marker(row)
+                row.targets = [marker, *results] if marker is not None else results
                 out = self.view(row)
             self._emit(p, out, "applied")
             return out
 
     @staticmethod
+    def _stored_request(data: dict) -> tuple[dict, list[dict] | None]:
+        scope = data["scope"]
+        if scope["kind"] not in SCOPED_CATEGORIES:
+            return data, None
+        category, label = SCOPED_CATEGORIES[scope["kind"]]
+        marker = target("scope", f"other {label}", False, f"Only {scope['id']} was stopped. Other {label} keep running.")
+        return {**data, "scope": {"kind": "category", "id": category}}, [{**marker, "exact": scope}]
+
+    @staticmethod
     def _stops_category(data: dict, category: str) -> bool:
         scope = data["scope"]
         return scope == {"kind": "category", "id": category} or (scope["kind"] == "everything" and data["level"] != "pause")
+
+    def _require_target(self, scope: dict) -> None:
+        kind, ident = scope["kind"], scope["id"]
+        if kind == "app":
+            state = self.gw.repo.get_app_state(ident)
+            if state is None or state.status == "not_installed":
+                raise ApiError(404, "not_found", "No installed app with that ID")
+        if kind == "machine" and self.app.state.machines.repo.get(ident) is None:
+            raise ApiError(404, "not_found", "No managed virtual machine with that name")
+
+    def _covers(self, row: StopRow, kind: str, name: str) -> bool:
+        scope = self._effective_scope(row)
+        return scope == {"kind": kind, "id": name} or self._stops_category(
+            {**row.request, "scope": scope}, SCOPED_CATEGORIES[kind][0]
+        )
+
+    def _holds_target(self, row: StopRow, kind: str, name: str) -> bool:
+        return self._covers(row, kind, name) and (
+            self._timed_hold(row) or self._effective_scope(row)["kind"] == "everything"
+        )
 
     def _stop_app(self, stop_id: str, name: str) -> dict:
         if self.apps is None:
@@ -351,9 +409,8 @@ class StopService:
     def _resume_machines(self, row: StopRow, others: list[StopRow]) -> None:
         for item in row.machine_recovery or []:
             key = item["name"], item["uid"]
-            hold = next((other for other in others if self._stops_category(other.request, "machines")
-                         and (self._timed_hold(other) or any((i["name"], i["uid"]) == key
-                              for i in other.machine_recovery or []))), None)
+            hold = next((other for other in others if self._holds_target(other, "machine", item["name"])
+                         or any((i["name"], i["uid"]) == key for i in other.machine_recovery or [])), None)
             if hold is not None:
                 plans = {(i["name"], i["uid"]): i for i in hold.machine_recovery or []}
                 if not (plans.get(key) or {}).get("transition"):
@@ -362,6 +419,24 @@ class StopService:
             elif self.machines is None or not self.machines.resume(item):
                 raise ApiError(409, "conflict", "KubeVirt did not confirm machine recovery. This Stop remains active.")
         row.machine_recovery = None
+
+    def _resume_apps(self, row: StopRow, others: list[StopRow]) -> None:
+        for item in row.app_recovery or []:
+            key = self._app_workload(item)
+            hold = next((other for other in others if self._holds_target(other, "app", item["app"])
+                         or any(self._app_workload(plan) == key for plan in other.app_recovery or [])), None)
+            if hold is not None:
+                plans = {self._app_workload(plan): plan for plan in hold.app_recovery or []}
+                if key not in plans or row.created_at <= hold.created_at:
+                    plans[key] = item
+                hold.app_recovery = list(plans.values())
+            elif self.apps is None or not self.apps.resume(item):
+                raise ApiError(409, "conflict", "Kubernetes did not confirm app recovery. This Stop remains active.")
+        row.app_recovery = None
+
+    @staticmethod
+    def _app_workload(item: dict) -> tuple[str, str, str, str]:
+        return item["app"], item["kind"], item["name"], item["uid"]
 
     def _apply(self, p: Principal, ctx, data: dict, stop_id: str) -> list[dict]:
         scope, level = data["scope"], data["level"]
@@ -383,10 +458,18 @@ class StopService:
         if self._stops_category(data, "apps"):
             apps = self.gw.repo.list_app_states()
             results.extend(self._stop_app(stop_id, name) for name, state in apps.items() if state.status == "installed")
-        if self._stops_category(data, "machines"):
+        elif kind == "app":
+            busy = any(self._action_matches(scope, action)
+                       for action in self.gw.repo.list(states={"accepted", "dispatched"}))
+            outcome = self._stop_app(stop_id, ident)
+            if busy and outcome["status"] == "confirmed":
+                outcome = target("app", ident, False, "Switched off, but an app action is still running and can start it again.")
+            results.append(outcome)
+        if self._stops_category(data, "machines") or kind == "machine":
             busy = {name for action in self.gw.repo.list(states={"accepted", "dispatched"})
                     if action.type.startswith("machine.") for name in self._machine_names(action)}
-            results.extend(self._stop_machine(stop_id, machine["name"], busy) for machine in self.app.state.machines.repo.all())
+            names = [ident] if kind == "machine" else [machine["name"] for machine in self.app.state.machines.repo.all()]
+            results.extend(self._stop_machine(stop_id, name, busy) for name in names)
         elif kind == "node":
             results.extend(target("machine", machine["name"], False, "Live machine placement on this node was not verified")
                            for machine in self.app.state.machines.repo.all() if machine["node_id"] == ident)
@@ -410,19 +493,7 @@ class StopService:
                 if row.resumed_at is not None:
                     return self.view(row)
                 other_holds = list(s.scalars(select(StopRow).where(StopRow.id != id, StopRow.resumed_at.is_(None))))
-                if row.app_recovery:
-                    other = next((r for r in other_holds
-                                  if self._stops_category(r.request, "apps") and (self._timed_hold(r) or r.app_recovery)), None)
-                    if other is not None:
-                        # Keep the original replica counts with the remaining hold.
-                        older, newer = row.app_recovery, other.app_recovery or []
-                        if row.created_at > other.created_at:
-                            older, newer = newer, older
-                        plans = {(i["app"], i["kind"], i["name"], i["uid"]): i for i in [*newer, *older]}
-                        other.app_recovery = list(plans.values())
-                    elif self.apps is None or not all(self.apps.resume(item) for item in row.app_recovery):
-                        raise ApiError(409, "conflict", "Kubernetes did not confirm app recovery. This Stop remains active.")
-                    row.app_recovery = None
+                self._resume_apps(row, other_holds)
                 self._resume_machines(row, other_holds)
                 row.resumed_at = self.gw.clock()
                 out = self.view(row)
@@ -436,8 +507,11 @@ class StopService:
     def physical_held(self) -> bool:
         """A live Stop of everything or of physical things: the machines' stop note counts it as the
         motion lockout (D-029 N7). A timed Stop counts until it ends; Stop everything until resumed."""
-        return any((row.request["scope"]["kind"] == "everything" or row.request["scope"] == {"kind": "category", "id": "physical"})
-                   and (row.request["scope"]["kind"] == "everything" or self._timed_hold(row)) for row in self.live())
+        for row in self.live():
+            scope = self._effective_scope(row)
+            if scope["kind"] == "everything" or (scope == {"kind": "category", "id": "physical"} and self._timed_hold(row)):
+                return True
+        return False
 
     def _emit(self, p: Principal, result: dict, phase: str) -> None:
         for listener in list(self.listeners):

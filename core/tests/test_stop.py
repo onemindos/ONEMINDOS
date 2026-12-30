@@ -8,6 +8,7 @@ import socket
 import subprocess
 import time
 from dataclasses import replace
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -16,13 +17,16 @@ from nats.errors import Error as NatsError
 
 from conftest import ADULT, AGENT, OWNER, action_body, make_client
 from onemind_core.app import create_app
+from onemind_core.auth import Principal
 from onemind_core.backups.kube import Kube
 from onemind_core.bus import SeedClient
 from onemind_core.machines.store import MachineRow
 from onemind_core.natsconf import new_user_key
 from onemind_core.netconf import FabricSettings
+from onemind_core.stop import StopRow
 from onemind_core.stop_apps import AppStop
 from onemind_core.stop_machines import MachineStop
+from stop_rollback_support import older_view
 from test_agents_nats import PUB_A, PUB_B, accounts, hs, kube, nc, net_settings  # noqa: F401
 from test_identity import LOCAL_PEER, csrf, id_settings, setup_owner
 from test_physical_actions import _file, pump  # noqa: F401
@@ -202,6 +206,172 @@ def test_machine_stop_verifies_pause_and_overlapping_holds_leave_recovery_to_own
     assert next(s for s in client.get(PATH, headers=OWNER).json() if s["id"] == second["id"])["active"]
     assert resume(client, second["id"]).json()["active"] is False
     assert machine_vmi.requests == ["pause", "unpause"]
+
+
+@pytest.fixture
+def scoped_apps(client, clock):
+    class AppAdapter:
+        def __init__(self):
+            self.replicas = {"whoami": 2, "uptime-kuma": 1}
+            self.requests = []
+
+        def freeze(self, name, checkpoint):
+            replicas = self.replicas[name]
+            if replicas:
+                checkpoint([{"app": name, "uid": name, "kind": "deployment", "name": "service", "replicas": replicas}])
+            self.replicas[name] = 0
+            self.requests.append(("freeze", name))
+            return True, "Synthetic adapter confirmed zero replicas"
+
+        def resume(self, plan):
+            self.replicas[plan["app"]] = plan["replicas"]
+            self.requests.append(("resume", plan["app"]))
+            return True
+
+    state = client.app.state
+    adapter = state.stop.apps = AppAdapter()
+    for name in adapter.replicas:
+        state.gateway.repo.set_app_state(name, "installed", clock.now)
+    return adapter
+
+
+def assert_old_scoped_row(client, clock, stop_id, kind, name, category, label, *, active):
+    with client.app.state.gateway.db.session() as session:
+        row = session.get(StopRow, stop_id)
+        old = older_view(row, clock())
+        assert row.targets[0] == {
+            "kind": "scope", "id": f"other {label}", "status": "unconfirmed",
+            "detail": f"Only {name} was stopped. Other {label} keep running.",
+            "exact": {"kind": kind, "id": name},
+        }
+    assert old.scope.model_dump() == {"kind": "category", "id": category}
+    assert old.active is active
+    assert old.targets[0].id == f"other {label}" and old.targets[0].status == "unconfirmed"
+    assert "exact" not in old.targets[0].model_dump()
+    sibling = SimpleNamespace(type="app.restart" if kind == "app" else "machine.start",
+                              params={"app_id": "sibling"} if kind == "app" else {"name": "sibling"})
+    stop = client.app.state.stop
+    assert stop._action_matches(old.scope.model_dump(), sibling)
+    assert not stop._action_matches({"kind": kind, "id": name}, sibling)
+    return old
+
+
+def test_stop_one_app_transfers_only_its_recovery_from_a_broader_hold(client, clock, scoped_apps):
+    adapter = scoped_apps
+    assert apply(client, "app", "whoami", headers=ADULT).status_code == 403
+    assert apply(client, "app", "../whoami").status_code == 422
+    assert apply(client, "app", "not-an-app").status_code == 404
+    assert adapter.requests == []
+
+    pending = client.post("/v1/actions", headers=OWNER, json=action_body(clock, app_id="whoami", type_="app.restart"))
+    assert pending.status_code == 201, pending.text
+    scoped = apply(client, "app", "whoami", key="one-app")
+    assert scoped.status_code == 200, scoped.text
+    stop_id = scoped.json()["id"]
+    assert scoped.json()["scope"] == {"kind": "app", "id": "whoami"}
+    old = assert_old_scoped_row(client, clock, stop_id, "app", "whoami", "apps", "apps", active=True)
+    assert len(old.targets) == len(scoped.json()["targets"]) + 1
+    assert adapter.requests == [("freeze", "whoami")]
+    assert adapter.replicas == {"whoami": 0, "uptime-kuma": 1}
+    denied = client.post(f"/v1/actions/{pending.json()['id']}/approve", headers=OWNER)
+    assert denied.json()["reason"] == "stop_active"
+    assert apply(client, "app", "whoami", key="one-app").json() == scoped.json()
+    assert apply(client, "category", "apps", key="one-app").status_code == 409
+    assert adapter.requests == [("freeze", "whoami")]
+
+    broad = apply(client, "category", "apps", key="all-apps")
+    assert broad.status_code == 200, broad.text
+    assert adapter.replicas == {"whoami": 0, "uptime-kuma": 0}
+    assert resume(client, scoped.json()["id"]).status_code == 200
+    assert_old_scoped_row(client, clock, stop_id, "app", "whoami", "apps", "apps", active=False)
+    assert adapter.replicas == {"whoami": 0, "uptime-kuma": 0}
+
+    still_one = apply(client, "app", "whoami", key="one-app-again")
+    assert still_one.status_code == 200
+    assert resume(client, broad.json()["id"]).status_code == 200
+    assert adapter.replicas == {"whoami": 0, "uptime-kuma": 1}
+    assert resume(client, still_one.json()["id"]).status_code == 200
+    assert adapter.replicas == {"whoami": 2, "uptime-kuma": 1}
+    events = [json.loads(line) for line in client.app.state.gateway.settings.audit_path.read_text().splitlines()]
+    scoped_events = [event["data"]["payload"] for event in events if event["event"] == "system.stop"
+                     and event["data"]["payload"]["stop_id"] == stop_id]
+    assert [event["phase"] for event in scoped_events] == ["applied", "resumed"]
+    assert all(event["scope"] == {"kind": "app", "id": "whoami"} for event in scoped_events)
+
+
+def test_stop_one_vm_keeps_other_managed_machines_out_of_scope(client, clock, machine_vmi):
+    service = client.app.state
+    service.machines.repo.add(MachineRow(name="other-vm", node_id="local-node", ram_mb=1024, cpus=1, disk_gb=10,
+                                        state="running", created_at=clock.now, updated_at=clock.now))
+    assert apply(client, "machine", "unknown-vm").status_code == 404
+    assert apply(client, "machine", "../guest").status_code == 422
+    assert apply(client, "machine", "guest", headers=AGENT).status_code == 403
+    assert machine_vmi.requests == []
+
+    stopped = apply(client, "machine", "guest")
+    assert stopped.status_code == 200, stopped.text
+    stop_id = stopped.json()["id"]
+    assert stopped.json()["scope"] == {"kind": "machine", "id": "guest"}
+    assert stopped.json()["targets"] == [{"kind": "machine", "id": "guest", "status": "confirmed",
+                                          "detail": "KubeVirt reports the live instance paused"}]
+    assert_old_scoped_row(client, clock, stop_id, "machine", "guest", "machines", "virtual machines", active=True)
+    assert machine_vmi.requests == ["pause"]
+    assert resume(client, stopped.json()["id"], ADULT).status_code == 403
+    assert resume(client, stopped.json()["id"]).status_code == 200
+    assert_old_scoped_row(client, clock, stop_id, "machine", "guest", "machines", "virtual machines", active=False)
+    assert machine_vmi.requests == ["pause", "unpause"]
+
+
+@pytest.mark.parametrize(("kind", "name", "category", "label"), [
+    ("app", "whoami", "apps", "apps"), ("machine", "guest", "machines", "virtual machines"),
+])
+def test_scoped_stop_initial_write_is_readable_by_the_older_gateway(
+    client, clock, scoped_apps, machine_vmi, monkeypatch, kind, name, category, label,
+):
+    def interrupted(*_):
+        raise RuntimeError("synthetic interruption")
+
+    stop = client.app.state.stop
+    monkeypatch.setattr(stop, "_apply", interrupted)
+    scope = {"kind": kind, "id": name}
+    with pytest.raises(RuntimeError, match="synthetic interruption"):
+        stop.activate(Principal("owner", "person", "owner"), None,
+                      {"scope": scope, "level": "pause", "duration": "until_resumed"}, "interrupted")
+    [entry] = client.get(PATH, headers=OWNER).json()
+    old = assert_old_scoped_row(client, clock, entry["id"], kind, name, category, label, active=True)
+    assert len(old.targets) == 1
+    assert entry["scope"] == scope
+    assert [target["status"] for target in entry["targets"]] == ["unconfirmed"]
+    assert scoped_apps.requests == [] and machine_vmi.requests == []
+
+
+@pytest.mark.parametrize(("level", "held"), [("pause", False), ("freeze", True)])
+def test_everything_pause_leaves_scoped_recovery_to_resume_but_freeze_holds_it(client, scoped_apps, level, held):
+    one = apply(client, "app", "whoami", key="named")
+    broad = apply(client, "everything", level=level, key="whole")
+    assert one.status_code == broad.status_code == 200
+    assert resume(client, one.json()["id"]).status_code == 200
+    assert scoped_apps.replicas["whoami"] == (0 if held else 2)
+    assert resume(client, broad.json()["id"]).status_code == 200
+    assert scoped_apps.replicas == {"whoami": 2, "uptime-kuma": 1}
+
+
+def test_scoped_stop_switches_a_busy_app_off_and_reports_unconfirmed(client, scoped_apps, monkeypatch):
+    repo = client.app.state.gateway.repo
+    listing = repo.list
+    busy = SimpleNamespace(id="synthetic-action", type="app.restart", params={"app_id": "whoami"}, state="dispatched",
+                           requested_by={"kind": "person"})
+
+    def list_with_busy(*args, **kwargs):
+        found = listing(*args, **kwargs)
+        return [*found, busy] if "dispatched" in (kwargs.get("states") or set()) else found
+
+    monkeypatch.setattr(repo, "list", list_with_busy)
+    result = apply(client, "app", "whoami")
+    assert result.status_code == 200, result.text
+    assert scoped_apps.replicas == {"whoami": 0, "uptime-kuma": 1}
+    assert {"kind": "app", "id": "whoami", "status": "unconfirmed",
+            "detail": "Switched off, but an app action is still running and can start it again."} in result.json()["targets"]
 
 
 def test_node_stop_does_not_assume_the_machine_runs_on_its_ledger_node(client, machine_vmi):

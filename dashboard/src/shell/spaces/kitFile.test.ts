@@ -82,3 +82,13 @@ it('rejects malformed kits before returning a Space document', () => {
   value.space.saved_layouts[0].windows[0].rect.width = 1;
   expect(() => decodeSpaceKit(JSON.stringify(value))).toThrow(/invalid position, size or state/);
 });
+
+it('holds eight windows for each saved layout, and refuses nine', () => {
+  const kit = (count: number) => {
+    const space = fixture();
+    space.saved_layouts![0]!.windows = ['files', 'market', 'approvals', 'backups', 'network', 'storage', 'activity', 'updates', 'usage'].slice(0, count).map(id => windowAt(`/${id}`));
+    return JSON.stringify({ format: 'onemind-space-kit', version: 1, space });
+  };
+  expect(decodeSpaceKit(kit(8)).saved_layouts![0]!.windows).toHaveLength(8);
+  expect(() => decodeSpaceKit(kit(9))).toThrow('A saved layout can hold up to eight windows.');
+});

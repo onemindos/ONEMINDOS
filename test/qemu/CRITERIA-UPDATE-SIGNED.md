@@ -45,3 +45,15 @@ The separate x86_64-efi dev run reuses the signed-update harness and the real TU
 | UD0 | The V1 hub is on A, the image's dev root matches the publisher's root, and the engine refuses the dev source before the root-owned host opt-in. The same source reports V2 after opt-in. | Any unexpected version, root, or pre-opt-in acceptance. |
 | UD1 | The updater installs the signed V2 bundle and the boot health gate commits V2 on B. | No install, wrong slot or version, or failed gate. |
 | UD2 | The updater accepts correctly signed V3 and boots its trial. The bad health check rolls it back to committed V2 on B, and the dev updater reports V3 excluded by the bad-release verdict. | V3 is committed, V2 is lost, the trial is absent, or the bad release is offered again. |
+
+## US7 · Automatic security update from a booted hub — 2026-12-12
+
+A fresh fixture starts the normal periodic service through the installed boot path.
+Its test-only channel points to C1. Set the owner's `auto` policy and the
+`02:00-05:00` window during fixture startup, before the updater runs. Keep TUF's absolute clock unchanged and
+configure the service's local time to enter the window while the test runs.
+Require evidence of an out-of-window scheduled decision and no bundle fetch
+before the window. With no install command or reboot request from the harness,
+require the signed V2 bundle to be fetched, the box to reboot, and the gate to
+mark slot B good at V2. The fixture uses temporary test keys and the same TUF,
+RAUC and health-gate paths as the preceding cases.

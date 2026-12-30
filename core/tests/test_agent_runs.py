@@ -199,6 +199,24 @@ def test_a_legacy_turn_writes_its_run_to_the_ledger(hub):
             assert run["state"] == "completed" and run["records"][1]["detail"] == {"chunks": 2, "characters": 11}
             assert "hello" not in json.dumps(run["records"][1:])       # counts only, never the chat text
             assert run["records"][0]["detail"]["sender"] and run["records"][0]["signature"] == "verified"
+
+            subscriptions = set(bus.nc._subs)
+
+            async def broken_on_stop():
+                try:
+                    yield {"type": "text", "text": "partial"}
+                    await asyncio.Future()
+                finally:
+                    raise RuntimeError("model stream failed to close")
+
+            with pytest.raises(RuntimeError, match="model stream failed to close"):
+                async with asyncio.timeout(5), aclosing(legacy.turn(broken_on_stop())) as stream:
+                    assert await anext(stream) == {"type": "text", "text": "partial"}
+            history = (await legacy.runs.history("legacy"))["runs"]
+            [stopped] = [entry for entry in history if entry["run_id"] != run["run_id"]]
+            assert (stopped["state"], stopped["reason"]) == ("failed", "interrupted")
+            assert not legacy.runs.live
+            assert set(bus.nc._subs) == subscriptions
         finally:
             await legacy.stop()
             await bus.stop()

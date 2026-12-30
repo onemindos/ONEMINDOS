@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { ACCENTS } from './accents';
 import { AppearanceSettings } from './AppearanceSettings';
 import { CustomizeProvider } from './CustomizeProvider';
-import { DEFAULT_PREFERENCES, STYLE_ID, clearPreferences, type AppearancePreferences } from './preferences';
+import { DEFAULT_PREFERENCES, clearPreferences, type AppearancePreferences } from './preferences';
 import { PendingStore, PreferencesError, type PreferencesStore, type StoredPreferences } from './store';
 import { WallpaperLayer } from './WallpaperLayer';
 
@@ -108,7 +108,7 @@ describe('AppearanceSettings', () => {
     await noAxeViolations(container);
 
     await user.click(screen.getByRole('radio', { name: 'Copper' }));
-    await waitFor(() => expect(document.getElementById(STYLE_ID)?.textContent).toContain(ACCENTS.copper.light));
+    await waitFor(() => expect(document.documentElement.style.getPropertyValue('--om-look-accent-light')).toBe(ACCENTS.copper.light));
     await user.click(screen.getByRole('radio', { name: /^Dark/ }));
     expect(document.documentElement.getAttribute('data-theme')).toBe('dark');
     await user.click(screen.getByRole('radio', { name: 'Compact' }));
@@ -197,14 +197,16 @@ describe('AppearanceSettings', () => {
     const user = userEvent.setup();
     const store = new MemoryStore('local', saved());
     mount(store);
-    const css = () => document.getElementById(STYLE_ID)?.textContent ?? '';
+    const root = document.documentElement;
     await screen.findByRole('radio', { name: 'Copper' });
-    expect(css()).not.toContain('--om-color-accent:');
+    expect(root).not.toHaveAttribute('data-om-custom-accent');
     await user.click(screen.getByRole('radio', { name: 'Copper' }));
-    await waitFor(() => expect(css()).toContain(`--om-color-accent: ${ACCENTS.copper.light}`));
-    expect(css()).not.toContain('--om-color-action:');
+    await waitFor(() => expect(root).toHaveAttribute('data-om-custom-accent'));
+    expect(root.style.getPropertyValue('--om-look-accent-light')).toBe(ACCENTS.copper.light);
+    expect(root.style.getPropertyValue('--om-look-accent-dark')).toBe(ACCENTS.copper.dark);
+    expect(root).not.toHaveAttribute('data-om-accent-actions');
     await user.click(screen.getByRole('switch', { name: 'Buttons stay signal red' }));
-    await waitFor(() => expect(css()).toContain('--om-color-action:'));
+    await waitFor(() => expect(root).toHaveAttribute('data-om-accent-actions'));
     await waitFor(() => expect(store.saved.at(-1)).toMatchObject({ buttonsRed: false }));
   });
 

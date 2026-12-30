@@ -9,8 +9,10 @@ OneMind was built fast: about 600,000 lines of code and tests in 24 days, mostly
 ## The two rings
 | Ring | Where | Who acts | Gets a release |
 |---|---|---|---|
-| **Lab** | a OneMind VM on the R530 (Proxmox pool `ai-lab`), plus throwaway CI VMs | AI may install, break, reset and test freely (lab only) | first, as soon as a release is built |
-| **Live** | the founder's own deployment: the Dell hub, the R530 production VM, the S24 phone, the Mac desktop app and every other joined device | the founder; AI reads only, and any change goes through the normal approval (AI never actuates without human approval) | after the same release has been healthy on the lab ring (24 hours by default, shorter for urgent security fixes with the founder's yes) |
+| **Lab** | a OneMind VM on the R530 (Proxmox pool `ai-lab`), throwaway CI VMs, and the Dell Latitude 5540 during development (see below) | AI may install, break, reset and test freely (lab only) | first, as soon as a release is built |
+| **Live** | the founder's own deployment: the Dell hub (once moved back, see below), the R530 production VM, the S24 phone, the Mac desktop app and every other joined device | the founder; AI reads only, and any change goes through the normal approval (AI never actuates without human approval) | after the same release has been healthy on the lab ring (24 hours by default, shorter for urgent security fixes with the founder's yes) |
+
+**The Dell Latitude 5540 is in the lab ring during development** (founder decision, 2026-12-12). AI may install, test and use the lab tools on it (for example `scripts/lab-dev.sh`) like any lab box. It stays in the lab ring until the founder moves it back to live; from then on the live-ring rules apply to it again.
 
 R530 power and host changes still need the founder's yes every time (see the r530 rules).
 

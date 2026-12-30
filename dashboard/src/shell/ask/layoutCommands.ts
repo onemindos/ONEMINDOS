@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-import { addPanel, editSpace, panelScreen, selectSpace, type SpacesDocument } from '../spaces/model';
+import { addPanel, editSpace, LAYOUTS, layoutSpace, panelScreen, selectSpace, type Layout, type SpacesDocument } from '../spaces/model';
 
 export const normalize = (value: string) => value.trim().replace(/\s+/g, ' ').toLowerCase();
-export type LayoutCommand = { type: 'add-notes' } | { type: 'move-panel'; index: number; display: string };
+export type LayoutCommand = { type: 'add-notes' } | { type: 'move-panel'; index: number; display: string }
+  | { type: 'set-layout'; layout: Layout };
 
 export function layoutCommand(text: string): LayoutCommand | undefined {
   if (/^add notes$/i.test(text.trim())) return { type: 'add-notes' };
+  const layoutName = /^layout (.+)$/.exec(normalize(text))?.[1]?.replace(/\s*\+\s*|\s+/g, '-');
+  if (layoutName) {
+    const layout = layoutName === 'main' ? 'main-two' : layoutName;
+    if (Object.hasOwn(LAYOUTS, layout)) return { type: 'set-layout', layout: layout as Layout };
+  }
   const move = /^move panel ([1-4]) to display ([A-Za-z0-9][\w.:-]{0,79})$/i.exec(text.trim());
   return move ? { type: 'move-panel', index: Number(move[1]) - 1, display: move[2]! } : undefined;
 }
@@ -14,6 +20,11 @@ export function runLayoutCommand(doc: SpacesDocument | undefined, command: Layou
   const source = doc?.spaces.find(space => space.id === doc.active_space_id);
   if (!doc || !source) return 'Spaces are not connected yet.';
   if (source.kind !== 'panels' || source.id === 'overview') return 'Open an editable panel Space first.';
+  if (command.type === 'set-layout') {
+    if (source.layout === command.layout) return doc;
+    const next = layoutSpace(source, command.layout);
+    return next ? editSpace(doc, next) : 'Close a few tabs before reducing the number of panels.';
+  }
   if (command.type === 'add-notes') {
     const next = addPanel(source, 'notes');
     return next ? editSpace(doc, next) : 'Close a tab before adding Notes.';

@@ -128,7 +128,7 @@ func storageCmd(args []string, out io.Writer) error {
 		}
 		if m.AvailableBytes != nil {
 			fmt.Fprintf(out, "  free      %s (measured by btrfs, after mirroring)\n", human(*m.AvailableBytes))
-		} else if m.State != storage.StateUnavailable {
+		} else if m.BtrfsMounted() {
 			fmt.Fprintln(out, "  free      unknown")
 		}
 		for _, mem := range m.Members {

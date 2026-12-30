@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# Add HostName with the private CT 100 LAN address under this Host entry.
+Host latitude-lab
+    User root
+    Port 2222
+    BatchMode yes
+    ConnectTimeout 5
+    StrictHostKeyChecking yes
+    UserKnownHostsFile /etc/labgrid/latitude_known_hosts
+    IdentityFile /etc/labgrid/latitude_ed25519
+    IdentitiesOnly yes
+    ServerAliveInterval 15
+    ServerAliveCountMax 2
