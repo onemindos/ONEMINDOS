@@ -13,6 +13,7 @@ DEVICE, MODES = "screens", ((1280, 800), (1024, 768))
 DISPLAY = f"virtio-vga,id={DEVICE},max_outputs={len(MODES)},xres={MODES[0][0]},yres={MODES[0][1]}"
 COLUMNS, ROWS = 32, 20
 SAME_FIELD, SAME_SHARE, BLANK_SHARE, TRIES = 8, 0.98, 0.999, 6
+WINDOW, WINDOW_SHARE, OPEN_TRIES = ((0xD0, 0x60, 0x20), (0x20, 0x60, 0xD0)), 0.4, 20   # section 5
 SUMMARY, BODY = "Screen lock could not be confirmed", "Try Lock again."
 NOTICE_BORDER, NOTICE_GROUND, NOTICE_TEXT = (0x4C, 0xAD, 0x98), (0x15, 0x25, 0x2C), (0xEA, 0xF5, 0xF3)   # mako/onemind.conf
 
@@ -58,6 +59,44 @@ for o in json.loads(ask("/usr/bin/wlr-randr", "--json") or b"[]"):
         if head:
             seen[o["name"]]["view"] = base64.b64encode(fields(int(head[1]), int(head[2]), picture[head.end():])).decode()
 print("LOOK=" + json.dumps(seen), flush=True)
+"""
+
+
+# In the guest, as the desktop's user (section 5): the desktop has no wallpaper, so an open second screen is one colour until
+# a window is on it. This one fills the second screen, says its process number once it is drawn, and stays until it is ended.
+SHOW = f"SIZE, COLOURS = {MODES[1]}, {WINDOW}\n" + r"""
+import os, sys, gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gdk, Gtk
+display = Gdk.Display.get_default()
+sizes = [(g.width, g.height) for g in (display.get_monitor(n).get_geometry() for n in range(display.get_n_monitors()))]
+if SIZE not in sizes:
+    sys.exit(f"no second screen: {sizes}")
+def draw(area, cr):
+    width, height = area.get_allocated_width(), area.get_allocated_height()
+    for half, colour in enumerate(COLOURS):
+        cr.set_source_rgb(*(c / 255 for c in colour))
+        cr.rectangle(half * width / 2, 0, width / 2, height)
+        cr.fill()
+    print("WINDOW=" + str(os.getpid()), flush=True)
+window, area = Gtk.Window(title="F97"), Gtk.DrawingArea()
+area.connect("draw", draw)
+window.add(area)
+window.fullscreen_on_monitor(Gdk.Screen.get_default(), sizes.index(SIZE))
+window.connect("destroy", Gtk.main_quit)
+window.show_all()
+Gtk.main()
+"""
+OPEN_WINDOW = r"""
+in_session GDK_BACKEND=wayland setsid /usr/bin/python3 -I /run/f97-window.py >/run/f97-window.out 2>&1 </dev/null &
+wait_for "grep -q ^WINDOW= /run/f97-window.out" 30
+ok SHOWN "$(sed -n 's/^WINDOW=//p' /run/f97-window.out | head -n1)"
+"""
+CLOSE_WINDOW = r"""
+p=$(sed -n 's/^WINDOW=//p' /run/f97-window.out | head -n1)
+[ -n "$p" ] && kill "$p"
+wait_for "! kill -0 $p" 10
+kill -0 "$p" 2>/dev/null && ok CLOSED no || ok CLOSED yes
 """
 
 
@@ -117,8 +156,14 @@ def connect(path, seconds=20):
 
 
 def plug_in(path, size):
-    with connect(path) as conn:
+    """The connection stays open while the guest runs, as a viewer's does; the caller closes it."""
+    conn = connect(path)
+    try:
         ask_for_size(conn, *size)
+    except BaseException:
+        conn.close()
+        raise
+    return conn
 
 
 def screendumps(path, images):
@@ -179,7 +224,8 @@ def measure(fb, image, view):
         return {}
     look = fb.sign_in_measures(image)
     return {"size": [width, height], "view": round(alike(fields(width, height, pixels), view), 4), "look": look,
-            "sum": hash(pixels), "fallback": round(fb.locked_share(image), 4), "notice": notice_box(width, height, pixels)}
+            "sum": hash(pixels), "fallback": round(fb.locked_share(image), 4), "notice": notice_box(width, height, pixels),
+            "window": [round(spots(pixels, colour).count(1) / (width * height), 4) for colour in WINDOW]}
 
 
 def capture_problems(seen, shots):
@@ -223,6 +269,11 @@ def both_open(fb, state):
     return not state["problems"] and not any(is_covered(fb, s) or s["fallback"] >= fb.LOCKED_SHARE for s in state["shots"])
 
 
+def shows_window(shot):
+    """The harness's own window is what this screen shows (section 5)."""
+    return min(shot.get("window") or [0]) >= WINDOW_SHARE
+
+
 def lock_holds(lock):
     return bool(lock.get("SIGNIN", "").split()) and lock.get("SECOND") == "2"
 
@@ -232,7 +283,8 @@ def f97_judge(fb, before, lock, wrong, lock_after, left, opened):
             "b_both_covered_before_sign_in": both_covered(fb, before) and lock_holds(lock),
             "c_both_covered_after_a_wrong_password": (both_covered(fb, wrong) and lock_holds(lock_after)
                                                       and lock_after.get("SIGNIN") == lock.get("SIGNIN")),
-            "d_both_open_after_the_right_password": left == "0" and both_open(fb, opened)}
+            "d_both_open_after_the_right_password": (left == "0" and both_open(fb, opened)
+                                                      and shows_window(opened["shots"][1]))}
 
 
 def f98_missing(facts):
@@ -290,7 +342,7 @@ def run(vm, work, owner, record, env, harness):
     """F97 and F98 on one more boot of the disk. vm is powered off and stays so; harness: firstboot.py's globals()."""
     fb, had = types.SimpleNamespace(**harness), list(vm.extra_args)
     qmp, vnc = (os.path.abspath(os.path.join(work, n)) for n in ("f97.qmp", "f97.vnc"))
-    done = []
+    done, viewer = [], None
 
     def ask(script, keys, seconds):
         return fb.probe_facts(fb.run_probe(vm, fb.SCREEN_ENV + script, timeout=seconds), keys)
@@ -299,9 +351,9 @@ def run(vm, work, owner, record, env, harness):
         images = [os.path.abspath(os.path.join(work, f"{name}-screen{h + 1}.ppm")) for h in range(len(MODES))]
         return screendumps(qmp, images)
 
-    def state(name):
-        """The two captures, measured, and why they do not count. The last of TRIES looks is the one judged."""
-        for left in reversed(range(TRIES)):
+    def state(name, tries=TRIES):
+        """The two captures, measured, and why they do not count. The last of `tries` looks is the one judged."""
+        for left in reversed(range(tries)):
             _, out = vm.run(f"{fb.PY} -I /run/f97-look.py", 120)
             found = re.findall(r"^LOOK=(\{.*\})\s*$", out, re.M)
             try:
@@ -327,10 +379,11 @@ def run(vm, work, owner, record, env, harness):
         vm.extra_args[vm.extra_args.index("-qmp") + 1] = f"unix:{qmp},server=on,wait=off"
         vm.extra_args += ["-vnc", f"unix:{vnc},display={DEVICE},head=1"]
         vm.restart("F97 the same disk, one display device with two heads")
-        plug_in(vnc, MODES[1])
+        viewer = plug_in(vnc, MODES[1])
         vm.expect(fb.ALREADY, 900)
         vm.shell_ready()
         fb.send_file(vm, "/run/f97-look.py", LOOK)
+        fb.send_file(vm, "/run/f97-window.py", SHOW)
         fb.send_file(vm, "/run/f8x-type.py", fb.F8X_TYPE.strip() + "\n")
         fb.run_probe(vm, fb.F84_BOOT, timeout=420)   # F84's own wait: the desktop, then its lock
         time.sleep(3)
@@ -340,12 +393,13 @@ def run(vm, work, owner, record, env, harness):
         wrong, second = state("f97-wrong-password"), lock()
         fb.f8x_type(vm, "+secret", "+enter")
         left = fb.probe_facts(fb.run_probe(vm, fb.F8X_OPEN, timeout=60), ("LEFT",)).get("LEFT")
+        shown = ask(OPEN_WINDOW, ("SHOWN",), 60).get("SHOWN") if left == "0" else "not tried"
         time.sleep(3)
-        opened = state("f97-open")
+        opened = state("f97-open", OPEN_TRIES)
         checks = f97_judge(fb, before, first, wrong, second, left, opened)
         done.append("F97")
         record("F97", all(checks.values()), f"checks={checks} before={before} lock={first} wrong={wrong} lock_after={second} "
-               f"left={left} open={opened}")
+               f"left={left} window={shown} open={opened}")
 
         vm.mark("F98 a lock that fails once says so, and the next one works")
         why = f98_missing(ask(F98_HAS, ("COMMAND", "NOTICE"), 30))
@@ -354,6 +408,8 @@ def run(vm, work, owner, record, env, harness):
             env.setdefault("not_applicable", {})["F98"] = why
             print(f"===> F98: NOT APPLICABLE {why}", flush=True)
             return
+        if ask(CLOSE_WINDOW, ("CLOSED",), 30).get("CLOSED") != "yes":
+            raise RuntimeError("the harness's own window on the second screen did not close")
         fb.send_file(vm, "/run/f98-step.sh", fb.SCREEN_ENV + F98_STEP)
         start, looks = vm.here(), []
         vm.send("bash /run/f98-step.sh; echo __R''C=$?__")
@@ -377,6 +433,8 @@ def run(vm, work, owner, record, env, harness):
         if "F98" not in done:
             record("F98", False, f"not reached: {exc}" if "F97" not in done else str(exc))
     finally:
+        if viewer:
+            viewer.close()
         vm.extra_args[:] = had
         if vm.proc and vm.proc.poll() is None:
             vm.kill()
