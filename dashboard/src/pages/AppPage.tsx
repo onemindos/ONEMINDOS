@@ -10,6 +10,9 @@ import { OneMind } from '@onemind/sdk';
 import { Button, Card, PageHeader, StatusPill, TableScroll, Tabs, safeHttpUrl, type TabDef, type Tone } from '@onemind/ui';
 import type { CatalogApp } from '../api/types';
 import { useHub } from '../data/hub';
+import { noAnswer } from '../data/hubState';
+import { notificationHubAvailable, useNotificationScope } from '../data/notificationPrivacy';
+import { NotificationRecovery } from '../shell/bar/NotificationRecovery';
 import { APP_NOT_FOUND } from '../lib/appScreens';
 import { appState, type AppDot, type AppHealth, type Fact } from '../lib/appState';
 import { appPageHref, readAppView, readSharing, readSnapshots, readUsage, type AppView } from '../lib/appPage';
@@ -130,9 +133,14 @@ function LogsTab({ appId }: { appId: string }) {
 
 function AlertsTab({ appId }: { appId: string }) {
   const { api } = useSignedIn();
+  const hub = useHub();
+  const scope = useNotificationScope(notificationHubAvailable(hub));
   const link = appPageHref(appId);
-  const alerts = usePoll(async () => (await api.alerts('open')).filter((a) => a.subject?.app_id === appId), 30_000);
-  const notes = usePoll(async () => (await api.notifications({ limit: 100 })).filter((n) => n.link === link), 30_000);
+  const alerts = usePoll(async () => (await api.alerts('open', scope ?? undefined)).filter((a) => a.subject?.app_id === appId), 30_000, scope);
+  const notes = usePoll(async () => (await api.notifications({ limit: 100, signal: scope ?? undefined })).filter((n) => n.link === link), 30_000, scope);
+  if (!scope || noAnswer(alerts.error) || noAnswer(notes.error)) {
+    return <NotificationRecovery onRetry={() => { hub.reloadAll(); void alerts.reload(); void notes.reload(); }} alertsHref={href.alerts} />;
+  }
   return <>
     <h3>Open alerts</h3>
     <Load res={alerts} what="Loading alerts">{(list) => list.length === 0 ? <p>No open alert for this app.</p> : <ul>{list.map((a) => <li key={a.id}><strong>{a.title}</strong> ({a.severity}){a.body ? ` — ${a.body}` : ''}</li>)}</ul>}</Load>

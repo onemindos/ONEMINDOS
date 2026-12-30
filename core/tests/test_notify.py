@@ -617,10 +617,13 @@ def test_inbox_pagination_filters_and_read(nclient, clock):
         clock.advance(1)
     r = nclient.get("/v1/notifications", headers=OWNER, params={"limit": 2})
     assert len(r.json()) == 2 and 'rel="next"' in r.headers["Link"]
+    assert r.headers["Cache-Control"] == "no-store"
+    assert nclient.get("/v1/notifications/summary", headers=OWNER).headers["Cache-Control"] == "no-store"
     nxt = r.headers["Link"].split("cursor=")[1].split(">")[0]
     page2 = nclient.get("/v1/notifications", headers=OWNER, params={"limit": 2, "cursor": nxt}).json()
     assert {n["id"] for n in page2}.isdisjoint({n["id"] for n in r.json()})
     first = r.json()[0]["id"]
+    assert nclient.get(f"/v1/notifications/{first}", headers=OWNER).headers["Cache-Control"] == "no-store"
     assert nclient.post(f"/v1/notifications/{first}/read", headers=OWNER).json()["read_at"]
     assert nclient.get(f"/v1/notifications/{first}", headers=ADULT).status_code == 404
     assert len(inbox(nclient, OWNER, unread=True)) == 4

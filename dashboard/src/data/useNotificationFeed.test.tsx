@@ -7,6 +7,7 @@ import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { OneMindApi, NotificationSummary } from '../api/client';
 import type { NotificationItem } from '../api/wiring';
+import { ApiError } from '../api/types';
 import { SessionProvider } from '../session';
 import { staleBy, summaryKey, useNotificationFeed } from './useNotificationFeed';
 
@@ -72,6 +73,36 @@ describe('notification read state (#682)', () => {
     act(() => { h.emit('node.status'); h.emit('audit.appended'); h.emit('action.state_changed'); });
     await new Promise((r) => setTimeout(r, 1000));
     expect(h.calls).toEqual(before);
+  });
+
+  it('drops old and in-flight previews while the lock state is unknown and re-reads after it clears', async () => {
+    const h = hub();
+    const notifications = vi.mocked(h.api.notifications);
+    const { result, rerender } = renderHook(({ open }) => useNotificationFeed(open), {
+      wrapper: wrapper(h.api),
+      initialProps: { open: true },
+    });
+    await waitFor(() => expect(result.current.notifications?.[0]?.id).toBe('n1'));
+    let late!: (rows: NotificationItem[]) => void;
+    notifications.mockImplementationOnce(() => new Promise((resolve) => { late = resolve; }));
+    act(() => result.current.reload());
+    const previous = result.current.scope;
+    rerender({ open: false });
+    expect(previous?.aborted).toBe(true);
+    expect(result.current.notifications).toBeUndefined();
+    const calls = notifications.mock.calls.length;
+    act(() => h.emit('notification.created'));
+    await act(async () => late([note('old-person', null)]));
+    expect(notifications).toHaveBeenCalledTimes(calls);
+    expect(result.current.notifications).toBeUndefined();
+
+    notifications.mockRejectedValue(new ApiError(403, 'permission_denied', 'no'));
+    rerender({ open: true });
+    await waitFor(() => expect(notifications.mock.calls.length).toBeGreaterThan(calls));
+    expect(result.current.notifications).toBeUndefined();
+    notifications.mockResolvedValueOnce([note('authorized-again', null)]);
+    act(() => result.current.reload());
+    await waitFor(() => expect(result.current.notifications?.[0]?.id).toBe('authorized-again'));
   });
 
   it('maps stream types to what they make stale, and keys the summary on what moves', () => {

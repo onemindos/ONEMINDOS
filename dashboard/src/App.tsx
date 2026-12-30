@@ -12,6 +12,7 @@ import { useUpdateNeeded } from './lib/protocol';
 import { OpenAppProvider } from './lib/appOpener';
 import { HubProvider, useHub } from './data/hub';
 import { preferenceStores } from './data/prefs';
+import { NotificationPrivacy } from './data/notificationPrivacy';
 import { FirstRun, useWizardPending } from './pages/FirstRun';
 import { SignIn, SignInCard, type Arrival } from './pages/SignIn';
 import { LocaleProvider } from './i18n/LocaleProvider';
@@ -55,9 +56,11 @@ function Appliance() {
         <>
         <TrialBanner />
         <OpenAppProvider>
-          <Shell>
-            <ScreenRoutes />
-          </Shell>
+          <NotificationPrivacy>
+            <Shell>
+              <ScreenRoutes />
+            </Shell>
+          </NotificationPrivacy>
         </OpenAppProvider>
         </>
         )}

@@ -11,10 +11,11 @@ const notice = { id: 'n1', severity: 'info', topic: 'security', title: 'Test fro
 const chan = { id: 'chn_1', kind: 'webhook', label: 'Garage hook', content_level: 'title', config: { url: 'https://x.example/h' }, verified: true, state: 'ok', last_error: null, owner_person_id: null, secret: null, created_at: '2026-11-26T00:00:00Z', updated_at: '2026-11-26T00:00:00Z' };
 const source = { id: 'app:photos', kind: 'app', name: 'Photos', app_id: 'photos', topics: [{ id: 't1', topic: 'photos.backup', title: 'Backups' }], muted: false, muted_at: null, muted_by: null, muted_reason: null, posts_last_hour: 2 };
 let role = 'owner';
+const api = { notifications: async () => [notice], channels: async () => [chan], markRead: vi.fn() };
+const signOut = vi.fn();
 vi.mock('../session', () => ({
-  useSession: () => ({ signOut: vi.fn() }),
-  useSignedIn: () => ({ token: 'owner-session', person: 'owner', mock: false,
-    api: { notifications: async () => [notice], channels: async () => [chan], markRead: vi.fn() } }),
+  useSession: () => ({ signOut }),
+  useSignedIn: () => ({ token: 'owner-session', person: 'owner', principal: { id: 'owner', kind: 'person', role: 'owner' }, mock: false, api }),
 }));
 vi.mock('../shell/Shell', () => ({ useShell: () => ({ role }) }));
 vi.mock('../data/hub', () => ({ useHub: () => ({ now: Date.parse('2026-11-26T00:05:00Z') }) }));

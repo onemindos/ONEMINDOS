@@ -267,7 +267,7 @@ export interface WiringApi {
   rotateToken(id: string, graceS?: number): Promise<TokenCreated>;
   revokeToken(id: string): Promise<void>;
   // notifications
-  notifications(opts?: { unread?: boolean; limit?: number }): Promise<NotificationItem[]>;
+  notifications(opts?: { unread?: boolean; limit?: number; signal?: AbortSignal }): Promise<NotificationItem[]>;
   markRead(id: string): Promise<NotificationItem>;
   markAllRead(): Promise<{ marked: number }>;
   channels(): Promise<ChannelInfo[]>;
@@ -276,7 +276,7 @@ export interface WiringApi {
   testChannel(id: string): Promise<ChannelTestResult>;
   // monitoring
   monitoring(): Promise<MonitoringSummary>;
-  alerts(state?: string): Promise<AlertInfo[]>;
+  alerts(state?: string, signal?: AbortSignal): Promise<AlertInfo[]>;
   ackAlert(id: string): Promise<AlertInfo>;
   resolveAlert(id: string): Promise<AlertInfo>;
   /** Always `approve: false`: the fix becomes a request in Approvals. This client never approves in the same call. */
