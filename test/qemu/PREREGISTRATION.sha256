@@ -218,3 +218,4 @@ c93c8ff8d33d7fe3bcb1c3a8ad05e62d7ff086fab76dbec63002a5a23d108fe5  CRITERIA-FIRST
 0a96f7218c76a48349a1c3cb6530bcd3b4887a3b8faa11e5b50e46aabfacdcb8  CRITERIA-FIRSTBOOT.md  2026-12-29T12:03:48Z  (W10: section 75 extends F68 to cover two display-only native targets and an exclusive top strip)
 8e7df0a7aa41164c9682229a65ad962b60caabdeb072169c3022cf9c0eb9c2af  CRITERIA-FIRSTBOOT.md  2026-12-29T12:45:01Z  (section 76, native Lock and fixed sign-out entries)
 a0a119001daee88f406e01057f20f1032cefb1a5f891eeae29b510a9f687f5ba  CRITERIA-FIRSTBOOT.md  2026-12-30T04:47:05Z  (joined lab: W10 sections 75 and 76 plus F81 section 77)
+ac217a9797ae65545cbbf31acd33bfd59df53ace0a3e4fab1fbf04ba3c65ed7d  CRITERIA-TWO-SCREENS.md  2026-12-30T14:22:23Z  (F97, two screens at the lock, and F98, a lock that fails once; before twoscreens.py existed and before any run)
