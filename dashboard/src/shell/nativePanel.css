@@ -1,0 +1,15 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+.dash-native-panel {
+  min-height: 100dvh;
+  padding: var(--om-space-3);
+  background: var(--om-color-surface-raised);
+  color: var(--om-color-text);
+}
+.dash-native-panel-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--om-space-2);
+  margin-bottom: var(--om-space-3);
+}
+.dash-native-panel-title h1 { margin: 0; font-size: var(--om-font-size-md); }

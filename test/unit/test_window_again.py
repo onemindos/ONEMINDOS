@@ -15,8 +15,9 @@ from unittest.mock import Mock, patch
 LAYERS = Path(__file__).resolve().parents[2] / "os/rootfs/layers"
 LAUNCHER = LAYERS / "desktop-pc/usr/lib/onemind/onemind-desktop"
 GENERATION = "a" * 32
-PLAIN = "http://localhost:8080/?kiosk=1"
-SIGN_OUT = "http://localhost:8080/?kiosk=1&open=sign-out"
+KIOSK = "http://localhost:8080/?kiosk=1"
+PLAIN = KIOSK + "&waybar=1"
+SIGN_OUT = KIOSK + "&open=sign-out&waybar=1"
 
 
 class Handed(Exception):
@@ -66,7 +67,7 @@ class WindowAgain(unittest.TestCase):
         self.enterContext(patch.multiple(handoff, FORM=self.dir / "no-form", expire_abandoned=Mock(),
                                          ask=lambda path: (200, {**self.seat(), "pending": False})))
         self.enterContext(patch.dict(self.main.__globals__, launch_seat=lambda env: self.seat(), wait_for_gateway=Mock(),
-                                     start_url=lambda up: PLAIN, profile_browsers=lambda profile: self.running(),
+                                     start_url=lambda up: KIOSK, profile_browsers=lambda profile: self.running(),
                                      stop_browsers=self.stop))
 
     # ---- the desktop around it ----------------------------------------------------------------------------------
@@ -113,6 +114,9 @@ class WindowAgain(unittest.TestCase):
             if found and command[2] == "focus":
                 self.events.append(("front", found[0]))
             return Mock(returncode=0 if found else 1)
+        if command[0] == "/usr/bin/chromium":
+            child = self.start(command)
+            return Mock(returncode=child.returncode)
         self.assertEqual(command, ["/usr/lib/onemind/onemind-display", "lock"])
         self.events.append("lock")
         if self.answer == "silent":
@@ -211,7 +215,8 @@ class WindowAgain(unittest.TestCase):
                 self.press("open", "sign-out")
 
         got = self.story(too_late, self.wait, self.wait)
-        self.assertEqual(got, [("in the open", SIGN_OUT), "stopped", "lock", ("behind the lock", PLAIN)])
+        # The authoritative handle has already exited. Recover behind the lock without opening sign-out.
+        self.assertEqual(got, ["lock", ("behind the lock", PLAIN)])
 
     # ---- an installed app's window beside it: the same browser and the same name, another title ---------------------
     def only_the_app(self):

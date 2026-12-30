@@ -53,6 +53,12 @@ import { usePoll } from '../lib/hooks';
 import { useDisplayName } from '../data/homeMe';
 import { inKiosk, KIOSK_IDLE_MINUTES, requestNativeScreenLock, useIdleLock, useIdleLockPreference, useNativeIdle, onBoxScreen } from './lock/state';
 import { routeFor, StandaloneScreen } from './wm/ScreenRoutes';
+import { DetachedControlCentre } from './bar/ControlCentre';
+import { useNetwork } from './bar/StatusItems';
+import { BoxScreenProvider } from './boxScreen';
+import { nativePanel, NativePanelFrame } from './nativePanel';
+import { AskBar } from './ask/AskBar';
+import stopScreen from '../screens/stop/screen';
 
 interface ShellApi {
   nav: NavItem[];
@@ -77,17 +83,21 @@ export function useShell(): ShellApi {
 /** The contract's action types; anything else is shown as "coming", never sent. */
 const CONTRACT_TYPES = new Set(['app.install', 'app.remove', 'app.start', 'app.stop', 'app.restart', 'app.update', 'app.rollback']);
 
-export function Shell({ children }: { children: ReactNode }) {
+export function Shell({ children, detached }: { children: ReactNode; detached?: ReturnType<typeof nativePanel> }) {
   const { person } = useSignedIn();
-  return <SpacesDesktopProvider key={person} person={person}><HubModeProvider><ShellContent>{children}</ShellContent></HubModeProvider></SpacesDesktopProvider>;
+  return <SpacesDesktopProvider key={person} person={person}><HubModeProvider><ShellContent detached={detached}>{children}</ShellContent></HubModeProvider></SpacesDesktopProvider>;
 }
 
-function ShellContent({ children }: { children: ReactNode }) {
+function ShellContent({ children, detached }: { children: ReactNode; detached?: ReturnType<typeof nativePanel> }) {
   const hub = useHub();
-  const { principal, account: signedInAccount, person, token, leave, lock, waiting: waitingFor, mock, api: client } = useSignedIn();
+  const { principal, account: signedInAccount, person, token, leave, lock, waiting: waitingFor, mock, api: client, nativeIdleUntil } = useSignedIn();
   const navigate = useNavigate();
   const location = useLocation();
   const route = routeFor(location.pathname);
+  // A panel is a separate Chromium window for its entire life, even if a child changes the router location.
+  const [panelRecovery, setPanelRecovery] = useState(false);
+  const panelMoved = detached && nativePanel(location.pathname) !== detached;
+  const panelNeedsDesktop = panelRecovery || panelMoved;
   const display = route?.screen.id === 'display' ? route.screen : undefined;
   const { requestApp, reviewDialog } = useAppRequest();
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -144,9 +154,18 @@ function ShellContent({ children }: { children: ReactNode }) {
     return () => window.clearTimeout(id);
   }, [meError, meReload]);
 
+  const openInDesktop = () => {
+    setPanelRecovery(true);
+    setPaletteOpen(false);
+    setAskOpen(false);
+  };
   const go = (link: string) => {
     const to = toRoute(link);
     if (!to) return false;
+    if (detached) {
+      openInDesktop();
+      return true;
+    }
     if (to === '/ask' && spacesOn) {
       setAskOpen(true);
       return true;
@@ -233,7 +252,10 @@ function ShellContent({ children }: { children: ReactNode }) {
     if (!a || a.target || a.hasAttribute('download')) return;
     const raw = a.getAttribute('href') ?? '';
     if (raw === '#om-main' || raw.startsWith('#om')) return;
-    if (go(raw)) e.preventDefault();
+    if (detached) {
+      e.preventDefault();
+      openInDesktop();
+    } else if (go(raw)) e.preventDefault();
   };
 
   const status =
@@ -250,7 +272,10 @@ function ShellContent({ children }: { children: ReactNode }) {
   const switchPerson = () => lock({ boxName, waiting, ...(displayName ? { person: displayName } : {}), switching: true });
   const preference = useIdleLockPreference(knownPerson?.kind === 'person' ? knownPerson.id : undefined, role === 'owner', true);
   const idle = !preference && inKiosk() ? KIOSK_IDLE_MINUTES : preference;
-  const nativeIdle = useNativeIdle(preference, !!knownPerson && canLock && !mock && !token && (!waitingFor || waitingFor === 'screen_locked'));
+  const readOnlyIdle = Boolean(detached || nativeIdleUntil);
+  const nativeIdle = useNativeIdle(detached ? idle : preference, // the Waybar sign-out renews against the limit it arrived with (session.tsx)
+    !!knownPerson && canLock && !mock && !token && (!waitingFor || waitingFor === 'screen_locked'),
+    readOnlyIdle ? { until: nativeIdleUntil ?? 0 } : undefined);
   const lockNow = () => {
     if (!nativeIdle) return lockPage();
     void requestNativeScreenLock().then((locked) => { if (!locked) lockPage(); }, lockPage);
@@ -312,7 +337,7 @@ function ShellContent({ children }: { children: ReactNode }) {
   );
   const api: ShellApi = { openPalette, requestApp, view, role, layout, nav, go };
 
-  if (display) return <ShellCtx.Provider value={api}>
+  if (display && !detached) return <ShellCtx.Provider value={api}>
     <main id="om-main"><StandaloneScreen load={display.load} /></main>
   </ShellCtx.Provider>;
 
@@ -331,9 +356,21 @@ function ShellContent({ children }: { children: ReactNode }) {
   const waitingRequests = pending.map((a) => ({ id: a.id, type: a.type, appId: appIdOf(a.params) }));
   return (
     <ShellCtx.Provider value={api}>
-      <StopProvider active={spacesOn && !mock} owner={role === 'owner'} showing={location.pathname === '/stop'}>
-      <div onClickCapture={onClickCapture} className={layout === 'desktop' ? 'dash-root dash-desktop' : 'dash-root'} data-jobs={jobsShown ? '' : undefined} style={jobsStackStyle(jobsShown)}>
-        {layout === 'desktop' ? (
+      <StopProvider active={(spacesOn || detached === 'stop') && !mock} owner={role === 'owner'} showing={location.pathname === '/stop' || detached === 'stop'}>
+      <div onClickCapture={onClickCapture} className={layout === 'desktop' && !detached ? 'dash-root dash-desktop' : 'dash-root'} data-jobs={jobsShown ? '' : undefined} style={jobsStackStyle(jobsShown)}>
+        {detached && panelNeedsDesktop ? (
+          <NativePanelFrame title={detached === 'controls' ? 'Control centre' : 'Stop'} focusClose>
+            <p role="status">This result opens in the OneMind desktop. Close this panel, then use Search or Ask in the desktop to open it.</p>
+          </NativePanelFrame>
+        ) : detached === 'controls' ? (
+          <NativePanelFrame title="Control centre"><BoxScreenProvider>
+            <NativeControls boxName={boxName} viewChoice={viewChoice} onViewChoice={setViewChoice}
+              onSearch={openPalette} onAsk={() => setAskOpen(true)} />
+            {askOpen && <AskBar onClose={() => setAskOpen(false)} onOpenInDesktop={openInDesktop} />}
+          </BoxScreenProvider></NativePanelFrame>
+        ) : detached === 'stop' ? (
+          <NativePanelFrame title="Stop"><StandaloneScreen load={stopScreen.load} /></NativePanelFrame>
+        ) : layout === 'desktop' ? (
           <DesktopShell
             boxName={boxName}
             nav={nav}
@@ -376,7 +413,7 @@ function ShellContent({ children }: { children: ReactNode }) {
           </AppShell>
         )}
         <CommandPalette
-          open={paletteOpen}
+          open={paletteOpen && !panelNeedsDesktop}
           onClose={() => setPaletteOpen(false)}
           commands={commands}
           onSearch={setTipQuery}
@@ -393,6 +430,10 @@ function ShellContent({ children }: { children: ReactNode }) {
       </StopProvider>
     </ShellCtx.Provider>
   );
+}
+
+function NativeControls(props: Omit<Parameters<typeof DetachedControlCentre>[0], 'network'>) {
+  return <DetachedControlCentre {...props} network={useNetwork()} />;
 }
 
 /** The app a request is about, when it is an app request. */

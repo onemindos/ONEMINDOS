@@ -35,6 +35,7 @@ interface PreviewMenuBarProps extends BarFacts, Omit<ControlCentreProps, 'viewCh
   onSignOut: () => void;
   demo?: boolean;
   canStop?: boolean;
+  nativeMenu?: boolean;
   front?: FrontWindow;
   /** Receives the place in the bar where the current Space puts its name and menu. */
   spaceSlot?: Ref<HTMLDivElement>;
@@ -42,7 +43,7 @@ interface PreviewMenuBarProps extends BarFacts, Omit<ControlCentreProps, 'viewCh
 
 export function PreviewMenuBar({
   boxName, workspace, onSwitchWorkspace, now, timeZone, person, recent, onShowDesktop, onLock, onSwitchPerson, onSignOut,
-  demo, canStop, front, spaceSlot, notices, ...controls
+  demo, canStop, front, spaceSlot, notices, nativeMenu, ...controls
 }: PreviewMenuBarProps) {
   const [stopping, setStopping] = useState(false);
   const spaceName = useContext(SpaceDisplayContext);
@@ -60,17 +61,17 @@ export function PreviewMenuBar({
       {/* With no window in front the name of the Space says where one is: a second word beside it reads like another Space. */}
       {(front || !spaceName) && <AppMenu front={front} barApps={barApps} />}
     </div>
-    <div className="dsk-preview-group dsk-preview-place" role="group" aria-label="Your box">
+    {!nativeMenu && <div className="dsk-preview-group dsk-preview-place" role="group" aria-label="Your box">
       {!demo && <AppItems barApps={barApps} />}
       <HealthItem demo={demo} />
       <NetworkItem boxName={boxName} network={network} />
       <SoundItem boxName={boxName} />
       <BatteryItem boxName={boxName} />
       <ControlCentre boxName={boxName} network={network} {...controls} />
-    </div>
-    {stop
+    </div>}
+    {!nativeMenu && (stop
       ? <StopItem />
-      : <button type="button" className="dsk-preview-control dsk-preview-stop" onClick={() => setStopping(true)} aria-haspopup="dialog">STOP</button>}
+      : <button type="button" className="dsk-preview-control dsk-preview-stop" onClick={() => setStopping(true)} aria-haspopup="dialog">STOP</button>)}
     <div className="dsk-preview-group dsk-preview-alerts" role="group" aria-label="Time and messages">
       <NotificationItem now={now} timeZone={timeZone} notices={notices} />
     </div>

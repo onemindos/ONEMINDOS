@@ -23,7 +23,18 @@
       <action name="Execute" command="/usr/lib/onemind/onemind-display brightness-down" />
     </keybind>
   </keyboard>
+  <regions>
+    <region name="onemind-control-centre" x="65%" y="0%" width="35%" height="88%" />
+  </regions>
   <windowRules>
+    <windowRule identifier="chrome-localhost__desktop-panel-Default" serverDecoration="no" fixedPosition="yes">
+      <action name="AutoPlace" policy="cursor" />
+      <action name="SnapToRegion" region="onemind-control-centre" />
+    </windowRule>
+    <windowRule identifier="chrome-localhost__desktop-stop-Default" serverDecoration="no" fixedPosition="yes">
+      <action name="AutoPlace" policy="cursor" />
+      <action name="SnapToRegion" region="onemind-control-centre" />
+    </windowRule>
     <!-- Chromium's Wayland app ID is derived from the address the window was opened with: the hub, the starting page of a
          slow hub, or the form of a sign-in at the lock. The same three as DASHBOARD_WINDOWS (onemind_desktop_lifecycle.py). -->
     <windowRule identifier="chrome-localhost__-Default" type="normal" serverDecoration="no">

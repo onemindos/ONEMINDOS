@@ -25,6 +25,7 @@ import { inKiosk, useDesktopFallback, useNativeScreenCover, useSigningOut } from
 import { KioskKeyboard } from './shell/keyboard/KioskKeyboard';
 import { KioskScreenCode } from './shell/KioskScreenCode';
 import { DevLayerBanner } from './components/DevLayerBanner';
+import { nativePanel, NativePanelFrame } from './shell/nativePanel';
 
 const IdentitySetup = lazy(() => import('./pages/IdentitySetup').then(({ IdentitySetup }) => ({ default: IdentitySetup })));
 
@@ -42,7 +43,9 @@ function Appearance({ children }: { children: React.ReactNode }) {
   );
 }
 
-function Appliance() {
+type DetachedPanel = ReturnType<typeof nativePanel>;
+
+function Appliance({ detached }: { detached?: DetachedPanel }) {
   const [wizard, setWizard] = useWizardPending();
   return (
     <HubProvider>
@@ -55,7 +58,7 @@ function Appliance() {
         <>
         <TrialBanner />
         <OpenAppProvider>
-          <Shell>
+          <Shell detached={detached}>
             <ScreenRoutes />
           </Shell>
         </OpenAppProvider>
@@ -66,7 +69,7 @@ function Appliance() {
   );
 }
 
-export function SignedInApp({ arrival, onArrivalDone }: { arrival?: Arrival; onArrivalDone?: () => void } = {}) {
+export function SignedInApp({ arrival, onArrivalDone, detached }: { arrival?: Arrival; onArrivalDone?: () => void; detached?: DetachedPanel } = {}) {
   const { setupPending } = useSignedIn();
   const [setupDone, setSetupDone] = useState(false);
   const waiting = <p role="status">Checking account setup…</p>;
@@ -75,7 +78,7 @@ export function SignedInApp({ arrival, onArrivalDone }: { arrival?: Arrival; onA
   if (owner || arrival) return <Suspense fallback={waiting}>
     <IdentitySetup owner={owner} arrival={arrival} onDone={owner ? () => setSetupDone(true) : () => onArrivalDone?.()} />
   </Suspense>;
-  return <Appliance />;
+  return <Appliance detached={detached} />;
 }
 
 /** Shown until the hub has said who is signed in here, and over the open work while the hub says `screen_locked`. The
@@ -117,6 +120,7 @@ function InviteWhileSignedIn({ onStay }: { onStay: () => void }) {
 /** `invite`: the code main.tsx took out of the address before anything else read it. */
 export function App({ mock, invite: opened }: { mock: boolean; invite?: string }) {
   const { session, locked, waiting, leaveLock, leave } = useSession();
+  const detached = useRef(mock ? undefined : nativePanel(window.location.pathname)).current;
   const nativeCover = useNativeScreenCover();
   const desktopFallback = useDesktopFallback(!mock && !locked && (!session || waiting === 'screen_locked'));
   const signingOut = useSigningOut(!!session);
@@ -137,6 +141,9 @@ export function App({ mock, invite: opened }: { mock: boolean; invite?: string }
     if (!session || session.person !== last.current) document.documentElement.removeAttribute('data-theme');
     last.current = session?.person;
   }, [locked, session]);
+  if (detached && (!session || locked || waiting)) {
+    return <NativePanelFrame title="OneMind"><p>Sign in on this screen to open this panel.</p></NativePanelFrame>;
+  }
   return (
     <LocaleProvider person={session?.person ?? null}>
       <ErrorBoundary>
@@ -151,7 +158,7 @@ export function App({ mock, invite: opened }: { mock: boolean; invite?: string }
             {desktopFallback && <SignIn mock={mock} desktopFallback onArrived={setArrival} />}
             {/* The open work stays as it is behind the lock; nothing of it is shown. */}
             {session ? <div style={{ display: waiting ? 'none' : 'contents' }}>{invite ? <InviteWhileSignedIn onStay={() => setInvite('')} />
-              : <SignedInApp key={session.key} arrival={arrival} onArrivalDone={() => setArrival(undefined)} />}</div>
+              : <SignedInApp key={session.key} detached={detached} arrival={arrival} onArrivalDone={() => setArrival(undefined)} />}</div>
               : !waiting && !desktopFallback && (signingOut ? <SignInCard><h1>{t('signingOut')}</h1><p role="status" className="om-hint">{t('waiting.asking.hint')}</p></SignInCard>
                 : <SignIn mock={mock} invite={invite} onInviteDone={() => setInvite('')} onArrived={setArrival} />)}
           </>}

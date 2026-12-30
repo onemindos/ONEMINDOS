@@ -8,7 +8,7 @@ import type { ShellNotification } from '@onemind/ui';
 import { seriousViolations } from '../../test/helpers';
 import { BarItem, BarProvider } from './barItem';
 import { CONTROLS, ControlsContext, type ControlId, type Controls } from './controls';
-import { ControlCentre } from './ControlCentre';
+import { ControlCentre, DetachedControlCentre } from './ControlCentre';
 import { bySource, NotificationItem } from './NotificationItem';
 import { OneMindMenu } from './OneMindMenu';
 import { Row } from './parts';
@@ -80,6 +80,24 @@ const bar = (controls: Controls, onConsoleView?: () => void) => {
     <ControlCentre boxName="Shed box" network={network} viewChoice="auto" onViewChoice={vi.fn()} onSearch={vi.fn()} onAsk={vi.fn()} onConsoleView={onConsoleView} />
   </BarProvider></ControlsContext.Provider></MemoryRouter>);
 };
+
+it('renders the same controls in a desktop window and gives keyboard focus back after Network', async () => {
+  const user = userEvent.setup();
+  const network = { link: 'wifi' as const, ports: [] };
+  render(<MemoryRouter><ControlsContext.Provider value={none}>
+    <DetachedControlCentre boxName="Shed box" network={network} viewChoice="auto"
+      onViewChoice={vi.fn()} onSearch={vi.fn()} onAsk={vi.fn()} />
+  </ControlsContext.Provider></MemoryRouter>);
+  const button = screen.getByRole('button', { name: 'Network' });
+  expect(button).toHaveFocus();
+  await user.click(button);
+  expect(screen.getByText('Connected with Wi-Fi')).toBeVisible();
+  const back = screen.getByRole('button', { name: 'Back to Control centre' });
+  expect(back).toHaveFocus();
+  await user.click(back);
+  expect(screen.getByRole('button', { name: 'Network' })).toHaveFocus();
+  expect(screen.getByRole('button', { name: 'Bluetooth' })).toHaveAttribute('aria-disabled', 'true');
+});
 
 it('exposes Console view only when the shell offers it', async () => {
   const user = userEvent.setup();

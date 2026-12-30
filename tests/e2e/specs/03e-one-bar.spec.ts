@@ -34,6 +34,52 @@ async function cutOff(target: Locator): Promise<string[]> {
 
 const spaceName = (page: Page) => page.getByRole('button', { name: /^Space menu, current Space: / });
 
+test('web Control Centre and STOP open from real pointer clicks in the desktop work area', async ({ page }) => {
+  const width = 1280;
+  const height = 658;
+  await page.setViewportSize({ width, height });
+  await signIn(page, E.ownerToken);
+  const bar = page.getByRole('banner');
+  const pointer = async (target: Locator) => {
+    await expect(target).toBeVisible();
+    const { x, y, hit } = await target.evaluate(button => {
+      const bounds = button.getBoundingClientRect();
+      const x = bounds.left + bounds.width / 2;
+      const y = bounds.top + bounds.height / 2;
+      return { x, y, hit: button.contains(document.elementFromPoint(x, y)) };
+    });
+    expect(hit).toBe(true);
+    await page.mouse.click(x, y);
+  };
+  const controls = bar.getByRole('button', { name: 'Control centre', exact: true });
+  await pointer(controls);
+  const centre = bar.getByRole('group', { name: 'Control centre', exact: true });
+  await expect(centre.getByRole('button', { name: 'Network' })).toBeFocused();
+  const bounds = (await centre.boundingBox())!;
+  const strip = (await bar.boundingBox())!;
+  expect(bounds.y).toBeGreaterThanOrEqual(strip.y + strip.height);
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);
+  expect(bounds.y + bounds.height).toBeLessThanOrEqual(height);
+  await page.keyboard.press('Escape');
+  await expect(centre).toBeHidden();
+  await expect(controls).toBeFocused();
+
+  const writes: string[] = [];
+  page.on('request', request => {
+    if (new URL(request.url()).pathname.startsWith('/v1/stop') && !['GET', 'HEAD'].includes(request.method())) {
+      writes.push(request.method());
+    }
+  });
+  const stop = bar.getByRole('button', { name: /^STOP/ });
+  await pointer(stop);
+  const stopPanel = bar.getByRole('group', { name: 'Stop', exact: true });
+  await expect(stopPanel).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(stopPanel).toBeHidden();
+  await expect(stop).toBeFocused();
+  expect(writes).toEqual([]);
+});
+
 for (const { width, height, wide } of [
   { width: 1366, height: 768, wide: true },
   { width: 1280, height: 720, wide: true },
