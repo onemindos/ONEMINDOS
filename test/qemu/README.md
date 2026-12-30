@@ -64,3 +64,7 @@ test plugs the second one in, over a VNC server that listens on a file in the wo
 that `twoscreens.py` asks QEMU for a picture of each socket by name. A picture alone proves little: it can be old, or show
 the other screen. So the box also draws its own small copy of each screen, and the two must match before a picture counts.
 The two screens have different sizes, so one can never stand in for the other.
+
+The desktop has no wallpaper, so an open second screen with nothing on it is simply black, and black is also what a broken
+picture looks like. That is why the test puts a window of its own, half orange and half blue, on the second screen after the
+sign-in: only when that window can be seen does the second screen count as open.

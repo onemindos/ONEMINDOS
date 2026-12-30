@@ -44,8 +44,12 @@ def locked(size, form):
     return paint(size, FB.SIGN_IN_BACKGROUND, *boxes, *([(w // 2 - 80, h // 2, 160, 36, FB.SIGN_IN_ACCENT)] if form else []))
 
 
-def desktop(size, window=True):
-    return paint(size, (0x30, 0x60, 0x70), (0, 0, size[0], 34, TS.NOTICE_GROUND), *([(100, 80, 700, 500, (240, 240, 240))] if window else []))
+def desktop(size):
+    return paint(size, (0x30, 0x60, 0x70), (0, 0, size[0], 34, TS.NOTICE_GROUND), (100, 80, 700, 500, (240, 240, 240)))
+
+
+def own_window(size):
+    return paint(size, TS.WINDOW[0], (size[0] // 2, 0, size[0] // 2, size[1], TS.WINDOW[1]))
 
 
 def with_notice(size, lines=2, border=TS.NOTICE_BORDER):
@@ -55,7 +59,8 @@ def with_notice(size, lines=2, border=TS.NOTICE_BORDER):
                  (x + 2, y + 2, 296, 56, TS.NOTICE_GROUND), *text)
 
 
-LOCKED, OPEN = (locked(SIZES[0], True), locked(SIZES[1], False)), (desktop(SIZES[0]), desktop(SIZES[1], False))
+LOCKED, OPEN = (locked(SIZES[0], True), locked(SIZES[1], False)), (desktop(SIZES[0]), own_window(SIZES[1]))
+EMPTY = paint(SIZES[1], (0, 0, 0))   # an open second screen with no window: the desktop has no wallpaper
 SEEN = {f"Virtual-{n + 1}": {"enabled": True, "size": list(SIZES[n])} for n in range(2)}
 
 
@@ -108,6 +113,16 @@ class Pictures(Case):
     def test_a_blank_screen(self):
         for colour in ((0, 0, 0), FB.SIGN_IN_BACKGROUND, FB.LOCKED_RGB):
             self.refused("Virtual-2: blank", shots=[self.good["locked"][0], self.shot(SIZES[1], paint(SIZES[1], colour))])
+
+    def test_an_open_second_screen_must_show_the_window(self):
+        for picture in (EMPTY, desktop(SIZES[1]), paint(SIZES[1], TS.WINDOW[0]), LOCKED[1]):
+            shot = self.shot(SIZES[1], picture)
+            self.assertFalse(TS.shows_window(shot))
+            got = self.state(shots=[self.good["open"][0], shot])
+            holds = {"SIGNIN": "410", "SECOND": "2"}
+            self.assertFalse(TS.f97_judge(FB, self.state(), holds, self.state(), holds, "0", got)["d_both_open_after_the_right_password"])
+        self.assertTrue(TS.shows_window(self.good["open"][1]))
+        self.assertFalse(TS.shows_window({}))
 
     def test_an_old_picture(self):
         """QEMU still has the locked frame while the compositor already shows the desktop, and the other way round."""
@@ -279,7 +294,8 @@ class Guest:
     """The guest and QEMU of one run: `screens` is what both screens show; the answers follow it."""
     board = "x86_64-efi"
 
-    def __init__(self, parts="yes", stuck=False, broken=None):
+    def __init__(self, parts="yes", stuck=False, broken=None, window="yes", closes="yes"):
+        self.window, self.closes, self.viewer = window, closes, mock.Mock()
         self.extra_args = ["-smbios", "x", "-device", FB.DISPLAY_DEVICE, "-qmp", "unix:/w/f36.qmp,server=on,wait=off"]
         self.had, self.parts, self.stuck, self.broken = list(self.extra_args), parts, stuck, broken
         self.screens, self.proc, self.owner_password, self.buf, self.killed = LOCKED, None, "p", "", False
@@ -305,17 +321,25 @@ class Guest:
         return 0, ""
 
     def probe(self, _vm, script, args="", timeout=0):
+        if script.endswith(TS.OPEN_WINDOW):
+            if self.window == "yes" and self.screens is not LOCKED:   # a lock covers a window that opens behind it
+                self.screens = OPEN
+            return "SHOWN=77\n" if self.window == "yes" else "SHOWN=\n"
+        if script.endswith(TS.CLOSE_WINDOW):
+            self.screens = (OPEN[0], EMPTY)
+            return f"CLOSED={self.closes}\n"
         if "COMMAND" in script:
             return f"COMMAND={self.parts}\nNOTICE={self.parts}\n"
         return "LEFT=0\n" if "LEFT" in script else "SIGNIN=410\nSECOND=2\n" if self.screens is LOCKED else "SIGNIN=\nSECOND=124\n"
 
     def type(self, _vm, *words):
         if "+secret" in words and not self.stuck:
-            self.screens = OPEN
+            self.screens = (OPEN[0], EMPTY)
 
     def send(self, _):
         n = {k: {"data": v} for k, v in zip(("app-name", "summary", "body"), Judges.NOTE)}
         self.buf += "FAILED=1\nLEFT=0\nNOTICES=" + json.dumps({"data": [[n]]}) + "\nLOCKED=0\n"
+        assert self.screens[1] is EMPTY, "the window is closed before the lock is made to fail"
         self.noticed, self.screens = True, LOCKED
 
 
@@ -331,7 +355,7 @@ class WholeRun(Case):
         clock = types.SimpleNamespace(now=0.0)
         fake_time = types.SimpleNamespace(time=lambda: clock.now, sleep=lambda s: setattr(clock, "now", clock.now + s))
         harness = {**vars(FB), "run_probe": guest.probe, "f8x_type": guest.type, "send_file": lambda *_: None}
-        with mock.patch.multiple(TS, measure=measured, screendumps=dumps, plug_in=lambda *a: setattr(guest, "plugged", a), time=fake_time), \
+        with mock.patch.multiple(TS, measure=measured, screendumps=dumps, plug_in=lambda *a: setattr(guest, "plugged", a) or guest.viewer, time=fake_time), \
                 contextlib.redirect_stdout(io.StringIO()) as said:
             TS.run(guest, self.dir, owner, lambda t, ok, d: results.setdefault(t, []).append((ok, d)), env, harness)
         return {t: [ok for ok, _ in r] for t, r in results.items()}, env, said.getvalue()
@@ -345,6 +369,7 @@ class WholeRun(Case):
         self.assertEqual(guest.plugged[1], SIZES[1])
         self.assertEqual(guest.extra_args, guest.had)
         self.assertTrue(guest.killed)
+        guest.viewer.close.assert_called_once_with()   # connected for the whole boot, then closed
 
     def test_an_image_without_them_is_not_applicable_and_never_a_pass(self):
         results, env, said = self.go(Guest(parts="no"))
@@ -358,6 +383,12 @@ class WholeRun(Case):
     def test_a_screen_that_stays_shut_fails(self):
         self.assertEqual(self.go(Guest(stuck=True))[0], {"F97": [False], "F98": [False]})
 
+    def test_an_empty_second_screen_fails(self):
+        self.assertEqual(self.go(Guest(window="no"))[0], {"F97": [False], "F98": [False]})
+
+    def test_a_window_that_does_not_close_fails_f98(self):
+        self.assertEqual(self.go(Guest(closes="no"))[0], {"F97": [True], "F98": [False]})
+
     def test_a_guest_that_does_not_answer_fails_both_once(self):
         for guest, owner in ((Guest(broken="already configured"), True), (Guest(parts=""), True), (Guest(), False)):
             results, env, _ = self.go(guest, owner)
@@ -370,7 +401,8 @@ class WholeRun(Case):
 class Wiring(unittest.TestCase):
     def test_the_guests_scripts_parse(self):
         compile(TS.LOOK, "look", "exec")
-        for script in (TS.F98_HAS, TS.F98_STEP):
+        compile(TS.SHOW, "show", "exec")
+        for script in (TS.OPEN_WINDOW, TS.CLOSE_WINDOW, TS.F98_HAS, TS.F98_STEP):
             self.assertEqual(subprocess.run(["bash", "-n"], input=(FB.SCREEN_ENV + script).encode()).returncode, 0)
 
     def test_the_step_always_ends_with_the_ordinary_lock(self):
