@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Synthetic answers only: no hub, no NAS, no real sign-in.
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -8,9 +8,9 @@ import { OneMindError, type OneMind } from '@onemind/sdk';
 import { App } from '../../App';
 import { DEMO_TOKENS } from '../../api/fixtures';
 import { MockApi } from '../../api/mock';
-import { SessionProvider } from '../../session';
+import { SessionProvider, useSignedIn } from '../../session';
 import { withClassicDesktop } from '../../test/spacesHub';
-import { NetworkLocationProposal } from './NetworkLocations';
+import { NetworkLocationProposal, NetworkLocations } from './NetworkLocations';
 
 const { sealValues } = vi.hoisted(() => ({ sealValues: vi.fn() }));
 vi.mock('@onemind/ui', async (original) => ({ ...await original<typeof import('@onemind/ui')>(), sealValues }));
@@ -256,4 +256,158 @@ it('does not take an answer about another connection as this disconnect', async 
   await user.click(await box.findByRole('button', { name: /^Disconnect/ }));
   await user.click(box.getByRole('button', { name: /^Confirm disconnect/ }));
   expect(await box.findByText(/did not confirm that nas.example.test:\/export\/photos is disconnected/)).toBeVisible();
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: Error) => void;
+  const promise = new Promise<T>((ok, fail) => { resolve = ok; reject = fail; });
+  return { promise, resolve, reject };
+}
+
+const refusal = () => new OneMindError(403, 'permission_denied', 'owner only');
+const outage = () => new OneMindError(503, 'unavailable', 'temporarily offline');
+const previousLocation = { ...nas, state: 'lost' };
+const recoveredLocation = { ...nas, host: 'current.example.test' };
+
+function mountCard(call: OneMind['call']) {
+  const token = 'owner-demo';
+  window.sessionStorage.setItem('onemind.token', token);
+  function SwitchSession() {
+    const { signIn } = useSignedIn();
+    return <button onClick={() => void signIn('owner-next')}>Switch owner session</button>;
+  }
+  render(<MemoryRouter><SessionProvider deps={{ mock: false, makeApi: () => new MockApi(token), knownPrincipal: () => DEMO_TOKENS[token] }}>
+    <NetworkLocations client={{ call } as unknown as OneMind} />
+    <SwitchSession />
+  </SessionProvider></MemoryRouter>);
+}
+
+it.each([
+  ['403', refusal()],
+  ['locked 401', new OneMindError(401, 'unauthenticated', 'locked', { reason: 'screen_locked' })],
+] as const)('keeps names, confirmation time and controls withdrawn after %s and an outage', async (_what, denied) => {
+  const older = deferred<unknown>();
+  const denial = deferred<unknown>();
+  const younger = deferred<unknown>();
+  const call = vi.fn()
+    .mockResolvedValueOnce(answer([previousLocation]))
+    .mockReturnValueOnce(older.promise)
+    .mockReturnValueOnce(denial.promise)
+    .mockReturnValueOnce(younger.promise)
+    .mockRejectedValueOnce(outage())
+    .mockResolvedValueOnce(answer([recoveredLocation]));
+  mountCard(call);
+  const user = userEvent.setup();
+  const box = within(await card());
+  const check = box.getByRole('button', { name: 'Check network locations' });
+  expect(await box.findByText(`Last confirmed: ${nas.confirmed_at}`)).toBeVisible();
+  await user.type(box.getByLabelText('NAS name or IPv4 address'), 'draft.example.test');
+  await user.click(box.getByRole('button', { name: /^Disconnect/ }));
+  await user.click(check);
+  await user.click(check);
+  await user.click(check);
+  await act(async () => { denial.reject(denied); });
+  expect(await box.findByText(/Only an owner/)).toBeVisible();
+  await act(async () => {
+    older.resolve(answer([previousLocation]));
+    younger.resolve(answer([previousLocation]));
+  });
+  expect(box.queryAllByText(/nas\.example\.test|Last confirmed/)).toHaveLength(0);
+  await act(async () => { fireEvent.click(check); });
+  expect(box.queryAllByText(/nas\.example\.test|Last confirmed/)).toHaveLength(0);
+  expect(box.queryByRole('button', { name: /disconnect/i })).not.toBeInTheDocument();
+  expect(box.queryByLabelText('NAS name or IPv4 address')).not.toBeInTheDocument();
+  await user.click(check);
+  expect(await box.findByText('current.example.test:/export/photos')).toBeVisible();
+  expect(box.getByLabelText('NAS name or IPv4 address')).toHaveValue('');
+  expect(box.queryByRole('button', { name: /^Confirm disconnect/ })).not.toBeInTheDocument();
+});
+
+it('ignores a stale refusal after a newer authorized answer', async () => {
+  const older = deferred<unknown>();
+  mountCard(vi.fn().mockResolvedValueOnce(answer([nas])).mockReturnValueOnce(older.promise)
+    .mockResolvedValueOnce(answer([recoveredLocation])));
+  const user = userEvent.setup();
+  const box = within(await card());
+  const check = box.getByRole('button', { name: 'Check network locations' });
+  await box.findByText('nas.example.test:/export/photos');
+  await user.click(check);
+  await user.click(check);
+  expect(await box.findByText('current.example.test:/export/photos')).toBeVisible();
+  await act(async () => { older.reject(refusal()); });
+  expect(box.getByText('current.example.test:/export/photos')).toBeVisible();
+  expect(box.queryByText(/Only an owner/)).not.toBeInTheDocument();
+});
+
+it('applies a refusal even when a newer check has only reported an outage', async () => {
+  const older = deferred<unknown>();
+  mountCard(vi.fn().mockResolvedValueOnce(answer([nas])).mockReturnValueOnce(older.promise)
+    .mockRejectedValueOnce(outage()));
+  const user = userEvent.setup();
+  const box = within(await card());
+  const check = box.getByRole('button', { name: 'Check network locations' });
+  await box.findByText('nas.example.test:/export/photos');
+  await user.click(check);
+  await user.click(check);
+  expect(await box.findByText(/states below are from the last check/)).toBeVisible();
+  await act(async () => { older.reject(refusal()); });
+  expect(box.queryByText('nas.example.test:/export/photos')).not.toBeInTheDocument();
+  expect(box.getByText(/Only an owner/)).toBeVisible();
+});
+
+it('does not carry a snapshot or late read into a new session for the same owner', async () => {
+  const oldSession = deferred<unknown>();
+  const newSession = deferred<unknown>();
+  mountCard(vi.fn().mockResolvedValueOnce(answer([nas])).mockReturnValueOnce(oldSession.promise)
+    .mockReturnValueOnce(newSession.promise));
+  const user = userEvent.setup();
+  const box = within(await card());
+  await box.findByText('nas.example.test:/export/photos');
+  await user.click(box.getByRole('button', { name: 'Check network locations' }));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Switch owner session' })); });
+  expect(screen.queryByText('nas.example.test:/export/photos')).not.toBeInTheDocument();
+  await act(async () => { oldSession.resolve(answer([nas])); });
+  expect(screen.queryByRole('button', { name: /^Disconnect/ })).not.toBeInTheDocument();
+  await act(async () => { newSession.resolve(answer([recoveredLocation])); });
+  expect(await screen.findByText('current.example.test:/export/photos')).toBeVisible();
+});
+
+it('drops a late disconnect result after withdrawal and recovery', async () => {
+  const disconnecting = deferred<unknown>();
+  const call = vi.fn().mockResolvedValueOnce(answer([nas])).mockReturnValueOnce(disconnecting.promise)
+    .mockRejectedValueOnce(refusal()).mockResolvedValueOnce(answer([recoveredLocation]))
+    .mockResolvedValue(answer([nas]));
+  mountCard(call);
+  const user = userEvent.setup();
+  const box = within(await card());
+  const check = box.getByRole('button', { name: 'Check network locations' });
+  await user.click(await box.findByRole('button', { name: /^Disconnect/ }));
+  await user.click(box.getByRole('button', { name: /^Confirm disconnect/ }));
+  await user.click(check);
+  expect(await box.findByText(/Only an owner/)).toBeVisible();
+  await user.click(check);
+  expect(await box.findByText('current.example.test:/export/photos')).toBeVisible();
+  await act(async () => { disconnecting.reject(outage()); });
+  expect(call).toHaveBeenCalledTimes(4);
+  expect(box.queryByText(/nas\.example\.test/)).not.toBeInTheDocument();
+  expect(box.getByRole('button', { name: 'Disconnect current.example.test:/export/photos' })).toBeVisible();
+});
+
+it('withdraws the network reading when a connect request is refused', async () => {
+  const call = vi.fn().mockResolvedValueOnce(answer([nas])).mockRejectedValueOnce(refusal())
+    .mockRejectedValueOnce(outage()).mockResolvedValueOnce(answer([recoveredLocation]));
+  mountCard(call);
+  const user = userEvent.setup();
+  const box = within(await card());
+  await user.selectOptions(await box.findByLabelText('Protocol'), 'nfs');
+  await user.type(box.getByLabelText('NAS name or IPv4 address'), 'draft.example.test');
+  await user.type(box.getByLabelText('Export path'), '/fixture');
+  await user.click(box.getByRole('button', { name: 'Ask to connect read-only' }));
+  expect(await box.findByText(/Only an owner can see and connect/)).toBeVisible();
+  await user.click(box.getByRole('button', { name: 'Check network locations' }));
+  expect(box.queryByText('nas.example.test:/export/photos')).not.toBeInTheDocument();
+  expect(box.queryByLabelText('NAS name or IPv4 address')).not.toBeInTheDocument();
+  await user.click(box.getByRole('button', { name: 'Check network locations' }));
+  expect(await box.findByText('current.example.test:/export/photos')).toBeVisible();
 });

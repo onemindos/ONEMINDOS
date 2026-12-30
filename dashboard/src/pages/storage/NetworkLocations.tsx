@@ -2,11 +2,10 @@
 // Network locations (item 303, #718): a share on another NAS, connected read-only. The owner types the host and the
 // share; nothing here searches the network. An SMB sign-in is sealed in the browser before it is sent. Connecting only
 // files a request, approved with the owner's passkey. The state shown is what the box answered, never a guess.
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { OneMindError, type OneMind } from '@onemind/sdk';
 import { Button, Card, StatusPill, sealValues, type SecretsPublicKey } from '@onemind/ui';
-import { ApiError } from '../../api/types';
 import { usePoll } from '../../lib/hooks';
 import { viaSdk } from '../../lib/gateway';
 import { uuidv4 } from '../../lib/uuid';
@@ -14,6 +13,7 @@ import { useSignedIn } from '../../session';
 import { href } from '../../shell/routes';
 import { record, records, str } from '../records';
 import { Load } from '../parts';
+import { useStorageRead } from './useStorageRead';
 
 type Protocol = 'smb' | 'nfs';
 const PROTOCOLS: Record<Protocol, string> = { smb: 'SMB 3', nfs: 'NFS 4' };
@@ -50,87 +50,130 @@ const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /** The exact target on the approval card. The action names only a tag, because guests and agents read actions; the
  *  hub gives the names to the owner who asked, and refuses an approval of a target that was not read. */
-export function NetworkLocationProposal({ client, action }: { client: OneMind; action: { id: string; plan_sha256?: string } }) {
-  const res = usePoll(async () => record(await viaSdk(() => client.call<unknown>({
-    method: 'GET', path: `/v1/storage/network/requests/${encodeURIComponent(action.id)}` }))), 0);
-  if (res.error) return <p role="status">The exact NAS and share cannot be shown. Only the owner who asked can see them, until the request ends or the box restarts. Do not approve it; deny it and connect again.</p>;
-  const v = res.data;
+export type NetworkLocationReview = { client: OneMind; id: string; planSha256: string };
+
+export function NetworkLocationProposal({ client, action, onDisplayed }: {
+  client: OneMind;
+  action: { id: string; plan_sha256?: string };
+  onDisplayed?: (review: NetworkLocationReview | undefined) => void;
+}) {
+  const res = usePoll(async () => ({ client, value: record(await viaSdk(() => client.call<unknown>({
+    method: 'GET', path: `/v1/storage/network/requests/${encodeURIComponent(action.id)}` }))) }), 0);
+  const v = res.data?.value;
+  const host = str(v?.host, '');
+  const share = str(v?.share, '');
+  const protocol = v?.protocol;
+  const planSha256 = action.plan_sha256;
+  const exact = !res.error && res.data?.client === client && v?.action_id === action.id
+    && !!planSha256 && v.plan_sha256 === planSha256 && !!host && !!share
+    && (protocol === 'smb' || protocol === 'nfs') && v.access === 'ro';
+  useLayoutEffect(() => {
+    if (!exact || !planSha256 || !onDisplayed) return;
+    onDisplayed({ client, id: action.id, planSha256 });
+    return () => onDisplayed(undefined);
+  }, [action.id, client, exact, onDisplayed, planSha256, v]);
+  const retry = <Button size="sm" variant="ghost" onClick={() => void res.reload()}>Retry exact preview</Button>;
+  if (res.error) return <>
+    <p role="status">The exact NAS and share cannot be shown. Only the owner who asked can see them, until the request ends or the box restarts. Do not approve it; deny it and connect again.</p>
+    {retry}
+  </>;
   if (v === undefined) return <p role="status">Reading the exact NAS and share.</p>;
-  const [host, share] = [str(v.host, ''), str(v.share, '')];
-  if (v.action_id !== action.id || !action.plan_sha256 || v.plan_sha256 !== action.plan_sha256 || !host || !share
-    || (v.protocol !== 'smb' && v.protocol !== 'nfs') || v.access !== 'ro') return <p>This request is not valid. Deny it.</p>;
+  if (!exact || (protocol !== 'smb' && protocol !== 'nfs')) return <><p>This request is not valid. Deny it.</p>{retry}</>;
   return <>
     <p>Connect this box to one network share, read-only.</p>
     <dl className="om-facts">
       <div><dt>NAS</dt><dd>{host}</dd></div>
       <div><dt>Share</dt><dd>{share}</dd></div>
-      <div><dt>Protocol</dt><dd>{PROTOCOLS[v.protocol]}</dd></div>
+      <div><dt>Protocol</dt><dd>{PROTOCOLS[protocol]}</dd></div>
     </dl>
     <p>Approve only if this is exactly the NAS and the share you typed.</p>
   </>;
 }
 
 export function NetworkLocations({ client }: { client: OneMind }) {
-  const { account, principal } = useSignedIn();
+  const { key, account, principal } = useSignedIn();
   const actor = account ?? principal;
   if (actor?.kind !== 'person' || actor.role !== 'owner') {
     return <Card as="article" title="Network locations"><p>Only an owner can see and connect network locations.</p></Card>;
   }
-  return <OwnerLocations client={client} />;
+  return <OwnerLocations key={JSON.stringify([key, actor.id])} client={client} />;
 }
 
+const readNetworkLocations = (client: OneMind) => client.call<unknown>({ method: 'GET', path: '/v1/storage/network' });
+
 function OwnerLocations({ client }: { client: OneMind }) {
-  const read = usePoll(async () => view(await viaSdk(() => client.call<unknown>({ method: 'GET', path: '/v1/storage/network' }))), 30_000);
-  const denied = [401, 403].includes(read.error?.status ?? 0);
-  const res = denied ? { ...read, data: undefined } : read;
+  const read = useStorageRead(client, readNetworkLocations, view);
+  return <Card as="article" title="Network locations">
+    <p>Connect a share from another NAS to this box. You type the NAS and the share. OneMind does not search your network.</p>
+    {read.denied ? <p role="status">Only an owner can see and connect network locations.</p> : <Load res={read} what="Loading network locations">{(v) =>
+      <LocationControls key={read.revision} client={client} view={v} read={read} />
+    }</Load>}
+    <Button onClick={() => void read.reload()}>Check network locations</Button>
+  </Card>;
+}
+
+interface ActionAccess {
+  isCurrent: () => boolean;
+  refuseAction: (error: unknown) => void;
+}
+
+function LocationControls({ client, view: v, read }: {
+  client: OneMind;
+  view: View;
+  read: ActionAccess & { error: unknown; reload: () => Promise<void> };
+}) {
   const [confirming, setConfirming] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState('');
-  useEffect(() => { if (denied) { setFailed(''); setConfirming(undefined); } }, [denied]); // these name a NAS
   const disconnect = async (l: Location) => {
-    if (busy) return;
+    if (busy || !read.isCurrent()) return;
     setBusy(true); setFailed('');
     try {
       const now = location(record(await viaSdk(() => client.call<unknown>({
         method: 'POST', path: `/v1/storage/network/${encodeURIComponent(l.id)}/disconnect`, body: { generation: l.generation },
       }))));
+      if (!read.isCurrent()) return;
       const same = now.id === l.id && now.generation === l.generation; // an answer about another connection proves nothing
       if (!same || now.state !== 'disconnected') setFailed(`The box did not confirm that ${place(l)} is disconnected. ${same ? now.message : ''}`);
-    } catch (e) { if (!(e instanceof ApiError && [401, 403].includes(e.status))) setFailed(`Could not confirm the disconnect of ${place(l)}: ${why(e)} Check its state below before you try again.`); }
-    finally { setConfirming(undefined); setBusy(false); void read.reload(); }
+    } catch (e) {
+      read.refuseAction(e);
+      if (read.isCurrent()) setFailed(`Could not confirm the disconnect of ${place(l)}: ${why(e)} Check its state below before you try again.`);
+    } finally {
+      if (read.isCurrent()) {
+        setConfirming(undefined);
+        setBusy(false);
+        void read.reload();
+      }
+    }
   };
-  return <Card as="article" title="Network locations">
-    <p>Connect a share from another NAS to this box. You type the NAS and the share. OneMind does not search your network.</p>
-    {res.error && res.data !== undefined && <p role="status">Could not check the network locations. The states below are from the last check and may have changed.</p>}
-    {failed && !denied && <p className="om-note om-tone-bad" role="status">{failed}</p>}
-    {denied ? <p role="status">Only an owner can see and connect network locations.</p> : <Load res={res} what="Loading network locations">{(v) => <>
-      {v.message && <p role="status">{v.message}</p>}
-      {v.locations.length === 0 ? <p>No network location is connected.</p> : <ul>{v.locations.map((l) => {
-        const s = res.error ? STATES.unknown! : STATES[l.state]!;
-        return <li key={l.id}>
-          <strong>{place(l)}</strong> · {PROTOCOLS[l.protocol]} · read-only <StatusPill tone={s.tone} label={s.label} />
-          <p>{res.error ? 'The state is not known until the box answers again.' : l.message}</p>
-          {l.state !== 'connected' && l.confirmedAt && <p>Last confirmed: {l.confirmedAt}</p>}
-          {l.canDisconnect && (confirming === l.id
-            ? <><Button variant="danger" busy={busy} onClick={() => void disconnect(l)}>Confirm disconnect {place(l)}</Button>{' '}
-              <Button variant="ghost" onClick={() => setConfirming(undefined)}>Keep it</Button></>
-            : <Button onClick={() => setConfirming(l.id)}>Disconnect {place(l)}</Button>)}
-        </li>;
-      })}</ul>}
-      {/* Kept while a check fails: what was typed and its request key must survive a hub that does not answer. */}
-      {v.available && <AddLocation client={client} usable={v.usable} />}
-      {!v.available && !v.message && <>
-        <ul>{(Object.keys(PROTOCOLS) as Protocol[]).map((protocol) =>
-          <li key={protocol}>{PROTOCOLS[protocol]}: {v.usable[protocol] ?? 'Availability unknown'}</li>)}</ul>
-        <p>To connect, wait until this box can verify the named NAS, then check network locations again.</p>
-      </>}
-      {v.limits.length > 0 && <><h3>What is not possible yet</h3><ul>{v.limits.map((x) => <li key={x}>{x}</li>)}</ul></>}
-    </>}</Load>}
-    <Button onClick={() => void read.reload()}>Check network locations</Button>
-  </Card>;
+  return <>
+    {Boolean(read.error) && <p role="status">Could not check the network locations. The states below are from the last check and may have changed.</p>}
+    {failed && <p className="om-note om-tone-bad" role="status">{failed}</p>}
+    {v.message && <p role="status">{v.message}</p>}
+    {v.locations.length === 0 ? <p>No network location is connected.</p> : <ul>{v.locations.map((l) => {
+      const s = read.error ? STATES.unknown! : STATES[l.state]!;
+      return <li key={l.id}>
+        <strong>{place(l)}</strong> · {PROTOCOLS[l.protocol]} · read-only <StatusPill tone={s.tone} label={s.label} />
+        <p>{read.error ? 'The state is not known until the box answers again.' : l.message}</p>
+        {l.state !== 'connected' && l.confirmedAt && <p>Last confirmed: {l.confirmedAt}</p>}
+        {l.canDisconnect && (confirming === l.id
+          ? <><Button variant="danger" busy={busy} onClick={() => void disconnect(l)}>Confirm disconnect {place(l)}</Button>{' '}
+            <Button variant="ghost" onClick={() => setConfirming(undefined)}>Keep it</Button></>
+          : <Button onClick={() => setConfirming(l.id)}>Disconnect {place(l)}</Button>)}
+      </li>;
+    })}</ul>}
+    {/* Kept while a check fails: what was typed and its request key must survive a hub that does not answer. */}
+    {v.available && <AddLocation client={client} usable={v.usable} access={read} />}
+    {!v.available && !v.message && <>
+      <ul>{(Object.keys(PROTOCOLS) as Protocol[]).map((protocol) =>
+        <li key={protocol}>{PROTOCOLS[protocol]}: {v.usable[protocol] ?? 'Availability unknown'}</li>)}</ul>
+      <p>To connect, wait until this box can verify the named NAS, then check network locations again.</p>
+    </>}
+    {v.limits.length > 0 && <><h3>What is not possible yet</h3><ul>{v.limits.map((x) => <li key={x}>{x}</li>)}</ul></>}
+  </>;
 }
 
-function AddLocation({ client, usable }: { client: OneMind; usable: View['usable'] }) {
+function AddLocation({ client, usable, access }: { client: OneMind; usable: View['usable']; access: ActionAccess }) {
   const id = useId();
   const [protocol, setProtocol] = useState<Protocol>(usable.smb === undefined ? 'smb' : 'nfs');
   const [busy, setBusy] = useState(false);
@@ -142,7 +185,7 @@ function AddLocation({ client, usable }: { client: OneMind; usable: View['usable
     const form = event.currentTarget;
     const data = new FormData(form); // read once, so what is sealed and what is sent belong together
     const field = (name: string) => String(data.get(name) ?? '');
-    if (busy || usable[protocol] !== undefined) return;
+    if (busy || usable[protocol] !== undefined || !access.isCurrent()) return;
     void (async () => {
       let sent = false;
       setBusy(true); setFailed(''); setFiled('');
@@ -152,18 +195,22 @@ function AddLocation({ client, usable }: { client: OneMind; usable: View['usable
           ? await sealValues(await client.call<SecretsPublicKey>({ method: 'GET', path: '/v1/secrets/public-key' }),
             'storage:network', { smb: { user: field('user').trim(), password: field('password') } })
           : undefined;
+        if (!access.isCurrent()) return;
         sent = true;
         const action = record(await client.call<unknown>({
           method: 'POST', path: '/v1/storage/network', body: { ...target, ...(sealed ? { sealed } : {}) }, headers: { 'Idempotency-Key': attempt.current },
         }));
+        if (!access.isCurrent()) return;
         const actionId = str(action.id, '');
         if (!actionId) throw new Error('The hub returned an invalid request.');
         form.reset(); attempt.current = uuidv4(); setFiled(actionId);
       } catch (e) {
+        access.refuseAction(e);
+        if (!access.isCurrent()) return;
         const answered = e instanceof OneMindError && e.status > 0;
         if (e instanceof OneMindError && e.reason === 'request_over') attempt.current = uuidv4(); // the next press asks anew
         setFailed(!sent ? `Nothing was asked: ${why(e)}` : answered ? why(e) : 'The hub did not confirm the request. Press the button again: the same request is never filed twice.');
-      } finally { setBusy(false); }
+      } finally { if (access.isCurrent()) setBusy(false); }
     })();
   };
   return <section aria-label="Add network location">

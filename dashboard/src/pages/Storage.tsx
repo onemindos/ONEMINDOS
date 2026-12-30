@@ -3,7 +3,6 @@
 import { Link } from 'react-router';
 import type { OneMind } from '@onemind/sdk';
 import { Button, Card, EmptyState, PageHeader } from '@onemind/ui';
-import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
 import { href } from '../shell/routes';
 import { SCREEN_PATHS } from '../screens/registry';
@@ -11,8 +10,9 @@ import { Load } from './parts';
 import { StorageCare } from './StorageCare';
 import { StorageChanges } from './storage/Changes';
 import { NetworkLocations } from './storage/NetworkLocations';
+import { useStorageRead } from './storage/useStorageRead';
 import { OfflineMaps } from './OfflineMaps';
-import { useGateway, viaSdk } from '../lib/gateway';
+import { useGateway } from '../lib/gateway';
 
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('The hub returned an invalid storage record.');
@@ -52,16 +52,17 @@ function NetworkStorage({ client }: { client: OneMind }) {
   </>;
 }
 export function Storage() {
-  const { token, person, mock } = useSignedIn();
-  return mock ? <><PageHeader title="Storage" lede="Storage and disk health reported by your hub." /><EmptyState icon="storage" title="No storage reported yet" action={<Link className="om-btn om-btn-primary" to={href.settings}>Open Settings</Link>}>A hub lists its disks and their health once its storage service has reported. Demo mode has no storage data; connect a real hub to see them.</EmptyState></> : <LiveStorage key={person} token={token} />;
+  const { token, key, account, principal, mock } = useSignedIn();
+  const actor = account ?? principal;
+  return mock ? <><PageHeader title="Storage" lede="Storage and disk health reported by your hub." /><EmptyState icon="storage" title="No storage reported yet" action={<Link className="om-btn om-btn-primary" to={href.settings}>Open Settings</Link>}>A hub lists its disks and their health once its storage service has reported. Demo mode has no storage data; connect a real hub to see them.</EmptyState></> : <LiveStorage key={JSON.stringify([key, actor?.id, actor?.kind, actor?.role])} token={token} />;
 }
+const readStorage = (client: OneMind) => client.call<unknown>({ method: 'GET', path: '/v1/storage' });
+const readStorageDevices = (client: OneMind) => client.call<unknown>({ method: 'GET', path: '/v1/storage/devices' });
+
 function LiveStorage({ token }: { token: string }) {
   const client = useGateway(token);
-  const read = (path: string) => viaSdk(() => client.call<unknown>({ method: 'GET', path }));
-  const summaryRead = usePoll(async () => status(await read('/v1/storage')), 30_000);
-  const devicesRead = usePoll(async () => records(await read('/v1/storage/devices')), 30_000);
-  const summary = [401, 403].includes(summaryRead.error?.status ?? 0) ? { ...summaryRead, data: undefined } : summaryRead;
-  const devices = [401, 403].includes(devicesRead.error?.status ?? 0) ? { ...devicesRead, data: undefined } : devicesRead;
+  const summary = useStorageRead(client, readStorage, status);
+  const devices = useStorageRead(client, readStorageDevices, records);
   return <div className="dash-stack">
     <PageHeader title="Storage" lede="Storage and disk health reported by your hub. Safely removing a USB drive and changing the disks (at the bottom) always wait for an owner's approval." />
     <NetworkStorage client={client} />
@@ -108,7 +109,7 @@ function LiveStorage({ token }: { token: string }) {
       })}</ul>}
     </Card>}</Load>
     <StorageCare client={client} />
-    {devicesRead.error?.status !== 403 && <StorageChanges summary={summary.data} disks={devices.data} />}
+    {summary.data !== undefined && devices.data !== undefined && <StorageChanges key={`${summary.revision}:${devices.revision}`} summary={summary.data} disks={devices.data} />}
     <OfflineMaps token={token} />
   </div>;
 }

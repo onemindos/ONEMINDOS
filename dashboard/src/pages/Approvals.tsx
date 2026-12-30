@@ -2,7 +2,7 @@
 // Approvals: the queue of requests and the recent decisions. Approving is one loop (contract §12.4):
 // the gateway's plan is shown as plain effects, an app that needs install secrets asks for them in a
 // form sealed in this browser, a passkey signs the exact plan, and the gateway checks all of it.
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { ApprovalsBoard, Card, PageHeader, Button, Dialog, HoldToApprove, SecretsForm, actionTitle, sealValues, useToast, type ActionPlan, type ActionSummary, type AppSecrets, type SecretsSubmission, type SettingsLoadable, type VerificationLevel } from '@onemind/ui';
 import { ApiError } from '../api/types';
@@ -25,11 +25,12 @@ import { href } from '../shell/routes';
 import { useShell } from '../shell/Shell';
 import { InviteDialog } from './InviteDialog';
 import { RememberSheet } from './permissions/RememberSheet';
-import { NetworkLocationProposal } from './storage/NetworkLocations';
+import { NetworkLocationProposal, type NetworkLocationReview } from './storage/NetworkLocations';
 
 /** Shown when the gateway computed no plan for a request. */
 export const NO_PLAN_NOTE = 'The hub has not described what this request will change. Approve it only if you know what it does.';
 export const APPROVE_HINT = 'Approving signs exactly this plan with your passkey. If the plan changes, the request has to be approved again.';
+const isStorageConnect = (a: { type: string }) => a.type === 'storage.network.connect';
 
 function planNote(a: ActionSummary): string {
   if (a.type === 'users.reinvite') return t('users.invite.replaceWarning');
@@ -63,6 +64,17 @@ export function Approvals() {
   const desktopInstalls = hub.actionList.filter((a) => a.state === 'awaiting_approval' && (a.type as string) === 'desktop.app.install' && typeof a.params.app_id === 'string').map((a) => a.params.app_id as string);
   const decided = all.filter((a) => a.state !== 'awaiting_approval' && a.state !== 'requested').slice(0, 10);
   const stale = hub.freshness === 'stale' || hub.freshness === 'offline';
+  const [storagePreview, setStoragePreview] = useState<NetworkLocationReview>();
+  const canReadStorage = !mock && role === 'owner' && canDecide === 'yes' && !stale && !hub.actions.error;
+  const storageReview = canReadStorage && storagePreview?.client === client && hub.actionList.some((a) =>
+    isStorageConnect(a) && a.state === 'awaiting_approval' && Date.parse(a.expires_at) > hub.now
+    && a.id === storagePreview.id && a.plan_sha256 === storagePreview.planSha256)
+    ? storagePreview : undefined;
+  const displayedStorage = useRef<NetworkLocationReview>(undefined);
+  useLayoutEffect(() => {
+    displayedStorage.current = storageReview;
+    return () => { displayedStorage.current = undefined; };
+  }, [storageReview]);
   const actions: SettingsLoadable<ActionSummary[]> =
     hub.actions.data !== undefined
       ? { status: 'ready', data: waiting, asOf: hub.timeOf(hub.actions), stale }
@@ -93,7 +105,7 @@ export function Approvals() {
 
   // The gateway wants a passkey (a password sign-in cannot approve this). Ask for it with a button, which
   // also gives the browser the tap it needs to open the passkey prompt.
-  const [stepUp, setStepUp] = useState<{ action: ActionSummary; sealed?: ApproveOpts['sealed']; acceptLicence?: string; acceptScan?: string; hold?: ApproveOpts['hold']; busy: boolean }>();
+  const [stepUp, setStepUp] = useState<{ action: ActionSummary; sealed?: ApproveOpts['sealed']; acceptLicence?: string; acceptScan?: string; hold?: ApproveOpts['hold']; busy: boolean; storageReview?: NetworkLocationReview }>();
 
   const fail = (how: string, e: unknown) => {
     const { code, message } = errorText(e);
@@ -101,6 +113,19 @@ export function Approvals() {
   };
   const decide = (a: ActionSummary, how: 'approve' | 'deny', sealed?: ApproveOpts['sealed'], acceptLicence?: string, hold?: ApproveOpts['hold'], forcePasskey = false, acceptScan?: string): Promise<boolean> => {
     const opts: ApproveOpts = { passkey: passkey || forcePasskey, sealed, acceptLicence, acceptScan, hold };
+    const storage = how === 'approve' && isStorageConnect(a);
+    const reviewed = displayedStorage.current;
+    if (storage) {
+      const previewMissing = () => new ApiError(409, 'stale_precondition', 'Review the current NAS and share before approving.');
+      if (!reviewed || reviewed.id !== a.id) {
+        fail(how, previewMissing());
+        return Promise.resolve(false);
+      }
+      opts.planSha256 = reviewed.planSha256;
+      opts.beforeDispatch = () => {
+        if (displayedStorage.current !== reviewed) throw previewMissing();
+      };
+    }
     if (how === 'approve' && a.type === 'config.apply') {
       const plan = plans[a.id];
       if (plan?.status !== 'ready' || !plan.data.effects.some((effect) => effect.kind === 'configuration')) {
@@ -126,13 +151,13 @@ export function Approvals() {
         return true;
       },
       async (e: unknown) => {
-        if (how === 'approve' && e instanceof ApiError && e.reason === 'licence_unconfirmed' && typeof a.params.app_id === 'string') {
+        if (how === 'approve' && !storage && e instanceof ApiError && e.reason === 'licence_unconfirmed' && typeof a.params.app_id === 'string') {
           setStepUp(undefined);
           setForm(undefined);
           setLicence({ action: a, appId: a.params.app_id, message: e.message, sealed, typed: '', kind: 'licence' });
           return false;
         }
-        if (how === 'approve' && e instanceof ApiError && e.reason === 'scan_unconfirmed' && typeof a.params.app_id === 'string') {
+        if (how === 'approve' && !storage && e instanceof ApiError && e.reason === 'scan_unconfirmed' && typeof a.params.app_id === 'string') {
           setStepUp(undefined);
           setForm(undefined);
           setLicence({ action: a, appId: a.params.app_id, message: e.message, sealed, typed: '', kind: 'scan', acceptLicence });
@@ -156,8 +181,8 @@ export function Approvals() {
           const mine = me.data ?? await api.me().catch(() => undefined);
           if (mine && (mine.passkeys === 0 || mine.step_up.passkeys_active === false)) {
             toast.show({ tone: 'bad', title: 'This approval needs a passkey', body: 'You signed in with a password, and the hub needs a passkey to approve this. You have no passkey yet. Add one in Account and security, then sign in with it and approve again.' });
-          } else {
-            setStepUp({ action: a, sealed, acceptLicence, acceptScan, hold, busy: false });
+          } else if (!storage || displayedStorage.current === reviewed) {
+            setStepUp({ action: a, sealed, acceptLicence, acceptScan, hold, busy: false, storageReview: storage ? reviewed : undefined });
           }
           return false;
         }
@@ -235,8 +260,11 @@ export function Approvals() {
         if (a.type === 'builtin_record.change' && typeof a.params.app_id === 'string') {
           return <BuiltinRecordProposal key={a.id} app={a.params.app_id} actionId={a.id} />;
         }
-        if ((a.type as string) === 'storage.network.connect') {
-          return <NetworkLocationProposal key={a.id} client={client} action={{ id: a.id, plan_sha256: hub.actionList.find((x) => x.id === a.id)?.plan_sha256 }} />;
+        if (isStorageConnect(a)) {
+          if (!canReadStorage) return undefined;
+          const plan_sha256 = hub.actionList.find((x) => x.id === a.id)?.plan_sha256;
+          return <NetworkLocationProposal key={JSON.stringify([a.id, plan_sha256])} client={client}
+            action={{ id: a.id, plan_sha256 }} onDisplayed={setStoragePreview} />;
         }
         if (a.type === 'messages.chat_submit') return <MessagesProposal key={a.id} actionId={a.id} />;
         if (a.type === 'recorder.save_note') return <RecorderProposal key={a.id} actionId={a.id} />;
@@ -249,6 +277,7 @@ export function Approvals() {
         ? { allowed: false, reason: 'Checking who you are…' }
         : { allowed: false, reason: 'Only the owner can approve or deny. Agents can ask and only a person can approve.' }}
       onApprove={(a, elapsedMs) => void approve(a, elapsedMs)}
+      showApprove={(a) => !isStorageConnect(a) || storageReview?.id === a.id}
       onDeny={(a) => void decide(a, 'deny')}
       onRemember={passkey && hub.canDecide === 'yes' ? setRemember : undefined}
       canRemember={(a) => a.requested_by?.kind === 'agent' && !a.hold}
@@ -278,7 +307,7 @@ export function Approvals() {
         <SecretsForm app={{ id: form.appId, name: form.name }} secrets={form.secrets} mode="install" submitLabel="Approve and install" busy={sealing} error={form.error} onSubmit={(s) => void submitSecrets(s)} onCancel={() => setForm(undefined)} />
       </Dialog>
     )}
-    {stepUp && (
+    {stepUp && (!isStorageConnect(stepUp.action) || (storageReview && stepUp.storageReview === storageReview)) && (
       <Dialog
         open role="alertdialog" title="Use your passkey to approve"
         description="This approval needs your passkey, not just your password. Press the button, then use your passkey when your device asks. Nothing is approved until you do."
@@ -286,6 +315,7 @@ export function Approvals() {
         actions={<>
           <Button onClick={() => setStepUp(undefined)} disabled={stepUp.busy}>Cancel</Button>
           <Button variant="primary" disabled={stepUp.busy} onClick={() => {
+            if (isStorageConnect(stepUp.action) && displayedStorage.current !== stepUp.storageReview) return;
             setStepUp({ ...stepUp, busy: true });
             void decide(stepUp.action, 'approve', stepUp.sealed, stepUp.acceptLicence, stepUp.hold, true, stepUp.acceptScan);
           }}>{t('approvals.usePasskey')}</Button>

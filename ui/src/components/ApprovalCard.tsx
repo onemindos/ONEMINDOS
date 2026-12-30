@@ -152,6 +152,8 @@ export interface ApprovalCardProps {
   /** 'no' with a reason when the viewer may not decide (not the owner, or an agent). */
   canDecide: { allowed: true } | { allowed: false; reason: string };
   onApprove?: (a: ActionSummary, elapsedMs?: number) => void;
+  /** A request-specific preview can withhold approval while leaving denial available. */
+  showApprove?: boolean;
   onDeny?: (a: ActionSummary) => void;
   /** "Approve and remember…" (gateway permissions design 3.6.1): opens the sheet that makes a rule for requests like this. */
   onRemember?: (a: ActionSummary) => void;
@@ -163,7 +165,7 @@ export interface ApprovalCardProps {
   technical?: ReactNode;
 }
 
-export function ApprovalCard({ action, now, canDecide, onApprove, onDeny, onRemember, busy, highlight, extra, technical }: ApprovalCardProps) {
+export function ApprovalCard({ action, now, canDecide, onApprove, showApprove = true, onDeny, onRemember, busy, highlight, extra, technical }: ApprovalCardProps) {
   const detailsId = useId();
   const title = actionTitle(action);
   const st = ACTION_STATE[action.state];
@@ -182,13 +184,13 @@ export function ApprovalCard({ action, now, canDecide, onApprove, onDeny, onReme
       footer={
         pending && (onApprove || onDeny) ? (
           <div className="om-decide">
-            {action.hold && !blocked && !busy && onApprove ? (
+            {showApprove && (action.hold && !blocked && !busy && onApprove ? (
               <HoldToApprove key={`${action.id}:${action.hold.plan}:${action.hold.duration}`} label={`Hold to approve ${title}`}
                 duration={action.hold.duration} requiredLevel={action.required_level} onApprove={(ms) => onApprove(action, ms)} />
             ) : <Button variant="primary" icon="check" disabled={!!blocked || !!action.hold} busy={busy} aria-label={`Approve ${title}`} onClick={() => onApprove?.(action)} aria-describedby={blocked ? detailsId : undefined}>
               Approve
-            </Button>}
-            {onRemember && !action.hold && (
+            </Button>)}
+            {showApprove && onRemember && !action.hold && (
               <Button variant="secondary" disabled={!!blocked || busy} aria-label={`Approve and remember ${title}`} onClick={() => onRemember(action)}>
                 Approve and remember…
               </Button>

@@ -103,6 +103,7 @@ export interface ApprovalsBoardProps {
   now: number;
   canDecide: ApprovalCardProps['canDecide'];
   onApprove?: ApprovalCardProps['onApprove'];
+  showApprove?: (action: ActionSummary) => boolean;
   onDeny?: (a: ActionSummary) => void;
   /** Offer "Approve and remember…" on a card; return false for a request that cannot be remembered. */
   onRemember?: (a: ActionSummary) => void;
@@ -126,7 +127,7 @@ export interface ApprovalsBoardProps {
   calls?: string[];
 }
 
-export function ApprovalsBoard({ actions, plans, decided = [], now, canDecide, onApprove, onDeny, onRemember, canRemember, onRetry, initialId, planNote, requestDetails, approveHint, technicalNote, calls }: ApprovalsBoardProps) {
+export function ApprovalsBoard({ actions, plans, decided = [], now, canDecide, onApprove, showApprove, onDeny, onRemember, canRemember, onRetry, initialId, planNote, requestDetails, approveHint, technicalNote, calls }: ApprovalsBoardProps) {
   const [from, setFrom] = useState<From>('all');
   const [sel, setSel] = useState<string | undefined>(initialId);
   return (
@@ -203,6 +204,7 @@ export function ApprovalsBoard({ actions, plans, decided = [], now, canDecide, o
                         now={now}
                         canDecide={!live ? { allowed: false, reason: 'The hub is not answering; decisions are paused.' } : canDecide}
                         onApprove={onApprove}
+                        showApprove={showApprove?.(current)}
                         onDeny={onDeny}
                         onRemember={onRemember && (canRemember?.(current) ?? true) ? onRemember : undefined}
                         technical={technicalNote}

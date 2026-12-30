@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { openScreen } from '../test/helpers';
 import { MemoryRouter } from 'react-router';
@@ -133,6 +133,51 @@ it('withdraws disk identities when a refresh is denied', async () => {
   await waitFor(() => expect(screen.queryByText('Private disk')).not.toBeInTheDocument());
   expect(screen.getAllByText(/Your account is not allowed to see this/).length).toBeGreaterThan(0);
   expect(screen.getByText('42 bytes')).toBeVisible();
+});
+
+it('keeps each refused storage snapshot and disk controls withdrawn until that read succeeds', async () => {
+  let phase = 0;
+  const denied = () => response({ error: 'permission_denied', message: 'owner only' }, 403);
+  const offline = () => response({ error: 'unavailable', message: 'storage temporarily down' }, 503);
+  mount((path) => {
+    if (path === '/v1/storage') {
+      if (phase === 1) return denied();
+      if (phase === 2) return offline();
+      return response(phase === 0 ? summary : { ...summary, at: '2026-11-15T12:00:00Z' });
+    }
+    if (path !== '/v1/storage/devices') return response([]);
+    if (phase === 1) return denied();
+    if (phase === 2 || phase === 3) return offline();
+    return response([{ model: phase === 0 ? 'Old disk fixture' : 'New disk fixture', path: '/dev/fixture', role: 'unused' }]);
+  });
+  const user = userEvent.setup();
+  const refresh = await screen.findByRole('button', { name: 'Refresh storage' });
+  expect(await screen.findByText('Old disk fixture')).toBeVisible();
+  expect(screen.getByText(summary.at)).toBeVisible();
+  expect(screen.getByLabelText('The blank disk')).toBeVisible();
+  phase = 1;
+  await user.click(refresh);
+  await waitFor(() => expect(screen.queryByText(summary.at)).not.toBeInTheDocument());
+  expect(screen.queryByText('Old disk fixture')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('The blank disk')).not.toBeInTheDocument();
+
+  phase = 2;
+  await act(async () => { fireEvent.click(refresh); });
+  expect(screen.queryByText(summary.at)).not.toBeInTheDocument();
+  expect(screen.queryByText('Old disk fixture')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('The blank disk')).not.toBeInTheDocument();
+  expect(screen.queryByText(/previously fetched storage data/)).not.toBeInTheDocument();
+
+  phase = 3;
+  await user.click(refresh);
+  expect(await screen.findByText('2026-11-15T12:00:00Z')).toBeVisible();
+  expect(screen.queryByLabelText('The blank disk')).not.toBeInTheDocument();
+
+  phase = 4;
+  await user.click(refresh);
+  expect(await screen.findByText('New disk fixture')).toBeVisible();
+  expect(screen.getByLabelText('The blank disk')).toHaveValue('');
+  expect(screen.queryByText('Old disk fixture')).not.toBeInTheDocument();
 });
 
 it('marks previous storage readings during loss and clears the warning after recovery', async () => {

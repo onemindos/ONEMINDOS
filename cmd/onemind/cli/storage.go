@@ -25,6 +25,7 @@ const storageUsage = `  onemind storage disks  [--json]
   onemind storage plan repair  [--mount DIR] [--json]
   onemind storage trim-status [--json]          last and next TRIM, smartd warnings, removable drives (through the hub; owner)
   onemind storage eject DRIVE [--reason TEXT]   ask to safely remove a USB drive; an owner approves it
+  onemind storage network --help               owner commands for read-only network locations
 `
 
 // newStorageCollector is replaced in tests (recorded tool output).
@@ -280,5 +281,6 @@ func storageCommands(a *App) []*cobra.Command {
 	// (storage_changes.go); the rest stay local and read-only.
 	root.AddCommand(storageCareCommands(a)...)
 	root.AddCommand(storageGatewayCommands(a)...)
+	root.AddCommand(storageNetworkCommand(a))
 	return []*cobra.Command{root}
 }

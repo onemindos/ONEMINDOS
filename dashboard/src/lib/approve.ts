@@ -28,6 +28,8 @@ export interface ApproveOpts {
   acceptScan?: string;
   /** The fingerprint rendered on the selected approval card. */
   planSha256?: string;
+  /** Recheck a screen-specific prerequisite after asynchronous verification, before sending the decision. */
+  beforeDispatch?: () => void;
   /** Hold-to-approve: the measured hold, and the plan fingerprint the owner read (absent when the action has no plan). */
   hold?: { ms: number; plan?: string };
   /** Test seam; defaults to the browser's WebAuthn. */
@@ -80,6 +82,10 @@ function approvalRule(error: unknown): Rule | undefined {
 export const DATA_ACCESS_TYPES: ReadonlySet<string> = new Set(['backup.restore.copy']);
 
 export async function approveWithStepUp<Result>(api: ApprovalApi<Result>, action: Pick<Action, 'id' | 'plan_sha256'> & { type?: string }, opts: ApproveOpts = {}): Promise<Result> {
+  const submit = (body?: ApproveBody) => {
+    opts.beforeDispatch?.();
+    return api.approve(action.id, body);
+  };
   const reviewed = opts.planSha256 ?? action.plan_sha256;
   const extra: ApproveBody = { ...(opts.sealed ? { sealed: opts.sealed } : {}), ...(opts.acceptLicence ? { accept_licence: opts.acceptLicence } : {}),
     ...(opts.acceptScan ? { accept_scan: opts.acceptScan } : {}),
@@ -93,10 +99,15 @@ export async function approveWithStepUp<Result>(api: ApprovalApi<Result>, action
   if (!api.approveOptions) {
     // No approve-options on this client: still name the plan the owner read (G-03).
     const body: ApproveBody = { ...extra, ...(reviewed ? { plan_sha256: reviewed } : {}) };
-    return api.approve(action.id, Object.keys(body).length ? body : undefined);
+    return submit(Object.keys(body).length ? body : undefined);
   }
-  const options = api.approveOptions.bind(api);
+  const approveOptions = api.approveOptions.bind(api);
+  const options: typeof approveOptions = (...args) => {
+    opts.beforeDispatch?.();
+    return approveOptions(...args);
+  };
   const sign = async (publicKey: ApproveOptions['publicKey']) => {
+    opts.beforeDispatch?.();
     try { return await (opts.sign ?? getPasskey)(publicKey); }
     catch (e) {
       // Only a cancel, a timeout or no tap (the browser's NotAllowedError) is "not used": the owner can try again.
@@ -119,6 +130,7 @@ export async function approveWithStepUp<Result>(api: ApprovalApi<Result>, action
     return { ...extra, ...(fingerprint ? { plan_sha256: fingerprint } : {}) };
   };
   const proof = async (rule: Rule, initial?: ApproveOptions, refusal?: unknown) => {
+    opts.beforeDispatch?.();
     const request = { op: `approve ${action.id}`, target: action.id, body: extra,
       required_level: rule.required_level ?? 'L1', box: rule.box_available ? 'alt' as const : null };
     if (rule.password_available) {
@@ -127,7 +139,7 @@ export async function approveWithStepUp<Result>(api: ApprovalApi<Result>, action
       const challenge = await options(action.id, { method: 'password' });
       const body = checkedBody(challenge);
       body.password = { challenge: challenge.challenge, password };
-      return api.approve(action.id, body);
+      return submit(body);
     }
     const selected = opts.verification ? await opts.verification(request)
       : rule.password_totp_available || rule.box_available ? await chooseVerification(request, !!rule.password_totp_available)
@@ -136,10 +148,13 @@ export async function approveWithStepUp<Result>(api: ApprovalApi<Result>, action
     const challenge = selected.method === 'password+totp' || selected.atBox || !initial
       ? await options(action.id, { method: selected.method, ...(selected.atBox ? { at_box: true } : {}) }) : initial;
     const body = checkedBody(challenge);
-    if (challenge.box_code_required) body.box_code = await (opts.boxCode ?? askBoxCode)(`approve ${action.id}`);
+    if (challenge.box_code_required) {
+      opts.beforeDispatch?.();
+      body.box_code = await (opts.boxCode ?? askBoxCode)(`approve ${action.id}`);
+    }
     if (selected.method === 'password+totp') body.password_totp = { challenge: challenge.challenge, password: selected.password, totp: selected.totp };
     else body.webauthn = await sign(challenge.publicKey);
-    return api.approve(action.id, body);
+    return submit(body);
   };
   let challenge: ApproveOptions;
   try { challenge = await options(action.id); }
@@ -152,7 +167,7 @@ export async function approveWithStepUp<Result>(api: ApprovalApi<Result>, action
   const dataAccess = !!action.type && DATA_ACCESS_TYPES.has(action.type);
   if (opts.forceProof || (opts.passkey && !dataAccess && challenge.password_totp_available === undefined) || challenge.box_code_required) return proof(challenge, challenge);
   try {
-    return await api.approve(action.id, body);
+    return await submit(body);
   } catch (e) {
     if (e instanceof ApiError && e.code === 'unauthenticated' && e.reason === 'step_up_required') return proof(approvalRule(e) ?? challenge, challenge);
     throw e;

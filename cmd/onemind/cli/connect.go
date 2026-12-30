@@ -225,6 +225,10 @@ func sealConnectorKey(public map[string]any, provider, key string) (map[string]s
 // sealSecret seals {"values": {secret: {"api_key": key}}} to the box for the context
 // onemind/app-secrets/<target>, so only this box can open it and only for that target.
 func sealSecret(public map[string]any, target, secret, key string) (map[string]string, error) {
+	return sealSecretValues(public, target, map[string]map[string]string{secret: {"api_key": key}})
+}
+
+func sealSecretValues(public map[string]any, target string, values map[string]map[string]string) (map[string]string, error) {
 	base64url := base64.RawURLEncoding
 	data, err := base64url.DecodeString(str(public["key"]))
 	if err != nil {
@@ -260,7 +264,7 @@ func sealSecret(public map[string]any, target, secret, key string) (map[string]s
 	if _, err := rand.Read(nonce); err != nil {
 		return nil, err
 	}
-	cleartext, err := json.Marshal(map[string]any{"values": map[string]any{secret: map[string]string{"api_key": key}}})
+	cleartext, err := json.Marshal(map[string]any{"values": values})
 	if err != nil {
 		return nil, err
 	}
