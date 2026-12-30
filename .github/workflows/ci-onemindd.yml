@@ -1,60 +1,107 @@
 # SPDX-License-Identifier: Apache-2.0
+# One-time CI-04 socket activation proof. This ref is never merged.
 name: ci-onemindd
-# Go node agent (onemindd) and CLI (onemind): vet, test (with the race
-# detector), and cross-compile the static linux/amd64 + linux/arm64 binaries.
+
 on:
-  workflow_dispatch:   # docs/testing/README.md §2 (test-all)
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths: ["cmd/**", "internal/**", "sdk/schema/**", "go.mod", "go.sum", "deploy/systemd/**", "test/tpm/**", ".github/actions/sdk-gen/**", ".github/workflows/ci-onemindd.yml"]
-  push:
-    branches: [main]
-    paths: ["cmd/**", "internal/**", "sdk/schema/**", "go.mod", "go.sum", "deploy/systemd/**", "test/tpm/**", ".github/actions/sdk-gen/**", ".github/workflows/ci-onemindd.yml"]
+  workflow_dispatch:
+
 permissions:
   contents: read
+
 concurrency:
-  group: ci-onemindd-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: activation-descriptor-linux-proof
+  cancel-in-progress: false
 
 jobs:
-  go:
-    if: ${{ !github.event.pull_request.draft }}
-    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
+  activation-descriptor:
+    if: github.ref == 'refs/heads/test/activation-descriptor-linux-1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      BASE_SHA: 4015aca477eba1fd190c55a8a2e8fe2892ae135c
+      CANDIDATE_SHA: 0618b4945c0b51c74a582318c71a3a0a48b8119d
+      GOTOOLCHAIN: local
     steps:
-      # Tools GitHub's image has and our R530 runner image lacks; a no-op on hosted runners.
-      - name: Install the tools the hosted image preinstalls
-        if: runner.environment == 'self-hosted'
-        run: |
-          sudo apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends file
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+      - name: Check out the baseline
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          go-version-file: go.mod
-          cache: false   # reused hosts: no shared module cache between jobs
-      - name: Generate the SDK code from the committed spec (CI-16, not committed)
-        uses: ./.github/actions/sdk-gen
+          ref: ${{ env.BASE_SHA }}
+          path: baseline
+          persist-credentials: false
+          clean: false
+
+      - name: Check out the candidate
+        if: ${{ !cancelled() }}
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
-          langs: go
-      - name: TPM seal and unseal against swtpm (I27; swtpm is CI only, never in the image)
+          ref: ${{ env.CANDIDATE_SHA }}
+          path: candidate
+          persist-credentials: false
+          clean: false
+
+      - name: Set up the Go version from both source refs
+        id: setup-go
+        if: ${{ !cancelled() }}
+        uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version: '1.26.0'
+          cache: false
+
+      - name: Stress the baseline and candidate in order
+        if: ${{ !cancelled() && steps.setup-go.outcome == 'success' }}
+        shell: bash
         run: |
-          sudo apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends swtpm swtpm-tools tpm2-tools
-          bash test/tpm/seal-unseal.sh
-      - name: gofmt
-        run: test -z "$(gofmt -l cmd internal)" || { gofmt -l cmd internal; exit 1; }
-      - name: vet
-        run: go vet ./...
-      - name: test
-        run: go test -race -count=1 ./...
-      - name: build static binaries
-        run: make -C cmd/onemindd build
-      - name: check binaries are static
-        run: |
-          file cmd/onemindd/dist/onemindd-linux-amd64 | grep -q 'statically linked'
-          file cmd/onemindd/dist/onemindd-linux-arm64 | grep -q 'statically linked'
-          ./cmd/onemindd/dist/onemindd-linux-amd64 -version
-      - name: systemd unit verify
-        run: |
-          sudo install -D -m0755 cmd/onemindd/dist/onemindd-linux-amd64 /usr/local/bin/onemindd
-          systemd-analyze verify deploy/systemd/onemindd.service
+          stress() (
+            phase=$1
+            expected=$2
+            echo "::group::$phase $expected"
+            if ! cd "$phase" || ! actual=$(git rev-parse --verify HEAD) || [[ "$actual" != "$expected" ]]; then
+              echo "::error::$phase setup failed: expected checkout $expected"
+              echo "::endgroup::"
+              return 2
+            fi
+            if ! printf 'HEAD %s\n' "$actual" || ! uname -sm || ! go version; then
+              echo "::error::$phase setup failed: could not identify the test environment"
+              echo "::endgroup::"
+              return 2
+            fi
+            if ! proof_dir=$(mktemp -d "$RUNNER_TEMP/host-proof.XXXXXXXX") ||
+               ! go test -mod=readonly -race -c -o "$proof_dir/host.test" ./internal/host ||
+               ! cd internal/host; then
+              echo "::error::$phase setup failed before running tests"
+              echo "::endgroup::"
+              return 2
+            fi
+
+            started=$SECONDS
+            batches=0
+            failures=0
+            while (( SECONDS - started < 60 )); do
+              batches=$((batches + 1))
+              echo "$phase batch $batches (GOGC=1, five package repetitions)"
+              if GOGC=1 "$proof_dir/host.test" -test.count=5 -test.timeout=3m; then
+                echo "$phase batch $batches passed"
+              else
+                status=$?
+                failures=$((failures + 1))
+                echo "::error::$phase batch $batches failed with exit $status"
+              fi
+            done
+            echo "$phase: $batches batches attempted, $failures failed, $((SECONDS - started)) seconds"
+            echo "::endgroup::"
+            if (( failures > 0 )); then
+              return 1
+            fi
+          )
+
+          baseline_status=0
+          candidate_status=0
+          stress baseline "$BASE_SHA" || baseline_status=$?
+          stress candidate "$CANDIDATE_SHA" || candidate_status=$?
+          echo "Phase results (0 pass, 1 test failure, 2 setup failure): baseline=$baseline_status candidate=$candidate_status"
+          if (( baseline_status == 2 || candidate_status == 2 )); then
+            exit 2
+          fi
+          if (( baseline_status != 0 || candidate_status != 0 )); then
+            exit 1
+          fi
