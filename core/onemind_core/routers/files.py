@@ -29,6 +29,7 @@ from ..files.errors import FilesError
 from ..files.media import THUMB_MAX, MediaRefused, MediaUnavailable, can_thumbnail, refusal
 from ..files.preview import INLINE_SAFE, MIME_HEADER_BYTES, Preview, guess_mime
 from ..files.service import FilesService
+from ..files.smaller_copies import MAX_SELECTION, SmallerCopies
 from ..files.store import aware
 from ..files.uploads import TUS_EXTENSIONS, TUS_VERSION, Uploads, parse_metadata, parse_repr_digest
 from ..files.versions import VERSION_PATTERN
@@ -128,6 +129,29 @@ class RestoreVersionOp(_Op):
                                 description="Choose a path in an existing folder if the original folder is gone.")
 
 
+class SmallerCopyInput(_Op):
+    path: str = Field(max_length=4096)
+    changed_at: str = Field(max_length=40, description="The selected file's changed_at from the Files listing.")
+
+
+class PrepareSmallerCopiesOp(_Op):
+    op: Literal["prepare_smaller_copies"]
+    root: Root
+    folder: str = Field(max_length=4096, description="The folder containing the selected images and receiving the JPEG copies.")
+    selection: list[SmallerCopyInput] = Field(min_length=1, max_length=MAX_SELECTION)
+
+
+class RunSmallerCopyOp(_Op):
+    op: Literal["run_smaller_copy"]
+    plan_id: str = Field(min_length=1, max_length=40)
+    index: int = Field(ge=0, lt=MAX_SELECTION, strict=True, description="Zero-based index in the confirmed copy plan.")
+
+
+class CancelSmallerCopiesOp(_Op):
+    op: Literal["cancel_smaller_copies"]
+    plan_id: str = Field(min_length=1, max_length=40)
+
+
 class FileVersion(BaseModel):
     version: str
     cadence: Literal["timeline"]
@@ -159,7 +183,10 @@ class FileListEntry(BaseModel):
 
 
 # One variant per op, each with the fields that op needs: the schema cannot offer a body the server refuses.
-OpBody = Annotated[MkdirOp | MoveOp | RenameOp | TrashOp | RestoreTrashOp | RestoreVersionOp, Field(discriminator="op")]
+OpBody = Annotated[
+    MkdirOp | MoveOp | RenameOp | TrashOp | RestoreTrashOp | RestoreVersionOp |
+    PrepareSmallerCopiesOp | RunSmallerCopyOp | CancelSmallerCopiesOp, Field(discriminator="op"),
+]
 
 
 class Subject(BaseModel):
@@ -358,6 +385,7 @@ def register(app: FastAPI, gw: Gateway) -> None:
     if (backups := getattr(app.state, "backups", None)) is not None:  # registered earlier (ORDER 200)
         backups.files = svc  # design 25b: a restore copy goes into a new folder of the person's Home
     uploads = Uploads(svc)
+    smaller_copies = SmallerCopies(svc)
     gw.requester_lookups.append(svc.requester)  # agent kill switch: an agent's frq_ cannot be approved
     gw.approval_lookups.append(svc.approval_request)
     principal = gw.principal
@@ -481,7 +509,13 @@ def register(app: FastAPI, gw: Gateway) -> None:
     @app.post("/v1/files/ops", operation_id="files.ops", tags=TAG,
               responses={202: {"description": "Person's rename awaiting owner approval"},
                          **errs(401, 403, 404, 409, 413, 422, 429, 503)})
-    def ops(body: OpBody, p: Principal = Depends(principal)):
+    def ops(body: OpBody, request: Request, p: Principal = Depends(principal)):
+        if isinstance(body, PrepareSmallerCopiesOp):
+            return smaller_copies.prepare(p, body.root, body.folder, [(i.path, i.changed_at) for i in body.selection])
+        if isinstance(body, RunSmallerCopyOp):
+            return smaller_copies.run(p, body.plan_id, body.index, lambda: principal(request))
+        if isinstance(body, CancelSmallerCopiesOp):
+            return smaller_copies.cancel(p, body.plan_id)
         if isinstance(body, MkdirOp):
             return svc.mkdir(p, body.root, body.path)
         if isinstance(body, MoveOp):

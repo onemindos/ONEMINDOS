@@ -6684,6 +6684,28 @@
         "title": "CancelClaimBody",
         "type": "object"
       },
+      "CancelSmallerCopiesOp": {
+        "additionalProperties": false,
+        "properties": {
+          "op": {
+            "const": "cancel_smaller_copies",
+            "title": "Op",
+            "type": "string"
+          },
+          "plan_id": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Plan Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "plan_id"
+        ],
+        "title": "CancelSmallerCopiesOp",
+        "type": "object"
+      },
       "CaptureBody": {
         "additionalProperties": false,
         "properties": {
@@ -28052,6 +28074,45 @@
         "title": "PolicyStop",
         "type": "object"
       },
+      "PrepareSmallerCopiesOp": {
+        "additionalProperties": false,
+        "properties": {
+          "folder": {
+            "description": "The folder containing the selected images and receiving the JPEG copies.",
+            "maxLength": 4096,
+            "title": "Folder",
+            "type": "string"
+          },
+          "op": {
+            "const": "prepare_smaller_copies",
+            "title": "Op",
+            "type": "string"
+          },
+          "root": {
+            "maxLength": 205,
+            "pattern": "^(?:shared|home:[ -~]{1,200})$",
+            "title": "Root",
+            "type": "string"
+          },
+          "selection": {
+            "items": {
+              "$ref": "#/components/schemas/SmallerCopyInput"
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "title": "Selection",
+            "type": "array"
+          }
+        },
+        "required": [
+          "op",
+          "root",
+          "folder",
+          "selection"
+        ],
+        "title": "PrepareSmallerCopiesOp",
+        "type": "object"
+      },
       "Preview": {
         "properties": {
           "image": {
@@ -31567,6 +31628,36 @@
         "title": "RunBody",
         "type": "object"
       },
+      "RunSmallerCopyOp": {
+        "additionalProperties": false,
+        "properties": {
+          "index": {
+            "description": "Zero-based index in the confirmed copy plan.",
+            "exclusiveMaximum": 4.0,
+            "minimum": 0.0,
+            "title": "Index",
+            "type": "integer"
+          },
+          "op": {
+            "const": "run_smaller_copy",
+            "title": "Op",
+            "type": "string"
+          },
+          "plan_id": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Plan Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "plan_id",
+          "index"
+        ],
+        "title": "RunSmallerCopyOp",
+        "type": "object"
+      },
       "SaveRecording": {
         "properties": {
           "filename": {
@@ -34183,6 +34274,28 @@
           "reason"
         ],
         "title": "SkippedUpdate",
+        "type": "object"
+      },
+      "SmallerCopyInput": {
+        "additionalProperties": false,
+        "properties": {
+          "changed_at": {
+            "description": "The selected file's changed_at from the Files listing.",
+            "maxLength": 40,
+            "title": "Changed At",
+            "type": "string"
+          },
+          "path": {
+            "maxLength": 4096,
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "changed_at"
+        ],
+        "title": "SmallerCopyInput",
         "type": "object"
       },
       "Smart": {
@@ -66173,11 +66286,14 @@
               "schema": {
                 "discriminator": {
                   "mapping": {
+                    "cancel_smaller_copies": "#/components/schemas/CancelSmallerCopiesOp",
                     "mkdir": "#/components/schemas/MkdirOp",
                     "move": "#/components/schemas/MoveOp",
+                    "prepare_smaller_copies": "#/components/schemas/PrepareSmallerCopiesOp",
                     "rename": "#/components/schemas/RenameOp",
                     "restore_trash": "#/components/schemas/RestoreTrashOp",
                     "restore_version": "#/components/schemas/RestoreVersionOp",
+                    "run_smaller_copy": "#/components/schemas/RunSmallerCopyOp",
                     "trash": "#/components/schemas/TrashOp"
                   },
                   "propertyName": "op"
@@ -66200,6 +66316,15 @@
                   },
                   {
                     "$ref": "#/components/schemas/RestoreVersionOp"
+                  },
+                  {
+                    "$ref": "#/components/schemas/PrepareSmallerCopiesOp"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RunSmallerCopyOp"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CancelSmallerCopiesOp"
                   }
                 ],
                 "title": "Body"
