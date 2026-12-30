@@ -166,7 +166,7 @@ PASSWORD_APPROVAL_ROWS = frozenset({"data.access", "tier.T0", "tier.T1", "tier.T
 # needing a passkey or a password with an authenticator code (L1 as D-034 defines it), or more.
 PASSWORD_NEVER_TYPES = frozenset({
     "system.factory_reset", "ssh.key.add", "ssh.toggle", "mesh.device.add", "mesh.reach.set", "mesh.settings.set",
-    "exposure.public", "exposure.mesh", "firewall.allow", "network.configure",
+    "exposure.public", "exposure.mesh", "firewall.allow", "network.configure", "network.wifi.join",
 }) | GRANTS_ACCESS
 
 TYPE_KEY_PREFIX = "type:"

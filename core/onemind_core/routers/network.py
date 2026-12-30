@@ -4,8 +4,8 @@ and listening ports of this box, from the host service, hostnet.py) and the wire
 `PUT /v1/network/{iface}` files an owner action (static IP, DNS, or back to DHCP) and
 `POST /v1/network/{iface}/confirm` keeps an identified change after the owner verifies reachability.
 
-Owner only: the answer names every address, MAC and open port of the box. Wi-Fi changes (with the same
-automatic revert) come later.
+Owner only: the answer names every address, MAC and open port of the box. Wi-Fi joins use the
+same gateway approval and NetworkManager rollback.
 `POST /v1/network/check` (I26, "Check my connection") runs one `mtr` report from the box and returns the hops and loss.
 `GET /v1/network/firewall` (P-09 part 1) shows the live firewall in plain words, read only.
 
@@ -24,7 +24,7 @@ import uuid
 from datetime import timedelta
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Header, Request
+from fastapi import Depends, FastAPI, Header, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -32,7 +32,7 @@ from ..actions import FeatureAction
 from ..apimodels import Action
 from ..auth import Principal
 from ..context import Gateway
-from ..errors import ApiError, error_responses
+from ..errors import ApiError, error_response, error_responses
 from ..fwallow import (ACTION as ALLOW_ACTION, RULE_ID_RE, AllowParams, AllowRequest, HostAllowClient, HostAllowError, host_problem,
                        phrase, run_allow)
 from ..hostfw import FirewallView
@@ -43,6 +43,7 @@ from ..identity.scopes import register_route_scope
 from ..netchange import (ACTION as NET_ACTION, IFACE_RE, HostNetChangeClient, NetChangeService, NetworkConfigBody,
                          NetworkConfirm, NetworkConfirmBody)
 from ..netconf import NetSettings
+from ..wifi import ACTION as WIFI_ACTION, PATH as WIFI_PATH, WiFiChange, WiFiJoin, WiFiService, WiFiView
 
 # Route order in the app and in /openapi.json (routers/__init__.py).
 ORDER = 275
@@ -56,6 +57,12 @@ register_route_scope("DELETE", r"/v1/network/firewall/allow/[^/]+", ("*",))
 register_route_scope("POST", r"/v1/network/check", ("*",))
 register_route_scope("PUT", r"/v1/network/[^/]+", ("*",))
 register_route_scope("POST", r"/v1/network/[^/]+/confirm", ("*",))
+
+register_route_scope("GET,HEAD", WIFI_PATH, ("*",))
+register_route_scope("POST", WIFI_PATH + r"/join", ("*",))
+register_route_scope("POST", WIFI_PATH + r"/keep", ("*",))
+
+OWNER_SECURITY = {"security": [{"bearer": ["*"]}]}
 
 REQUESTERS = frozenset({"agent"})  # besides the owner; an agent asks, only an owner approves
 REQUEST_TTL = timedelta(hours=24)
@@ -79,13 +86,14 @@ def network_step_up(gw: Gateway):
             action = gw.actions.get(action_id)
         except ApiError:
             return  # unknown id: the approve route answers 404
-        if action.get("type") != NET_ACTION:
+        if action.get("type") not in (NET_ACTION, WIFI_ACTION):
             return
         identity_present = any(getattr(g, "__name__", "") == "approval_guard" for g in gw.approval_guards)
-        if (body.get("webauthn") is None and body.get("password") is None) or not identity_present:
+        proof_missing = body.get("webauthn") is None and (action["type"] == WIFI_ACTION or body.get("password") is None)
+        if proof_missing or not identity_present:
             gw.events.publish_event(
                 "auth", "step_up.required",
-                {"attempted": "approve", "action_id": action_id, "type": NET_ACTION, "reason": "network_change_needs_passkey"},
+                {"attempted": "approve", "action_id": action_id, "type": action["type"], "reason": "network_change_needs_passkey"},
                 principal=p.as_dict(), severity="warning", action_id=action_id)
             raise ApiError(401, "unauthenticated", "a network change needs your passkey: register one, then approve with it",
                            reason="step_up_required")
@@ -138,6 +146,47 @@ def register(app: FastAPI, gw: Gateway) -> None:
         if not p.is_owner:
             gw.audit.append("authz.denied", p.as_dict(), None, {"attempted": what, "reason": "permission_denied"})
             raise ApiError(403, "permission_denied", "only an owner may see or change the box's network")
+
+    wifi = WiFiService(gw, svc.host)
+
+    def redact_wifi_body(request: Request, _errors: list):
+        if request.url.path == WIFI_PATH + "/join":
+            return error_response(422, "conflict", "The Wi-Fi request is invalid. Check the selected network and password.")
+        return None
+
+    app.state.validation_overrides = [*getattr(app.state, "validation_overrides", ()), redact_wifi_body]
+
+    @app.get(WIFI_PATH, tags=["net"], operation_id="network.wifi.view", response_model=WiFiView, openapi_extra=OWNER_SECURITY,
+             responses=error_responses(401, 403))
+    def wifi_view(response: Response, scan: bool = False, p: Principal = Depends(gw.principal)) -> WiFiView:
+        """Read nearby networks and the current Wi-Fi trial. An explicit scan refreshes NetworkManager's list."""
+        owner(p, "read Wi-Fi connections")
+        response.headers["Cache-Control"] = "no-store"
+        return wifi.view(scan)
+
+    @app.post(WIFI_PATH + "/join", tags=["net"], operation_id="network.wifi.join", status_code=202,
+              response_model=Action, openapi_extra=OWNER_SECURITY,
+              responses={200: {"model": Action, "description": "Idempotent replay"}, **error_responses(401, 403, 409, 422, 429)})
+    def wifi_join(req: WiFiJoin, request: Request, p: Principal = Depends(gw.principal)):
+        """Request one selected Wi-Fi connection. The requesting owner must approve with their passkey."""
+        owner(p, "request Wi-Fi join")
+        if not p.may_request_action(WIFI_ACTION):
+            raise deny(p, "request Wi-Fi join", "This session cannot request network changes.")
+        local = request.client is not None and request.client.host in ("127.0.0.1", "::1") and request.url.hostname in ("localhost", "127.0.0.1", "::1")
+        if req.password is not None and request.url.scheme != "https" and not local:
+            raise ApiError(403, "permission_denied", "Use an HTTPS hub connection to submit a Wi-Fi password.")
+        action, created = wifi.request(p, req)
+        return JSONResponse(status_code=202 if created else 200, content=action,
+                            headers={"Location": f"/v1/actions/{action['id']}", "Cache-Control": "no-store"})
+
+    @app.post(WIFI_PATH + "/keep", tags=["net"], operation_id="network.wifi.keep", response_model=WiFiChange, openapi_extra=OWNER_SECURITY,
+              responses=error_responses(401, 403, 404, 409, 422, 503))
+    def wifi_keep(body: NetworkConfirmBody, p: Principal = Depends(gw.principal)) -> WiFiChange:
+        """Attest reachability and keep the trial only when the host has independently verified the new path."""
+        owner(p, "keep Wi-Fi trial")
+        if not p.may_request_action(WIFI_ACTION):
+            raise deny(p, "keep Wi-Fi trial", "This session cannot keep network changes.")
+        return wifi.keep(p, body.action_id)
 
     @app.get("/v1/network", tags=["net"], operation_id="network.view", response_model=NetworkView,
              responses=error_responses(401, 403))
@@ -296,7 +345,8 @@ def firewall_step_up(gw: Gateway):
         if action.get("type") != ALLOW_ACTION:
             return
         identity_present = any(getattr(g, "__name__", "") == "approval_guard" for g in gw.approval_guards)
-        if (body.get("webauthn") is None and body.get("password") is None) or not identity_present:
+        proof_missing = body.get("webauthn") is None and (action["type"] == WIFI_ACTION or body.get("password") is None)
+        if proof_missing or not identity_present:
             gw.events.publish_event(
                 "auth", "step_up.required",
                 {"attempted": "approve", "action_id": action_id, "type": ALLOW_ACTION, "reason": "firewall_allow_needs_passkey"},

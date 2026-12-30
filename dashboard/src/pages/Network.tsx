@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Network (NET-UI-01, #239): this box's interfaces, addresses, gateway, DNS, Wi-Fi signal and what it
 // listens on, from GET /v1/network (the gateway asks the host service). The cable address can be changed from
-// here (NetworkChange: a request an owner approves, with an automatic revert); Wi-Fi and firewall come later.
+// here (NetworkChange: a request an owner approves, with an automatic revert).
 // The Mesh section (MeshDevicesCard) lists people's phones and laptops and files mesh.device.add.
 import { useState } from 'react';
 import { OneMindError, type NetworkView } from '@onemind/sdk';
@@ -9,6 +9,7 @@ import { Button, Card, PageHeader, StatusPill, Table, type Tone } from '@onemind
 import { ApiError } from '../api/types';
 import { usePoll } from '../lib/hooks';
 import { useSignedIn } from '../session';
+import { WiFiConnections } from './WiFiConnections';
 import { NetworkChange } from './NetworkChange';
 import { DomainsCard } from './DomainsCard';
 import { ConnectionCheck } from './NetworkCheck';
@@ -66,6 +67,7 @@ function LiveNetwork({ token }: { token: string }) {
   return (
     <div className="dash-stack">
       <PageHeader title="Network" lede="How this box is connected: its addresses, gateway and DNS, Wi-Fi, and what it listens on. Changing a cable address is a request an owner approves; your own domains are below." />
+      <WiFiConnections client={client} />
       <Button onClick={() => void view.reload()}>Refresh network</Button>
       <Load res={view} what="Loading the network">
         {(v) => {
@@ -147,7 +149,6 @@ function LiveNetwork({ token }: { token: string }) {
                   {v.dropped} {v.dropped === 1 ? 'entry was' : 'entries were'} left out because the box reported something that did not check out.
                 </p>
               )}
-              <p className="om-hint">Joining Wi-Fi comes next, as a request you approve, with the same automatic revert.</p>
             </>
           );
         }}
