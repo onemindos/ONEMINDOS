@@ -1834,6 +1834,17 @@ def confirmed_lock(env):
         return False
 
 
+def keeper_there(env):
+    """True while the keeper that this session's lock was written down with still runs. When its window died, it puts up a
+    new one. After a window that opened the screen it ends."""
+    here = this_compositor(env)
+    try:
+        note = read_note(env)
+        return (here is None or here[2] is not None) and note.get("compositor") == here and still_runs(note["keeper"])
+    except (*NO_NOTE, AttributeError):
+        return False
+
+
 class RequestCover:
     """Follow the gateway's lock request until it is met; one call for each look of serve().
 
@@ -1847,10 +1858,16 @@ class RequestCover:
     before any lock met it was not answered at a lock, so it still counts. The lock that was started here for it, when it
     came up and was opened, is an answer too. A live desktop is none: another password can make it live. It only shows
     that a request from before this loop is an old one. A lock that cannot start is tried again at the next look; after
-    RELOCKS times in a row the session ends. The kiosk has no session to end: it only gets its lock."""
+    RELOCKS times in a row the session ends. The kiosk has no session to end: it only gets its lock.
 
-    def __init__(self, covered=confirmed_lock):
-        self.covered = covered
+    A confirmed lock can lose its window, for example when the sign-in program dies. Its keeper then gets WINDOW_WAIT for a
+    new one, counted from the last look that saw the lock; nothing is started beside it. After RELOCKS windows in a row
+    that did not last (STEADY), as the keeper counts them, the session ends."""
+
+    def __init__(self, covered=confirmed_lock, relocks=keeper_there):
+        self.covered, self.relocks = covered, relocks
+        self.shown = None    # the request that a confirmed lock met, the first and the last look at that lock
+        self.lost, self.relock_by = 0, None    # its windows that went away in a row; until when its keeper has for a new one
         self.keepers = []    # the locks started here that still run, each with the request it was started for
         self.before = self.answered = self.unmet = None    # unmet: the request that waits for its lock
         self.failed = 0
@@ -1871,7 +1888,8 @@ class RequestCover:
 
     def pause(self):
         """Seconds until the next look: sooner when the time of an unmet request is up before that."""
-        left = self.deadline - time.monotonic() if self.deadline is not None else POLL
+        until = self.deadline if self.relock_by is None else self.relock_by
+        left = until - time.monotonic() if until is not None else POLL
         interval = SEAT_LOOK if self.refresh_request else POLL
         return min(interval, left) if left > 0 else interval
 
@@ -1887,8 +1905,8 @@ class RequestCover:
         return bool(seat) and state != "live" and (state != "waiting" or seat.get("enrolled") is True)
 
     def met(self):
-        self.unmet = self.since = self.deadline = None
-        self.failed, self.looked = 0, time.monotonic()
+        self.unmet = self.since = self.deadline = self.shown = self.relock_by = None
+        self.failed, self.lost, self.looked = 0, 0, time.monotonic()
 
     def time_for(self, request, seat, now):
         """When the session ends for want of this request's lock. Without the gateway's word what kind it is, only a desktop
@@ -1968,6 +1986,23 @@ class RequestCover:
             request = self.unmet
         return self.obligation if self.obligation is not None else request
 
+    def saw_lock(self, request, now):
+        first = self.shown[1] if self.shown and self.relock_by is None else now
+        self.shown, self.relock_by, self.failed = (request[2:], first, now), None, 0
+
+    def comes_back(self, env, request, now):
+        """The confirmed lock of this request lost its window, and its keeper still has time to put up a new one."""
+        if self.shown is None or self.shown[0] != request[2:] or not self.relocks(env):
+            return False
+        if self.relock_by is None:
+            _, first, last = self.shown
+            self.lost = 1 if last - first >= STEADY else self.lost + 1
+            self.relock_by = last + WINDOW_WAIT
+        if now < self.relock_by and self.lost <= RELOCKS:
+            return True
+        self.deadline = min(self.deadline, now)
+        return False
+
     def answered_since(self, request):
         """The last read before the session ends: a password accepted during this look is recognized. The gateway records it
         before the lock opens. Only the exact answer of this boot counts, and only while no other request came."""
@@ -2022,7 +2057,9 @@ class RequestCover:
             self.remember_legacy(request, self.deadline)
         self.unmet, self.looked = request, now
         if covered:
-            self.failed = 0
+            self.saw_lock(request, now)
+            return
+        if durable and self.comes_back(env, request, now):
             return
         if self.deadline is not None and now >= self.deadline:
             if durable and not self.refresh_request and self.answered_since(request):
