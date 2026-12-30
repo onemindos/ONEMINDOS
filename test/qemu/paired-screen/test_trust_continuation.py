@@ -21,8 +21,10 @@ class TrustContinuation(unittest.TestCase):
                 directory.iterdir.return_value = iter(())
                 directory.lstat.return_value = SimpleNamespace(st_mode=stat.S_IFDIR | 0o700, st_uid=123)
                 trust = Mock()
+                trust.parents = ()
                 trust.is_file.return_value = True
-                trust.stat.return_value = SimpleNamespace(st_mode=stat.S_IFREG | 0o644, st_uid=0)
+                trust.lstat.return_value = SimpleNamespace(st_mode=stat.S_IFREG | 0o644, st_uid=0, st_nlink=1,
+                                              st_dev=1, st_ino=2, st_size=3, st_mtime_ns=4, st_ctime_ns=5)
                 with (patch("noble_inputs.TRUST", trust),
                       patch("sys.platform", "linux"),
                       patch("os.getuid", return_value=123),

@@ -38,10 +38,10 @@ class TrustReasons(unittest.TestCase):
             (OSError(errno.ELOOP, CANARY), "missing-or-unresolvable"),
             (PermissionError(errno.EACCES, CANARY), "access-denied"),
             (OSError(errno.EIO, CANARY), "metadata-failure"),
-            (SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=0), "non-regular"),
-            (SimpleNamespace(st_mode=stat.S_IFREG | 0o644, st_uid=123), "wrong-owner"),
-            (SimpleNamespace(st_mode=stat.S_IFREG | 0o664, st_uid=0), "group-or-other-writable"),
-            (SimpleNamespace(st_mode=stat.S_IFREG | 0o646, st_uid=0), "group-or-other-writable"),
+            (SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=0, st_nlink=1), "non-regular"),
+            (SimpleNamespace(st_mode=stat.S_IFREG | 0o644, st_uid=123, st_nlink=1), "wrong-owner"),
+            (SimpleNamespace(st_mode=stat.S_IFREG | 0o664, st_uid=0, st_nlink=1), "group-or-other-writable"),
+            (SimpleNamespace(st_mode=stat.S_IFREG | 0o646, st_uid=0, st_nlink=1), "group-or-other-writable"),
             (SimpleNamespace(st_mode=CANARY, st_uid=0), "evaluation-error"),
             (RuntimeError(CANARY), "evaluation-error"),
             (TimeoutError(CANARY), "timeout"),
@@ -52,7 +52,8 @@ class TrustReasons(unittest.TestCase):
                 directory.iterdir.return_value = iter(())
                 directory.lstat.return_value = SimpleNamespace(st_mode=stat.S_IFDIR | 0o700, st_uid=123)
                 trust = Mock()
-                trust.stat.side_effect = [detail]
+                trust.parents = ()
+                trust.lstat.side_effect = [detail]
                 def run(board, _path, mark):
                     noble_inputs.run(board, directory, "archives", mark=mark)
 
@@ -62,7 +63,7 @@ class TrustReasons(unittest.TestCase):
                       patch("noble_inputs.acquire") as acquire):
                     result = self.receipt(run)
                 self.assertEqual((result["check"], result["reason"]), ("archive-trust", reason))
-                trust.stat.assert_called_once_with()
+                trust.lstat.assert_called_once_with()
                 trust.is_file.assert_not_called()
                 configure.assert_not_called()
                 apt.assert_not_called()
@@ -70,10 +71,12 @@ class TrustReasons(unittest.TestCase):
 
     def test_good_metadata_only_one_stat(self):
         trust = Mock()
-        trust.stat.return_value = SimpleNamespace(st_mode=stat.S_IFREG | 0o644, st_uid=0)
+        trust.parents = ()
+        trust.lstat.return_value = SimpleNamespace(st_mode=stat.S_IFREG | 0o644, st_uid=0, st_nlink=1,
+                                              st_dev=1, st_ino=2, st_size=3, st_mtime_ns=4, st_ctime_ns=5)
         with patch("noble_inputs.TRUST", trust):
             noble_inputs.check_archive_trust()
-        trust.stat.assert_called_once_with()
+        trust.lstat.assert_called_once_with()
         trust.is_file.assert_not_called()
 
     def test_later_errors_keep_only_fixed_phase_and_reason(self):

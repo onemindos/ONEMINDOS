@@ -16,7 +16,7 @@ class NobleInputs(unittest.TestCase):
                 config = apt_config(root, arch).read_text()
                 sources = (root / "sources.list").read_text()
                 self.assertEqual(len(sources.splitlines()), 3)
-                self.assertEqual(sources.count(f"arch={arch} signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg"), 3)
+                self.assertEqual(sources.count(f"arch={arch} signed-by=/etc/apt/trusted.gpg.d/ubuntu-keyring-2018-archive.gpg,F6ECB3762474EDA9D21B7022871920D1991BC93C!"), 3)
                 self.assertIn(f"https://{host}/", sources)
                 self.assertIn('APT::Update::Error-Mode "any"', config)
                 self.assertIn('Acquire::AllowInsecureRepositories "false"', config)

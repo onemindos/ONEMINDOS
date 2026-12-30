@@ -2,6 +2,7 @@
 from contextlib import redirect_stdout
 from io import StringIO
 import json
+import stat
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -56,6 +57,8 @@ class AdmissionReceipt(unittest.TestCase):
                 real_lstat = Path.lstat
                 # Noble checks the source child's UID independently of the outer scratch stat.
                 def owned_child(path, *args, **kwargs):
+                    if path in absent_trust.parents:
+                        return SimpleNamespace(st_uid=0, st_mode=stat.S_IFDIR | 0o755)
                     details = real_lstat(path, *args, **kwargs)
                     if path == self.state / "packages":
                         return SimpleNamespace(st_uid=1001, st_mode=details.st_mode)

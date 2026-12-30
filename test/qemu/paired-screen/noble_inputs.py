@@ -20,7 +20,10 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 ARCHIVE = "https://archive.ubuntu.com/ubuntu"
 SECURITY = "https://security.ubuntu.com/ubuntu"
 PORTS = "https://ports.ubuntu.com/ubuntu-ports"
-TRUST = Path("/usr/share/keyrings/ubuntu-archive-keyring.gpg")
+TRUST = Path("/etc/apt/trusted.gpg.d/ubuntu-keyring-2018-archive.gpg")
+# Canonical's Noble archive definition authorizes the 2018 archive signer for all
+# three pockets on archive and ports. Pin the full primary identity, not a key ID.
+ARCHIVE_SIGNER = "F6ECB3762474EDA9D21B7022871920D1991BC93C!"
 BOARD = {
     "x86_64-efi": ("amd64", "x86_64", ("qemu-utils", "qemu-system-x86", "ovmf")),
     "arm64-efi": ("arm64", "aarch64", ("qemu-utils", "qemu-system-arm", "qemu-efi-aarch64")),
@@ -59,7 +62,7 @@ def apt_config(directory, arch):
         (directory / folder).mkdir(mode=0o700)
     (directory / "status").touch(exist_ok=False)
     (directory / "sources.list").write_text("".join(
-        f"deb [arch={arch} signed-by={TRUST}] {url} {suite} main universe\n"
+        f"deb [arch={arch} signed-by={TRUST},{ARCHIVE_SIGNER}] {url} {suite} main universe\n"
         for url, suite in suites(arch)
     ))
     config = directory / "apt.conf"
@@ -232,6 +235,8 @@ class TrustReason(Enum):
     WRITABLE = "group-or-other-writable"
     ACCESS = "access-denied"
     METADATA = "metadata-failure"
+    ALIAS = "aliased-trust-path"
+    CHANGED = "trust-path-changed"
 
 
 class ArchiveTrustError(ValueError):
@@ -240,9 +245,9 @@ class ArchiveTrustError(ValueError):
         self.reason = reason
 
 
-def check_archive_trust():
+def protected_metadata(path, directory=False):
     try:
-        info = TRUST.stat()
+        info = path.lstat()
     except TimeoutError:
         raise
     except OSError as error:
@@ -253,12 +258,30 @@ def check_archive_trust():
         else:
             reason = TrustReason.METADATA
         raise ArchiveTrustError(reason) from None
-    if not stat.S_ISREG(info.st_mode):
+    if stat.S_ISLNK(info.st_mode) or (not directory and info.st_nlink != 1):
+        raise ArchiveTrustError(TrustReason.ALIAS)
+    expected_type = stat.S_ISDIR if directory else stat.S_ISREG
+    if not expected_type(info.st_mode):
         raise ArchiveTrustError(TrustReason.TYPE)
     if info.st_uid != 0:
         raise ArchiveTrustError(TrustReason.OWNER)
     if info.st_mode & 0o022:
         raise ArchiveTrustError(TrustReason.WRITABLE)
+    return info
+
+
+def check_archive_trust():
+    # Validate ancestry before touching the member. No symlink traversal or
+    # alternative keyring search. Apt alone consumes the preinstalled member.
+    for parent in reversed(TRUST.parents):
+        protected_metadata(parent, directory=True)
+    info = protected_metadata(TRUST)
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
+def require_same_trust(expected):
+    if check_archive_trust() != expected:
+        raise ArchiveTrustError(TrustReason.CHANGED)
 
 
 def run(board, directory, mode, extra=(), quiet=False, mark=lambda _: None):
@@ -270,7 +293,7 @@ def run(board, directory, mode, extra=(), quiet=False, mark=lambda _: None):
             and directory == directory.resolve() and stat.S_ISDIR(info.st_mode)
             and info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o700 and not any(directory.iterdir()))
     mark("archive-trust")
-    check_archive_trust()
+    trust = check_archive_trust()
     mark("apt-configuration")
     config = apt_config(directory, arch)
     mark("package-index")
@@ -278,6 +301,7 @@ def run(board, directory, mode, extra=(), quiet=False, mark=lambda _: None):
     for origin, suite in suites(arch):
         key = urlsplit(origin).netloc + urlsplit(origin).path.replace("/", "_")
         require((directory / "lists" / f"{key}_dists_{suite}_InRelease").is_file())
+    require_same_trust(trust)
     mark("package-plan")
     plan = apt(config, "apt-get", "--assume-yes", "--print-uris", "--download-only", "--no-remove",
                "install", *roots, capture=True)
@@ -285,6 +309,7 @@ def run(board, directory, mode, extra=(), quiet=False, mark=lambda _: None):
     name = "verified-archives.json" if mode == "archives" else "signed-candidates.json"
     mark("package-integrity")
     if mode == "archives":
+        require_same_trust(trust)
         acquire(directory / "packages", receipts)
         for package, paths in required_paths(arch).items():
             inventory(directory / "packages" / f"{package}.deb", paths)
