@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -9,7 +9,9 @@ import { DEMO_TOKENS } from '../api/fixtures';
 import { MockApi } from '../api/mock';
 import { SessionProvider } from '../session';
 import { screensNav } from '../test/helpers';
-import { withClassicDesktop } from '../test/spacesHub';
+import { layoutModeStore } from '../shell/layoutMode';
+import { app, stop } from '../test/fixtures/pauseApps';
+import { spacesResponse, withClassicDesktop } from '../test/spacesHub';
 
 const REASON = 'This version of OneMind cannot reach the host power controls yet.';
 type Controls = components['schemas']['SystemControls'];
@@ -173,4 +175,36 @@ it('offers no Logs tab to a person who is not the owner', async () => {
   mountLogs('adult-demo');
   expect(await screen.findByRole('heading', { level: 1, name: 'Troubleshoot' })).toBeInTheDocument();
   expect(screen.queryByRole('tab', { name: 'Logs' })).not.toBeInTheDocument();
+});
+
+it('shows a person who is not the owner no pause card and never reads the Stops for them', async () => {
+  const f = mountLogs('adult-demo');
+  expect(await screen.findByText(/Ask the owner to collect a report/)).toBeInTheDocument(); // the part that is not for owners
+  expect(screen.queryByRole('region', { name: 'Pause installed apps' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Pause installed apps' })).not.toBeInTheDocument();
+  expect(f.mock.calls.filter(([url]) => new URL(String(url)).pathname.startsWith('/v1/stop'))).toEqual([]);
+});
+
+it.each(['classic', 'console', 'spaces'])('offers the Stop page from the pause card only where it exists: %s', async desktop => {
+  const owner = DEMO_TOKENS['owner-demo']!;
+  layoutModeStore(owner.id).save(desktop === 'console' ? 'console' : 'desktop');
+  const hub = vi.fn(async (url: string | URL | Request) => {
+    const { pathname } = new URL(String(url));
+    if (pathname === '/v1/system/controls') return response(controls());
+    if (pathname === '/v1/me') return response({ principal: owner });
+    if (pathname === '/v1/apps') return response([app('alpha')]);
+    if (pathname === '/v1/stop') return response([stop('stop_wide', { kind: 'everything' }, { level: 'freeze' })]);
+    if (pathname === '/v1/me/spaces') return spacesResponse();
+    return response({ error: 'not_found', message: 'Not in this test' }, 404);
+  });
+  vi.stubGlobal('fetch', desktop === 'classic' ? withClassicDesktop(hub) : hub);
+  window.sessionStorage.setItem('onemind.token', 'owner-demo');
+  render(<MemoryRouter initialEntries={['/troubleshoot']}><SessionProvider deps={{ mock: false, makeApi: () => new MockApi('owner-demo'), knownPrincipal: () => owner }}><App mock={false} /></SessionProvider></MemoryRouter>);
+  const card = within(await screen.findByRole('region', { name: 'Pause installed apps' }));
+  expect(await card.findByText(/A Stop of everything is active\./)).toBeInTheDocument();
+  if (desktop === 'spaces') await waitFor(() => expect(card.getByRole('link', { name: /on the Stop page/ })).toHaveAttribute('href', '/stop'));
+  else {
+    await waitFor(() => expect(card.getByText(/Switch to the Spaces desktop/)).toBeInTheDocument());
+    expect(card.queryByRole('link', { name: /Stop page/ })).not.toBeInTheDocument();
+  }
 });
