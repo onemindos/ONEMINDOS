@@ -25,9 +25,9 @@ FAKE_CURL = """#!/bin/sh
 set -eu
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        --disable|-fsSL) ;;
+        --disable|-fsS) ;;
         --proto) [ "$2" = =https ]; shift ;;
-        --max-time|--write-out) shift ;;
+        --max-time|--write-out|--noproxy) shift ;;
         --output) output=$2; shift ;;
         --url) filename=${2##*/}; shift ;;
         *) echo "unexpected curl option: $1" >&2; exit 2 ;;
@@ -37,6 +37,7 @@ done
 echo request >> "$T/$filename.attempts"
 [ "$filename" != "${FAIL_FILE:-}" ] || exit 60
 cp "$T/$filename.fixture" "$output"
+printf '200\\n{}\\n'
 """
 
 
@@ -48,7 +49,7 @@ class RetryPolicy(unittest.TestCase):
 
         def transfer(command, *, timeout, **kwargs):
             nonlocal elapsed
-            self.assertEqual(command[:5], ["curl", "--disable", "-fsSL", "--proto", "=https"])
+            self.assertEqual(command[:7], ["curl", "--disable", "-fsS", "--proto", "=https", "--noproxy", "*"])
             self.assertEqual(command[command.index("--max-time") + 1], "90")
             self.assertEqual(command[-1], f"https://example.invalid/{filename}")
             timeouts.append(timeout)
@@ -105,6 +106,9 @@ class RetryPolicy(unittest.TestCase):
         self.assertEqual(result, 0)
         self.assertEqual(waits, [45, 50])
         self.assertEqual(timeouts, [360, 315, 260])
+
+    def test_redirect_cannot_change_the_approved_origin(self):
+        self.assertEqual(self.run_responses([(0, "302", {}, 0)]), (22, [], [360]))
 
     def test_invalid_or_past_retry_after_uses_backoff(self):
         headers = {"retry-after": ["+200", "-1", "200.5", "bad", "١٠٠",
@@ -226,6 +230,15 @@ done
             local=lambda source: (source / "admin1.txt").write_bytes(b"ADMIN1"),
         )
         self.assertEqual((result.returncode, attempts), (0, {"cities1000.zip": 1}), result.stderr)
+
+    def test_incomplete_handoff_never_falls_back_to_network(self):
+        for name, payload in (("cities1000.zip", b"CITIES"), ("admin1.txt", b"ADMIN1")):
+            with self.subTest(present=name):
+                result, attempts = self.run_downloads(
+                    command='place_inputs "$T" "$SOURCE" verify',
+                    local=lambda source: (source / name).write_bytes(payload),
+                )
+                self.assertEqual((result.returncode, attempts), (1, {}), result.stderr)
 
     def test_invalid_cached_file_never_falls_back_to_network(self):
         for name in ("cities1000.zip", "admin1.txt"):

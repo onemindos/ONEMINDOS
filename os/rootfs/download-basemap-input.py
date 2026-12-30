@@ -62,7 +62,7 @@ def download(url, output):
             break
         try:
             transfer = subprocess.run(
-                ["curl", "--disable", "-fsSL", "--proto", "=https",
+                ["curl", "--disable", "-fsS", "--proto", "=https", "--noproxy", "*",
                  "--max-time", str(TRANSFER_TIMEOUT), "--output", output,
                  "--write-out", "%{http_code}\n%{header_json}", "--url", url],
                 stdout=subprocess.PIPE, encoding="utf-8", errors="replace", timeout=remaining,
@@ -74,13 +74,18 @@ def download(url, output):
         result = transfer.returncode
         if result < 0:
             return 128 - result
-        if result == 0 or delay is None:
+        status, _, headers = transfer.stdout.partition("\n")
+        if result == 0:
+            if status == "200":
+                return 0
+            print(f"fetch-basemap: unexpected HTTP status {status}", file=sys.stderr)
+            return 22
+        if delay is None:
             break
         if result == 22:
-            status, _, headers = transfer.stdout.partition("\n")
             if status not in TRANSIENT_HTTP:
                 break
-            # Curl's write-out reports only the final response after redirects.
+            # Curl's write-out reports the response headers as arrays.
             # Use the largest delay if the server sends multiple values.
             try:
                 server_delay = max(map(retry_after, json.loads(headers).get("retry-after", [])), default=0)

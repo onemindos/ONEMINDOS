@@ -27,10 +27,10 @@ on:
       # powercut, bootlock. Battery legs: battery-boot, battery-tests, battery-secureboot-1..3 (test/qemu/battery_legs.py).
       # `all` (the default, and every push, pull request and nightly run) runs everything as before.
       only:
-        description: 'Run only this one leg (all = the whole workflow)'
+        description: 'Run one test leg, just the basemap producer, or the whole workflow'
         type: choice
         default: all
-        options: [all, firstboot, rollback, powercut, bootlock, battery-boot, battery-tests, battery-secureboot-1, battery-secureboot-2, battery-secureboot-3]
+        options: [all, basemap-inputs, firstboot, rollback, powercut, bootlock, battery-boot, battery-tests, battery-secureboot-1, battery-secureboot-2, battery-secureboot-3]
 permissions:
   contents: read
 # WHICH MATRIX RUNS WHEN (founder, 2026-11-25: "tier 1 images and tier 2 images for now since we have devices to
@@ -81,7 +81,7 @@ env:
 jobs:
   # WO-145: only the trusted default-branch policy can spare a PR build or its boot legs.
   scope:
-    if: ${{ !github.event.pull_request.draft && (github.event.action != 'labeled' || github.event.label.name == 'image:full') }}
+    if: ${{ inputs.only != 'basemap-inputs' && !github.event.pull_request.draft && (github.event.action != 'labeled' || github.event.label.name == 'image:full') }}
     runs-on: ${{ (vars.R530_IMAGE == 'on' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
@@ -184,7 +184,7 @@ jobs:
   # publish the durable cache. Builders always consume the same-run artifact.
   basemap-inputs:
     needs: scope
-    if: ${{ !github.event.pull_request.draft && needs.scope.outputs.rootfs == 'true' }}
+    if: ${{ !cancelled() && !github.event.pull_request.draft && ((github.event_name == 'workflow_dispatch' && inputs.only == 'basemap-inputs' && github.repository == 'onemindos/ONEMINDOS') || needs.scope.outputs.rootfs == 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     outputs:
@@ -230,7 +230,7 @@ jobs:
             .basemap-inputs/cities1000.zip
             .basemap-inputs/admin1.txt
           include-hidden-files: true
-          retention-days: 3
+          retention-days: ${{ inputs.only == 'basemap-inputs' && 90 || 3 }}
           if-no-files-found: error
 
   build-rootfs:

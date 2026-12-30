@@ -280,7 +280,8 @@ class Workflows(unittest.TestCase):
         only = on["workflow_dispatch"]["inputs"]["only"]
         self.assertEqual(only["type"], "choice")
         self.assertEqual(only["default"], "all")
-        self.assertEqual(only["options"], bl.ONLY_CHOICES)
+        # Producer-only dispatch skips scope, so it is not a battery matrix input.
+        self.assertEqual(only["options"], ["all", "basemap-inputs", *bl.ONLY_CHOICES[1:]])
         self.assertEqual(bl.SMOKE_LEGS, list(sl.LEGS))
         # On push and pull_request `inputs.only` is empty, so `inputs.only || 'all'` is all: everything runs.
         for name in ("image", "installer", "dataenc", "smoke-gate", "battery-secureboot-gate"):
