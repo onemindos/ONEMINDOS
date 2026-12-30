@@ -66,14 +66,36 @@ func TestReadsThatNeverReturnHaveACeiling(t *testing.T) {
 func TestANewMountIsNeverJudgedByAnOldRead(t *testing.T) {
 	m, _, _ := newManager(t)
 	dir := m.dir("nas1")
-	stuck(t, m)
-	if err := m.probe(context.Background(), dir); err == nil {
-		t.Fatal("a stuck read answered")
+	started, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	var calls atomic.Int32
+	m.Lstat = func(string) (os.FileInfo, error) {
+		if calls.Add(1) == 1 {
+			close(started)
+			<-release // The old read stays blocked across detach and the next probe.
+			return nil, fs.ErrPermission
+		}
+		return nil, fs.ErrNotExist
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	oldAnswer := make(chan error, 1)
+	go func() { oldAnswer <- m.probe(ctx, dir) }()
+	select {
+	case <-started:
+	case err := <-oldAnswer:
+		t.Fatalf("the old probe answered before the read started: %v", err)
+	}
+	cancel()
+	if err := <-oldAnswer; err != context.Canceled {
+		t.Fatalf("the old probe did not leave its blocked read: %v", err)
 	}
 	m.umount(context.Background(), dir, true)
-	m.Lstat = nil
 	if err := m.probe(context.Background(), dir); err != nil {
 		t.Fatalf("the read after the detach joined the old one: %v", err)
+	}
+	if n := calls.Load(); n != 2 {
+		t.Fatalf("got %d reads, want one old read and one fresh read", n)
 	}
 }
 
