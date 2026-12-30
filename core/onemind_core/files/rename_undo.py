@@ -56,7 +56,7 @@ class RenameRow(Base):
     pending: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
-@SCHEMA.step(5, "Shared file rename and Undo receipts")
+@SCHEMA.step(5, "Shared file operation receipts")
 def _files_v5(conn) -> None:
     RenameRow.__table__.create(conn, checkfirst=True)
 
