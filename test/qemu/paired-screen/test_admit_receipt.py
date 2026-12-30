@@ -38,6 +38,7 @@ class AdmissionReceipt(unittest.TestCase):
         self.assertEqual(json.loads(output.getvalue()), {
             "stage": "shared-prerequisite", "board": board, "revision": admit.REVISION,
             "status": "blocked", "elapsed_ms": 0, "check": expected,
+            "reason": "missing-or-unresolvable" if expected == "archive-trust" else "check-refused",
         })
         apt.assert_not_called()
         self.assertFalse((state / "admitted").exists())

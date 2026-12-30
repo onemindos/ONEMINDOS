@@ -14,13 +14,37 @@ from stage import admit, require
 
 REVISION = "fc7fb2c3e0f49275ed91ee397771554bf4e8213f"
 HERE = Path(__file__).resolve().parent
+CHECKS = frozenset({
+    "scratch", "image-manifest", "native-platform", "cpu-headroom", "disk-headroom",
+    "apt-context", "archive-trust", "apt-configuration", "package-index", "package-plan",
+    "package-integrity", "runtime-layout", "firmware", "isolated-preflight", "admission-ticket",
+})
 
 
-def receipt(board, status, start, check=None):
+def failure_reason(error):
+    if isinstance(error, noble_inputs.ArchiveTrustError) and isinstance(error.reason, noble_inputs.TrustReason):
+        return error.reason.value
+    if isinstance(error, (TimeoutError, subprocess.TimeoutExpired)):
+        return "timeout"
+    if isinstance(error, PermissionError):
+        return "access-denied"
+    if isinstance(error, (FileNotFoundError, NotADirectoryError)):
+        return "missing-or-unresolvable"
+    if isinstance(error, OSError):
+        return "filesystem-or-io-failure"
+    if isinstance(error, subprocess.SubprocessError):
+        return "subprocess-failed"
+    if type(error) is ValueError:
+        return "check-refused"
+    return "evaluation-error"
+
+
+def receipt(board, status, start, check=None, error=None):
     data = {"stage": "shared-prerequisite", "board": board, "revision": REVISION,
             "status": status, "elapsed_ms": min(720_000, int((time.monotonic() - start) * 1000))}
     if check is not None:
-        data["check"] = check
+        data["check"] = check if check in CHECKS else "unknown"
+        data["reason"] = failure_reason(error)
     print(json.dumps(data))
 
 
@@ -52,10 +76,6 @@ def run(board, state, mark=lambda _: None):
         output.write(board + "\n")
 
 
-def deadline(*_):
-    raise TimeoutError
-
-
 def main():
     check = "scratch"
 
@@ -66,15 +86,34 @@ def main():
     start = time.monotonic()
     board = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] in noble_inputs.BOARD else "unknown"
     os.umask(0o077)
+    armed = True
+    failure = None
+
+    def deadline(*_):
+        nonlocal armed
+        if armed:
+            armed = False
+            raise TimeoutError
+
     signal.signal(signal.SIGALRM, deadline)
-    signal.alarm(720)
     try:
-        run(board, Path(sys.argv[2]), mark=mark)
-    except Exception:
-        receipt(board, "blocked", start, check)
-        raise SystemExit(1)
-    finally:
+        try:
+            signal.alarm(720)
+            run(board, Path(sys.argv[2]), mark=mark)
+        except Exception as error:
+            failure = error
+        finally:
+            # A queued handler may still run after alarm(0).
+            armed = False
+            signal.alarm(0)
+    except TimeoutError as error:
+        # The one-shot handler interrupted exception handling or entry into teardown.
+        failure = error
         signal.alarm(0)
+
+    if failure is not None:
+        receipt(board, "blocked", start, check, failure)
+        raise SystemExit(1)
     receipt(board, "admitted", start)
 
 

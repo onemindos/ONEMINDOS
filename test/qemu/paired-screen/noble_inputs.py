@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Resolve and verify official Noble QEMU archives. Never extracts or executes them."""
 from dataclasses import asdict, dataclass
+import errno
+from enum import Enum
 import hashlib
 import json
 import os
@@ -223,6 +225,42 @@ def inventory(archive, required):
                 process.terminate()
 
 
+class TrustReason(Enum):
+    MISSING = "missing-or-unresolvable"
+    TYPE = "non-regular"
+    OWNER = "wrong-owner"
+    WRITABLE = "group-or-other-writable"
+    ACCESS = "access-denied"
+    METADATA = "metadata-failure"
+
+
+class ArchiveTrustError(ValueError):
+    def __init__(self, reason: TrustReason):
+        super().__init__()
+        self.reason = reason
+
+
+def check_archive_trust():
+    try:
+        info = TRUST.stat()
+    except TimeoutError:
+        raise
+    except OSError as error:
+        if error.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
+            reason = TrustReason.MISSING
+        elif isinstance(error, PermissionError):
+            reason = TrustReason.ACCESS
+        else:
+            reason = TrustReason.METADATA
+        raise ArchiveTrustError(reason) from None
+    if not stat.S_ISREG(info.st_mode):
+        raise ArchiveTrustError(TrustReason.TYPE)
+    if info.st_uid != 0:
+        raise ArchiveTrustError(TrustReason.OWNER)
+    if info.st_mode & 0o022:
+        raise ArchiveTrustError(TrustReason.WRITABLE)
+
+
 def run(board, directory, mode, extra=(), quiet=False, mark=lambda _: None):
     mark("apt-context")
     arch, machine, roots = BOARD[board]
@@ -232,7 +270,7 @@ def run(board, directory, mode, extra=(), quiet=False, mark=lambda _: None):
             and directory == directory.resolve() and stat.S_ISDIR(info.st_mode)
             and info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o700 and not any(directory.iterdir()))
     mark("archive-trust")
-    require(TRUST.is_file() and TRUST.stat().st_uid == 0 and not TRUST.stat().st_mode & 0o022)
+    check_archive_trust()
     mark("apt-configuration")
     config = apt_config(directory, arch)
     mark("package-index")
