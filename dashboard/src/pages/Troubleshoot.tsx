@@ -14,6 +14,7 @@ import { useShell } from '../shell/Shell';
 import { TipsGuide } from './Tips';
 import { FixProblem } from './troubleshoot/FixProblem';
 import { LogViewer } from './troubleshoot/LogViewer';
+import { PauseApps } from './troubleshoot/PauseApps';
 import { ReportProblem, saveJson } from './troubleshoot/ReportProblem';
 import { href } from '../shell/routes';
 import { Load, TextField, useRun } from './parts';
@@ -61,6 +62,7 @@ function LiveTroubleshoot({ token }: { token: string }) {
       <FixProblem client={client} status={currentStatus} owner={owner} />
       <TipsGuide client={client} />
       {owner ? <>
+        <PauseApps client={client} onOpenLogs={() => setTab('logs')} />
         <ReportProblem client={client} status={currentStatus} />
         <SystemControls client={client} />
       </> : <Card title="Report a problem">
