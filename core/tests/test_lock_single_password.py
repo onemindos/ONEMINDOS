@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """One accepted password opens the screen once, also when its receipt could not be written at the first try."""
 
+import os
 from pathlib import Path
+from threading import Thread
 from types import SimpleNamespace
 
 import pytest
@@ -334,3 +336,97 @@ def test_an_answer_that_cannot_be_saved_does_not_end_the_next_session(box, tmp_p
     if look.request.exists():
         look.accept()
     opened_stays(look, 310)
+
+
+def keep_what_a_power_loss_left(look, damage):
+    if damage == "empty":
+        look.request.write_bytes(b"")
+    elif damage == "cut-off":
+        look.request.write_bytes(look.request.read_bytes()[:60])
+    else:
+        look.request.write_bytes(b"\xff\x00")
+
+
+@pytest.mark.parametrize("restarted", [False, True], ids=["same-boot", "restarted"])
+@pytest.mark.parametrize("damage", ["empty", "cut-off", "not-text"])
+def test_an_accepted_password_takes_a_damaged_request_away(box, tmp_path, monkeypatch, damage, restarted):
+    look = Look(box, tmp_path, monkeypatch)
+    look.at(101)
+    ask(box)
+    body = {k: v for k, v in with_id(look.request).items() if k != "lock_request"}    # no id can be read from it
+    keep_what_a_power_loss_left(look, damage)
+    new_session(look, 104)
+    assert box.screen.post(UNLOCK, json=body).status_code == 200
+    look.clock.locked = False
+    look.sample(105)    # this session may end once
+    look.clock.ends.clear()
+    if restarted:
+        restart(look, monkeypatch)
+    else:
+        new_session(look, 300)
+    look.at(310)
+    assert box.screen.post(UNLOCK, json=body).status_code == 200
+    opened_stays(look, 310)
+
+
+@pytest.mark.parametrize("who", ["wrong-password", "other-account", "web-page"])
+@pytest.mark.parametrize("damage", ["empty", "cut-off", "not-text"])
+def test_nobody_else_takes_a_damaged_request_away(box, damage, who):
+    look = SimpleNamespace(request=ask(box))
+    body = {k: v for k, v in with_id(look.request).items() if k != "lock_request"}
+    keep_what_a_power_loss_left(look, damage)
+    left = look.request.read_bytes()
+    client, status = box.screen, 200
+    if who == "wrong-password":
+        body["password"], status = "wrong", 401
+    elif who == "other-account":
+        box.uid["value"] = 1000
+    else:
+        client = box.client(**{"Sec-Fetch-Site": "same-origin"})
+    assert client.post(UNLOCK, json=body).status_code == status
+    assert look.request.read_bytes() == left
+
+
+def test_a_new_request_waits_for_the_removal_of_a_damaged_one(box, monkeypatch):
+    """Both happen under the same lock, so the removal cannot take the new request."""
+    request = ask(box)
+    body = {k: v for k, v in with_id(request).items() if k != "lock_request"}
+    request.write_bytes(b"")
+    unlink, seen = Path.unlink, []
+
+    def asked_during_the_removal(path, *args, **kwargs):
+        if path == request:
+            other = Thread(target=ask, args=(box,))
+            other.start()
+            other.join(0.3)
+            seen.append((other, other.is_alive(), request.read_bytes()))
+        return unlink(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", asked_during_the_removal)
+    assert box.screen.post(UNLOCK, json=body).status_code == 200
+    (other, waited, before), = seen
+    other.join(10)
+    assert waited and before == b""
+    assert not other.is_alive() and word(request) == "owner"
+
+
+def test_a_request_is_on_the_disk_before_and_after_its_name(box, monkeypatch):
+    request, order = ask(box), []
+    sync, publish = screenlock.os.fsync, screenlock.os.replace
+
+    def synced(fd):
+        info = os.fstat(fd)
+        for name, path in (("file", request.with_name(".lock-request.tmp")), ("folder", request.parent)):
+            if path.exists() and os.path.samestat(info, path.stat()):
+                order.append((name, info.st_size if name == "file" else None))
+        return sync(fd)
+
+    def published(source, destination):
+        if Path(destination) == request:
+            order.append(("name", None))
+        return publish(source, destination)
+
+    monkeypatch.setattr(screenlock.os, "fsync", synced)
+    monkeypatch.setattr(screenlock.os, "replace", published)
+    ask(box)
+    assert order == [("file", request.stat().st_size), ("name", None), ("folder", None)]

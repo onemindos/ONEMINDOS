@@ -766,17 +766,20 @@ class ScreenLock:
         """Under transition, after an accepted password from the screen's own account. Its lock sends the id of the request
         that it answers. Only that request goes, if it is still the one: every request is written under transition, so
         this is the last look before it. A newer one, and every one after a password without its id, stays and gets its
-        lock (RequestCover). The id grants no access by itself."""
+        lock (RequestCover). The id grants no access by itself. A damaged request has no id that a password could answer,
+        and it would end every session: the accepted password takes it away."""
         try:
             text = self._read_lock_request()
-        except (OSError, ValueError):
+        except OSError:
             return
-        pending = DURABLE_REQUEST.fullmatch(text or "")
-        legacy = legacy_lock_record(LEGACY_REQUEST, text or "")
-        if not (pending or legacy):
+        except ValueError:
+            text = ""  # not even text
+        if text is None:
             return
-        latest = pending[7] if pending else legacy[2]
-        if latest != number:
+        pending = DURABLE_REQUEST.fullmatch(text)
+        legacy = legacy_lock_record(LEGACY_REQUEST, text)
+        latest = pending[7] if pending else legacy[2] if legacy else None
+        if (pending or legacy) and latest != number:
             return
         if latest:
             current_boot = _lock_boot_id()
@@ -803,10 +806,18 @@ class ScreenLock:
         try:
             folder.mkdir(parents=True, exist_ok=True)
             tmp = Path(folder) / f".{name}.tmp"
-            tmp.write_text((iso(now) if header is None else header) + "\n" + more)
-            if more:
-                tmp.chmod(0o644)    # the screen's account reads it, whatever the gateway's umask
+            with tmp.open("w") as stream:
+                stream.write((iso(now) if header is None else header) + "\n" + more)
+                stream.flush()
+                if more:
+                    tmp.chmod(0o644)    # the screen's account reads it, whatever the gateway's umask
+                os.fsync(stream.fileno())    # before it gets its name: a power loss leaves the old file or the whole new one
             os.replace(tmp, Path(folder) / name)
+            fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
         except OSError:
             return False  # no screen session on this box: the gateway's own lock, or the revocation, still holds
         return True
