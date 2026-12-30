@@ -675,6 +675,45 @@ def test_handoff_idle_ack_requires_live_exact_local_seat_and_expires(box, monkey
     assert box.screen.get(f"{HANDOFF}/state").json()["idle_seconds"] == 600
 
 
+def test_handoff_arrival_reports_only_the_live_local_native_idle_policy(box, monkeypatch):
+    import onemind_core.identity.screenlock as lock_module
+
+    clock = [120.0]
+    monkeypatch.setattr(lock_module, "_boot_time", lambda: clock[0])
+    profile = "a" * 32
+    browser = box.client()
+    grant = issue_handoff(box, next_profile=profile)["handoff"]
+    open_handoff(box, grant)
+    assert "set-cookie" in redeem(browser, grant).headers
+    remote = box.client(peer=LOCAL_PEER)
+    remote.cookies.update(browser.cookies)
+    idle = f"{HANDOFF}/idle"
+    params = {"minutes": 0, "arrival": True}
+
+    def arrival(client=browser):
+        return client.post(idle, json=params, headers=csrf(client))
+
+    clock[0] += 30
+    box.clock.advance(16 * 60)
+    assert "idle_seconds" not in arrival().json()
+    assert browser.post(idle, json={"minutes": 5}, headers=csrf(browser)).status_code == 200
+    assert box.screen.post(f"{HANDOFF}/idle-active", json={"profile": profile, "seconds": 300}).status_code == 204
+    assert browser.get("/v1/me").status_code == 200
+    assert arrival().json() == {"lease_ms": 7000, "covered": False, "fresh": False, "idle_seconds": 300}
+    assert arrival(remote).status_code == 404
+    assert box.screen.get(f"{HANDOFF}/state").json()["idle_seconds"] == 300
+    clock[0] += 7
+    assert "idle_seconds" not in arrival().json()
+    box.clock.advance(16 * 60)
+    assert browser.get("/v1/me").json()["reason"] == "screen_locked"
+    assert box.screen.post(f"{HANDOFF}/idle-active", json={
+        "profile": profile, "seconds": 300, "covered": True,
+    }).status_code == 204
+    assert "idle_seconds" not in arrival().json()
+    assert browser.post("/v1/auth/logout", headers=csrf(browser)).status_code == 204
+    assert browser.post(idle, json=params).status_code == 401
+
+
 def test_handoff_fallback_lock_only_accepts_box_page_and_issues_no_grant(box):
     path = f"{HANDOFF}/fallback-lock"
     good = {"Origin": GATEWAY, "Sec-Fetch-Site": "same-origin"}

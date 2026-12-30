@@ -33,6 +33,7 @@
 }
 
 /* ── Menu bar ───────────────────────────────────────────────────────────── */
+.dsk-bar[hidden] { display: none; }
 .dsk-bar {
   /* Above the dock, so the bell and account popovers are never painted under it. */
   position: sticky; top: 0; z-index: calc(var(--om-z-nav) + 1);

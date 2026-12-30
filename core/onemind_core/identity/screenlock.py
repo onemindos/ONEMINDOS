@@ -469,7 +469,7 @@ class ScreenLock:
         return max(0, int((expiry - _boot_time()) * 1000))
 
     def desktop_idle_preference(self, request: Request, row: SessionRow | None, minutes: int, arrival: bool
-                                ) -> tuple[int, bool, bool]:
+                                ) -> tuple[int, bool, bool, int]:
         with self.transition:
             if (not from_box_screen(request) or request.url.hostname not in LOOPBACK_NAMES
                     or row is None or row.id != self.seat_session or not self.seat_profile
@@ -485,7 +485,11 @@ class ScreenLock:
                 else:
                     self.idle_choice = minutes
             lease = self.idle_lease_ms()
-            return lease, bool(lease and self.idle_ack and self.idle_ack[3]), fresh
+            covered = bool(lease and self.idle_ack and self.idle_ack[3])
+            active_seconds = self.effective_idle() if (
+                lease and not covered and self.launch_generation is not None and current.locked_at is None
+            ) else 0
+            return lease, covered, fresh, active_seconds
 
     def desktop_idle_active(self, request: Request, profile: str, seconds: int, covered: bool) -> None:
         if not from_box_screen_program(request):

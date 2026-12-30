@@ -147,3 +147,34 @@
 .dsk-quick-link:focus-visible { outline: 2px solid var(--om-color-focus); outline-offset: -2px; }
 .dsk-quick-facts { margin-top: var(--om-space-2); color: var(--om-color-text-muted); font-size: var(--om-font-size-sm, 0.875rem); }
 .dsk-quick-fact { display: flex; align-items: center; gap: var(--om-space-2); min-height: 32px; padding: 0 var(--om-space-2); }
+
+
+.dsk-native-menu {
+  position: absolute;
+  inset-inline-start: var(--om-space-2);
+  inset-block-start: var(--om-space-2);
+  color: var(--om-color-text);
+}
+
+.dsk-native-menu-items {
+  background: var(--om-color-surface);
+  border: 1px solid var(--om-color-border);
+  border-radius: var(--om-radius-sm);
+  padding: var(--om-space-2);
+}
+
+.dsk-native-menu-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--om-space-2);
+  max-width: calc(100vw - var(--om-space-4));
+  min-width: 12rem;
+}
+
+
+.dsk-native-menu-items[hidden] { display: none; }
+.dsk-native-menu .bar-item > .bar-panel {
+  position: fixed;
+  inset-inline: var(--om-space-2) auto;
+  top: 5.5rem;
+}

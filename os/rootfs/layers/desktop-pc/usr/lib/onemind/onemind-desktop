@@ -18,16 +18,20 @@ import time
 # Both modules are installed in the same, read-only OS directory.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from onemind_kiosk import KIOSK_URL, READY_TRIES, drm_env, keyboard_env, start_url, wait_for_gateway  # noqa: E402
-from onemind_display import LOCK_HELD, desktop_idle_covered, launch_seat  # noqa: E402
+from onemind_display import (  # noqa: E402
+    LOCK_HELD, configured, desktop_idle_covered, launch_seat, lock as lock_display, own_session, process,
+)
 from onemind_desktop_lifecycle import DASHBOARD_TITLES, DASHBOARD_WINDOWS, managed_program_count, managed_scope, marker, pending, seat_directory, seat_operation, write_marker  # noqa: E402
 import onemind_screen_handoff as handoff  # noqa: E402
 
 
 # `onemind-desktop open <id>` (run for an edge swipe by the touch helper) hands one of these dashboard
-# addresses to the running browser. The ids are the commands of dashboard/src/shell/keys/gestures.ts, and sign-out,
-# which the box's own bar runs (etc/xdg/waybar/onemind.conf).
+# addresses to the running browser. The ids include the commands of dashboard/src/shell/keys/gestures.ts.
 OPEN = {"launchpad": "?kiosk=1&open=launchpad", "approvals": "approvals?kiosk=1", "spaces": "spaces?kiosk=1",
         "sign-out": "?kiosk=1&open=sign-out"}
+PANELS = {"controls": "desktop-panel", "stop": "desktop-stop"}
+# The native strip needs the supervisor's own browser handle, including after native sign-in rewrites Chromium's argv.
+SURFACES = (*PANELS, "sign-out")
 
 
 def open_url(target: str) -> str:
@@ -495,6 +499,11 @@ def seed_home(home: Path, config: Path, box: str) -> None:
     bookmarks.write_text("".join(line + "\n" for line in lines))
 
 
+def managed_dashboard_url(address: str) -> str:
+    # The starting page carries its fixed next path as an encoded query value.
+    return address + ("%26waybar%3D1" if address.startswith("file:") else "&waybar=1")
+
+
 def browser_args(profile: Path, kiosk: bool, url: str = KIOSK_URL) -> list[str]:
     mode = ["--kiosk", url] if kiosk else [
         f"--app={url}", "--class=onemind-dashboard", "--start-maximized",
@@ -502,6 +511,69 @@ def browser_args(profile: Path, kiosk: bool, url: str = KIOSK_URL) -> list[str]:
     return ["/usr/bin/chromium", "--ozone-platform=wayland", "--incognito", "--no-first-run",
             "--no-default-browser-check", "--disable-background-networking", "--disable-component-update",
             "--password-store=basic", f"--user-data-dir={profile}", *mode]
+
+
+def request_surface(target: str, env: dict[str, str]) -> int:
+    """Ask the supervisor that owns this native seat's browser to show a fixed surface."""
+    if target not in SURFACES or env.get("ONEMIND_DESKTOP_MODE") != "desktop":
+        return 1
+    generation = require_live(env)
+    try:
+        with seat_operation(env) as directory:
+            if not matches_launch(env, generation) or not handoff.end_is_clear(env["ONEMIND_SCREEN_READY"]):
+                return 1
+            write_marker(directory / f"surface-{target}", generation)
+            return 0
+    except OSError:
+        return 1
+
+
+def show_surface(profile: Path, browser, env: dict[str, str], run=subprocess.run) -> None:
+    """Use the browser the supervisor started. Chromium can rewrite its argv during native handoff."""
+    folder = profile.parent
+    for target in SURFACES:
+        request = folder / f"surface-{target}"
+        if not request.is_file():
+            continue
+        try:
+            with seat_operation(env):
+                try:
+                    generation = marker(request)
+                finally:
+                    request.unlink(missing_ok=True)
+                if not generation or not matches_launch(env, generation) or not handoff.end_is_clear(env["ONEMIND_SCREEN_READY"]):
+                    continue
+                if browser.poll() is not None:
+                    write_marker(folder / "dashboard-open-request", generation)
+                    return
+                command = browser_args(profile, kiosk=False, url=managed_dashboard_url(open_url(target))) if target not in PANELS else None
+                try:
+                    if command is None:
+                        path = PANELS[target]
+                        focus = ["/usr/bin/wlrctl", "toplevel", "focus", f"app_id:chrome-localhost__{path}-Default"]
+                        found = run(focus, env=env, timeout=1, capture_output=True)
+                        if found.returncode == 1 and not found.stderr:
+                            address = KIOSK_URL.split("?", 1)[0] + path
+                            command = [arg for arg in browser_args(profile, kiosk=False, url=address)
+                                       if arg != "--start-maximized"]
+                        elif found.returncode != 0:
+                            raise subprocess.SubprocessError("the compositor did not answer")
+                    if command is not None and browser.poll() is None:
+                        if run(command, env=env, timeout=4, capture_output=True).returncode:
+                            raise subprocess.SubprocessError("the browser refused the address")
+                except (OSError, subprocess.SubprocessError):
+                    if browser.poll() is None:
+                        try:
+                            run(["/usr/bin/notify-send", "--app-name=OneMind", "OneMind did not open",
+                                 "Open OneMind from the strip and try again."], env=env, timeout=1, capture_output=True)
+                        except (OSError, subprocess.SubprocessError):
+                            print("OneMind did not open; try again from the strip", file=sys.stderr)
+                if browser.poll() is not None:
+                    # Reopen only the dashboard, behind its usual lock. Never replay a panel request.
+                    write_marker(folder / "dashboard-open-request", generation)
+                return
+        except (OSError, ValueError):
+            return
 
 
 FALLBACK_URL = KIOSK_URL.split("/?", 1)[0] + "/?kiosk=1&desktop-fallback=1"
@@ -517,6 +589,36 @@ LOCK_WAIT_S = 75     # the command itself gives up after 60 s
 COVER_WAIT_S = 5     # a lock that somebody else had started a moment before
 NO_LOCK = ["/usr/bin/notify-send", "--app-name=OneMind", "--expire-time=10000", "OneMind did not open",
            "The screen could not be locked first. Try again."]
+
+
+def lock_local_desktop(env: dict[str, str]) -> int:
+    """Protect this local compositor, independently of gateway launch admission."""
+    pid = env.get("LABWC_PID", "")
+    actor = process(pid) if pid.isdecimal() else None
+    session = own_session(env)
+    if (env.get("ONEMIND_DESKTOP_MODE") != "desktop" or not session or "WAYLAND_SOCKET" in env
+            or actor is None or actor[0] != "labwc" or actor[2] != os.getuid()):
+        print("OneMind: no current local desktop to lock", file=sys.stderr)
+        return 1
+    try:
+        directory = seat_directory(env)
+        ready = directory / READY_FILE
+        if (directory.parent == Path(session[0]) and Path(*session).is_socket() and ready.is_file()
+                and handoff.end_is_clear(ready) and configured()):
+            # Ask this compositor for cover. A lock process from elsewhere in the runtime is no proof.
+            # The idle lock keeper confirms cover and lets the gateway catch up in the background.
+            if lock_display(env, running=lambda: False, is_configured=lambda: True) in (0, LOCK_HELD):
+                return 0
+    except (OSError, subprocess.SubprocessError):
+        pass
+    print("OneMind: screen lock could not be confirmed", file=sys.stderr)
+    try:
+        subprocess.run(["/usr/bin/notify-send", "--app-name=OneMind", "--expire-time=10000",
+                        "Screen lock could not be confirmed", "Try Lock again."],
+                       env=env, timeout=1, capture_output=True)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return 1
 
 
 def bring_lock(env, run=subprocess.run, covered=desktop_idle_covered, now=time.monotonic, sleep=time.sleep) -> bool:
@@ -541,7 +643,7 @@ def open_behind_lock(browser, profile, env, start=subprocess.Popen, lock=bring_l
     behind the lock; the sign-in there then opens the signed-in one, as after a start of the box."""
     (profile.parent / "dashboard-profile-tag").unlink(missing_ok=True)   # the lock must not take the new one for the old
     if lock(env):
-        return start(browser_args(profile, kiosk=False, url=KIOSK_URL))
+        return start(browser_args(profile, kiosk=False, url=managed_dashboard_url(KIOSK_URL)))
     try:
         start(NO_LOCK)
     except OSError as exc:
@@ -592,13 +694,17 @@ def reopen_dashboard(request, browser, profile, env, start=subprocess.Popen, loc
                 if there or not opening:
                     request.unlink()
                 if not there and not opening:
-                    start(browser_args(profile, kiosk=False, url=KIOSK_URL))   # handed to the browser that runs
+                    start(browser_args(profile, kiosk=False, url=managed_dashboard_url(KIOSK_URL)))   # handed to the browser that runs
                 return browser
             request.unlink()
             if browser.poll() is None or not matches_launch(env, generation):
                 return browser
             if not matches_launch(env, generation):
                 return browser
+            if late := profile_browsers(profile):
+                stop_browsers(late, lambda: profile_browsers(profile))
+                if profile_browsers(profile):
+                    return browser
         # Not under the seat's lock file: the lock may take a while, and the end of the seat must not wait for it.
         return open_behind_lock(browser, profile, env, start, lock)
     except (OSError, UnicodeError, ValueError, subprocess.SubprocessError):
@@ -613,7 +719,7 @@ def dashboard(profile: Path) -> int:
             fcntl.flock(hold, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return 0
-        browser = subprocess.Popen(browser_args(profile, kiosk=False, url=start_url(wait_for_gateway())))
+        browser = subprocess.Popen(browser_args(profile, kiosk=False, url=managed_dashboard_url(start_url(wait_for_gateway()))))
         launched = None
         initial = None
         expected = None
@@ -661,7 +767,7 @@ def dashboard(profile: Path) -> int:
                     continue
                 if switching:
                     switching = False
-                    browser = subprocess.Popen(browser_args(profile, kiosk=False, url=KIOSK_URL))
+                    browser = subprocess.Popen(browser_args(profile, kiosk=False, url=managed_dashboard_url(KIOSK_URL)))
                 if browser is not newest:
                     newest, opened = browser, time.monotonic()
                 request = profile.parent / "dashboard-open-request"
@@ -670,6 +776,7 @@ def dashboard(profile: Path) -> int:
                                                                 opening=time.monotonic() - opened < TITLE_WAIT_S)
                     if browser is not before:
                         confirmed = ""     # never the profile tag of the window that ended
+                show_surface(profile, browser, os.environ)
                 handoff.expire_abandoned()
                 try:
                     st = handoff.FORM.lstat()
@@ -722,7 +829,7 @@ def dashboard(profile: Path) -> int:
                         confirmed = sid
                 if not fallback_shown and dashboard_fallback(state) and not safe:
                     # Keep any existing ordinary dashboard intact. This opens an authentication surface only.
-                    window = subprocess.Popen(browser_args(profile, kiosk=False, url=FALLBACK_URL))
+                    window = subprocess.Popen(browser_args(profile, kiosk=False, url=managed_dashboard_url(FALLBACK_URL)))
                     if browser.poll() is not None:
                         browser = window
                     fallback_shown = True
@@ -858,11 +965,17 @@ def main() -> int:
     if os.geteuid() == 0:
         raise SystemExit("OneMind Desktop needs an unprivileged console login")
     mode = sys.argv[1:] or ["desktop"]
+    if mode[:1] == ["panel"] and len(mode) == 2:
+        return request_surface(mode[1], dict(os.environ))
+    if mode == ["lock"]:
+        return lock_local_desktop(dict(os.environ))
     if mode[:1] == ["check-launch"] and len(mode) == 4:
         return check_launch(dict(os.environ), *mode[1:])
     if mode[:1] == ["open"] and len(mode) == 2:
         env, address = dict(os.environ), open_url(mode[1])
         desktop = env.get("ONEMIND_DESKTOP_MODE") == "desktop"
+        if desktop and mode[1] == "sign-out":
+            return request_surface("sign-out", env)
         generation = require_live(env) if desktop else None
         if not handoff.end_is_clear(env.get("ONEMIND_SCREEN_READY", "/nonexistent")):
             return 1
@@ -870,7 +983,7 @@ def main() -> int:
             return ask_for_window(env, generation, focus=False)
         # The browser already runs in this session with this profile: Chromium hands the address to it.
         args = browser_args(Path(os.environ["ONEMIND_DESKTOP_PROFILE"]),
-                            os.environ.get("ONEMIND_DESKTOP_MODE") == "kiosk", address)
+                            os.environ.get("ONEMIND_DESKTOP_MODE") == "kiosk", managed_dashboard_url(address) if desktop else address)
         os.execv(args[0], args)
     if mode == ["dashboard"]:
         env = dict(os.environ)
@@ -913,7 +1026,7 @@ def main() -> int:
     if mode == ["program-request"]:
         return program_request(dict(os.environ))
     if mode not in (["desktop"], ["kiosk"]):
-        raise SystemExit("Usage: onemind-desktop [kiosk] | open <id> | browser [URL...] | terminal | files [FOLDER...]"
+        raise SystemExit("Usage: onemind-desktop [kiosk] | open <id> | panel controls|stop|sign-out | browser [URL...] | terminal | files [FOLDER...]"
                          " | launcher | app APP_ID | run COMMAND... | launch-request"
                          " | program-request | offer-programs")
     # Keep the logind-provided runtime directory for its Wayland and user-bus sockets. Without one there is no logind

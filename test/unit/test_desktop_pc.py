@@ -52,6 +52,190 @@ class Desktop(unittest.TestCase):
             self.assertIn("--disable-background-networking", command)
             self.assertNotIn("--no-sandbox", command)
 
+    def test_panel_opens_only_fixed_window_in_current_live_profile(self):
+        from contextlib import nullcontext
+
+        request_surface = self.launcher["request_surface"]
+        show_surface = self.launcher["show_surface"]
+        env = {"ONEMIND_DESKTOP_MODE": "desktop", "ONEMIND_DESKTOP_PROFILE": "/existing/profile",
+               "ONEMIND_SCREEN_READY": "/existing/screen-ready"}
+        run = Mock(side_effect=[subprocess.CompletedProcess([], 1), subprocess.CompletedProcess([], 0)])
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(request_surface.__globals__, {
+            "require_live": Mock(return_value=GENERATION), "matches_launch": Mock(return_value=True),
+            "seat_operation": lambda _env: nullcontext(Path(temporary)),
+        }), patch.object(show_surface.__globals__["handoff"], "end_is_clear", return_value=True):
+            profile = Path(temporary) / "browser"
+            browser = Mock(poll=Mock(return_value=None))
+            self.assertEqual(request_surface("https://example.test", env), 1)
+            self.assertEqual(request_surface("approvals", env), 1)
+            run.assert_not_called()
+            self.assertEqual(request_surface("controls", env), 0)
+            show_surface(profile, browser, env, run)
+            focus, chromium = (call.args[0] for call in run.call_args_list)
+            self.assertEqual(focus, ["/usr/bin/wlrctl", "toplevel", "focus", "app_id:chrome-localhost__desktop-panel-Default"])
+            self.assertIn("--app=http://localhost:8080/desktop-panel", chromium)
+            self.assertIn(f"--user-data-dir={profile}", chromium)
+            self.assertIn("--incognito", chromium)
+            self.assertNotIn("--start-maximized", chromium)
+            run.reset_mock()
+            run.side_effect = None
+            run.return_value = subprocess.CompletedProcess([], 0)
+            self.assertEqual(request_surface("sign-out", env), 0)
+            show_surface(profile, browser, env, run)
+            self.assertIn("--app=http://localhost:8080/?kiosk=1&open=sign-out&waybar=1", run.call_args.args[0])
+            run.reset_mock()
+            self.assertEqual(request_surface("stop", env), 0)
+            show_surface.__globals__["matches_launch"].return_value = False
+            show_surface(profile, browser, env, run)
+            run.assert_not_called()
+
+    def test_panel_does_not_retry_after_uncertain_focus_or_replay_after_browser_close(self):
+        from contextlib import nullcontext
+
+        show = self.launcher["show_surface"]
+        ready = {"ONEMIND_SCREEN_READY": "/existing/screen-ready"}
+        for problem in ("timeout", "socket error", "browser closed"):
+            with self.subTest(problem=problem), tempfile.TemporaryDirectory() as directory:
+                folder = Path(directory)
+                browser = Mock()
+                browser.poll.return_value = None
+                request = folder / "surface-stop"
+                request.write_text(GENERATION)
+
+                def respond(command, **_):
+                    if command[0] == "/usr/bin/wlrctl":
+                        if problem == "timeout":
+                            raise subprocess.TimeoutExpired(command, 1)
+                        if problem == "socket error":
+                            return subprocess.CompletedProcess(command, 1, stderr=b"no answer")
+                        return subprocess.CompletedProcess(command, 1)
+                    if command[0] == "/usr/bin/chromium":
+                        browser.poll.return_value = 0
+                        return subprocess.CompletedProcess(command, 1)
+                    return subprocess.CompletedProcess(command, 0)
+
+                run = Mock(side_effect=respond)
+                with patch.dict(show.__globals__, seat_operation=lambda _env: nullcontext(folder),
+                                matches_launch=Mock(return_value=True)), \
+                        patch.object(show.__globals__["handoff"], "end_is_clear", return_value=True):
+                    show(folder / "browser", browser, ready, run)
+                self.assertFalse(request.exists())
+                commands = [call.args[0][0] for call in run.call_args_list]
+                recovery = folder / "dashboard-open-request"
+                if problem == "browser closed":
+                    self.assertEqual(commands, ["/usr/bin/wlrctl", "/usr/bin/chromium"])
+                    self.assertEqual(recovery.read_text(), GENERATION)
+                else:
+                    self.assertEqual(commands, ["/usr/bin/wlrctl", "/usr/bin/notify-send"])
+                    self.assertFalse(recovery.exists())
+
+    def test_waybar_lock_is_local_and_reports_unconfirmed_cover(self):
+        from contextlib import nullcontext
+
+        main = self.launcher["main"]
+        guards = main.__globals__
+        display = sys.modules["onemind_display"]
+        native = Mock()
+        catch_up = Mock()
+        lock = Mock(side_effect=lambda env, **options: display.lock(
+            env, **options, run=native, later=catch_up, ask=Mock(side_effect=AssertionError("hub before cover")),
+        ))
+        notice = Mock(return_value=subprocess.CompletedProcess([], 0))
+        with tempfile.TemporaryDirectory() as runtime:
+            seat = Path(runtime) / "onemind-desktop-test"
+            seat.mkdir(mode=0o700)
+            ready = seat / "screen-ready"
+            ready.write_text("locked\n")
+            env = {"ONEMIND_DESKTOP_MODE": "desktop", "ONEMIND_SCREEN_READY": str(ready),
+                   "XDG_RUNTIME_DIR": runtime, "WAYLAND_DISPLAY": "wayland-test", "LABWC_PID": "123"}
+            for case, live, operation, code, current, expected in (
+                ("no hub response", None, nullcontext, 0, True, 0),
+                ("slow hub", TimeoutError(), nullcontext, 0, True, 0),
+                ("busy seat", LIVE_SEAT, Mock(side_effect=BlockingIOError), 0, True, 0),
+                ("native failure", LIVE_SEAT, nullcontext, 1, True, 1),
+                ("native timeout", LIVE_SEAT, nullcontext, subprocess.TimeoutExpired(["lock"], 60), True, 1),
+                ("already locked", LIVE_SEAT, nullcontext, 2, True, 0),
+                ("normal success", LIVE_SEAT, nullcontext, 0, True, 0),
+                ("stale actor", LIVE_SEAT, nullcontext, 0, False, 1),
+            ):
+                with self.subTest(case=case):
+                    lock.reset_mock()
+                    native.reset_mock()
+                    catch_up.reset_mock()
+                    native.side_effect = code if isinstance(code, Exception) else None
+                    native.return_value = subprocess.CompletedProcess([], code)
+                    notice.reset_mock()
+                    hub = Mock(side_effect=live if isinstance(live, Exception) else None, return_value=live)
+                    operation = Mock(side_effect=operation)
+                    actor = ("labwc", 1, os.getuid()) if current else None
+                    with patch.object(sys, "argv", [str(LAUNCHER), "lock"]), patch.dict(os.environ, env, clear=True), \
+                            patch("os.geteuid", return_value=os.getuid() or 965), patch("subprocess.run", notice), \
+                            patch.object(Path, "is_socket", return_value=True), \
+                            patch.dict(guards, launch_seat=hub, seat_operation=operation, configured=lambda: True,
+                                       process=lambda _pid: actor, own_session=lambda _env: (runtime, "wayland-test"),
+                                       lock_display=lock):
+                        self.assertEqual(main(), expected)
+                    hub.assert_not_called()
+                    operation.assert_not_called()
+                    if current:
+                        lock.assert_called_once()
+                        self.assertEqual(lock.call_args.args[0], env)
+                        native.assert_called_once_with(display.SWAYLOCK, env=env, check=False, timeout=60)
+                        catch_up.assert_called_once_with(env, code == 0)
+                    else:
+                        lock.assert_not_called()
+                    if expected and current:
+                        notice.assert_called_once()
+                        self.assertEqual(notice.call_args.args[0][0], "/usr/bin/notify-send")
+                        self.assertIn("Screen lock could not be confirmed", notice.call_args.args[0])
+                    else:
+                        notice.assert_not_called()
+
+    def test_waybar_lock_refuses_outside_the_current_configured_desktop(self):
+        lock = self.launcher["lock_local_desktop"]
+        run = Mock()
+        cover = Mock()
+        with tempfile.TemporaryDirectory() as runtime:
+            seat = Path(runtime) / "onemind-desktop-test"
+            seat.mkdir(mode=0o700)
+            ready = seat / "screen-ready"
+            ready.write_text("locked\n")
+            env = {"ONEMIND_DESKTOP_MODE": "desktop", "ONEMIND_SCREEN_READY": str(ready),
+                   "XDG_RUNTIME_DIR": runtime, "WAYLAND_DISPLAY": "wayland-test", "LABWC_PID": "123"}
+            with patch.dict(lock.__globals__, process=lambda _pid: ("labwc", 1, os.getuid()),
+                            lock_display=cover, configured=lambda: False), patch("subprocess.run", run), \
+                    patch("os.path.exists", return_value=True), patch.object(Path, "is_socket", return_value=True):
+                self.assertEqual(lock({**env, "ONEMIND_DESKTOP_MODE": "kiosk"}), 1)
+                self.assertEqual(lock({**env, "WAYLAND_SOCKET": "9"}), 1)
+                self.assertEqual(lock({**env, "WAYLAND_DISPLAY": "/unrelated/wayland"}), 1)
+                run.assert_not_called()
+                self.assertEqual(lock(env), 1)  # setup, with no local role
+                run.assert_called_once()
+                (seat / "desktop-ending").touch()
+                with patch.dict(lock.__globals__, configured=lambda: True):
+                    self.assertEqual(lock(env), 1)
+            cover.assert_not_called()
+
+    def test_permanent_bar_resets_backoff_after_a_healthy_run(self):
+        follow = runpy.run_path(str(LAUNCHER.with_name("onemind-panel")))["follow_permanent"]
+        clock, waits, stopped = [0], [], []
+        lifetimes = iter([0, 0, 40, 0])
+
+        def watch(*_):
+            clock[0] += next(lifetimes)
+
+        def over(_session, wait=0):
+            if wait:
+                waits.append(wait)
+            return len(waits) == 4
+
+        with patch.dict(follow.__globals__, session_over=over, watch_change=watch, stop=stopped.append,
+                        attempt=lambda run, *args: run(*args)), \
+                patch("subprocess.Popen", side_effect=lambda _args: object()), \
+                patch("time.monotonic", side_effect=lambda: clock[0]):
+            follow(object())
+        self.assertEqual(waits, [1, 2, 1, 2])
+
     def test_dashboard_fallback_requires_a_confirmed_failed_desktop_handoff(self):
         fallback = self.launcher["dashboard_fallback"]
         self.assertFalse(fallback({}))
@@ -494,13 +678,18 @@ class EverydayApps(unittest.TestCase):
         for key in ("modules-left", "modules-center", "modules-right"):
             for module in bar[key]:
                 shown += bar[module]["modules"] if module.startswith("group/") else [module]
-        # Only what matters: launchers, running windows, network, alerts, time, sign out. No battery, sound, "Local".
+        # The new targets use existing signed-in screens and the native lock.
         self.assertEqual(shown, ["image#dashboard", "wlr/taskbar", "image#apps", "image#files", "image#terminal",
-                                 "image#browser", "network", "image#alerts", "clock", "image#session"])
+                                 "image#browser", "network", "image#alerts", "custom/controls", "custom/stop",
+                                 "custom/lock", "clock", "image#session"])
+        self.assertEqual(bar["layer"], "top")
+        self.assertIs(bar["exclusive"], True)
         for gone in ("battery", "wireplumber", "custom/local", "custom/onemind"):
             self.assertNotIn(gone, shown)
             self.assertNotIn(f'"{gone}"', text)
-        self.assertLessEqual(len(shown), 10)
+        for target in ("controls", "stop"):
+            self.assertEqual(bar[f"custom/{target}"]["on-click"], f"/usr/lib/onemind/onemind-desktop panel {target}")
+        self.assertEqual(bar["custom/lock"]["on-click"], "/usr/lib/onemind/onemind-desktop lock")
         commands = {name: bar[name]["on-click"] for name in shown if name.startswith("image#")}
         self.assertEqual(commands["image#dashboard"], "/usr/lib/onemind/onemind-desktop dashboard")
         self.assertEqual(commands["image#apps"], "/usr/lib/onemind/onemind-desktop launcher")
@@ -1529,11 +1718,19 @@ class DesktopPanel(unittest.TestCase):
     def test_labwc_has_one_rule_for_each_name_of_the_dashboards_window(self):
         lists = self.launcher_names()
         rules = ElementTree.parse(LAYER / "etc/xdg/onemind-labwc/rc.xml").getroot().find("windowRules")
-        ours = [rule for rule in rules if rule.get("identifier") != "onemind-dashboard"]
+        panel_names = ["chrome-localhost__desktop-panel-Default", "chrome-localhost__desktop-stop-Default"]
+        ours = [rule for rule in rules if rule.get("identifier") not in ["onemind-dashboard", *panel_names]]
         self.assertEqual([rule.attrib for rule in ours],
                          [{"identifier": name, "type": "normal", "serverDecoration": "no"} for name in lists])
         self.assertEqual([[action.attrib for action in rule] for rule in ours], [[{"name": "Maximize"}]] * len(lists))
         self.assertFalse([name for name in lists if set(name) & set("*?[\\")])    # labwc reads the name as a shell pattern
+        panels = [rule for rule in rules if rule.get("identifier") in panel_names]
+        self.assertEqual([rule.attrib for rule in panels],
+                         [{"identifier": name, "serverDecoration": "no", "fixedPosition": "yes"} for name in panel_names])
+        for rule in panels:
+            self.assertEqual([action.attrib for action in rule], [
+                {"name": "AutoPlace", "policy": "cursor"}, {"name": "SnapToRegion", "region": "onemind-control-centre"},
+            ])
 
     def in_front(self, argv, **_):
         return self.answer(self.matches(argv, self.launcher_names()[0], "OneMind", True))
