@@ -196,6 +196,8 @@ interface Req {
   redirect?: RequestRedirect;
   /** Override the default timeout for one deliberately long local operation. */
   timeoutMs?: number;
+  /** Optional caller-owned lifetime, including body reads and any identity continuation. */
+  signal?: AbortSignal;
   headers?: Record<string, string>;
 }
 
@@ -649,9 +651,14 @@ export class OneMind {
     try {
       return await this.raw<T>(req);
     } catch (e) {
+      checkAborted(req.signal);
       const s = (this.signer || this.verification) && !req.headers?.[STEP_UP_HEADER] ? stepUpOf(e) : undefined;
       if (!s) throw e;
-      const grant = await completeStepUp(this, s, this.signer, { boxCode: this.boxCode, verification: this.verification });
+      const signal = req.signal;
+      const continuation = signal ? {
+        call: <T>(r: Req) => this.call<T>({ ...r, signal }),
+      } : this;
+      const grant = await completeStepUp(continuation, s, this.signer, { boxCode: this.boxCode, verification: this.verification, signal });
       return await this.raw<T>({ ...req, retry: false, headers: { ...req.headers, [STEP_UP_HEADER]: grant } });
     }
   }
@@ -684,6 +691,7 @@ export class OneMind {
       try {
         return await this.once<T>(r);
       } catch (e) {
+        checkAborted(r.signal);
         last = e;
         if (e instanceof OneMindError && e.status === 401 && !refreshed && this.tokens.onUnauthenticated) {
           refreshed = true;
@@ -756,9 +764,10 @@ export class OneMind {
   }
 
   private async fetchResponse(r: Req, ctrl = new AbortController()): Promise<Response> {
-    checkAborted(ctrl.signal);
+    const signal = r.signal ?? ctrl.signal;
+    checkAborted(signal);
     let timedOut = false;
-    const timer = setTimeout(() => {
+    const timer = r.signal ? undefined : setTimeout(() => {
       timedOut = true;
       ctrl.abort();
     }, r.timeoutMs ?? this.timeoutMs);
@@ -766,6 +775,8 @@ export class OneMind {
     const pathOnly = r.path.split("?")[0] ?? r.path;
     let res: Response;
     try {
+      const auth = await this.authHeader();
+      checkAborted(r.signal);
       res = await this.fetchImpl(this.baseUrl + r.path, {
         method: r.method,
         headers: {
@@ -773,19 +784,20 @@ export class OneMind {
           [PROTOCOL_HEADER]: String(PROTOCOL_VERSION),
           ...(r.body !== undefined ? { "Content-Type": "application/json" } : {}),
           ...(r.headers ?? {}),
-          ...(await this.authHeader()),
+          ...auth,
         },
         body: r.body !== undefined ? JSON.stringify(r.body) : undefined,
-        signal: ctrl.signal,
+        signal,
         ...(r.redirect ? { redirect: r.redirect } : {}),
       });
     } catch {
       this.onTrace?.(r.method, pathOnly, 0, Date.now() - started);
-      if (!timedOut) checkAborted(ctrl.signal);
+      if (!timedOut) checkAborted(signal);
       throw new NetworkError(timedOut ? "request timed out" : "could not reach the hub", timedOut);
     } finally {
       clearTimeout(timer);
     }
+    checkAborted(r.signal);
     this.onTrace?.(r.method, pathOnly, res.status, Date.now() - started);
     const date = res.headers.get("date");
     if (date && !Number.isNaN(Date.parse(date))) this.offsetMs = Date.parse(date) - Date.now();
@@ -806,6 +818,7 @@ export class OneMind {
   private async once<T>(r: Req): Promise<{ body: T; headers: Headers }> {
     const res = await this.fetchResponse(r);
     const text = await res.text();
+    checkAborted(r.signal);
     let json: unknown;
     try {
       json = text ? JSON.parse(text) : undefined;

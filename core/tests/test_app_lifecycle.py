@@ -98,6 +98,33 @@ def test_plan_endpoint_is_pure_and_stable(client, clock):
     assert posted.json()["plan_sha256"] == body["plan_sha256"]
 
 
+@pytest.mark.parametrize("action_type", ["app.start", "app.stop"])
+def test_machine_scoped_lifecycle_cannot_fall_back_to_the_namespace(client, clock, executor, settings, action_type):
+    run(client, clock, "app.install", "seed")
+    if action_type == "app.start":
+        run(client, clock, "app.stop", "seed-stop")
+    calls_before = executor.calls.copy()
+    actions_before = {a["id"] for a in client.get("/v1/actions", headers=OWNER).json()}
+    placement = client.get(f"/v1/apps/{APP}/placement", headers=OWNER)
+    assert placement.status_code == 200
+    assert placement.json()["targeted_lifecycle"] == "unsupported"
+
+    plan = client.get(f"/v1/apps/{APP}/plan", params={"type": action_type}, headers=OWNER).json()
+    assert plan["policy_verdict"] == "needs_approval"
+    for target_node in (settings.node_id, "othermachine"):
+        params = {"app_id": APP, "target_node": target_node}
+        preview = client.post("/v1/plans", json={"type": action_type, "params": params}, headers=OWNER)
+        assert preview.status_code == 422
+        assert preview.json()["reason"] == "targeted_lifecycle_unsupported"
+        for _ in range(2):  # A retry with a valid namespace plan still cannot create an action.
+            request = file(client, clock, action_type, "targeted", params={"target_node": target_node},
+                           plan_sha256=plan["plan_sha256"])
+            assert request.status_code == 422
+            assert request.json()["reason"] == "targeted_lifecycle_unsupported"
+    assert {a["id"] for a in client.get("/v1/actions", headers=OWNER).json()} == actions_before
+    assert executor.calls == calls_before
+
+
 def test_request_and_approval_are_bound_to_plan_sha256(client, clock, executor):
     h = client.get(f"/v1/apps/{APP}/plan?type=app.install", headers=OWNER).json()["plan_sha256"]
     r = file(client, clock, "app.install", "x", plan_sha256="sha256:" + "0" * 64)

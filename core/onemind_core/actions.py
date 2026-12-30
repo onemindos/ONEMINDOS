@@ -163,6 +163,11 @@ def feature_plan(action_type: str, params: dict, details: dict | None = None) ->
 
 
 NODE_ID_PATTERN = NODE_ID_RE.pattern
+_TARGETED_LIFECYCLE_UNSUPPORTED = "The app lifecycle provider cannot bind this operation to a single machine."
+
+
+def _refuse_unbound_target() -> None:
+    raise SemanticValueError(_TARGETED_LIFECYCLE_UNSUPPORTED, "targeted_lifecycle_unsupported")
 
 
 class ActionParams(BaseModel):
@@ -185,6 +190,8 @@ class ActionParams(BaseModel):
 
 
 def check_params_fit(action_type: str, p: ActionParams) -> None:
+    if action_type in ("app.start", "app.stop", "app.restart", "app.remove") and p.target_node is not None:
+        _refuse_unbound_target()
     if action_type not in ("app.install", "app.update") and (p.target_node is not None or p.allow_sd_storage is not None):
         raise ValueError(f"params.target_node and params.allow_sd_storage are only for app.install and app.update, not {action_type}")
     if p.allow_sd_storage is not None and p.target_node is None:
@@ -296,7 +303,14 @@ class _AppIdParams(BaseModel):
 
 
 class PlainActionParams(_AppIdParams):
-    pass  # app.remove / start / stop / restart: the app id only
+    @model_validator(mode="before")
+    @classmethod
+    def _refuse_machine_target(cls, value: Any) -> Any:
+        # These operations use the app namespace. Reject a machine target instead of
+        # accepting it as a placement hint or silently falling back to that namespace.
+        if isinstance(value, dict) and "target_node" in value:
+            _refuse_unbound_target()
+        return value
 
 
 class PlacedActionParams(_AppIdParams):
