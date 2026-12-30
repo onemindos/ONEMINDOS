@@ -1961,6 +1961,12 @@ class RequestCover:
             request = self.unmet
         return self.obligation if self.obligation is not None else request
 
+    def answered_since(self, request):
+        """The last read before the session ends: a password accepted during this look is recognized. The gateway records it
+        before the lock opens. Only the exact answer of this boot counts, and only while no other request came."""
+        answers, current = lock_answer(self.conf), lock_requested(self.conf)
+        return current in (None, request) and request_answered(answers, request, lock_boot_clock()[0])
+
     def __call__(self, env, request, seat, reads_seat):
         self.seat = None
         self.refresh_request = False
@@ -2012,6 +2018,10 @@ class RequestCover:
             self.failed = 0
             return
         if self.deadline is not None and now >= self.deadline:
+            if durable and not self.refresh_request and self.answered_since(request):
+                self.obligation = self.legacy_pending = None
+                self.met()
+                return
             log("no lock came up in time after it was asked for; the session ends")
             end_session(env)
             return

@@ -102,6 +102,44 @@ def test_single_accepted_password_preserves_open_work(box, tmp_path, monkeypatch
         assert prior in look.answer.read_text()
 
 
+@pytest.mark.parametrize("last_read", ["accepted", "no-answer", "other-boot", "replaced", "unreadable"])
+def test_a_password_accepted_at_the_last_moment_is_recognized(box, tmp_path, monkeypatch, last_read):
+    """The password arrives while the watcher looks, after the deadline of a long lock. Without a readable exact answer the
+    session ends at that same look."""
+    look, _ = covered_owner(box, tmp_path, monkeypatch)
+    look.sample(160)
+    assert look.clock.ends == []
+    current, happened = number(look.request), []
+
+    def unreadable(path, *args, **kwargs):
+        if str(path).startswith(str(look.answer)):
+            raise OSError("synthetic answer read")
+        return open(path, *args, **kwargs)
+
+    def opens_during_the_look(_env):
+        if not happened:
+            happened.append(last_read)
+            if last_read == "other-boot":
+                look.answer.write_text(f"answered {OTHER_BOOT} 1\n{current} {current}\n")
+            elif last_read != "no-answer":
+                look.accept()
+            if last_read == "replaced":
+                ask(box)
+            elif last_read == "unreadable":
+                monkeypatch.setattr(look.clock.disp, "open", unreadable, raising=False)
+        return False
+
+    look.cover.covered = opens_during_the_look
+    look.sample(163)
+    assert happened == [last_read]
+    assert look.clock.ends == ([] if last_read == "accepted" else [163])
+    if last_read == "accepted":
+        look.keeper_status = 0
+        for later in (164, 212):
+            look.sample(later)
+        assert (look.clock.ends, look.started) == ([], [104])
+
+
 @pytest.mark.parametrize("fault", ["none", "read-once"])
 def test_genuinely_later_b_keeps_its_own_cutoff_as_a_completes(box, tmp_path, monkeypatch, fault):
     look, _ = covered_owner(box, tmp_path, monkeypatch)
