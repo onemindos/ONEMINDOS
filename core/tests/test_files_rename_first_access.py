@@ -3,6 +3,7 @@
 
 import os
 from hashlib import sha256
+from tempfile import NamedTemporaryFile
 
 import pytest
 from sqlalchemy import event, select, text
@@ -66,6 +67,35 @@ def assert_unrelated(box, path, original):
     assert file_id != original[0] and not set(versions) & set(original[1])
 
 
+def assert_committed_history(quiet, original, names, live_names, *, attached=None, pending=False):
+    """Observe committed state through SQL only, before any lookup can reconcile it."""
+    with quiet.db.session() as db:
+        op = db.scalars(select(RenameRow)).one()
+        assert op.pending == pending, "unexpected recovery pending state"
+        assert op.undone is None
+        if op.undo_key is None:
+            assert op.renamed is None
+        row = db.get(IndexRow, original[0])
+        assert row is not None and row.deleted == (attached is None)
+        if attached is None:
+            assert op.observation["detached"] == original[0]
+        else:
+            assert row.path == attached
+            assert (op.observation or {}).get("detached") is None
+        rows = db.scalars(select(IndexRow).where(
+            IndexRow.root == SHARED.id, IndexRow.deleted.is_(False), IndexRow.path.in_(names),
+        ))
+        ids = {entry.path: entry.file_id for entry in rows}
+        assert set(ids) == live_names, "scan did not publish the expected live names"
+        assert len(set(ids.values())) == len(ids)
+        assert [name for name, file_id in ids.items() if file_id == original[0]] == (
+            [attached] if attached else []
+        )
+        owners = db.execute(select(VersionRow.id, VersionRow.file_id).where(VersionRow.id.in_(original[1])))
+        assert dict(owners.all()) == dict.fromkeys(original[1], original[0])
+        return ids
+
+
 def assert_detached(box, quiet, original, names):
     """Check both live names and the internal history they cannot expose."""
     ids = {}
@@ -104,10 +134,18 @@ def assert_detached(box, quiet, original, names):
     return ids
 
 
-def assert_detachment_is_stable(box, quiet, original, names):
+def assert_detachment_is_stable(box, quiet, original, names, *, pending=False):
     ids = assert_detached(box, quiet, original, names)
+    # Give the rescan new work, so a no-op cannot pass merely by leaving an already settled index alone.
+    with NamedTemporaryFile(dir=quiet.files.settings.root / "shared", prefix="rescan-witness-", delete=False) as file:
+        witness = "/" + os.path.basename(file.name)
+        file.write(b"rescan witness")
+    observed_names = {*names, witness}
+    assert assert_committed_history(quiet, original, observed_names, set(ids), pending=pending) == ids
     with quiet.files._space(SHARED) as space:
         quiet.files.index.reconcile(space, SHARED.id)
+    committed = assert_committed_history(quiet, original, observed_names, {*ids, witness}, pending=pending)
+    assert {name: committed[name] for name in ids} == ids
     assert assert_detached(box, quiet, original, names) == ids
     return ids
 
@@ -120,7 +158,13 @@ def test_any_first_reader_of_the_new_name_keeps_the_identity(box, quiet, renamed
         entry = FilesService(quiet.files.gw).stat(person(quiet), "shared", "/after.txt")
         assert (entry["id"] == original[0]) == (point == SAVED)
     elif reader == "background scan":
+        names = {"/before.txt", "/after.txt"}
+        attached = "/after.txt" if point == SAVED else None
+        # At the same point with the scan omitted, this observation must fail without repairing the state.
+        with pytest.raises(AssertionError, match="unexpected recovery pending state"):
+            assert_committed_history(quiet, original, names, {"/after.txt"}, attached=attached)
         box.app.state.files_index_watcher.scan()
+        assert_committed_history(quiet, original, names, {"/after.txt"}, attached=attached)
     if point == SAVED:
         assert history(box, "/after.txt") == original
     else:
@@ -134,6 +178,11 @@ def test_a_first_look_at_the_old_name_keeps_the_identity(box, quiet, renamed, mo
     original, token, _ = start(box, quiet, monkeypatch, point)
     gone = box.get("/v1/sync/versions", headers=OWNER, params={"root": "shared", "path": "/before.txt"})
     assert gone.status_code == 404
+    # The old-name read reconciles. Observe its effect before the first read of the new name.
+    attached = "/after.txt" if point == SAVED else None
+    assert_committed_history(
+        quiet, original, {"/before.txt", "/after.txt"}, {attached} if attached else set(), attached=attached,
+    )
     if point == SAVED:
         assert history(box, "/after.txt") == original
     else:
@@ -249,10 +298,12 @@ def test_renaming_the_folder_before_the_first_look_keeps_the_identity(box, quiet
     if point == SAVED:
         assert history(box, "/elsewhere/after.txt") == original
     else:
-        assert_detachment_is_stable(box, quiet, original, {
-            "/folder/before.txt": None, "/folder/after.txt": None,
-            "/elsewhere/before.txt": None, "/elsewhere/after.txt": b"file contents",
-        })
+        assert_detachment_is_stable(
+            box, quiet, original, {
+                "/folder/before.txt": None, "/folder/after.txt": None,
+                "/elsewhere/before.txt": None, "/elsewhere/after.txt": b"file contents",
+            }, pending=True,
+        )
     assert refusal(call) == UNCONFIRMED
     assert renamed == [("before.txt", "after.txt")]
 
