@@ -1699,6 +1699,12 @@ POLICY |= {
                                             f"{_DISPLAY}: the box's own screen only; 404 to every caller elsewhere"),
 }
 
+# ---- the box's own sound, read only (WO-91: core/onemind_core/routers/sound.py) -------------------------------
+POLICY |= {
+    ("GET", "/v1/system/sound"): Row(ONLY_OWNER, w.p_static("/v1/system/sound"),
+                                     "core/onemind_core/routers/sound.py: owner only; refusals audited; nothing sets it"),
+}
+
 # ---- hub-wide desktop mode (Spaces preview) ---------------------------------------------------------------
 POLICY |= {
     ("GET", "/v1/instance/mode"): Row(grid(200, 200, 200, 200, 403), w.p_static("/v1/instance/mode"),

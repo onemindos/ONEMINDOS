@@ -612,6 +612,7 @@ HUMAN_ONLY: dict[str, str] = {
     "DELETE /v1/files/downloads/{download_id}": WRITE,
     "PUT /v1/instance/kiosk": WRITE,
     "GET /v1/system/display": CONSOLE,
+    "GET /v1/system/sound": CONSOLE,  # WO-91: the output of the box's own screen, owner only
     "PUT /v1/system/display": WRITE,  # I17: the owner's screen settings
     "PUT /v1/instance/mode": WRITE,
     "PUT /v1/instance/name": WRITE,

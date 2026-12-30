@@ -52,6 +52,8 @@ export type MeshDeviceKey = components["schemas"]["MeshDeviceKey"];
 export type KioskState = components["schemas"]["KioskState"];
 /** The box's own screen settings and the monitors connected now (`GET /v1/system/display`, owner only, I17). */
 export type DisplayView = components["schemas"]["DisplayView"];
+/** What the box's own screen plays through now, or why that is not known (`GET /v1/system/sound`, owner only, WO-91). */
+export type SoundOutput = components["schemas"]["SoundOutput"];
 /** The whole screen setting a PUT replaces: blank time, brightness and each remembered monitor's mode and rotation. */
 export type DisplayChange = components["schemas"]["DisplayChange"];
 
@@ -294,6 +296,11 @@ export class OneMind {
   readonly display = {
     get: () => this.call<DisplayView>({ method: "GET", path: "/v1/system/display" }),
     set: (change: DisplayChange) => this.call<DisplayView>({ method: "PUT", path: "/v1/system/display", body: change }),
+  };
+
+  /** The output the box's own screen plays through: its kind, level and whether it is off. Owner only; it changes nothing. */
+  readonly sound = {
+    get: (node?: string) => this.call<SoundOutput>({ method: "GET", path: `/v1/system/sound${node ? `?node=${encodeURIComponent(node)}` : ""}` }),
   };
 
   /** Bring your own domain (NET-DOM-01, owner only). A domain is proved with a TXT record. Public host status reports HTTPS configuration on the hub. */
