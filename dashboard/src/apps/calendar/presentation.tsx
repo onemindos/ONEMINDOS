@@ -4,6 +4,8 @@ import { Link } from 'react-router';
 import { Button, Card, EmptyState } from '@onemind/ui';
 import type { BuiltinRecordPresentation } from '../BuiltinAppScreen';
 import { listRecords, useBuiltinClient, type BuiltinApp, type BuiltinRecord } from '../registry';
+import { useLocale } from '../../i18n';
+import { agendaDateLocale } from '../../i18n/agendaDate';
 import { usePoll } from '../../lib/hooks';
 import { Load } from '../../pages/parts';
 import './calendar.css';
@@ -141,10 +143,11 @@ function useCalendarRecords(app: BuiltinApp, q: string, interval = 0) {
 
 export function CalendarAgenda({ app, day, nextOnly = false }: { app: BuiltinApp; day: Date; nextOnly?: boolean }) {
   const pages = useCalendarRecords(app, '', 30_000);
+  const locale = agendaDateLocale(useLocale());
   const start = addDays(day, 0);
   const end = addDays(day, 1);
-  const time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
-  const dateTime = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  const time = new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' });
+  const dateTime = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   const format = (value: Date) => (value >= start && value < end ? time : dateTime).format(value);
 
   return <>

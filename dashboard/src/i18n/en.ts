@@ -329,6 +329,7 @@ export const en = {
   'language.title': 'Language',
   'language.lede': 'The language of this screen. Saved for you only, in this browser; it changes nothing on the box. Dates and numbers follow it.',
   'language.label': 'Interface language',
+  'language.preview': 'Preview',
   'language.only': '{name} is the only language so far. Translations are added as catalogues with the same keys; anything not translated shows in English.',
   'language.current': 'Locale in use: {id}',
 } as const;
