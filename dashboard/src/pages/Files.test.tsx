@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router';
-import { afterEach, expect, it, vi } from 'vitest';
+import { BrowserRouter, MemoryRouter } from 'react-router';
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { App } from '../App';
 import { MockApi } from '../api/mock';
 import * as webauthn from '../lib/webauthn';
@@ -32,7 +32,7 @@ const createdShare = {
   one_time: { token: 'oms_x', path: '/v1/share/oms_x', url: 'https://hub.test/v1/share/oms_x' },
 };
 
-function mount(handler: (c: Call) => Response | Promise<Response> | undefined = () => undefined, who = 'owner-demo', meReady?: Promise<void>, route = '/files') {
+function mount(handler: (c: Call) => Response | Promise<Response> | undefined = () => undefined, who = 'owner-demo', meReady?: Promise<void>, route = '/files', browserHistory = false) {
   const calls: Call[] = [];
   const fetch = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
     const u = new URL(String(url), 'http://hub.test');
@@ -67,7 +67,11 @@ function mount(handler: (c: Call) => Response | Promise<Response> | undefined = 
       return me();
     });
   }
-  render(<MemoryRouter initialEntries={[route]}><SessionProvider deps={{ mock: false, makeApi: () => api }}><App mock={false} /></SessionProvider></MemoryRouter>);
+  const app = <SessionProvider deps={{ mock: false, makeApi: () => api }}><App mock={false} /></SessionProvider>;
+  if (browserHistory) {
+    window.history.replaceState(null, '', route);
+    render(<BrowserRouter>{app}</BrowserRouter>);
+  } else render(<MemoryRouter initialEntries={[route]}>{app}</MemoryRouter>);
   return calls;
 }
 afterEach(() => {
@@ -1128,6 +1132,44 @@ it('selects with the keyboard and uses Space to preview and return focus', async
   await u.keyboard(' ');
   await waitFor(() => expect(dialog).not.toBeInTheDocument());
   await waitFor(() => expect(file).toHaveFocus());
+});
+
+it.each(['file', 'another control'])('keeps focus on %s when preview Close precedes the browser Back commit', async destination => {
+  const { href } = window.location;
+  const { state } = window.history;
+  onTestFinished(() => window.history.replaceState(state, '', href));
+  const u = userEvent.setup();
+  const calls = mount(undefined, 'owner-demo', undefined, '/files', true);
+  const back = window.history.go.bind(window.history);
+  const go = vi.spyOn(window.history, 'go').mockImplementation(() => {});
+  const file = await screen.findByRole('button', { name: 'Open notes.txt' });
+  await u.click(file);
+  const focus = file.focus.bind(file);
+  // jsdom does not enforce the browser's inert focus rule.
+  vi.spyOn(file, 'focus').mockImplementation(options => {
+    if (!Array.from(document.querySelectorAll<HTMLElement>('.files-frame > *')).some(node => node.inert && node.contains(file))) focus(options);
+  });
+  await u.keyboard('{Shift>}{F10}{/Shift}');
+  await u.click(await screen.findByRole('menuitem', { name: /^Open$/ }));
+  const preview = await screen.findByRole('dialog', { name: 'Preview: notes.txt' });
+  expect(await within(preview).findByText('hello notes')).toBeVisible();
+  const close = within(preview).getByRole('button', { name: 'Close preview' });
+  expect(close).toHaveFocus();
+  await u.click(close);
+  expect(go).toHaveBeenCalledExactlyOnceWith(-1);
+  // Run the frame that used to restore focus before history finishes changing.
+  await act(async () => { await new Promise(requestAnimationFrame); });
+  expect(preview).toBeVisible();
+  expect(close).toHaveFocus();
+  render(<button>Outside Files</button>);
+  const elsewhere = screen.getByRole('button', { name: 'Outside Files' });
+  if (destination === 'another control') elsewhere.focus();
+  back(-1);
+  await waitFor(() => expect(preview).not.toBeInTheDocument());
+  expect(file).toBeVisible();
+  expect(file).toHaveAttribute('aria-pressed', 'true');
+  expect(destination === 'file' ? file : elsewhere).toHaveFocus();
+  expect(calls.some(call => call.method !== 'GET')).toBe(false);
 });
 
 it('scrolls to and marks a top-bar deep link without opening the viewer', async () => {

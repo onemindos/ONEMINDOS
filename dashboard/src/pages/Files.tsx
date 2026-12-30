@@ -383,6 +383,7 @@ function Browser({ api, space, run, canShare, onChanged, office, documents, nav,
   const [quick, setQuick] = useState<Entry>();
   const [linkClosed, closeLink] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
+  const previewFocus = useRef<{ opener: HTMLElement | null } | undefined>(undefined);
   const [folderOpen, setFolderOpen] = useState(false);
   const [name, setName] = useState('');
   const [doomed, setDoomed] = useState<Entry[]>();
@@ -411,16 +412,13 @@ function Browser({ api, space, run, canShare, onChanged, office, documents, nav,
     });
   };
   const closePreview = () => {
+    previewFocus.current = { opener: opener.current };
     setQuick(undefined);
     if (viewer) void navigate(-1);
     else if (initialPreview && !linkClosed) {
       closeLink(true);
       void navigate(fileLocationPath({ root: space.root, path: initialPreview.path }, true), { replace: true, preventScrollReset: true });
     }
-    requestAnimationFrame(() => {
-      if (opener.current?.isConnected) opener.current.focus();
-      else contents.current?.focus();
-    });
   };
 
   useEffect(() => () => uploading.current?.stop.abort(), []);
@@ -596,6 +594,14 @@ function Browser({ api, space, run, canShare, onChanged, office, documents, nav,
       selectedRow.querySelector<HTMLButtonElement>('[data-file-open]')?.focus({ preventScroll: true });
     }
   }, [initialSelection, entries.data, activeFile, showHidden]);
+  useEffect(() => {
+    if (activeFile || !previewFocus.current) return;
+    const { opener } = previewFocus.current;
+    previewFocus.current = undefined;
+    // Back can commit after the next frame. Wait until the viewer has released inert.
+    if (document.activeElement !== document.body) return;
+    (opener?.isConnected ? opener : contents.current)?.focus({ preventScroll: true });
+  }, [activeFile]);
   const newFolder = { label: 'New folder', unavailable: readOnly, run: () => { setName(''); setFolderOpen(true); } };
   const uploadFiles = { label: 'Upload files', unavailable: readOnly ?? (kiosk ? kioskTransfer : progress ? 'An upload is in progress.' : undefined),
     run: () => input.current?.click() };
