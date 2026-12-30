@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -382,12 +383,18 @@ func TestActivationListener(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer f.Close()
 	env["LISTEN_PID"], env["LISTEN_FDS"] = "42", "2"
 	if _, err := ActivationListener(get, 42, f.Fd()); err == nil {
 		t.Fatal("two sockets accepted")
 	}
 	env["LISTEN_FDS"] = "1"
-	l, err := ActivationListener(get, 42, f.Fd())
+	// ActivationListener closes the descriptor it receives on this path.
+	fd, err := syscall.Dup(int(f.Fd()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, err := ActivationListener(get, 42, uintptr(fd))
 	if err != nil || l == nil {
 		t.Fatalf("activated: %v", err)
 	}
