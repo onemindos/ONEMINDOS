@@ -1289,10 +1289,17 @@ dashboard_build() {
   # lifecycle scripts (esbuild's is an optional speed-up; its platform binary comes as a package).
   install -d -o onemind -g onemind -m0700 "$CACHE/npm-home"
   chown -R onemind:onemind "$CACHE/dashboard-src" "$CACHE/ui" "$CACHE/sdk"
+  # shellcheck disable=SC2016 # Only the inner sh running as onemind expands its variables.
   (cd "$CACHE/dashboard-src" && runuser -u onemind -- env -i PATH="$NODE_DIR/bin:/usr/bin:/bin" HOME="$CACHE/npm-home" \
      npm_config_cache="$CACHE/npm-home/cache" npm_config_update_notifier=false sh -ec \
      'sh ../sdk/scripts/gen-code.sh ts >/dev/null   # always from the spec, never a stale copy
-      npm ci --ignore-scripts --no-audit --no-fund --loglevel=error >/dev/null; npm run build >/dev/null')
+      npm ci --ignore-scripts --no-audit --no-fund --loglevel=error >/dev/null
+      # Replay build stdout on failure. Stderr still streams directly.
+      build_output=$(npm run build) || {
+        build_status=$?
+        [ -z "$build_output" ] || printf "%s\n" "$build_output" >&2 || :
+        exit "$build_status"
+      }')
   copy_tree_plain "$CACHE/dashboard-src/dist" "$PREFIX/dashboard"
   printf '%s\n' "$sum" > "$stamp"
   rm -rf "$CACHE/dashboard-src" "$CACHE/ui" "$CACHE/sdk"
