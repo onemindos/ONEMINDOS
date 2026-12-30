@@ -8,23 +8,27 @@ import hashlib
 import hmac
 import logging
 import os
+from collections.abc import Callable
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
-from sqlalchemy import JSON, DateTime, String, UniqueConstraint, select
+from sqlalchemy import JSON, Boolean, DateTime, Index, String, UniqueConstraint, select, text
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from ..auth import Principal
 from ..ledger import Base, iso
+from . import index as file_index
 from . import paths
 from .access import Root, is_person
 from .errors import FilesError, conflict, denied, not_found
+from .index import IndexRow
 from .shares import file_identity
 from .store import SCHEMA, aware, new_id
 
 if TYPE_CHECKING:
+    from .index import FileIndex, Seen
     from .service import FilesService
 
 log = logging.getLogger("onemind.files.rename")
@@ -34,7 +38,10 @@ TTL = timedelta(minutes=5)
 
 class RenameRow(Base):
     __tablename__ = "files_renames"
-    __table_args__ = (UniqueConstraint("person_id", "request_key"),)
+    __table_args__ = (
+        UniqueConstraint("person_id", "request_key"),
+        Index("ix_files_renames_pending", "id", sqlite_where=text("pending"), postgresql_where=text("pending")),
+    )
     id: Mapped[str] = mapped_column(String(40), primary_key=True)
     person_id: Mapped[str] = mapped_column(String(200))
     request_key: Mapped[str] = mapped_column(String(200))
@@ -45,11 +52,90 @@ class RenameRow(Base):
     undo_key: Mapped[str | None] = mapped_column(String(200), nullable=True)
     undone: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # Reserved, and the index does not yet say where the file is. It says nothing about the receipt.
+    pending: Mapped[bool] = mapped_column(Boolean, default=True)
 
 
 @SCHEMA.step(5, "Shared file rename and Undo receipts")
 def _files_v5(conn) -> None:
     RenameRow.__table__.create(conn, checkfirst=True)
+
+
+def _settle_shared(index: FileIndex, db: Session, space: int, seen: Seen) -> None:
+    """After an interrupted rename or Undo, decide whose the index row at the old name is.
+
+    Runs in the transaction of every Shared index update, before any path is matched; `seen` is that update's walk.
+    Two things prove the file: the old name still has the change time from before the operation, or the new name
+    has the one saved right after it. Inode, size and modified time can all come back on another file. Without
+    proof the row is retired and its id noted on the operation, so no file at either name inherits its history.
+    While the folder is absent or unreadable the operation stays pending: only that same proof can bring the row back.
+    It stays pending too when the walk looked at the proven name and saw something else, or nothing: the rest of
+    this update records what the walk saw, which would give the row to that other file or drop it for good.
+    Nothing on disk changes and the operation stays unconfirmed."""
+    for op in db.scalars(select(RenameRow).where(text("files_renames.pending")).order_by(RenameRow.id)).all():
+        kind, noted = ("undo" if op.undo_key is not None else "rename"), op.observation or {}
+        source, destination = (paths.split_path(op.original[k]) for k in ("path", "destination"))
+        if kind == "undo":
+            source, destination = destination, source
+        before = (op.renamed if kind == "undo" else op.original)["identity"]
+        after = noted["identity"] if noted.get("operation") == kind else None
+        inode, source_path = f"{before[0]}:{before[1]}", paths.join(source)
+        file_id = noted.get("detached") or noted.get("file_id")
+        row = db.get(IndexRow, file_id) if file_id else index._live(db, SHARED.id, source_path)
+        if row is None or row.ino != inode or (not row.deleted and row.path != source_path):
+            op.pending = False
+            continue
+        detached = row.deleted
+
+        def proven(st: os.stat_result | None, identity: list[int] | None, row: IndexRow = row) -> bool:
+            return (st is not None and identity is not None and file_identity(st) == identity
+                    and (st.st_size, st.st_mtime_ns) == (row.size, row.mtime_ns))
+
+        found, judged = None, True
+        try:
+            with paths.dir_at(space, source[:-1]) as parent:  # both names are in this folder
+                for parts, identity in ((source, before), (destination, after)):
+                    st = _look(parent, parts[-1])
+                    if found is None and proven(st, identity):
+                        found = parts, st
+        except (FilesError, OSError) as exc:
+            at_source = seen.get(source_path)
+            judged = False
+            if not isinstance(exc, FilesError) or exc.status != 404:
+                if at_source is not None and proven(at_source[1], before):
+                    continue
+            elif not detached and at_source is None and not any(
+                    file_index._ino(st) == inode and not proven(st, after) for _, st, _ in seen.values()):
+                # The walk may retire this row in the same transaction. Pin its ID before it does.
+                op.observation = {**noted, "file_id": row.file_id}
+                continue
+            found = None
+        if found is not None and seen.covers(found[0]):
+            walked = seen.get(paths.join(found[0]))
+            if walked is None or file_identity(walked[1]) != file_identity(found[1]):
+                found, judged = None, False
+        if found is None:
+            if noted.get("detached") != row.file_id:
+                op.observation = {**noted, "detached": row.file_id}
+            if not detached:
+                index._tombstone(db, row)
+        elif detached:
+            index.restore_row(db, space, row, *found)
+        elif found[0] == destination:
+            index.record_shared_rename(db, space, source, *found)
+        op.pending = not judged
+
+
+def _look(parent: int, name: str) -> os.stat_result | None:
+    try:
+        return paths.lstat_at(parent, name)
+    except FilesError as exc:
+        if exc.status != 404:
+            raise
+        return None
+
+
+file_index._SETTLE_SHARED = _settle_shared
 
 
 def _stale() -> FilesError:
@@ -146,11 +232,15 @@ class SharedRenames:
                 os.close(fd)
 
     def _write(self, row_id: str, p: Principal, *, space: int, parent: int, fd: int, st: os.stat_result,
-               source: tuple[str, ...], destination: tuple[str, ...], undo: bool = False) -> RenameRow:
-        # The caller reserved the operation before the syscall. An ambiguous failure keeps that
+               source: tuple[str, ...], destination: tuple[str, ...], reserve: Callable[[Session], None],
+               undo: bool = False) -> RenameRow:
+        # The operation is reserved before the syscall, under the index lock: an index update in between
+        # would settle it too early. An ambiguous failure keeps that
         # evidence and blocks replay. Only a known refusal can clear the reservation.
         src, dst = source[-1], destination[-1]
         with self.files.index.shared_rename():
+            with self.db.session.begin() as db:
+                reserve(db)
             try:
                 if not paths.untouched(st, paths.lstat_at(parent, src)):
                     raise _stale()
@@ -185,6 +275,7 @@ class SharedRenames:
                     else:
                         row.renamed = {"entry": entry, "identity": file_identity(after)}
                         row.expires_at = self.files.clock() + TTL
+                    row.pending = False
             except Exception:
                 log.error("Shared rename %s could not confirm the durable result", row_id)
                 raise _unconfirmed() from None
@@ -195,6 +286,7 @@ class SharedRenames:
     def _refused(self, row_id: str, undo: bool) -> None:
         with self.db.session.begin() as db:
             row = db.get(RenameRow, row_id)
+            row.pending = False
             if undo:
                 row.undo_key = None
             else:
@@ -223,12 +315,14 @@ class SharedRenames:
                 original = {"path": target.path, "destination": paths.join(destination),
                             "folder": _folder(parent), "identity": file_identity(st)}
                 self._validate_selection(p, selection, original)
+                # A save may have replaced this file before it was selected, with its index update still to come.
+                # Do that update now, as any read of this path would, so the row that moves is this file's own.
+                self.files.index.reconcile(space, SHARED.id, source, depth=0, hash_max=0)
                 row_id = new_id("frn")
-                with self.db.session.begin() as db:
-                    db.add(RenameRow(id=row_id, person_id=p.id, request_key=key, body_digest=digest,
-                                     original=original, expires_at=self.files.clock() + TTL))
+                reserved = RenameRow(id=row_id, person_id=p.id, request_key=key, body_digest=digest,
+                                     original=original, expires_at=self.files.clock() + TTL)
                 row = self._write(row_id, p, space=space, parent=parent, fd=fd, st=st,
-                                  source=source, destination=destination)
+                                  source=source, destination=destination, reserve=lambda db: db.add(reserved))
                 return self._result(p, row)
 
     def undo(self, p: Principal, receipt: str, key: str) -> dict:
@@ -255,8 +349,11 @@ class SharedRenames:
                 if (source[:-1] != destination[:-1] or row.original["folder"] != _folder(parent)
                         or row.renamed["identity"] != file_identity(st)):
                     raise _stale()
-                with self.db.session.begin() as db:
-                    db.get(RenameRow, row_id).undo_key = key
+
+                def reserve(db: Session) -> None:
+                    reserved = db.get(RenameRow, row_id)
+                    reserved.undo_key, reserved.pending = key, True
+
                 result = self._write(row_id, p, space=space, parent=parent, fd=fd, st=st,
-                                     source=source, destination=destination, undo=True)
+                                     source=source, destination=destination, reserve=reserve, undo=True)
                 return result.undone
