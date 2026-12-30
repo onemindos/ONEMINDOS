@@ -9,6 +9,8 @@ import runpy
 import subprocess
 import sys
 import tempfile
+from threading import Thread, get_ident
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -56,8 +58,21 @@ class WindowAgain(unittest.TestCase):
                     "ONEMIND_DESKTOP_PROFILE": str(self.dir / "browser")}
         self.enterContext(patch.object(sys, "path", [str(LAYERS / "onemind/usr/lib/onemind"), str(LAUNCHER.parent), *sys.path]))
         display = importlib.import_module("onemind_display")
+        test_thread = get_ident()
+        real_sleep, real_monotonic = time.sleep, time.monotonic
+
+        # Other threads in the unit runner must not advance the desktop story or read its fake clock.
+        def sleep(seconds):
+            if get_ident() == test_thread:
+                self.sleep(seconds)
+            else:
+                real_sleep(seconds)
+
+        def monotonic():
+            return self.clock if get_ident() == test_thread else real_monotonic()
+
         for fake in (patch("subprocess.Popen", self.start), patch("subprocess.run", self.run_command),
-                     patch("time.sleep", self.sleep), patch("time.monotonic", lambda: self.clock),
+                     patch.object(time, "sleep", sleep), patch.object(time, "monotonic", monotonic),
                      patch("os.geteuid", return_value=os.geteuid() or 965), patch("os.execv", self.execv),
                      patch.object(display, "desktop_idle_covered", lambda env: self.locked)):
             self.enterContext(fake)
@@ -260,11 +275,18 @@ class WindowAgain(unittest.TestCase):
             self.title = "localhost:8080/?kiosk=1"
             self.only_the_app()
 
+        def background_yields():
+            before = self.clock
+            worker = Thread(target=time.sleep, args=(0,))
+            worker.start()
+            worker.join()
+            self.assertEqual(self.clock, before)
+
         def loaded():
             self.browsers[0].windows[-1] = "OneMind"
 
-        got = self.story(loads, lambda: self.press("dashboard"), self.wait, lambda: self.press("dashboard"), self.wait, loaded,
-                         self.wait, self.wait)
+        got = self.story(loads, lambda: self.press("dashboard"), background_yields, lambda: self.press("dashboard"),
+                         self.wait, loaded, self.wait, self.wait)
         self.assertEqual(got, [("in the open", PLAIN), ("front", "OneMind")])
 
     def test_the_launcher_and_the_panel_know_the_same_titles(self):
