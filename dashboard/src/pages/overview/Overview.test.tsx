@@ -5,6 +5,8 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import { ToastProvider } from '@onemind/ui';
+import { HttpApi } from '../../api/client';
+import { HubProvider, useHub } from '../../data/hub';
 import { steadyNow } from '../../lib/steadyClock';
 import { BarProvider } from '../../shell/bar/barItem';
 import { NotificationItem } from '../../shell/bar/NotificationItem';
@@ -17,6 +19,8 @@ const state = vi.hoisted(() => ({
   mock: false,
   unavailable: false,
   alertsUnavailable: false,
+  approvalsRefused: false,
+  useHttp: false,
   noAttention: false,
   approvalsReadAt: undefined as { steady: number; wall: number } | undefined,
   placeDataUnavailable: false,
@@ -41,9 +45,10 @@ const api = {
   },
   monitoring: async () => ({ nodes: { online: 1, stale: 0, offline: 0 }, apps: {}, open_alerts: { critical: 0, warning: 1, info: 0 } }),
 };
+const http = new HttpApi({ token: 'fixture', baseUrl: 'https://hub.example' });
 vi.mock('../../session', () => ({
   useSignedIn: () => ({
-    token: 'fixture', person: 'owner', principal: { id: 'owner', kind: 'person', role: 'owner' }, mock: state.mock, api,
+    token: 'fixture', person: 'owner', principal: { id: 'owner', kind: 'person', role: 'owner' }, mock: state.mock, api: state.useHttp ? http : api,
   }),
   useSession: () => ({ signOut: state.signOut }),
 }));
@@ -51,7 +56,7 @@ const actions = [
   { id: 'request-a', state: 'awaiting_approval', type: 'app.install', params: { app_id: 'notes' }, plan: { summary: 'Add Notes to the box' } },
   { id: 'request-b', state: 'denied', type: 'app.remove', params: { app_id: 'notes' } },
 ];
-vi.mock('../../data/hub', () => ({ useHub: () => ({
+vi.mock('../../data/hub', async importOriginal => ({ ...await importOriginal<typeof import('../../data/hub')>(), useHub: vi.fn(() => ({
   now: Date.parse(NOW),
   instance: { data: { hub_node_id: 'hub' } },
   nodes: { data: [{ node_id: 'hub', hostname: 'Home hub', status: 'online', last_seen: NOW }] },
@@ -60,7 +65,7 @@ vi.mock('../../data/hub', () => ({ useHub: () => ({
   actionList: state.noAttention ? [] : actions,
   appName: () => 'Notes',
   nodeStatus: () => 'online',
-}) }));
+})) }));
 vi.mock('../../shell/wm/ScreenRoutes', () => ({ routeFor: (path: string) => path === '/spaces' && state.spacesRoute ? {} : undefined }));
 vi.mock('../map/StreetMap', () => ({
   default: ({ points }: { points: { id: string; label: ReactNode }[] }) =>
@@ -75,13 +80,19 @@ const NOW = '2026-11-28T12:00:00Z';
 beforeEach(() => {
   Object.assign(state, {
     enabled: true, mock: false, unavailable: false, placeDataUnavailable: false, offlineMap: false, spacesRoute: false,
-    alertsUnavailable: false, noAttention: false, approvalsReadAt: undefined,
+    alertsUnavailable: false, approvalsRefused: false, useHttp: false, noAttention: false, approvalsReadAt: undefined,
     briefing: false, briefOff: false, homePut: undefined, paths: [],
   });
   state.openPalette.mockClear();
   vi.stubGlobal('fetch', vi.fn(async (input: string, init?: RequestInit) => {
     const url = new URL(input);
     state.paths.push(url.pathname + url.search);
+    if (url.pathname === '/v1/actions') return state.approvalsRefused
+      ? Response.json({ error: 'permission_denied', message: 'fixture-refused-approval-read' }, { status: 403 })
+      : Response.json(actions);
+    if (url.pathname === '/v1/instance') return Response.json({ hub_node_id: 'hub' });
+    if (url.pathname === '/v1/apps') return Response.json([{ id: 'notes', name: 'Notes' }]);
+    if (url.pathname === '/v1/nodes') return Response.json([]);
     if (state.unavailable && url.pathname === '/v1/agents') {
       return Response.json({ error: 'permission_denied' }, { status: 403 });
     }
@@ -218,6 +229,43 @@ it('distinguishes an empty queue from stale approvals and unavailable alerts', a
   expect(within(drawer).getByText('Alerts are unavailable.')).toBeVisible();
   expect(within(drawer).getByText('Could not refresh approvals. Showing the last report.')).toBeVisible();
   expect(within(drawer).queryByText('Nothing needs you right now.')).toBeNull();
+});
+
+function RefreshApprovals() {
+  const { actions } = useHub();
+  return <button onClick={() => void actions.reload()}>Refresh fixture approvals</button>;
+}
+
+it('withdraws previous approval details when an approvals read is refused', async () => {
+  state.useHttp = true;
+  const actual = await vi.importActual<typeof import('../../data/hub')>('../../data/hub');
+  await vi.mocked(useHub).withImplementation(actual.useHub, async () => {
+    const user = userEvent.setup();
+    const view = render(<HubProvider><RefreshApprovals /><Fixture /></HubProvider>);
+    try {
+      const menu = within(screen.getByRole('banner', { name: 'Desktop menu bar' }));
+      await menu.findByRole('button', { name: /(?:1 needs|2 need) you$/ });
+      const refresh = screen.getByRole('button', { name: 'Refresh fixture approvals' });
+      await user.click(refresh);
+      await user.click(await menu.findByRole('button', { name: /2 need you$/ }));
+      expect(within(screen.getByRole('group', { name: 'Notifications' })).getByText('Add Notes to the box')).toBeVisible();
+
+      state.approvalsRefused = true;
+      const read = state.paths.length;
+      await user.click(refresh);
+      expect(await screen.findByText('1 open alert · Approvals unavailable')).toBeVisible();
+      expect(state.paths.slice(read)).toContain('/v1/actions?state=awaiting_approval&limit=500');
+      await user.click(menu.getByRole('button', { name: /1 needs you$/ }));
+      const drawer = within(screen.getByRole('group', { name: 'Notifications' }));
+      expect(drawer.getByText('Approvals are unavailable.')).toBeVisible();
+      expect(drawer.getByRole('link', { name: 'Disk pressure' })).toBeVisible();
+      expect(drawer.queryByText('Nothing needs you right now.')).toBeNull();
+      expect(drawer.queryByText('Could not refresh approvals. Showing the last report.')).toBeNull();
+      expect(document.body.innerHTML).not.toMatch(/Install Notes|Add Notes to the box|request-a|fixture-refused-approval-read/);
+    } finally {
+      view.unmount();
+    }
+  });
 });
 
 it('follows the drawer link and focuses the matching alert in Alerts', async () => {
