@@ -223,23 +223,29 @@ def inventory(archive, required):
                 process.terminate()
 
 
-def run(board, directory, mode, extra=(), quiet=False):
+def run(board, directory, mode, extra=(), quiet=False, mark=lambda _: None):
+    mark("apt-context")
     arch, machine, roots = BOARD[board]
     roots += tuple(extra)
     info = directory.lstat()
     require(os.getuid() != 0 and sys.platform == "linux" and os.uname().machine == machine
             and directory == directory.resolve() and stat.S_ISDIR(info.st_mode)
             and info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o700 and not any(directory.iterdir()))
+    mark("archive-trust")
     require(TRUST.is_file() and TRUST.stat().st_uid == 0 and not TRUST.stat().st_mode & 0o022)
+    mark("apt-configuration")
     config = apt_config(directory, arch)
+    mark("package-index")
     apt(config, "apt-get", "update")
     for origin, suite in suites(arch):
         key = urlsplit(origin).netloc + urlsplit(origin).path.replace("/", "_")
         require((directory / "lists" / f"{key}_dists_{suite}_InRelease").is_file())
+    mark("package-plan")
     plan = apt(config, "apt-get", "--assume-yes", "--print-uris", "--download-only", "--no-remove",
                "install", *roots, capture=True)
     receipts = resolve(plan, arch, roots, lambda name: apt(config, "apt-cache", "show", name, capture=True))
     name = "verified-archives.json" if mode == "archives" else "signed-candidates.json"
+    mark("package-integrity")
     if mode == "archives":
         acquire(directory / "packages", receipts)
         for package, paths in required_paths(arch).items():

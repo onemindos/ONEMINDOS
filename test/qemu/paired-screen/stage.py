@@ -143,10 +143,13 @@ def raw_image(member, target, size, digest):
     target.chmod(0o400)
 
 
-def admit(board, directory, expected):
+def admit(board, directory, expected, mark=lambda _: None):
+    mark("native-platform")
     require(sys.platform == "linux" and os.uname().machine == BOARD[board][0])
+    mark("cpu-headroom")
     cpus = len(os.sched_getaffinity(0))
     require(cpus >= 2 and os.getloadavg()[0] < cpus)
+    mark("disk-headroom")
     require(shutil.disk_usage(directory).free >= expected["archive_bytes"] + expected["member_bytes"]
             + 2 * expected["raw_bytes"] + 7 * GIB)
 
