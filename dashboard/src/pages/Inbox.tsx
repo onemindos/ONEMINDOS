@@ -100,8 +100,8 @@ export function Inbox({ preferences = false }: { preferences?: boolean }) {
   return (
     <div className="dash-stack">
       <PageHeader title={t('inbox.title')} lede={t('inbox.lede')} actions={scope && inbox.data && <Button size="sm" variant="secondary" onClick={() => void run(async () => { await api.markAllRead(); await inbox.reload(); }, t('inbox.readAll'))}>{t('inbox.readAll')}</Button>} />
-      {preferences && <Card title="Notification privacy">
-        <p className="om-hint">Private previews are hidden while your OneMind page is locked or disconnected. On the box’s shared desktop, read private messages here after signing in.</p>
+      {preferences && <Card title={t('inbox.privacy.title')}>
+        <p className="om-hint">{t('inbox.privacy.hint')}</p>
       </Card>}
       {preferences && !mock && <TopicDeliverySettings key={person} channels={channels.data ?? []} />}
       {scope ? <Load res={inbox} what="Loading notifications">
@@ -138,7 +138,7 @@ export function Inbox({ preferences = false }: { preferences?: boolean }) {
             </ul>
           )
         }
-      </Load> : <p role="status" className="om-hint">Notifications are hidden until OneMind can refresh them.</p>}
+      </Load> : <p role="status" className="om-hint">{t('inbox.privacy.refresh')}</p>}
       {preferences && !mock && <NotificationTest token={token} />}
       {preferences && !mock && <NotificationSources token={token} />}
       {preferences && <Card title={t('inbox.mail.title')} aside={

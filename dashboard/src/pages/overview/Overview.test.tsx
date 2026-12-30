@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import { ToastProvider } from '@onemind/ui';
+import { steadyNow } from '../../lib/steadyClock';
 import { BarProvider } from '../../shell/bar/barItem';
 import { NotificationItem } from '../../shell/bar/NotificationItem';
 import { NeedsYouProvider } from '../../shell/NeedsYou';
@@ -17,7 +18,7 @@ const state = vi.hoisted(() => ({
   unavailable: false,
   alertsUnavailable: false,
   noAttention: false,
-  staleApprovals: false,
+  approvalsReadAt: undefined as { steady: number; wall: number } | undefined,
   placeDataUnavailable: false,
   offlineMap: false,
   spacesRoute: false,
@@ -30,28 +31,33 @@ const state = vi.hoisted(() => ({
 }));
 vi.mock('../../shell/spacesDesktop', () => ({ useSpacesDesktop: () => ({ enabled: state.enabled }) }));
 vi.mock('../../shell/Shell', () => ({ useShell: () => ({ openPalette: state.openPalette }) }));
+const api = {
+  alerts: async () => {
+    // Both dashboard polls get a readback after the signed-in scope has opened.
+    state.approvalsReadAt ??= { steady: steadyNow(), wall: Date.now() };
+    const answer = await fetch('https://hub.example/v1/alerts?state=open');
+    if (!answer.ok) throw new Error('Alerts unavailable');
+    return answer.json();
+  },
+  monitoring: async () => ({ nodes: { online: 1, stale: 0, offline: 0 }, apps: {}, open_alerts: { critical: 0, warning: 1, info: 0 } }),
+};
 vi.mock('../../session', () => ({
   useSignedIn: () => ({
-    token: 'fixture', mock: state.mock, api: {
-      alerts: async () => {
-        const answer = await fetch('https://hub.example/v1/alerts?state=open');
-        if (!answer.ok) throw new Error('Alerts unavailable');
-        return answer.json();
-      },
-      monitoring: async () => ({ nodes: { online: 1, stale: 0, offline: 0 }, apps: {}, open_alerts: { critical: 0, warning: 1, info: 0 } }),
-    },
+    token: 'fixture', person: 'owner', principal: { id: 'owner', kind: 'person', role: 'owner' }, mock: state.mock, api,
   }),
   useSession: () => ({ signOut: state.signOut }),
 }));
+const actions = [
+  { id: 'request-a', state: 'awaiting_approval', type: 'app.install', params: { app_id: 'notes' }, plan: { summary: 'Add Notes to the box' } },
+  { id: 'request-b', state: 'denied', type: 'app.remove', params: { app_id: 'notes' } },
+];
 vi.mock('../../data/hub', () => ({ useHub: () => ({
   now: Date.parse(NOW),
   instance: { data: { hub_node_id: 'hub' } },
   nodes: { data: [{ node_id: 'hub', hostname: 'Home hub', status: 'online', last_seen: NOW }] },
-  actions: { data: [], error: state.staleApprovals ? new Error('Approvals stopped answering') : undefined },
-  actionList: state.noAttention ? [] : [
-    { id: 'request-a', state: 'awaiting_approval', type: 'app.install', params: { app_id: 'notes' }, plan: { summary: 'Add Notes to the box' } },
-    { id: 'request-b', state: 'denied', type: 'app.remove', params: { app_id: 'notes' } },
-  ],
+  actions: { data: state.noAttention ? [] : actions, fetchedAt: state.approvalsReadAt?.wall,
+    asked: { fetchedAt: state.approvalsReadAt?.steady } },
+  actionList: state.noAttention ? [] : actions,
   appName: () => 'Notes',
   nodeStatus: () => 'online',
 }) }));
@@ -69,7 +75,7 @@ const NOW = '2026-11-28T12:00:00Z';
 beforeEach(() => {
   Object.assign(state, {
     enabled: true, mock: false, unavailable: false, placeDataUnavailable: false, offlineMap: false, spacesRoute: false,
-    alertsUnavailable: false, noAttention: false, staleApprovals: false,
+    alertsUnavailable: false, noAttention: false, approvalsReadAt: undefined,
     briefing: false, briefOff: false, homePut: undefined, paths: [],
   });
   state.openPalette.mockClear();
@@ -119,16 +125,20 @@ beforeEach(() => {
     return Response.json({}, { status: 404 });
   }));
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 function show() {
-  return render(<MemoryRouter initialEntries={['/overview']}>
+  return render(<Fixture />);
+}
+
+function Fixture() {
+  return <MemoryRouter initialEntries={['/overview']}>
     {!state.enabled || state.mock ? <OverviewRoutes /> : <BarProvider><NeedsYouProvider>
       <header aria-label="Desktop menu bar"><NotificationItem now={Date.parse(NOW)} timeZone="UTC"
         notices={{ items: [], covered: new Set(), state: 'ready', onRetry: vi.fn(), onOpen: vi.fn(), onSetRead: vi.fn() }} /></header>
       <OverviewRoutes />
     </NeedsYouProvider></BarProvider>}
-  </MemoryRouter>);
+  </MemoryRouter>;
 }
 
 function OverviewRoutes() {
@@ -196,9 +206,13 @@ it('distinguishes an empty queue from stale approvals and unavailable alerts', a
   empty.unmount();
 
   state.noAttention = false;
-  state.staleApprovals = true;
+  state.approvalsReadAt = undefined;
   state.alertsUnavailable = true;
-  show();
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const stale = show();
+  await screen.findByRole('button', { name: /1 needs you$/ });
+  act(() => vi.setSystemTime(Date.now() + 31_000));
+  stale.rerender(<Fixture />);
   await user.click(await screen.findByRole('button', { name: /1 needs you$/ }));
   const drawer = screen.getByRole('group', { name: 'Notifications' });
   expect(within(drawer).getByText('Alerts are unavailable.')).toBeVisible();

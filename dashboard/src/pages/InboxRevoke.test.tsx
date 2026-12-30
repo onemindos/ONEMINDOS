@@ -13,10 +13,11 @@ const notice = {
   link: '/settings/permissions/rules/pol_7', source: 'gateway', action_id: 'act_1', alert_id: null, created_at: '2026-11-26T00:00:00Z', read_at: null,
   actions: [{ id: 'revoke', label: 'Revoke rule', kind: 'revoke', policy_id: 'pol_7' }, { id: 'rule', label: 'See the rule', kind: 'open', link: '/settings/permissions/rules/pol_7' }],
 };
+const api = { notifications: async () => [notice], channels: async () => [], markRead: vi.fn() };
+const signOut = vi.fn();
 vi.mock('../session', () => ({
-  useSession: () => ({ signOut: vi.fn() }),
-  useSignedIn: () => ({ token: 'owner-session', person: 'owner', mock: false,
-    api: { notifications: async () => [notice], channels: async () => [], markRead: vi.fn() } }),
+  useSession: () => ({ signOut }),
+  useSignedIn: () => ({ token: 'owner-session', person: 'owner', principal: { id: 'owner', kind: 'person', role: 'owner' }, mock: false, api }),
 }));
 vi.mock('../data/hub', () => ({ useHub: () => ({ now: Date.parse('2026-11-26T00:05:00Z') }) }));
 afterEach(() => vi.unstubAllGlobals());
