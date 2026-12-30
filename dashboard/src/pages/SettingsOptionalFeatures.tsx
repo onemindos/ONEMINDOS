@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import type { components } from '@onemind/sdk';
+import { OneMind, type components } from '@onemind/sdk';
 import { Button, Card } from '@onemind/ui';
-import type { CatalogApp } from '../api/types';
+import { ApiError, type CatalogApp } from '../api/types';
 import { isActive } from '../data/adapters';
 import { POLL_MS, useHub } from '../data/hub';
-import { useGateway, viaSdk } from '../lib/gateway';
-import { usePoll } from '../lib/hooks';
-import { useSignedIn } from '../session';
+import { isLocked } from '../lib/browserSession';
+import { optionalStatusFetch, viaSdk } from '../lib/gateway';
+import { useSession, useSignedIn } from '../session';
 import { href } from '../shell/routes';
 
 const APP_ID = 'ollama';
@@ -18,6 +18,67 @@ const CLOCK_ROUNDING_MS = 2_000;
 // GET /v1/apps/{id} §12.15 reports health and placement from the same live pod read.
 type AppHealth = { health?: { state?: string; checked_at?: string | null; observed_node_id?: string } };
 type Placement = components['schemas']['AppPlacement'];
+
+const STATUS_TIMEOUT_MS = 8_000;
+
+type StatusRead<T> = { data?: T; error?: ApiError; loading: boolean };
+
+function useOptionalStatus<T>(path: string, interval: number) {
+  const { token, mock } = useSignedIn();
+  const { signOut } = useSession();
+  const [read, setRead] = useState<StatusRead<T>>({ loading: true });
+  const active = useRef<AbortController | null>(null);
+  const reload = useCallback(() => {
+    active.current?.abort();
+    const request = new AbortController();
+    active.current = request;
+    setRead({ loading: true });
+    const deadline = window.setTimeout(() => {
+      if (active.current !== request) return;
+      active.current = null;
+      request.abort();
+      setRead({ loading: false, error: new ApiError(0, 'network', 'Status check timed out', 'status_timeout') });
+    }, STATUS_TIMEOUT_MS);
+    request.signal.addEventListener('abort', () => window.clearTimeout(deadline), { once: true });
+
+    // Give this read its own abort signal through headers and body. An in-flight
+    // shared read must not hold up the next attempt.
+    const client = new OneMind({
+      baseUrl: window.location.origin,
+      token,
+      fetch: (input, init) => optionalStatusFetch(input, { ...init, signal: request.signal }),
+    });
+    void viaSdk(() => client.call<T>({ method: 'GET', path, retry: false })).then(data => {
+      if (active.current === request) setRead({ loading: false, data });
+    }, (error: unknown) => {
+      if (active.current !== request) return;
+      const failure = error instanceof ApiError ? error : new ApiError(0, 'unknown', String(error));
+      if (failure.code === 'unauthenticated' && !isLocked(failure)) signOut();
+      setRead({ loading: false, error: failure });
+    }).finally(() => {
+      window.clearTimeout(deadline);
+      if (active.current === request) active.current = null;
+    });
+  }, [path, signOut, token]);
+
+  useEffect(() => {
+    if (mock) return;
+    reload();
+    const timer = window.setInterval(reload, interval);
+    window.addEventListener('offline', reload);
+    window.addEventListener('online', reload);
+    return () => {
+      active.current?.abort();
+      active.current = null;
+      window.clearInterval(timer);
+      window.removeEventListener('offline', reload);
+      window.removeEventListener('online', reload);
+    };
+  }, [interval, mock, reload]);
+
+  return { ...read, reload };
+}
+
 
 function UnavailableActions({ reason }: { reason: string }) {
   return <fieldset disabled>
@@ -38,37 +99,17 @@ function Planned({ title, reason, section, destination }: {
 
 function LocalModel({ app }: { app: CatalogApp }) {
   const hub = useHub();
-  const { token } = useSignedIn();
-  const gateway = useGateway(token);
-  const report = usePoll(() => viaSdk(() => gateway.call<Placement>({
-    method: 'GET', path: '/v1/apps/ollama/placement',
-  })), POLL_MS);
-  const observed = usePoll(() => viaSdk(() => gateway.call<AppHealth>({
-    method: 'GET', path: '/v1/apps/ollama',
-  })), POLL_MS);
+  const report = useOptionalStatus<Placement>('/v1/apps/ollama/placement', POLL_MS);
+  const observed = useOptionalStatus<AppHealth>('/v1/apps/ollama', POLL_MS);
   const request = hub.actionList.find(a => a.params.app_id === APP_ID && a.type.startsWith('app.'));
   const completion = request && !isActive(request) ? request.id : undefined;
-  const refreshApp = hub.apps.reload;
   const refreshPlacement = report.reload;
   const refreshObserved = observed.reload;
   useEffect(() => {
-    const refresh = () => {
-      void refreshPlacement();
-      void refreshObserved();
-    };
-    window.addEventListener('offline', refresh);
-    window.addEventListener('online', refresh);
-    return () => {
-      window.removeEventListener('offline', refresh);
-      window.removeEventListener('online', refresh);
-    };
-  }, [refreshPlacement, refreshObserved]);
-  useEffect(() => {
     if (!completion) return;
-    void refreshApp();
     void refreshPlacement();
     void refreshObserved();
-  }, [completion, refreshApp, refreshPlacement, refreshObserved]);
+  }, [completion, refreshPlacement, refreshObserved]);
 
   const hubID = hub.instance.data?.hub_node_id;
   const machine = hub.nodes.data?.find(n => n.node_id === hubID);
@@ -100,6 +141,7 @@ function LocalModel({ app }: { app: CatalogApp }) {
       <dt>Workload health on this hub</dt><dd>{health === 'healthy' ? 'Workload ready'
         : health === 'starting' ? 'Starting' : health === 'unhealthy' ? 'Needs attention'
         : observed.loading ? 'Checking workload health…'
+        : observed.error?.reason === 'status_timeout' ? 'Workload health check timed out'
         : observed.error?.status === 403 ? 'Access denied'
         : onThisHub && age > POLL_MS * 2 ? `Unknown. Last observation was ${Math.floor(age / 1000)} seconds ago.` : 'Unknown'}</dd>
     </dl>
@@ -127,45 +169,29 @@ function isActiveStatus(status: string) {
 export function SettingsOptionalFeatures() {
   const hub = useHub();
   const { mock } = useSignedIn();
-  const { reload } = hub.apps;
-  const [checking, setChecking] = useState(true);
-  const version = useRef(0);
-  const refresh = useCallback(() => {
-    const check = ++version.current;
-    setChecking(true);
-    void reload().then(() => {
-      if (check === version.current) setChecking(false);
-    });
-  }, [reload]);
+  const catalog = useOptionalStatus<CatalogApp[]>('/v1/apps', POLL_MS * 3);
+  const completion = hub.actionList.find(a => a.params.app_id === APP_ID && a.type.startsWith('app.') && !isActive(a))?.id;
+  const refreshCatalog = catalog.reload;
   useEffect(() => {
-    if (mock) return;
-    refresh();
-    window.addEventListener('offline', refresh);
-    window.addEventListener('online', refresh);
-    return () => {
-      version.current += 1;
-      window.removeEventListener('offline', refresh);
-      window.removeEventListener('online', refresh);
-    };
-  }, [mock, refresh]);
-
-  const app = hub.apps.data?.find(a => a.id === APP_ID && a.source === SOURCE && !a.custom_source);
-  const hidden = mock || checking || hub.apps.error;
+    if (!mock && completion) refreshCatalog();
+  }, [completion, mock, refreshCatalog]);
+  const app = Array.isArray(catalog.data) ? catalog.data.find(a => a.id === APP_ID && a.source === SOURCE && !a.custom_source) : undefined;
   const catalogStatus = mock ? 'Unknown. Connect to a gateway to check its catalog.'
-    : checking || hub.apps.loading ? 'Checking the gateway catalog…'
-    : hub.apps.error?.status === 0 ? 'Gateway unreachable. Reconnect to the gateway and try again.'
-    : hub.apps.error?.status === 403 ? 'Access denied. Ask the owner to check the catalog.'
-    : hub.apps.error ? 'Unknown. The gateway catalog could not be refreshed.'
+    : catalog.loading ? 'Checking the gateway catalog…'
+    : catalog.error?.reason === 'status_timeout' ? 'Catalog check timed out. Try again.'
+    : catalog.error?.code === 'network' ? 'Gateway unreachable. Reconnect to the gateway and try again.'
+    : catalog.error?.status === 403 ? 'Access denied. Ask the owner to check the catalog.'
+    : catalog.error || !Array.isArray(catalog.data) ? 'Unknown. The gateway catalog could not be refreshed.'
     : 'Unavailable. This gateway did not offer the approved Ollama entry.';
 
   return <div className="dash-stack">
     <h2>Optional Features</h2>
     <Planned title="AI Connections" reason="This page has no approved provider for local AI clients."
       section="agents" destination="Review existing agents and MCP access" />
-    {app && !hidden ? <LocalModel app={app} /> : <Card title="Local model support" level={3}>
+    {app && !mock ? <LocalModel key={hub.instance.data?.hub_node_id} app={app} /> : <Card title="Local model support" level={3}>
       <p role="status">{catalogStatus}</p>
       <UnavailableActions reason="Lifecycle actions require a verified catalog and machine target" />
-      {!mock && <Button onClick={refresh}>Check catalog again</Button>}
+      {!mock && <Button onClick={catalog.reload}>Check catalog again</Button>}
     </Card>}
     <Planned title="Video engine (MediaMTX)" reason="This page has no supported video engine provider." />
     <Planned title="Device integrations" reason="This page has no supported device integration provider."

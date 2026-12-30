@@ -14,11 +14,20 @@ import { csrfToken, isLocked, withBrowserSession } from './browserSession';
 
 // One wrapped transport for every screen: it declares this build's protocol (so a 'protocol too old' answer reaches
 // useUpdateNeeded) and resends a read refused only for pace. fetch is looked up per call so tests can replace it.
-const transport = withProtocol(withReadCoalescing(withRateLimitRetry(withBrowserSession((input: string, init?: RequestInit) => fetch(input, init)))));
+function makeTransport(checkResponse?: (signal: RequestInit['signal']) => void) {
+  const browserFetch = withBrowserSession((input: string, init?: RequestInit) => fetch(input, init), checkResponse);
+  return withProtocol(withReadCoalescing(withRateLimitRetry(browserFetch)), undefined, checkResponse);
+}
+const transport = makeTransport();
+const optionalStatusTransport = makeTransport(signal => signal?.throwIfAborted());
 
 /** The same shared transport for a client that also sends raw requests (files/api.ts: uploads, thumbnails,
  *  downloads), so its reads wait out a short 429 like every other screen's instead of showing the error at once. */
 export const gatewayFetch: typeof fetch = (input, init) => transport(input instanceof Request ? input.url : String(input), init);
+
+/** Optional Features owns this signal across headers and body. Only live checks may affect the session or protocol UI. */
+export const optionalStatusFetch: typeof fetch = (input, init) =>
+  optionalStatusTransport(input instanceof Request ? input.url : String(input), init);
 
 /** Confirm a change in place with the proof required by the hub (D-034). '' is a browser sign-in: the cookie goes along
  *  by itself, and the tabs of one sign-in share one live feed, named by its CSRF value (never sent or shown). */
