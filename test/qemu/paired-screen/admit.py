@@ -65,7 +65,7 @@ def run(board, state, mark=lambda _: None):
     admit(board, disk, expected, mark=mark)
     noble_inputs.run(board, source, "archives", extra=EXTRA, quiet=True, mark=mark)
     mark("runtime-layout")
-    provision(state, source, json.loads((source / "verified-archives.json").read_text()))
+    provision(state, source, json.loads((source / "verified-archives.json").read_text()), board)
     mark("firmware")
     require_setup(all(0 < item.stat().st_size <= 128 << 20 for item in firmware(state / "runtime", board)),
                   "firmware-size", "firmware")

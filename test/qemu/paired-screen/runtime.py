@@ -36,10 +36,14 @@ def selected(path):
             or any(path.is_relative_to(base) for base in COMMON))
 
 
-def link_to(path, link, subject="closure"):
+def symbolic_target(path, link, subject):
     check(bool(link), "runtime-link", subject)
     virtual = posixpath.normpath(link.lstrip("/") if link.startswith("/") else str(path.parent / link))
-    target = member_path(virtual, subject)
+    return member_path(virtual, subject)
+
+
+def link_to(path, link, subject="closure"):
+    target = symbolic_target(path, link, subject)
     check(selected(target), "runtime-link", subject)
     return posixpath.relpath(target, path.parent)
 
@@ -93,9 +97,10 @@ def unpack(prefix, archives):
         (prefix / path).symlink_to(link)
 
 
-def provision(directory, source, receipts):
+def provision(directory, source, receipts, board):
+    from link_audit import audit
+
     prefix = directory / "runtime"
-    prefix.mkdir(mode=0o700)
     archives = []
     for record in receipts:
         archive = source / "packages" / f"{record['package']}.deb"
@@ -104,6 +109,8 @@ def provision(directory, source, receipts):
             check(archive.is_file() and not archive.is_symlink() and archive.stat().st_size == record["size"]
                   and digest(archive) == record["sha256"], "archive-recheck", subject)
         archives.append(archive)
+    audit(board, archives, receipts)
+    prefix.mkdir(mode=0o700)
     unpack(prefix, archives)
 
 
