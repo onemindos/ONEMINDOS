@@ -27,10 +27,14 @@ on:
       # powercut, bootlock. Battery legs: battery-boot, battery-tests, battery-secureboot-1..3 (test/qemu/battery_legs.py).
       # `all` (the default, and every push, pull request and nightly run) runs everything as before.
       only:
-        description: 'Run one test leg, just the basemap producer, or the whole workflow'
+        description: 'Run one test leg, just the basemap producer, a rootfs-only proof, or the whole workflow'
         type: choice
         default: all
-        options: [all, basemap-inputs, firstboot, rollback, powercut, bootlock, battery-boot, battery-tests, battery-secureboot-1, battery-secureboot-2, battery-secureboot-3]
+        options: [all, rootfs-offline-proof, basemap-inputs, firstboot, rollback, powercut, bootlock, battery-boot, battery-tests, battery-secureboot-1, battery-secureboot-2, battery-secureboot-3]
+      rootfs_proof_manifest:
+        description: Reviewed immutable rootfs IDs and digests (test/offline-place-rootfs only)
+        type: string
+        default: ''
 permissions:
   contents: read
 # WHICH MATRIX RUNS WHEN (founder, 2026-11-25: "tier 1 images and tier 2 images for now since we have devices to
@@ -79,9 +83,56 @@ env:
   REQUIRE_PREBUILT: '1'
   BUILDX_CACHE_WRITE: ${{ contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name) }}
 jobs:
+  rootfs-offline-proof:
+    if: github.event_name == 'workflow_dispatch' && inputs.only == 'rootfs-offline-proof' && github.repository == 'onemindos/ONEMINDOS' && github.ref == 'refs/heads/test/offline-place-rootfs'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - board: x86_64-efi
+            runner: ubuntu-24.04
+            arch: amd64
+          - board: arm64-efi
+            runner: ubuntu-24.04-arm
+            arch: arm64
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - id: stage
+        name: Verify and stage this board's exact rootfs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROOF_MANIFEST: ${{ inputs.rootfs_proof_manifest }}
+          BOARD: ${{ matrix.board }}
+        run: |
+          directory=$(mktemp -d "$RUNNER_TEMP/offline-place-rootfs.XXXXXXXX")
+          python3 -I -B test/qemu/offline-places-input.py "$directory" "$BOARD"
+          printf 'path=%s\n' "$directory" >> "$GITHUB_OUTPUT"
+      - name: Exercise the shipped provider without networking
+        env:
+          ROOTFS: ${{ steps.stage.outputs.path }}/rootfs.tar
+          BOARD: ${{ matrix.board }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          case "$ARCH/$(uname -m)" in
+            amd64/x86_64|arm64/aarch64) ;;
+            *) echo "Native Linux runner architecture mismatch" >&2; exit 1 ;;
+          esac
+          image=$(docker import --platform "linux/$ARCH" "$ROOTFS")
+          docker run --rm --pull=never --platform "linux/$ARCH" --network none --read-only \
+            --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges --pids-limit 32 \
+            --mount "type=bind,src=$PWD/test/qemu/offline-places-probe.py,dst=/proof.py,readonly" \
+            "$image" /usr/lib/onemind/gateway/venv/bin/python3 -I -B /proof.py "$BOARD"
+
   # WO-145: only the trusted default-branch policy can spare a PR build or its boot legs.
   scope:
-    if: ${{ inputs.only != 'basemap-inputs' && !github.event.pull_request.draft && (github.event.action != 'labeled' || github.event.label.name == 'image:full') }}
+    if: ${{ inputs.only != 'basemap-inputs' && inputs.only != 'rootfs-offline-proof' && !github.event.pull_request.draft && (github.event.action != 'labeled' || github.event.label.name == 'image:full') }}
     runs-on: ${{ (vars.R530_IMAGE == 'on' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
