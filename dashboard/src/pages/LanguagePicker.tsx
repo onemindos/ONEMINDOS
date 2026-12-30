@@ -4,7 +4,13 @@
 import { Card } from '@onemind/ui';
 import { localeStore } from '../i18n/localeStore';
 import { availableLocales, getLocale, setLocale, t, useLocale } from '../i18n';
+import { agendaDateLocale } from '../i18n/agendaDate';
 import { useSignedIn } from '../session';
+
+/** One evening and one number, as each language writes them. */
+const SAMPLE = new Date(2026, 11, 31, 18, 5);
+const sample = (id: string) =>
+  `${new Intl.DateTimeFormat(agendaDateLocale(id), { dateStyle: 'full', timeStyle: 'short' }).format(SAMPLE)} · ${new Intl.NumberFormat(id).format(1234567.5)}`;
 
 export function LanguagePicker() {
   const { person } = useSignedIn();
@@ -25,6 +31,9 @@ export function LanguagePicker() {
           </option>
         ))}
       </select>
+      <ul aria-label={t('language.preview')}>
+        {options.map((o) => <li key={o.id} lang={o.id}>{o.label}: {sample(o.id)}</li>)}
+      </ul>
       {options.length === 1 && <p className="om-hint">{t('language.only', { name: options[0]!.label })}</p>}
       <p className="om-hint">{t('language.current', { id: getLocale() })}</p>
     </Card>
