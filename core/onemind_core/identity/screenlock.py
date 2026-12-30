@@ -50,6 +50,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from threading import RLock
 from typing import TYPE_CHECKING
+from uuid import UUID
 
 from fastapi import Request
 from sqlalchemy import case, select, update
@@ -76,6 +77,7 @@ OWNER_ONLY = "Only an owner can open this screen after a restart."
 HANDOFF_LIFETIME = timedelta(seconds=30)
 FACTOR_LIFETIME = timedelta(minutes=5)
 FACTOR_COOKIE = "__Host-onemind-screen-factor"
+BOOT_ID_PATH = Path("/proc/sys/kernel/random/boot_id")
 
 
 def _boot_time() -> float:
@@ -122,6 +124,7 @@ class ScreenLock:
         self.seat_profile: str | None = None
         self.switch_pending: str | None = None
         self.restart_requested: str | None = None
+        self.restart_boot: str | None = None
         self.desktop_end_nonce: str | None = None
         self.launch_generation: str | None = None
         self.idle_choice = 0
@@ -178,6 +181,7 @@ class ScreenLock:
                 self.launch_generation = self._nonce(doc.get("launch_generation"))
         self.switch_pending = self._nonce(doc.get("switch_pending"))
         self.restart_requested = self._nonce(doc.get("restart_requested"))
+        self.restart_boot = self._nonce(doc.get("restart_boot"))
         replaced = doc.get("replaced")
         if isinstance(replaced, dict):
             for uid, entry in replaced.items():
@@ -379,7 +383,7 @@ class ScreenLock:
         return self.launch_generation
 
     def request_desktop_restart(self, request: Request, nonce: str) -> bool:
-        """Signal the existing Debian screen restart only once for the current native close."""
+        """Signal the existing Debian screen restart once per boot for the pending native close."""
         if not from_box_screen_program(request):
             raise ApiError(404, "not_found", "no such resource")
         with self.transition:
@@ -387,17 +391,31 @@ class ScreenLock:
             pending = self.switch_pending or (self.desktop_end_nonce if self.seat_session and row is None else None)
             if nonce != pending:
                 raise ApiError(404, "not_found", "no such resource")
-            if self.restart_requested == nonce:
+            try:
+                boot = UUID(BOOT_ID_PATH.read_text(encoding="ascii").strip())
+                if boot.int == 0:
+                    raise ValueError("empty boot identity")
+            except (OSError, ValueError):
+                raise ApiError(409, "conflict", "desktop recovery is unavailable") from None
+            if self.restart_requested == nonce and self.restart_boot == boot.hex:
                 return False
             opened = self._last_opened()
             if opened is None:
                 raise ApiError(409, "conflict", "desktop recovery is unavailable")
+            if self.restart_requested == nonce and self.restart_boot is None:
+                # Older records don't say when the attempt ran. Count it against the
+                # first boot that sees it; a later verified boot may retry the close.
+                self.restart_boot = boot.hex
+                if not self._remember(opened[1], opened[0]):
+                    self.restart_boot = None
+                    raise ApiError(409, "conflict", "desktop recovery is unavailable")
+                return False
             from ..routers.kiosk import DEFAULT_FLAG, FLAG_ENV
 
             target = Path(os.environ.get(FLAG_ENV, DEFAULT_FLAG)).with_name("restart")
             staging = target.parent / ".restart-stage"
-            previous = self.restart_requested
-            self.restart_requested = nonce
+            previous = self.restart_requested, self.restart_boot
+            self.restart_requested, self.restart_boot = nonce, boot.hex
             staged: Path | None = None
             try:
                 info = staging.lstat()
@@ -418,7 +436,7 @@ class ScreenLock:
                         staged.unlink(missing_ok=True)
                     except OSError:
                         pass
-                self.restart_requested = previous
+                self.restart_requested, self.restart_boot = previous
                 self._remember(opened[1], opened[0])
                 raise ApiError(409, "conflict", "desktop recovery is unavailable") from None
             self.grant = None
@@ -441,7 +459,15 @@ class ScreenLock:
             if user is None:
                 if self.seat_session:
                     return {"pending": pending, "state": "ended", "end": self.desktop_end_nonce}
-                return {"pending": pending, "state": "waiting", **fallback}
+                # A desktop which was opened for setup has to return to the native lock once
+                # the first owner saves the recovery kit. The watcher reads committed state,
+                # including when setup finished on the LAN or the gateway restarted.
+                enrolled = self.svc.repo.one(select(UserRow.id).where(
+                    UserRow.role == "owner", UserRow.disabled.is_(False), UserRow.setup_pending.is_(False),
+                    UserRow.password_hash.is_not(None),
+                ).limit(1)) is not None
+                return {"pending": pending, "state": "waiting", **fallback,
+                        **({"enrolled": True} if enrolled else {})}
             aged = not self.svc._session_live(row, now)
             locked = aged or row.locked_at is not None or row.page_locked_at is not None
             result = {"pending": pending, "profile": self.seat_profile, "person_id": user.id, "person": self._name(user),
@@ -502,6 +528,14 @@ class ScreenLock:
         from ..display import DisplaySettings, load
 
         return self.svc.gw.settings.section(DisplaySettings).dir, load
+
+    def desktop_programs_offered(self) -> bool:
+        """The image's desktop publishes these before starting its dashboard. Cage does not."""
+        from ..display import DisplaySettings
+        from ..screenprograms import Programs
+
+        display = self.svc.gw.settings.section(DisplaySettings)
+        return bool(Programs(display.dir, display.session_dir, self.svc.now).offered())
 
     def lock_after(self) -> timedelta | None:
         """The owner's "lock after" minutes (Settings > Display); None when the owner chose never."""
@@ -648,7 +682,7 @@ class ScreenLock:
                            "seat_person": row.user_id if row else None,
                            "profile": self.seat_profile, "switch_pending": self.switch_pending,
                            "desktop_end_nonce": self.desktop_end_nonce, "launch_generation": self.launch_generation,
-                           "restart_requested": self.restart_requested}, stream)
+                           "restart_requested": self.restart_requested, "restart_boot": self.restart_boot}, stream)
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(stream.name, folder / LAST_PERSON)

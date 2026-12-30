@@ -1055,3 +1055,7 @@ A browser that stays on the starting page is a FAIL in both. No time limit, no o
 **Evidence only, never judged:** when F96 fails, the session's browser, the last requests in the hub's log, and the last lines of the console the session writes its errors to.
 
 **What this does not show:** a hub that is slow on a real machine that is short of processor time, the kiosk's window (cage; it opens the same page), and a real monitor.
+
+## 75. Amendment (2026-12-29): F81 establishes the first owner's native desktop session
+
+The recovery kit confirmation must return the fresh desktop to the native lock before the first owner's normal desktop work is available. F81 still creates its synthetic owner and confirms the kit. Before starting the terminal for (b), it now requires the lock defined in section 72. It types the owner's password into that lock with the existing virtual keyboard and reads back a live owner seat with a launch generation from the gateway's local handoff state. The setup credential used to create the owner is a browser or API credential and cannot meet that readback. A missing native lock, a password refusal or missing native seat fails F81. All existing F81 assertions, including the subsequent lock with the terminal open, still apply. F84 still checks the already-enrolled boot.

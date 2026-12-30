@@ -585,7 +585,7 @@ def run(ready):
                 self.door.say("Closing the previous desktop. Try again in a moment.", "bad")
             elif kind == "restart_required":
                 self.door.checking = False
-                self.door.say("Restart this computer to finish closing the previous desktop.", "bad")
+                self.door.say("The previous desktop could not be verified closed. Reboot the box to retry recovery.", "bad")
             elif self.door.answered(answer):
                 state["prior_end"] = value
                 unlock()

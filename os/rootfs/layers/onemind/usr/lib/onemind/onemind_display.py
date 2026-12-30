@@ -105,6 +105,7 @@ support for output power management, a real backlight and kanshi matching a real
 """
 import glob, http.client, json, os, re, select, signal, socket, socketserver, stat, subprocess, sys, syslog, threading, time
 import urllib.error, urllib.request
+from pathlib import Path
 
 CONF = "/data/onemind/display"
 STATE = "/run/onemind-display"
@@ -958,6 +959,7 @@ def boot_lock(env, run=start_lock, is_configured=configured):
     if not ready or not env.get("WAYLAND_DISPLAY"):
         print("display: no ONEMIND_SCREEN_READY or WAYLAND_DISPLAY: not a OneMind desktop session", file=sys.stderr)
         return 1
+    setup_marker(env).unlink(missing_ok=True)
     locks = is_configured()  # no role yet: the setup wizard runs on this screen, and nobody could unlock it
     if locks:
         try:
@@ -970,6 +972,8 @@ def boot_lock(env, run=start_lock, is_configured=configured):
             return code
     with open(ready, "w") as f:
         f.write("locked\n" if locks else "open: the box has no role yet\n")
+    if not locks:
+        open_setup(env)
     return 0
 
 
@@ -997,7 +1001,17 @@ def own_swaylocks(proc="/proc", uid=None, name=None):
     return pids
 
 
-def boot_open(post=post, sleep=time.sleep, is_configured=configured, find=lock_window, kill=signal_window, tries=None):
+def setup_marker(env):
+    return Path(env["ONEMIND_SCREEN_READY"]).with_name("desktop-setup-open")
+
+
+def open_setup(env):
+    if env.get("ONEMIND_DESKTOP_MODE") == "desktop" and env.get("ONEMIND_SCREEN_READY"):
+        setup_marker(env).touch(mode=0o600)
+
+
+def boot_open(post=post, sleep=time.sleep, is_configured=configured, find=lock_window, kill=signal_window, tries=None,
+              env=None):
     """Run in the background after boot-lock. The one case the start-up lock is lifted: the box has a role but no
     account has a password yet (the first owner is made on this screen), on the gateway's own word. It asks until the
     gateway answers, however long its first start takes, or until no lock of ours runs any more. Anything else (no
@@ -1007,6 +1021,8 @@ def boot_open(post=post, sleep=time.sleep, is_configured=configured, find=lock_w
     _, word, windows = hub_says(post, sleep, find, tries=tries, windows=find())
     if word is not False or not lift_lock(find, post, windows, kill, sleep):
         return False
+    # Publish after the lift so the watcher cannot mistake the outgoing boot lock for the new one.
+    open_setup(os.environ if env is None else env)
     print("display: nobody has a password yet: the start-up lock is lifted for the first owner's setup", file=sys.stderr)
     return True
 
@@ -1674,6 +1690,16 @@ class AgedSeatCover:
         return False
 
 
+def finish_setup_cover(env, seat, cover):
+    """Close the one compositor that opened for setup. A gateway reply cannot unlock it or grant native rights."""
+    if not seat or seat.get("state") != "waiting" or seat.get("enrolled") is not True or seat.get("pending"):
+        return
+    marker = setup_marker(env)
+    if marker.exists() and cover(env):
+        marker.unlink(missing_ok=True)
+        log("first-owner setup finished; the desktop is covered for native sign-in")
+
+
 def cover_lid(env, request=lock, covered=desktop_idle_covered, end=end_session):
     if request(env, running=lambda: covered(env)) in (0, LOCK_HELD):
         return True
@@ -1740,6 +1766,7 @@ def session(env, serve=serve):
 
     def observe(seat):
         cover_end.look(seat)
+        finish_setup_cover(env, seat, cover_end)
         lifecycle.observe(seat, cover_end, cover_age=cover_age)
 
     try:
