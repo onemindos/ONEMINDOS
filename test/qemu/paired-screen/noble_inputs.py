@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import posixpath
 import re
 import shlex
 import socket
@@ -16,6 +17,8 @@ import sys
 import tarfile
 from urllib.parse import unquote, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+
+from setup_fault import SetupFault, category, check, operation
 
 ARCHIVE = "https://archive.ubuntu.com/ubuntu"
 SECURITY = "https://security.ubuntu.com/ubuntu"
@@ -135,10 +138,10 @@ def path_in_pool(uri, arch):
         prefix = origin + "/"
         if uri.startswith(prefix):
             part = unquote(uri[len(prefix):])
-            require(url.scheme == "https" and not url.query and not url.fragment and POOL.fullmatch(part)
-                    and all(segment not in ("", ".", "..") for segment in part.split("/")))
+            check(url.scheme == "https" and not url.query and not url.fragment and POOL.fullmatch(part)
+                    and all(segment not in ("", ".", "..") for segment in part.split("/")), "archive-origin", "closure")
             return part
-    raise ValueError
+    raise SetupFault("archive-origin", "closure")
 
 
 def resolve(raw, arch, roots, records):
@@ -146,24 +149,27 @@ def resolve(raw, arch, roots, records):
     for line in raw.splitlines():
         if not line.startswith("'"):
             continue
-        uri, name, size_text, _legacy_hash = shlex.split(line)
-        package = name.split("_", 1)[0]
-        require(PACKAGE.fullmatch(package) and name == Path(name).name and name.endswith(".deb"))
+        with operation("plan-record", "closure"):
+            uri, name, size_text, _legacy_hash = shlex.split(line)
+            package = name.split("_", 1)[0]
+            check(PACKAGE.fullmatch(package) and name == Path(name).name and name.endswith(".deb"),
+                  "plan-record", "closure")
+            size = int(size_text)
         pool = path_in_pool(uri, arch)
-        size = int(size_text)
-        matched = {
-            (entry["Version"], entry["Architecture"], entry["SHA256"])
-            for entry in deb822(records(package))
-            if entry.get("Package") == package and entry.get("Filename") == pool
-            and entry.get("Architecture") in (arch, "all") and entry.get("Size") == str(size)
-            and re.fullmatch(r"[0-9a-f]{64}", entry.get("SHA256", ""))
-        }
-        require(len(matched) == 1 and 0 < size <= LIMIT)
+        with operation("signed-record", category(package)):
+            matched = {
+                (entry["Version"], entry["Architecture"], entry["SHA256"])
+                for entry in deb822(records(package))
+                if entry.get("Package") == package and entry.get("Filename") == pool
+                and entry.get("Architecture") in (arch, "all") and entry.get("Size") == str(size)
+                and re.fullmatch(r"[0-9a-f]{64}", entry.get("SHA256", ""))
+            }
+        check(len(matched) == 1 and 0 < size <= LIMIT, "signed-record", category(package))
         version, actual_arch, sha = matched.pop()
         receipts.append(Receipt(package, version, actual_arch, uri, size, sha))
     packages = {r.package for r in receipts}
-    require(set(roots) <= packages and len(receipts) == len(packages) <= 300
-            and sum(entry.size for entry in receipts) <= LIMIT)
+    check(set(roots) <= packages and len(receipts) == len(packages) <= 300
+          and sum(entry.size for entry in receipts) <= LIMIT, "incomplete-plan", "closure")
     return receipts
 
 
@@ -178,20 +184,26 @@ def verify_bytes(source, dest, receipt):
     with dest.open("xb") as output:
         while remaining:
             data = source.read(min(remaining, CHUNK))
-            require(data)
+            check(data, "short-payload", category(receipt.package))
             remaining -= len(data)
             sha.update(data)
             output.write(data)
-        require(not source.read(1) and sha.hexdigest() == receipt.sha256)
+        check(not source.read(1) and sha.hexdigest() == receipt.sha256,
+              "payload-mismatch", category(receipt.package))
 
 
-def acquire(directory, receipts):
+def acquire(directory, receipts, required):
     opener = build_opener(ProxyHandler({}), NoRedirect())
     for record in receipts:
-        with opener.open(Request(record.uri), timeout=30) as source:
-            require(source.status == 200 and int(source.headers["Content-Length"]) == record.size)
+        subject = category(record.package)
+        with operation("package-operation", subject), opener.open(Request(record.uri), timeout=30) as source:
+            with operation("http-length", subject):
+                check(source.status == 200 and int(source.headers["Content-Length"]) == record.size,
+                      "http-length", subject)
             archive = directory / f"{record.package}.deb"
             verify_bytes(source, archive, record)
+        if record.package in required:
+            inventory(archive, required[record.package])
 
 
 def required_paths(arch):
@@ -207,22 +219,58 @@ def required_paths(arch):
     }
 
 
+def inspect_members(files, required, subject):
+    # Firmware may use package-owned aliases. Only resolve within the same
+    # firmware directory and archive. Never consult the host filesystem.
+    members = {}
+    parents = {posixpath.dirname(name) for name in required}
+    for entry in files:
+        name = entry.name.removeprefix("./")
+        if name in required or (subject == "firmware" and posixpath.dirname(name) in parents
+                                and name.endswith(".fd")):
+            check(name not in members, "duplicate-member", subject)
+            members[name] = entry
+    for name in sorted(required):
+        visited = set()
+        while True:
+            check(name in members, "missing-member" if not visited else "member-link", subject)
+            entry = members[name]
+            if subject != "firmware" or not entry.issym():
+                break
+            check(name not in visited and bool(entry.linkname), "member-link", subject)
+            visited.add(name)
+            parent = posixpath.dirname(name)
+            target = posixpath.normpath(posixpath.join(parent, entry.linkname.lstrip("/"))
+                                       if not entry.linkname.startswith("/") else entry.linkname[1:])
+            family = posixpath.basename(name).split(".", 1)[0]
+            target_base = posixpath.basename(target)
+            check(posixpath.dirname(target) == parent and
+                  target_base.startswith(family + "."), "member-link", subject)
+            name = target
+        check(entry.isfile() and entry.size > 0, "member-type", subject)
+        if subject in ("disk-tool", "emulator"):
+            check(entry.mode & 0o111, "member-mode", subject)
+
+
+def finish_archive(process, subject):
+    # tarfile stops at the marker and can leave padding in the pipe.
+    check(not process.stdout.read(1 << 20).strip(b"\0") and not process.stdout.read(1),
+          "archive-reader", subject)
+    check(process.wait(timeout=30) == 0, "archive-reader", subject)
+
+
 def inventory(archive, required):
+    subject = category(archive.stem)
     # Inspect only authenticated archives. No filesystem extraction and no maintainer scripts.
-    with subprocess.Popen(
+    with operation("archive-reader", subject), subprocess.Popen(
         ["/usr/bin/dpkg-deb", "--fsys-tarfile", str(archive)],
         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
     ) as process:
         try:
-            seen = set()
             with tarfile.open(fileobj=process.stdout, mode="r|") as files:
-                for entry in files:
-                    name = entry.name.removeprefix("./")
-                    if name in required:
-                        require(name not in seen and entry.isfile() and entry.size > 0)
-                        seen.add(name)
-            require(process.wait(timeout=30) == 0 and seen == required)
+                inspect_members(files, required, subject)
+            finish_archive(process, subject)
         finally:
             if process.poll() is None:
                 process.terminate()
@@ -300,7 +348,8 @@ def run(board, directory, mode, extra=(), quiet=False, mark=lambda _: None):
     apt(config, "apt-get", "update")
     for origin, suite in suites(arch):
         key = urlsplit(origin).netloc + urlsplit(origin).path.replace("/", "_")
-        require((directory / "lists" / f"{key}_dists_{suite}_InRelease").is_file())
+        check((directory / "lists" / f"{key}_dists_{suite}_InRelease").is_file(),
+              "missing-release", "closure")
     require_same_trust(trust)
     mark("package-plan")
     plan = apt(config, "apt-get", "--assume-yes", "--print-uris", "--download-only", "--no-remove",
@@ -310,9 +359,7 @@ def run(board, directory, mode, extra=(), quiet=False, mark=lambda _: None):
     mark("package-integrity")
     if mode == "archives":
         require_same_trust(trust)
-        acquire(directory / "packages", receipts)
-        for package, paths in required_paths(arch).items():
-            inventory(directory / "packages" / f"{package}.deb", paths)
+        acquire(directory / "packages", receipts, required_paths(arch))
     with (directory / name).open("x") as stream:
         json.dump([asdict(record) for record in receipts], stream, indent=2)
         stream.write("\n")

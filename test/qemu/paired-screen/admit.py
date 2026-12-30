@@ -11,6 +11,7 @@ import time
 import noble_inputs
 from runtime import EXTRA, firmware, provision
 from stage import admit, require
+from setup_fault import CATEGORIES, PREFLIGHT_FAILURES, REASONS, SetupFault, check as require_setup, operation
 
 REVISION = "fc7fb2c3e0f49275ed91ee397771554bf4e8213f"
 HERE = Path(__file__).resolve().parent
@@ -45,6 +46,9 @@ def receipt(board, status, start, check=None, error=None):
     if check is not None:
         data["check"] = check if check in CHECKS else "unknown"
         data["reason"] = failure_reason(error)
+        if isinstance(error, SetupFault) and error.reason in REASONS and error.category in CATEGORIES:
+            data["reason"] = error.reason
+            data["category"] = error.category
     print(json.dumps(data))
 
 
@@ -63,14 +67,19 @@ def run(board, state, mark=lambda _: None):
     mark("runtime-layout")
     provision(state, source, json.loads((source / "verified-archives.json").read_text()))
     mark("firmware")
-    require(all(0 < item.stat().st_size <= 128 << 20 for item in firmware(state / "runtime", board)))
+    require_setup(all(0 < item.stat().st_size <= 128 << 20 for item in firmware(state / "runtime", board)),
+                  "firmware-size", "firmware")
     mark("isolated-preflight")
     env = {"PATH": "/usr/bin:/bin"}
-    for key in ("PROBE_NODE", "PROBE_FIREFOX", "PROBE_DRIVER"):
-        env[key] = os.environ[key]
-    subprocess.run([sys.executable, "-E", "-s", "-B", str(HERE / "probe.py"), "preflight", board, str(disk)],
-                   check=True, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+    with operation("environment", "browser"):
+        for key in ("PROBE_NODE", "PROBE_FIREFOX", "PROBE_DRIVER"):
+            env[key] = os.environ[key]
+    result = subprocess.run([sys.executable, "-E", "-s", "-B", str(HERE / "probe.py"), "preflight", board, str(disk)],
+                   env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                    stderr=subprocess.DEVNULL, timeout=575)
+    if result.returncode in PREFLIGHT_FAILURES:
+        raise SetupFault(*PREFLIGHT_FAILURES[result.returncode])
+    result.check_returncode()
     mark("admission-ticket")
     with (state / "admitted").open("x") as output:
         output.write(board + "\n")

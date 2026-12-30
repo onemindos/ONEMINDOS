@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 
+from setup_fault import PREFLIGHT_FAILURES, SetupFault, check, operation
 from stage import BOARD, require
 from display import frontend
 from runtime import executable, firmware, root_path, verify_linkage
@@ -161,7 +162,8 @@ def main():
             and directory.stat().st_uid == os.getuid() and directory.stat().st_mode & 0o777 == 0o700)
     if not parent:
         require(action in {"preflight", "boot"})
-        require(board != "x86_64-efi" or os.access("/dev/kvm", os.R_OK | os.W_OK))
+        check(board != "x86_64-efi" or os.access("/dev/kvm", os.R_OK | os.W_OK),
+              "kvm-access", "emulator")
 
         if action == "boot":
             result = subprocess.run(namespace_command(action, board, location, namespace()), timeout=575,
@@ -172,11 +174,17 @@ def main():
             require(result.returncode == 0 and result.stdout == mapped + b"stock-lan-wizard-ready\n")
             print("stock-lan-wizard-ready")
         else:
-            run(namespace_command(action, board, location, namespace()), timeout=575)
+            result = subprocess.run(namespace_command(action, board, location, namespace()), timeout=575,
+                                    env=ENV, stdin=DEVNULL, stdout=DEVNULL, stderr=DEVNULL)
+            if result.returncode in PREFLIGHT_FAILURES:
+                raise SetupFault(*PREFLIGHT_FAILURES[result.returncode])
+            result.check_returncode()
         return
     require(len(parent) == 1)
-    isolation(parent[0])
-    tools = browser_tools(board)
+    with operation("namespace", "isolation"):
+        isolation(parent[0])
+    with operation("browser-tools", "browser"):
+        tools = browser_tools(board)
     if action == "boot":
         probe(board, directory, tools)
         print("stock-lan-wizard-ready")
@@ -187,17 +195,26 @@ def main():
         for name in names:
             verify_linkage(prefix, executable(prefix, board, name))
         modules = prefix / "usr/lib" / (BOARD[board][0] + "-linux-gnu") / "qemu"
-        module = root_path(prefix, modules.relative_to(prefix) / "ui-sdl.so")
+        module = root_path(prefix, modules.relative_to(prefix) / "ui-sdl.so", "display-module")
         verify_linkage(prefix, executable(prefix, board, names[0])[:-1] + [str(module)])
-        require(digest(Path("/usr/bin/xkbcomp")) == digest(root_path(prefix, "usr/bin/xkbcomp")))
-        with frontend(prefix, board, CAPS) as (_, witness):
-            require(not witness.visible())
-            run_browser(tools, "blank")
+        with operation("xkb-identity", "xkb"):
+            check(digest(Path("/usr/bin/xkbcomp")) == digest(root_path(prefix, "usr/bin/xkbcomp")),
+                  "xkb-identity", "xkb")
+        with operation("display", "display"), frontend(prefix, board, CAPS) as (_, witness):
+            check(not witness.visible(), "display", "display")
+            with operation("blank-browser", "browser"):
+                run_browser(tools, "blank")
 
 
 if __name__ == "__main__":
     os.umask(0o077)
     try:
         main()
+    except SetupFault as error:
+        if len(sys.argv) > 1 and sys.argv[1] == "preflight":
+            for status, fault in PREFLIGHT_FAILURES.items():
+                if fault == (error.reason, error.category):
+                    sys.exit(status)
+        sys.exit("isolated-wizard-probe-rejected")
     except Exception:
         sys.exit("isolated-wizard-probe-rejected")
