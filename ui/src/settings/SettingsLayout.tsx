@@ -10,7 +10,7 @@ import { matchSection } from './logic';
 import { SetIcon, type SetIconName } from './primitives';
 import { IdentityIcon } from '../icons/IdentityIcon';
 
-export type SettingsSectionId = 'default-apps' | 'desktop' | 'appearance' | 'region' | 'account' | 'users' | 'devices' | 'network' | 'backups' | 'updates' | 'notifications' | 'automation' | 'agents' | 'ai' | 'storage' | 'apps' | 'care' | 'about' | 'time' | 'recovery' | 'security' | 'sign-in-keys' | 'lock-screen' | 'verification' | 'standing-approvals' | 'permissions' | 'activity-monitor' | 'accessibility' | 'file-sharing' | 'plugin-keys';
+export type SettingsSectionId = 'default-apps' | 'desktop' | 'appearance' | 'region' | 'account' | 'users' | 'devices' | 'network' | 'backups' | 'updates' | 'notifications' | 'automation' | 'agents' | 'ai' | 'storage' | 'apps' | 'optional-features' | 'care' | 'about' | 'time' | 'recovery' | 'security' | 'sign-in-keys' | 'lock-screen' | 'verification' | 'standing-approvals' | 'permissions' | 'activity-monitor' | 'accessibility' | 'file-sharing' | 'plugin-keys';
 
 export interface SettingsSectionMeta {
   id: SettingsSectionId;
@@ -79,6 +79,7 @@ export const SETTINGS_SECTIONS: SettingsSectionMeta[] = [
   { id: 'network', label: 'Network & mesh', icon: 'globe', group: 'Network & sharing', keywords: ['remote', 'vpn', 'mesh', 'dns', 'mdns', 'certificate', 'https', 'tls'] },
   { id: 'file-sharing', label: 'File sharing', icon: 'globe', group: 'Network & sharing', keywords: ['samba', 'smb', 'share', 'network drive', 'windows', 'link'] },
   { id: 'apps', label: 'Apps', icon: 'apps', group: 'Apps & updates', keywords: ['built in', 'built-in', 'system apps', 'switch off', 'disable', 'licence', 'license', 'update channel'] },
+  { id: 'optional-features', label: 'Optional Features', icon: 'apps', group: 'Apps & updates', keywords: ['ai connections', 'local models', 'ollama', 'video engine', 'mediamtx', 'device integrations'] },
   { id: 'default-apps', label: 'Default apps', icon: 'settings', group: 'Apps & updates', keywords: ['open with', 'preferred', 'browser'] },
   { id: 'plugin-keys', label: 'Plugin signing keys', icon: 'lock', group: 'Apps & updates', keywords: ['plugin', 'signing', 'trust', 'private plugins', 'enroll'] },
   { id: 'automation', label: 'Automation', icon: 'flow', group: 'Apps & updates', keywords: ['rules', 'schedule', 'webhook', 'standing approval'] },

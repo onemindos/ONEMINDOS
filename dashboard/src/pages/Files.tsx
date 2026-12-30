@@ -27,6 +27,7 @@ import { showEntry } from './files/visibility';
 import { EntryArt, EntryName, entryKind, fileWhen, spaceLabel } from './files/FileRow';
 import { changeFiles, fileDragType, mayMoveTo, undoFiles, type FileActionResult, type FileBatch, type FileDestination } from './files/fileActions';
 import { MoveFiles } from './files/MoveFiles';
+import { SmallerCopies, availableSmallerCopies } from './files/SmallerCopies';
 import { useHub } from '../data/hub';
 import { copiesOf } from './files/backupFacts';
 import { FileHistory } from './files/FileHistory';
@@ -355,6 +356,7 @@ function Browser({ api, space, run, canShare, onChanged, office, documents, nav,
     setSelected([]);
   };
   const [selected, setSelected] = useState<string[]>(initialSelection ? [initialSelection] : []);
+  const [copySelection, setCopySelection] = useState<{ folder: string; entries: Entry[] }>();
   const anchor = useRef<string | undefined>(initialSelection);
   const touchPath = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -381,6 +383,7 @@ function Browser({ api, space, run, canShare, onChanged, office, documents, nav,
   const [quick, setQuick] = useState<Entry>();
   const [linkClosed, closeLink] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
+  const previewFocus = useRef<{ opener: HTMLElement | null } | undefined>(undefined);
   const [folderOpen, setFolderOpen] = useState(false);
   const [name, setName] = useState('');
   const [doomed, setDoomed] = useState<Entry[]>();
@@ -409,16 +412,13 @@ function Browser({ api, space, run, canShare, onChanged, office, documents, nav,
     });
   };
   const closePreview = () => {
+    previewFocus.current = { opener: opener.current };
     setQuick(undefined);
     if (viewer) void navigate(-1);
     else if (initialPreview && !linkClosed) {
       closeLink(true);
       void navigate(fileLocationPath({ root: space.root, path: initialPreview.path }, true), { replace: true, preventScrollReset: true });
     }
-    requestAnimationFrame(() => {
-      if (opener.current?.isConnected) opener.current.focus();
-      else contents.current?.focus();
-    });
   };
 
   useEffect(() => () => uploading.current?.stop.abort(), []);
@@ -530,6 +530,7 @@ function Browser({ api, space, run, canShare, onChanged, office, documents, nav,
     } else setQuick(entry);
   };
   const picked = files.filter(file => selected.includes(file.path));
+  const smallerCopies = space.writable && actor?.kind === 'person' && availableSmallerCopies(picked);
   const batch = (files: Entry[]): FileBatch => ({ root: space.root, entries: files });
   const renameEntry = (entry: Entry) => { setNewName(entry.name); setRenaming(entry); };
   const fileFocus = (entry: Entry) => {
@@ -593,6 +594,14 @@ function Browser({ api, space, run, canShare, onChanged, office, documents, nav,
       selectedRow.querySelector<HTMLButtonElement>('[data-file-open]')?.focus({ preventScroll: true });
     }
   }, [initialSelection, entries.data, activeFile, showHidden]);
+  useEffect(() => {
+    if (activeFile || !previewFocus.current) return;
+    const { opener } = previewFocus.current;
+    previewFocus.current = undefined;
+    // Back can commit after the next frame. Wait until the viewer has released inert.
+    if (document.activeElement !== document.body) return;
+    (opener?.isConnected ? opener : contents.current)?.focus({ preventScroll: true });
+  }, [activeFile]);
   const newFolder = { label: 'New folder', unavailable: readOnly, run: () => { setName(''); setFolderOpen(true); } };
   const uploadFiles = { label: 'Upload files', unavailable: readOnly ?? (kiosk ? kioskTransfer : progress ? 'An upload is in progress.' : undefined),
     run: () => input.current?.click() };
@@ -714,6 +723,9 @@ function Browser({ api, space, run, canShare, onChanged, office, documents, nav,
     </div>
     {selection && !searchOpen && !searching && createPortal(<div className="files-selection" role="group" aria-label="Selection actions">
       <span className="files-selection-count" aria-live="polite">{picked.length ? `${picked.length} selected` : 'No selection'}</span>
+      {smallerCopies && <Button size="sm" variant="secondary" onClick={() => setCopySelection({ folder: dir, entries: picked })}>
+        Make smaller copies
+      </Button>}
       {picked.length === 1 ? <SendToFile key={picked[0]!.path} api={api} space={space} entry={picked[0]!}>{send => {
         const entry = picked[0]!;
         const regularFile = entry.type === 'file';
@@ -803,6 +815,8 @@ function Browser({ api, space, run, canShare, onChanged, office, documents, nav,
     </Dialog>
     {history && <FileHistory key={history.path} api={api} space={space} entry={history} run={run} onClose={() => setHistory(undefined)} onRestored={() => void entries.reload()} />}
     {sharing && <ShareDialog key={sharing.path} api={api} run={run} space={space} entry={sharing} onClose={() => setSharing(undefined)} />}
+    {copySelection && <SmallerCopies api={api} space={space} folder={copySelection.folder} entries={copySelection.entries}
+      close={() => setCopySelection(undefined)} refresh={() => void entries.reload()} />}
     <Dialog role="alertdialog" open={!!doomed} onClose={() => setDoomed(undefined)} title={`Move ${doomed?.length === 1 ? doomed[0]?.name : `${doomed?.length ?? 0} items`} to the trash?`} description="It stays in the trash and can be restored until the trash is emptied or its retention ends."
       actions={<Button disabled={actions.busy} onClick={() => {
         if (!doomed) return;

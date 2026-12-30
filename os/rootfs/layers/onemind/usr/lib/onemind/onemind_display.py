@@ -1732,13 +1732,17 @@ def session(env, serve=serve):
     # The installed display script runs with Python's isolated mode.
     sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
     from onemind_desktop_lifecycle import SeatEnd, seat_operation
+    from onemind_sound import SoundReport
 
     lifecycle = SeatEnd(env, restart=lambda _state, nonce: request_desktop_restart(env, nonce))
     cover_age = AgedSeatCover()
     events = desktop_lid.events
     cover_end = EndedSeatCover(pause=events.wait if events is not None else time.sleep)
 
+    sound = SoundReport(env)   # WO-91: in a thread of its own, so nothing here waits for it
+
     def observe(seat):
+        sound.observe(seat)
         cover_end.look(seat)
         lifecycle.observe(seat, cover_end, cover_age=cover_age)
 
@@ -1752,9 +1756,11 @@ def session(env, serve=serve):
                 server.seat_env = env
                 worker = threading.Thread(target=server.serve_forever, daemon=True)
                 worker.start()
+                sound.start()
                 try:
                     follow(observe)
                 finally:
+                    sound.stop()
                     server.shutdown()
     except BlockingIOError:
         return 1  # Another keeper already serves this compositor.

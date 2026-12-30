@@ -75,6 +75,7 @@ class FakeMedia:
         self.path = Path(self.dir) / "media.sock"
         self.requests: list[tuple[str, int]] = []
         self.fail: set[str] = set()
+        self.smaller_copy_answers: list[bytes | None] = []
         self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.server.bind(str(self.path))
         self.server.listen(8)
@@ -86,6 +87,10 @@ class FakeMedia:
                 conn, _ = self.server.accept()
             except OSError:
                 return
+            if self.smaller_copy_answers and self.smaller_copy_answers[0] is None:
+                self.smaller_copy_answers.pop(0)
+                conn.close()
+                continue
             threading.Thread(target=self._handle, args=(conn,), daemon=True).start()
 
     def _handle(self, conn):
@@ -98,6 +103,8 @@ class FakeMedia:
             self.requests.append((header.decode(), len(body)))
             if verb in self.fail:
                 conn.sendall(b"ERR\n")
+            elif verb == "smaller-copy" and self.smaller_copy_answers:
+                conn.sendall(self.smaller_copy_answers.pop(0))
             elif verb == "thumb":
                 conn.sendall(b"OK\n\xff\xd8\xff\xe0FAKE" + header)
             elif verb == "exif":
