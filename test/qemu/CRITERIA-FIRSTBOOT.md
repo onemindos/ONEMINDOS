@@ -1055,3 +1055,15 @@ A browser that stays on the starting page is a FAIL in both. No time limit, no o
 **Evidence only, never judged:** when F96 fails, the session's browser, the last requests in the hub's log, and the last lines of the console the session writes its errors to.
 
 **What this does not show:** a hub that is slow on a real machine that is short of processor time, the kiosk's window (cage; it opens the same page), and a real monitor.
+
+## 78. Amendment to section 74 (2026-12-30): the desktop's starting-page address
+
+**Status:** registered in its own commit, before the harness change and before the run it is for. Sections 75 to 77 belong to #2595 and #2596; when the two sides are joined, all of them stay.
+
+**Why:** #2596 lets the desktop tell its dashboard that the box's own bar is there. Its launcher adds `waybar=1` to the dashboard's address, also inside the starting page's `next`. In the displayed run on an image with #2596, F96 (b) to (e) held and (a) failed, because the harness still expected the address without it.
+
+- **Started with the starting page** (section 74) now means, for the desktop, that one argument is exactly `--app=file:///usr/share/onemind/screen/starting.html?next=%2F%3Fkiosk%3D1%26waybar%3D1`. The old address no longer counts there. The comparison stays exact.
+- F36, F44 (g) and F96 all look at the desktop's browser, so all three use this address. The kiosk's address is unchanged (`file:///usr/share/onemind/screen/starting.html?next=%2F%3Fkiosk%3D1`). No case of this run looks at the kiosk's browser.
+- **Evidence only:** the harness reports the address after `--app=` when it begins with `file:///usr/share/onemind/screen/starting.html`. For any other address it says only that there was another one. When F96 (a) fails, it prints this on a line of its own.
+
+No time limit and no other part of section 74 changes. An image without that part of #2596 now fails F96 (a), and fails F36 and F44 (g) after a slow start.
