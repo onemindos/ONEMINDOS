@@ -36,11 +36,15 @@ export const UNSEEN_MS = 60_000;
  * Fetch now and every `intervalMs` (heartbeats arrive every 10 s, §1).
  * On error the previous data is KEPT but `error` is set, so screens can say
  * "could not refresh, showing data from N s ago" instead of pretending.
+ * A caller can set `clearOnUnavailable` for a resource that uses 403 or 404 for lost access.
+ * That response discards the cached result and its fetch time. Transport errors keep
+ * whatever result is still cached. A later transport error cannot mask a refusal,
+ * and neither an older success nor an older refusal can undo a newer access result.
  * A 401 signs the user out, unless it says "locked": then the page waits for the unlock (session.tsx), and what the
  * hub had said about the list stays: "locked" is no news about the list.
  * In a window nobody sees it asks once a minute, and again at once when the window comes back into view.
  */
-export function usePoll<T>(fn: () => Promise<T>, intervalMs = 10_000): Polled<T> {
+export function usePoll<T>(fn: () => Promise<T>, intervalMs = 10_000, { clearOnUnavailable = false } = {}): Polled<T> {
   const { signOut } = useSession();
   const [data, setData] = useState<T>();
   const [error, setError] = useState<ApiError>();
@@ -58,6 +62,7 @@ export function usePoll<T>(fn: () => Promise<T>, intervalMs = 10_000): Polled<T>
   // Only a response newer than the last one applied may replace the data.
   const sent = useRef(0);
   const applied = useRef(0);
+  const accessResult = useRef(0); // last applied data or definitive refusal for an opted-in resource
   const told = useRef(false); // the hub has said something about the list: the list itself, or an error of its own
   // When each request still on its way was sent. An answer settles the older ones too.
   const waiting = useRef(new Map<number, number>());
@@ -67,25 +72,35 @@ export function usePoll<T>(fn: () => Promise<T>, intervalMs = 10_000): Polled<T>
     askedAt.current = steadyNow();
     waiting.current.set(seq, steadyNow());
     const settle = () => {
-      applied.current = seq;
+      applied.current = Math.max(applied.current, seq);
       for (const s of [...waiting.current.keys()]) if (s <= seq) waiting.current.delete(s);
     };
     try {
       const d = await fnRef.current();
       if (!alive.current || seq < applied.current) return;
       settle();
+      if (clearOnUnavailable) accessResult.current = seq;
       told.current = true;
       setData(d);
       setError(undefined);
       setFetchedAt(steadyNow());
       setAnsweredAt(steadyNow());
     } catch (e) {
-      if (!alive.current || seq < applied.current) return;
-      settle(); // A newer failure must also fence off older successes.
+      if (!alive.current) return;
       const err = e instanceof ApiError ? e : new ApiError(0, 'unknown', String(e));
+      const refused = clearOnUnavailable && (err.status === 403 || err.status === 404);
+      // Keep the normal completion fence. An opted-in refusal must also be applied
+      // if only a newer failure, with no later access decision, has settled.
+      if (seq < applied.current && (!refused || seq <= accessResult.current)) return;
+      settle(); // A newer failure must still fence off older successes.
       if (err.code === 'unauthenticated') {
         if (!isLocked(err)) signOut();
         else if (told.current) return;
+      }
+      if (refused) {
+        accessResult.current = seq;
+        setData(undefined);
+        setFetchedAt(undefined);
       }
       setError(err);
       if (noAnswer(err)) return setMissedAt(steadyNow());
@@ -94,7 +109,7 @@ export function usePoll<T>(fn: () => Promise<T>, intervalMs = 10_000): Polled<T>
     } finally {
       if (alive.current) setLoading(false);
     }
-  }, [signOut]);
+  }, [clearOnUnavailable, signOut]);
 
   useEffect(() => {
     alive.current = true;

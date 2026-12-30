@@ -122,7 +122,7 @@ function CalendarList({ app, onNew }: { app: BuiltinApp; onNew?: () => void }) {
   </>;
 }
 
-function useCalendarRecords(app: BuiltinApp, q: string, interval = 0) {
+function useCalendarRecords(app: BuiltinApp, q: string, interval = 0, options?: { clearOnUnavailable: boolean }) {
   const client = useBuiltinClient();
   return usePoll(async () => {
     const results: BuiltinRecord[] = [];
@@ -138,11 +138,11 @@ function useCalendarRecords(app: BuiltinApp, q: string, interval = 0) {
       }
     } while (cursor);
     return results;
-  }, interval);
+  }, interval, options);
 }
 
 export function CalendarAgenda({ app, day, nextOnly = false }: { app: BuiltinApp; day: Date; nextOnly?: boolean }) {
-  const pages = useCalendarRecords(app, '', 30_000);
+  const pages = useCalendarRecords(app, '', 30_000, { clearOnUnavailable: true });
   const locale = agendaDateLocale(useLocale());
   const start = addDays(day, 0);
   const end = addDays(day, 1);
