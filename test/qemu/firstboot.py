@@ -10,7 +10,7 @@ a NoCloud seed (label CIDATA, `onemind: {role: hub}`) is made there. Runs in the
 
   python3 -I firstboot.py --board x86_64-efi --fixtures DIR --work DIR --log serial.log [--results r.json]
 """
-import argparse, base64, collections, importlib.util, json, os, platform, re, shlex, shutil, socket, subprocess, sys, time, zlib
+import argparse, base64, collections, gzip, importlib.util, json, os, platform, re, shlex, shutil, socket, subprocess, sys, time, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.dirname(os.path.dirname(HERE))
@@ -3668,6 +3668,63 @@ def journal_clean(j):
             and of.isdigit() and int(of) >= 2 and found == of and j.get("LOGGED") == "0")
 
 
+# Evidence of a failed displayed case (CRITERIA-TWO-SCREENS.md section 6), never judged: this boot's journal, with the
+# secrets taken out in the guest, packed so that no line of it can look like an answer or a fatal sign on the console.
+JOURNAL_LIMIT = 4_000_000
+JOURNAL_SAVE = F8X_ASK + rf"""
+import base64, gzip, re, subprocess
+known = [s for s in typed_secret().split() if len(s) >= 8]
+r = subprocess.run(["journalctl", "-b", "--no-pager", "-o", "short-monotonic"], stdin=subprocess.DEVNULL, capture_output=True, timeout=90)
+text = r.stdout.decode("utf-8", "replace")
+for s in known:
+    text = text.replace(s, "[secret]")
+""" + r"""
+for form, instead in ((r"\bom_[A-Za-z0-9]+_[^\s\"']+", "[token]"), (r"(?i)\b(bearer|basic)\s+[^\s\"']+", r"\1 [token]"),
+                      (r"(?i)((?:password|passwd|passphrase|secret|token|cookie|code|key)[\"']?\s*[:=]\s*)[^\s,;]+", r"\1[hidden]"),
+                      (r"\b[0-9a-fA-F]{64}\b", "[64 hex]"), (r"\b[A-Z0-9]{4,8}(?:-[A-Z0-9]{4,8})+\b", "[code]"),
+                      (r"(?<![\w-])(?=[\w-]*[0-9])(?=[\w-]*[A-Z])(?=[\w-]*[a-z])[\w-]{32,}", "[token]")):
+    text = re.sub(form, instead, text)
+""" + f"text = text[-{JOURNAL_LIMIT}:]\n" + r"""
+print("JOURNAL-BEGIN", r.returncode)
+print(base64.encodebytes(gzip.compress(text.encode())).decode(), end="")
+print("JOURNAL-END", flush=True)
+"""
+
+
+def failed_journal(vm, work, also=None):
+    """When a case failed since the last call: save this boot's journal, and what `also` names, in the work folder. Returns
+    the file's name or None. Best effort: whatever goes wrong here is printed and changes no verdict."""
+    seen, vm.journals_to = getattr(vm, "journals_to", 0), len(RESULTS)
+    failed = [r["test"] for r in RESULTS[seen:] if r["verdict"] != "PASS"]
+    if not failed:
+        return None
+    name, watching = f"journal-{'-'.join(failed)}.txt", vm.failfast
+    secrets = [s for s in (getattr(vm, "owner_password", ""), *TOKEN.findall(vm.since(0))) if s]
+    text = "".join(f"== the {what}\n{said}\n" for what, said in (also or {}).items())
+    try:
+        vm.failfast = False   # the failure itself may be a fatal sign that is still on the console
+        if not vm.proc or vm.proc.poll() is not None:
+            raise RuntimeError("the guest is off")
+        send_file(vm, "/run/f8x-journal.py", JOURNAL_SAVE.strip() + "\n")
+        _, out = run_with_secret(vm, f"{PY} -I /run/f8x-journal.py", " ".join(secrets) or "none", 150)
+        found = re.search(r"JOURNAL-BEGIN (\d+)\s+(.*?)JOURNAL-END", out, re.S)
+        if not found:
+            raise RuntimeError("the guest gave no journal")
+        journal = gzip.decompress(base64.b64decode(re.sub(r"\s", "", found[2]), validate=True)).decode("utf-8", "replace")
+        text += f"== the journal of this boot (journalctl ended with {found[1]})\n{journal}"
+    except Exception as exc:  # noqa: BLE001
+        text += f"== no journal: {type(exc).__name__}: {exc}\n"
+    finally:
+        vm.failfast = watching
+    if any(s in text for s in secrets):
+        print(f"evidence of {', '.join(failed)}: not saved, a secret was still in it", flush=True)
+        return None
+    with open(os.path.join(work, name), "w", encoding="utf-8") as f:
+        f.write(text)
+    print(f"evidence of {', '.join(failed)}: {name}, {len(text)} characters", flush=True)
+    return name
+
+
 def f8x_type(vm, *words):
     """Type at the screen; "+secret" stands for the owner's password, which reaches the guest on standard input."""
     cmd = f"modprobe uinput; {PY} -I /run/f8x-type.py " + " ".join(shlex.quote(w) for w in words)
@@ -4029,6 +4086,7 @@ def f85(vm, work):
     except Exception as exc:  # noqa: BLE001
         record("F85", False, str(exc))
     finally:
+        failed_journal(vm, work)
         if vm.proc and vm.proc.poll() is None:
             vm.poweroff()
         if os.path.exists(aside):
@@ -4322,38 +4380,49 @@ def desktop_firstboot(vm, args, env):
         f36(vm, args.work)
     except (TimeoutError, RuntimeError) as exc:
         record("F36", False, str(exc))
+    failed_journal(vm, args.work)
     starting_probe(vm, args.work)   # section 64: evidence only, never judged
     try:
         f44(vm)
     except (TimeoutError, RuntimeError) as exc:
         record("F44", False, str(exc))
+    failed_journal(vm, args.work)
     try:
         f67(vm)
     except (TimeoutError, RuntimeError) as exc:
         record("F67", False, str(exc))
+    failed_journal(vm, args.work)
     try:
         f68(vm)
     except (TimeoutError, RuntimeError) as exc:
         record("F68", False, str(exc))
-    f90(vm, args.work)   # section 71: nobody has a password yet; F81 makes the first owner
-    f91(vm)
-    f94(vm)   # section 72: the same with the sign-in screen
-    f95(vm)
+    failed_journal(vm, args.work)
+    for case in (lambda: f90(vm, args.work),   # section 71: nobody has a password yet; F81 makes the first owner
+                 lambda: f91(vm), lambda: f94(vm), lambda: f95(vm)):   # section 72: the same with the sign-in screen
+        case()
+        failed_journal(vm, args.work)
     try:
         f87(vm)   # section 70: before F81, on the unlocked screen
     except (TimeoutError, RuntimeError) as exc:
         record("F87", False, str(exc))
+    failed_journal(vm, args.work)
     try:
         # Section 55: F81-F83 last, on the same boot (F83 ends the desktop session). The owner token is the one
         # line first boot printed on the console (the battery VM opts its serial port in, CRITERIA-BOOTLOCK.md 4).
         tokens = TOKEN.findall(vm.since(0))
         owner = f81_to_f83(vm, args.work, tokens[0] if len(tokens) == 1 else "")
+        failed_journal(vm, args.work)   # before F84 ends this boot
         f84(vm, args.work, owner)   # section 56: reboots; the desktop must start locked
+        failed_journal(vm, args.work)
         f86(vm, args.work, owner)   # section 67: the brightness keys at that lock
+        failed_journal(vm, args.work)
         f92(vm, args.work, owner)   # section 72: the sign-in program dies at that lock
+        failed_journal(vm, args.work)
         f93(vm, args.work, owner)   # section 72: a wrong password, then the owner's
+        failed_journal(vm, args.work)
         sign_in_pictures(vm, args.work, owner)   # section 72: evidence only
         f96(vm, args.work)   # section 74: last, it starts the screen again
+        failed_journal(vm, args.work)
         vm.poweroff()
         twoscreens.run(vm, args.work, owner, record, env, globals())   # one more boot of this disk, with two screens
     except (TimeoutError, RuntimeError) as exc:

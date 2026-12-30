@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """F97 and F98 (test/qemu/twoscreens.py, CRITERIA-TWO-SCREENS.md) without a guest: every way a pair of pictures must not
 count, the two judges, the VNC and QMP exchanges against small servers, and the whole run against a scripted guest."""
-import base64, contextlib, copy, hashlib, importlib.util, io, json, os, shutil, socket, struct, subprocess, sys
+import base64, contextlib, copy, gzip, hashlib, importlib.util, io, json, os, shutil, socket, struct, subprocess, sys
 import tempfile, threading, types, unittest
 from pathlib import Path
 from unittest import mock
@@ -193,7 +193,7 @@ class Judges(Case):
                        {"opened": gone}, {"opened": half}, {"opened": self.state()}):
             self.assertIn(False, self.f97(**change).values(), list(change))
 
-    FACTS = {"FAILED": "1", "LEFT": "0", "LOCKED": "0"}
+    FACTS = {"FAILED": "1", "LEFT": "0", "STILL": "0", "LOCKED": "0"}
     NOTE = ("OneMind", TS.SUMMARY, TS.BODY)
 
     def f98(self, **change):
@@ -206,7 +206,7 @@ class Judges(Case):
         self.assertEqual(set(self.f98(listed=[("thunar", "a", "b"), self.NOTE], drawn=[[0, 3]]).values()), {True})
         noticed = self.state(shots=[self.shot(SIZES[0], with_notice(SIZES[0])), self.good["open"][1]])
         for change in ({"before": self.state()}, {"before": noticed}, {"facts": {**self.FACTS, "FAILED": "0"}}, {"facts": {}},
-                       {"facts": {**self.FACTS, "LEFT": "1"}}, {"facts": {**self.FACTS, "LOCKED": "1"}}, {"listed": None}, {"listed": []},
+                       {"facts": {**self.FACTS, "LEFT": "1"}}, {"facts": {**self.FACTS, "LOCKED": "1"}}, {"facts": {**self.FACTS, "STILL": "1"}}, {"listed": None}, {"listed": []},
                        {"listed": [self.NOTE, self.NOTE]}, {"listed": [("OneMind", TS.SUMMARY, "")]}, {"listed": [("x", *self.NOTE[1:])]},
                        {"drawn": []}, {"drawn": [[0, 0]]}, {"drawn": [[1, 1]]}, {"after": self.state("open")}, {"lock": {}}):
             self.assertIn(False, self.f98(**change).values(), list(change))
@@ -294,7 +294,8 @@ class Guest:
     """The guest and QEMU of one run: `screens` is what both screens show; the answers follow it."""
     board = "x86_64-efi"
 
-    def __init__(self, parts="yes", stuck=False, broken=None, window="yes", closes="yes"):
+    def __init__(self, parts="yes", stuck=False, broken=None, window="yes", closes="yes", idle="3600", back="yes", late=None):
+        self.idle, self.back, self.late, self.asked, self.saved = idle, back, late, [], []
         self.window, self.closes, self.viewer = window, closes, mock.Mock()
         self.extra_args = ["-smbios", "x", "-device", FB.DISPLAY_DEVICE, "-qmp", "unix:/w/f36.qmp,server=on,wait=off"]
         self.had, self.parts, self.stuck, self.broken = list(self.extra_args), parts, stuck, broken
@@ -321,6 +322,18 @@ class Guest:
         return 0, ""
 
     def probe(self, _vm, script, args="", timeout=0):
+        self.asked.append(script)
+        if script.endswith(TS.IDLE_LONG + TS.IDLE_NOW):
+            assert self.screens is LOCKED, "the idle lock is set before the first picture"
+            return f"KEPT=yes\nIDLE={self.idle}\n"
+        if script.endswith(TS.IDLE_BACK):
+            return f"BACK={self.back}\n"
+        if script.endswith(TS.WINDOW_SAID):
+            return "SAID=TypeError: no converter\n" if self.window != "yes" else "SAID=WINDOW=77\n"
+        if script.endswith(TS.LOCKS):
+            if self.late == sum(s.endswith(TS.LOCKS) for s in self.asked):   # the idle lock comes on
+                self.screens = LOCKED
+            return f"LOCKS={2 if self.screens is LOCKED else 0}\n"
         if script.endswith(TS.OPEN_WINDOW):
             if self.window == "yes" and self.screens is not LOCKED:   # a lock covers a window that opens behind it
                 self.screens = OPEN
@@ -338,7 +351,7 @@ class Guest:
 
     def send(self, _):
         n = {k: {"data": v} for k, v in zip(("app-name", "summary", "body"), Judges.NOTE)}
-        self.buf += "FAILED=1\nLEFT=0\nNOTICES=" + json.dumps({"data": [[n]]}) + "\nLOCKED=0\n"
+        self.buf += "FAILED=1\nLEFT=0\nNOTICES=" + json.dumps({"data": [[n]]}) + f"\nSTILL={int(self.late == 0)}\nLOCKED=0\n"
         assert self.screens[1] is EMPTY, "the window is closed before the lock is made to fail"
         self.noticed, self.screens = True, LOCKED
 
@@ -354,10 +367,12 @@ class WholeRun(Case):
             return images
         clock = types.SimpleNamespace(now=0.0)
         fake_time = types.SimpleNamespace(time=lambda: clock.now, sleep=lambda s: setattr(clock, "now", clock.now + s))
-        harness = {**vars(FB), "run_probe": guest.probe, "f8x_type": guest.type, "send_file": lambda *_: None}
+        harness = {**vars(FB), "run_probe": guest.probe, "f8x_type": guest.type, "send_file": lambda *_: None,
+                   "failed_journal": lambda _vm, _work, also: guest.saved.append((guest.killed, also))}
         with mock.patch.multiple(TS, measure=measured, screendumps=dumps, plug_in=lambda *a: setattr(guest, "plugged", a) or guest.viewer, time=fake_time), \
                 contextlib.redirect_stdout(io.StringIO()) as said:
-            TS.run(guest, self.dir, owner, lambda t, ok, d: results.setdefault(t, []).append((ok, d)), env, harness)
+            self.details = {}
+            TS.run(guest, self.dir, owner, lambda t, ok, d: self.details.update({t: d}) or results.setdefault(t, []).append((ok, d)), env, harness)
         return {t: [ok for ok, _ in r] for t, r in results.items()}, env, said.getvalue()
 
     def test_an_image_with_both_parts(self):
@@ -384,7 +399,28 @@ class WholeRun(Case):
         self.assertEqual(self.go(Guest(stuck=True))[0], {"F97": [False], "F98": [False]})
 
     def test_an_empty_second_screen_fails(self):
-        self.assertEqual(self.go(Guest(window="no"))[0], {"F97": [False], "F98": [False]})
+        guest = Guest(window="no")
+        self.assertEqual(self.go(guest)[0], {"F97": [False], "F98": [False]})
+        self.assertIn("the harness's window did not come up: TypeError: no converter", self.details["F97"])
+        self.assertEqual(guest.saved, [(False, {"window's output": "TypeError: no converter"})])   # before the guest goes off
+
+    def test_a_lock_that_comes_up_is_named(self):
+        """At the look for F97, before F98's step, and while the notice is looked at."""
+        for late, case in ((1, "F97"), (2, "F98"), (0, "F98")):
+            results, _, _ = self.go(Guest(late=late))
+            self.assertEqual(results, {"F97": [case == "F98"], "F98": [False]}, late)
+            self.assertIn(TS.CAME_UP, self.details[case])
+
+    def test_the_idle_lock_is_kept_out_and_put_back(self):
+        guest = Guest()
+        self.go(guest)
+        self.assertEqual(sum(s.endswith(TS.IDLE_BACK) for s in guest.asked), 1)
+        self.assertEqual(self.go(Guest(idle="60"))[0], {"F97": [False], "F98": [False]})
+        self.assertEqual(self.go(Guest(back="no"))[0], {"F97": [True], "F98": [False]})
+        self.assertEqual(self.go(Guest(parts="no", back="no"))[:2], ({"F97": [True], "F98": [False]}, {}))
+        for broken in (Guest(window="no"), Guest(closes="no"), Guest(idle="60")):
+            self.go(broken)
+            self.assertTrue(any(s.endswith(TS.IDLE_BACK) for s in broken.asked))
 
     def test_a_window_that_does_not_close_fails_f98(self):
         self.assertEqual(self.go(Guest(closes="no"))[0], {"F97": [True], "F98": [False]})
@@ -398,12 +434,96 @@ class WholeRun(Case):
             self.assertEqual(guest.extra_args, guest.had)
 
 
+class IdleFiles(unittest.TestCase):
+    CONF = ("# head\ntimeout 60 '/usr/lib/onemind/onemind-display lock'\nbefore-sleep '/usr/lib/onemind/onemind-display lock'\n"
+            "timeout 60 'wlopm --off \"*\"' resume 'wlopm --on \"*\"'\n")
+
+    def test_only_the_lock_time_changes_and_comes_back(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d, saved = Path(tmp, "display"), {"settings.json": json.dumps({"blank_after_minutes": 1, "lock_after_minutes": 1}, indent=2) + "\n",
+                                              "swayidle.conf": self.CONF}
+            d.mkdir()
+            for name, text in saved.items():
+                (d / name).write_text(text)
+
+            def sh(script):
+                script = script.replace("/data/onemind/display", str(d)).replace("/run/f97-display", tmp + "/kept")
+                return subprocess.run(["bash"], input='ok() { echo "$1=$2"; }\n' + script, text=True, capture_output=True).stdout
+            self.assertEqual(sh(TS.IDLE_LONG), "KEPT=yes\n")
+            self.assertEqual((d / "swayidle.conf").read_text(), self.CONF.replace("timeout 60 '/usr", "timeout 3600 '/usr"))
+            self.assertEqual(json.loads((d / "settings.json").read_text()), {"blank_after_minutes": 1, "lock_after_minutes": 60})
+            self.assertEqual(sh(TS.IDLE_BACK), "BACK=yes\n")
+            self.assertEqual({n: (d / n).read_text() for n in saved}, saved)
+
+
+class Evidence(unittest.TestCase):
+    PASSWORD, TOKEN = "abcdefghijkmnpqrstuvwxyz", "ab" * 32
+
+    def script(self, journal):
+        """The guest's script, run here with a journalctl of our own."""
+        body = FB.JOURNAL_SAVE.split("import base64, gzip", 1)[1]
+        said, fake = io.StringIO(), types.SimpleNamespace(returncode=0, stdout=journal.encode())
+        with mock.patch.object(subprocess, "run", return_value=fake), contextlib.redirect_stdout(said):
+            exec(compile("import base64, gzip" + body, "save", "exec"), {"typed_secret": lambda: f"{self.PASSWORD} {self.TOKEN}"})
+        return said.getvalue()
+
+    def save(self, answer, verdict="FAIL", also=None):
+        with tempfile.TemporaryDirectory() as work, contextlib.redirect_stdout(io.StringIO()) as said, \
+                mock.patch.object(FB, "RESULTS", [{"test": "F84", "verdict": "PASS"}, {"test": "F97", "verdict": verdict}]), \
+                mock.patch.object(FB, "send_file"), mock.patch.object(FB, "run_with_secret", side_effect=answer) as asked:
+            vm = types.SimpleNamespace(failfast=True, owner_password=self.PASSWORD, proc=types.SimpleNamespace(poll=lambda: None),
+                                       since=lambda _: "ONEMIND OWNER TOKEN: " + self.TOKEN)
+            name = FB.failed_journal(vm, work, also)
+            again = FB.failed_journal(vm, work, also)
+            self.assertTrue(vm.failfast)
+            self.assertIsNone(again)
+            return name, "".join(p.read_text() for p in Path(work).iterdir()), said.getvalue(), asked
+
+    def test_no_password_token_or_code_is_saved(self):
+        hidden = [self.PASSWORD, self.TOKEN, "om_plg_Zz91aa", "eyJhbGciOi", "ABCD-EFGH-1234", "Aa1" * 12, "hunter22", "cd" * 32]
+        journal = (f"typed {hidden[0]}\nowner {hidden[1]}\nplugin {hidden[2]}\nAuthorization: Bearer {hidden[3]}\nenter {hidden[4]}\n"
+                   f"session {hidden[5]}\npassword={hidden[6]}\ndigest {hidden[7]}\n[ 12.5] box labwc[7]: Traceback (most recent call last):\n")
+        name, text, _, asked = self.save(lambda *_: (0, self.script(journal)), also={"window's output": "TypeError"})
+        self.assertEqual(name, "journal-F97.txt")
+        for secret in hidden:
+            self.assertNotIn(secret, text)
+        self.assertIn("labwc[7]: Traceback", text)
+        self.assertIn("TypeError", text)
+        self.assertNotIn(self.PASSWORD, asked.call_args[0][1])       # it goes in on standard input
+        self.assertNotIn("Traceback", self.script(journal))          # nothing on the console looks like a fatal sign
+
+    def test_a_secret_that_is_left_is_never_written(self):
+        name, text, said, _ = self.save(lambda *_: (0, ""), also={"window's output": self.PASSWORD})
+        self.assertEqual((name, text), (None, ""))
+        self.assertIn("not saved", said)
+
+    def test_a_guest_without_an_answer_leaves_a_note(self):
+        name, text, _, _ = self.save(TimeoutError("no prompt"))
+        self.assertIn("no journal: TimeoutError", text)
+        self.assertEqual(self.save(None, verdict="PASS")[:2], (None, ""))
+
+    def test_every_displayed_case_is_followed_by_it(self):
+        import inspect
+        src = inspect.getsource(FB.desktop_firstboot)
+        for case in ("f36", "f44", "f67", "f68", "f87", "f81_to_f83", "f84", "f86", "f92", "f93", "f96"):
+            after = src[src.index(f" {case}(vm"):]
+            self.assertLess(after.index("failed_journal(vm, args.work)"), min(after.find("poweroff"), 700), case)
+        self.assertIn("failed_journal(vm, work)", inspect.getsource(FB.f85))
+
+
 class Wiring(unittest.TestCase):
     def test_the_guests_scripts_parse(self):
         compile(TS.LOOK, "look", "exec")
         compile(TS.SHOW, "show", "exec")
-        for script in (TS.OPEN_WINDOW, TS.CLOSE_WINDOW, TS.F98_HAS, TS.F98_STEP):
+        compile(FB.JOURNAL_SAVE, "journal", "exec")
+        for script in (TS.IDLE_LONG, TS.IDLE_NOW, TS.IDLE_BACK, TS.LOCKS, TS.WINDOW_SAID, TS.OPEN_WINDOW, TS.CLOSE_WINDOW, TS.F98_HAS, TS.F98_STEP):
             self.assertEqual(subprocess.run(["bash", "-n"], input=(FB.SCREEN_ENV + script).encode()).returncode, 0)
+
+    def test_the_window_needs_no_cairo(self):
+        self.assertNotIn("cr.", TS.SHOW)
+        self.assertNotIn('"draw"', TS.SHOW)
+        for colour in TS.WINDOW:
+            self.assertIn(str(colour), TS.SHOW)
 
     def test_the_step_always_ends_with_the_ordinary_lock(self):
         step = TS.F98_STEP
