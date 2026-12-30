@@ -26,6 +26,8 @@ from .errors import FilesError
 MAX_INPUT = 128 * 1024 * 1024      # must match ONEMIND_MEDIA_MAX_BYTES in onemind-media-run
 MAX_JSON = 1024 * 1024
 MAX_THUMB = 4 * 1024 * 1024
+SMALL_COPY_MAX_INPUT = 16 * 1024 * 1024
+SMALL_COPY_EDGE = 1280
 TIMEOUT_S = 40.0
 THUMB_MIN, THUMB_MAX = 64, 2048
 CHUNK = 1024 * 1024
@@ -163,6 +165,7 @@ class MediaTools:
                 except OSError:
                     pass
                 total = 0
+                reset = False
                 try:
                     while block := s.recv(CHUNK):
                         total += len(block)
@@ -172,9 +175,14 @@ class MediaTools:
                 except TimeoutError:
                     raise MediaUnavailable("the media sandbox took too long") from None
                 except ConnectionResetError:
-                    pass
+                    reset = True
             out.seek(0)
-            if out.read(3) != b"OK\n":
+            status = out.read(3)
+            if header == "smaller-copy" and (not status or reset):
+                if status == b"ERR" and total == 4 and out.read(1) == b"\n":
+                    raise MediaRefused("this file could not be read as media")
+                raise MediaUnavailable("the image service closed before completing its response")
+            if status != b"OK\n":
                 raise MediaRefused("this file could not be read as media")
             rest = tempfile.TemporaryFile()
             while block := out.read(CHUNK):
@@ -194,6 +202,14 @@ class MediaTools:
         jpeg = self._bytes(f"thumb {px}", fd, size, MAX_THUMB)
         if not jpeg.startswith(b"\xff\xd8\xff"):
             raise MediaRefused("the thumbnail was not a JPEG")
+        return jpeg
+
+    def smaller_copy(self, fd: int, size: int) -> bytes:
+        if not 0 < size <= SMALL_COPY_MAX_INPUT:
+            raise MediaRefused("this image exceeds the copy size limit")
+        jpeg = self._bytes("smaller-copy", fd, size, MAX_THUMB)
+        if not (jpeg.startswith(b"\xff\xd8\xff") and jpeg.endswith(b"\xff\xd9")):
+            raise MediaRefused("the copy was not a complete JPEG")
         return jpeg
 
     def exif(self, fd: int, size: int) -> dict:
