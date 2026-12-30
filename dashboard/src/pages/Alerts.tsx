@@ -8,6 +8,7 @@ import { Link, useSearchParams } from 'react-router';
 import { Button, Card, PageHeader, StatusPill, useToast, type Tone } from '@onemind/ui';
 import type { AlertInfo, Severity } from '../api/wiring';
 import { useHub } from '../data/hub';
+import { notificationHubAvailable, useNotificationScope } from '../data/notificationPrivacy';
 import { t } from '../i18n';
 import { usePoll } from '../lib/hooks';
 import { formatAgo, secondsSince } from '../lib/time';
@@ -16,6 +17,7 @@ import { useShell } from '../shell/Shell';
 import { useSignedIn } from '../session';
 import { Load, useRun } from './parts';
 import { AlertDetail, Toggle } from './OwnerPanels';
+import { NotificationRecovery } from '../shell/bar/NotificationRecovery';
 
 const TONE: Record<Severity, Tone> = { info: 'info', warning: 'warn', critical: 'bad' };
 
@@ -23,10 +25,11 @@ export function Alerts() {
   const { api } = useSignedIn();
   const shell = useShell();
   const hub = useHub();
+  const scope = useNotificationScope(notificationHubAvailable(hub));
   const run = useRun();
   const toast = useToast();
   const summary = usePoll(() => api.monitoring(), 30_000);
-  const alerts = usePoll(() => api.alerts('open'), 15_000);
+  const alerts = usePoll(() => api.alerts('open', scope ?? undefined), 15_000, scope);
   const [params] = useSearchParams();
   const highlight = params.get('highlight');
   const selected = alerts.data?.find(alert => alert.id === highlight)?.id;
@@ -41,9 +44,9 @@ export function Alerts() {
   const fix = (a: AlertInfo) =>
     void run(async () => {
       await api.askToFix(a.id);
-      toast.show({ tone: 'info', title: t('alerts.fix.sent'), body: a.fix?.label ?? a.title });
+      if (!scope?.aborted) toast.show({ tone: 'info', title: t('alerts.fix.sent') });
       hub.reloadAll();
-    }, t('alerts.fix', { title: a.title }));
+    }, 'Could not request the alert fix');
 
   return (
     <div className="dash-stack">
@@ -61,7 +64,7 @@ export function Alerts() {
         )}
       </Load>
       {highlight && alerts.data && !selected && <p role="status">{t('alerts.noLongerOpen')}</p>}
-      <Load res={alerts} what="Loading alerts">
+      {scope ? <Load res={alerts} what="Loading alerts">
         {(rows) =>
           rows.length === 0 ? (
             <p className="om-hint">{t('alerts.none')}</p>
@@ -79,7 +82,7 @@ export function Alerts() {
                     {api.alertById && <Toggle label={`details of ${a.title}`}><AlertDetail api={api} id={a.id} /></Toggle>}
                     <div className="dash-actions">
                       {a.state === 'open' && canAck && (
-                        <Button size="sm" variant="secondary" aria-label={t('alerts.ack', { title: a.title })} onClick={() => void run(async () => { await api.ackAlert(a.id); await alerts.reload(); }, t('alerts.ack', { title: a.title }))}>
+                          <Button size="sm" variant="secondary" aria-label={t('alerts.ack', { title: a.title })} onClick={() => void run(async () => { await api.ackAlert(a.id); await alerts.reload(); }, 'Could not acknowledge the alert')}>
                           Acknowledge
                         </Button>
                       )}
@@ -89,7 +92,7 @@ export function Alerts() {
                         </Button>
                       )}
                       {canResolve && (
-                        <Button size="sm" variant="ghost" aria-label={t('alerts.resolve', { title: a.title })} onClick={() => void run(async () => { await api.resolveAlert(a.id); await alerts.reload(); }, t('alerts.resolve', { title: a.title }))}>
+                        <Button size="sm" variant="ghost" aria-label={t('alerts.resolve', { title: a.title })} onClick={() => void run(async () => { await api.resolveAlert(a.id); await alerts.reload(); }, 'Could not resolve the alert')}>
                           Resolve
                         </Button>
                       )}
@@ -101,7 +104,7 @@ export function Alerts() {
             </ul>
           )
         }
-      </Load>
+      </Load> : <NotificationRecovery onRetry={hub.reloadAll} />}
     </div>
   );
 }

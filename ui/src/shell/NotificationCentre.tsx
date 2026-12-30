@@ -157,6 +157,8 @@ export function NotificationCentre({
 }
 
 export interface NotificationBellProps extends NotificationCentreProps {
+  /** Content-free recovery when the host cannot verify private previews. */
+  unavailable?: ReactNode;
   /** Start open (screenshots, deep links). */
   defaultOpen?: boolean;
   /** A labelled trigger when the host already counts the items needing attention. */
@@ -164,14 +166,14 @@ export interface NotificationBellProps extends NotificationCentreProps {
 }
 
 /** Top-bar bell with an unread badge; opens the centre as a popover (sheet on phones). */
-export function NotificationBell({ defaultOpen = false, trigger, ...centre }: NotificationBellProps) {
+export function NotificationBell({ defaultOpen = false, trigger, unavailable, ...centre }: NotificationBellProps) {
   const [open, setOpen] = useState(defaultOpen);
   const btn = useRef<HTMLButtonElement>(null);
   const pop = useRef<HTMLDivElement>(null);
   const popId = useId();
   // A waiting request already has its own badge on Approvals (dock, tab bar, nav). The bell counts the rest,
   // so one pending approval is never shown as two badges side by side. The list inside still shows it.
-  const others = centre.items.filter((n) => n.kind !== 'approval_waiting');
+  const others = unavailable ? [] : centre.items.filter((n) => n.kind !== 'approval_waiting');
   const unread = unreadCount(others);
   const urgent = others.some(needsYou);
 
@@ -207,7 +209,7 @@ export function NotificationBell({ defaultOpen = false, trigger, ...centre }: No
         className={cx('oms-bell', open && 'oms-bell-open', trigger && 'oms-bell-text')}
         aria-expanded={open}
         aria-controls={popId}
-        aria-label={trigger?.label ?? (unread ? `Notifications, ${unread} unread` : 'Notifications')}
+        aria-label={unavailable ? 'Notifications, critical alert status unavailable' : trigger?.label ?? (unread ? `Notifications, ${unread} unread` : 'Notifications')}
         onClick={() => setOpen((v) => !v)}
       >
         {trigger?.content ?? <ShellIcon name="bell" size={20} />}
@@ -218,7 +220,7 @@ export function NotificationBell({ defaultOpen = false, trigger, ...centre }: No
         )}
       </button>
       <div ref={pop} id={popId} className="oms-pop" hidden={!open}>
-        {open && <NotificationCentre {...centre} />}
+        {open && (unavailable ?? <NotificationCentre {...centre} />)}
       </div>
     </div>
   );

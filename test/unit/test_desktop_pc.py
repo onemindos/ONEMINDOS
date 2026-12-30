@@ -603,6 +603,38 @@ class EverydayApps(unittest.TestCase):
         for path in sorted(lists):
             self.assertFalse((wanted | left_out) & set(names(path)), path)
 
+    def test_mako_activation_keeps_the_desktop_notification_policy(self):
+        command = "/usr/bin/mako --config /etc/xdg/mako/onemind.conf"
+        startup = (LAYER / "etc/xdg/onemind-labwc/autostart").read_text().splitlines()
+        activation = (LAYER / "usr/share/onemind/desktop/mako-activation.dbus").read_text().splitlines()
+        build = (ROOT / "os/boards/x86_64-efi/post-install.sh").read_text()
+        unit = (LAYER / "usr/lib/systemd/user/mako.service.d/20-onemind-privacy.conf").read_text().splitlines()
+        self.assertIn(command + " &", startup)
+        self.assertIn("Name=org.freedesktop.Notifications", activation)
+        self.assertIn("Exec=" + command, activation)
+        self.assertIn("install -Dm644 /usr/share/onemind/desktop/mako-activation.dbus "
+                      "/usr/local/share/dbus-1/services/fr.emersion.mako.service", build.splitlines())
+        self.assertIn("ExecStart=" + command, unit)
+
+        policy = (LAYER / "etc/xdg/mako/onemind.conf").read_text()
+        defaults, criteria = policy.split("[]\n", 1)
+        for rule in ("format=OneMind", "actions=0", "icons=0", "history=0", "ignore-timeout=1", "default-timeout=1"):
+            self.assertIn(rule, defaults.splitlines())
+        self.assertTrue(criteria.startswith("invisible=1\n"))
+        critical, *fixed = criteria.strip().split("\n\n")[1:]
+        match, *rules = (line for line in critical.splitlines() if not line.startswith("#"))
+        self.assertEqual(match, '[app-name="thunar" urgency=critical !expiring !actionable]')
+        self.assertEqual(set(rules), {
+            r"format=Device operation in progress\nDo not disconnect media until the operation finishes.",
+            "invisible=0", "ignore-timeout=0", "default-timeout=0", "on-button-right=none", "on-touch=none",
+        })
+        self.assertIn("sort=-priority", defaults.splitlines())
+        restored = [block.splitlines()[0] for block in fixed]
+        self.assertEqual(len(restored), 2)
+        for match in restored:
+            self.assertIn('app-name="OneMind" app-icon="" category="" desktop-entry="" !actionable', match)
+            self.assertIn('body="', match)
+
     def test_the_desktop_uses_one_typeface_and_the_terminal_its_own(self):
         xdg = LAYER / "etc/xdg"
         css = (xdg / "waybar/onemind.css").read_text()

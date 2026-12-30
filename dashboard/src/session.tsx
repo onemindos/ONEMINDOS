@@ -317,14 +317,17 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
   /** Ask the hub who is signed in here, and open their OneMind: on opening the page, and when another tab signed in. */
   const ask = useCallback(async () => {
     const epoch = ++authEpoch.current;
-    if (!sessionRef.current) setWaiting('asking');
+    window.clearTimeout(screenWait.current);
+    screenWait.current = undefined;
+    setWaiting('asking');
     let unlocked = false;
     for (let wait = 1000; ; wait = Math.min(LONGEST_WAIT_MS, wait * 2)) {
+      const cookie = csrfToken();
       const { api } = build('', deps);
       try {
-        const csrf = csrfToken();
         const me = await api.me();
         if (epoch !== authEpoch.current) return;
+        if (cookie !== csrfToken()) continue;
         const p = principalFromMe(me.principal);
         if (unlocked) writeLastUse(Date.now()); // somebody just gave a password at the box's screen
         const personId = p?.kind === 'person' ? p.id : undefined;
@@ -339,7 +342,7 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
           const leaseLimit = waybarSignOut ? readIdleLock(personId, p?.role === 'owner', true) : idle;
           const arrival = await confirmDesktopArrival(readOnlyIdle ? leaseLimit : undefined);
           if (epoch !== authEpoch.current) return;
-          if (waybarSignOut && csrf !== csrfToken()) continue; // a lease for the new cookie cannot authorize the previous person
+          if (cookie !== csrfToken()) continue;
           if (freshDesktop.current && arrival.fresh) writeLastUse(Date.now());
           freshDesktop.current = false;
           nativeIdleUntil = arrival.idleUntil;
@@ -421,14 +424,22 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
       if (reason === 'session_locked') return closeUnseen(true, s.account);
       if (screenWait.current !== undefined) return;
       setWaiting('screen_locked');
+      const epoch = authEpoch.current;
       const look = () => {
-        s.api.me().then(() => {
-          if (sessionRef.current !== s) return;
+        const cookie = csrfToken();
+        const { api } = build('', deps);
+        api.me().then((me) => {
+          if (sessionRef.current !== s || epoch !== authEpoch.current) return;
+          if (cookie !== csrfToken()) {
+            screenWait.current = window.setTimeout(look, SCREEN_CHECK_MS);
+            return;
+          }
           screenWait.current = undefined;
           writeLastUse(Date.now()); // the unlock was a use
-          setWaiting(null);
+          if (me.principal.id === s.person) setWaiting(null);
+          else show(buildBrowser(api, me, deps.mock));
         }, (e: unknown) => {
-          if (sessionRef.current !== s) return;
+          if (sessionRef.current !== s || epoch !== authEpoch.current) return;
           const err = e instanceof ApiError ? e : undefined;
           if (err?.status === 401 && !err.reason) close({ state: 'out', at: Date.now(), told: true });
           else screenWait.current = window.setTimeout(look, SCREEN_CHECK_MS);
@@ -445,7 +456,7 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
       window.clearTimeout(screenWait.current);
       screenWait.current = undefined;
     };
-  }, [ask, close, closeUnseen, deps, first]);
+  }, [ask, close, closeUnseen, deps, first, show]);
 
   // ---- ending a sign-in --------------------------------------------------------------------------------------------
   const endToken = useCallback((summary: LockSummary | null) => {
