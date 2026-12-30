@@ -320,11 +320,31 @@ def test_app_health_correlation_requires_unambiguous_runtime_placement(
         for n, host in enumerate(hosts)
     ]
     mon(mclient).tick()
+    health = mclient.get("/v1/apps/uptime-kuma", headers=OWNER).json()["health"]
+    assert health.get("observed_node_id") == ("n1" if hosts == ("beelink",) and waiting else expected)
+    assert health["checked_at"] == iso(clock.now)
     a = alerts(mclient)["app:uptime-kuma:health"]
     assert a["subject"].get("node_id") == expected
     items = mclient.get("/v1/notifications", headers=OWNER).json()
     warning = next(item for item in items if item["alert_id"] == a["id"])
     assert warning["group_key"] == (f"node:{expected}:offline" if expected else None)
+
+
+def test_live_app_health_drops_prior_ready_placement_when_pods_are_unobservable(mclient, clock):
+    install(mclient, clock)
+    beat(mclient)
+    kube = mon(mclient).kube
+    namespace = "app-uptime-kuma"
+    kube.pods_by_ns[namespace] = [{**pod("web-1"), "spec": {"nodeName": "beelink"}}]
+    mon(mclient).tick()
+    path = "/v1/apps/uptime-kuma"
+    assert mclient.get(path, headers=OWNER).json()["health"]["observed_node_id"] == "n1"
+    kube.pods_by_ns[namespace] = None
+    clock.advance(30)
+    health = mclient.get(path, headers=OWNER).json()["health"]
+    assert health["state"] == "unknown"
+    assert "observed_node_id" not in health
+    assert health["checked_at"] == iso(clock.now)
 
 
 def test_crashloop_backoff_is_unhealthy_at_once(mclient, clock):

@@ -3180,6 +3180,13 @@
             "title": "Nodes",
             "type": "array"
           },
+          "targeted_lifecycle": {
+            "const": "unsupported",
+            "default": "unsupported",
+            "description": "Placement is an install recommendation. The lifecycle provider cannot bind start or stop to a single machine.",
+            "title": "Targeted Lifecycle",
+            "type": "string"
+          },
           "verdict": {
             "description": "here | elsewhere | nowhere | unknown (no node has reported)",
             "title": "Verdict",

@@ -12,7 +12,7 @@ import {
   KeyIcon, LayoutIcon, ListChecksIcon, LockKeyIcon, MagnifyingGlassIcon, MapTrifoldIcon, MonitorPlayIcon, NotePencilIcon, PlugsIcon,
   PulseIcon, PuzzlePieceIcon, RobotIcon, SealCheckIcon, ShareNetworkIcon, ShieldCheckIcon, ShieldStarIcon, SlidersIcon,
   SparkleIcon, SquaresFourIcon, StopCircleIcon, StorefrontIcon, TerminalWindowIcon, TextAaIcon, ToolboxIcon, TrashIcon,
-  TranslateIcon, UserCirclePlusIcon, UsersThreeIcon, VaultIcon, VideoCameraIcon, WifiHighIcon, WrenchIcon, RadioIcon,
+  ToggleLeftIcon, TranslateIcon, UserCirclePlusIcon, UsersThreeIcon, VaultIcon, VideoCameraIcon, WifiHighIcon, WrenchIcon, RadioIcon,
   type Icon,
 } from '@phosphor-icons/react';
 
@@ -43,7 +43,7 @@ export const SETTINGS_GLYPHS = {
   permissions: KeyIcon, 'activity-monitor': CpuIcon, devices: DevicesIcon, network: WifiHighIcon, storage: DatabaseIcon,
   time: ClockIcon, recovery: FirstAidKitIcon, care: HeartbeatIcon, backups: ArchiveIcon, updates: ArrowCircleUpIcon,
   notifications: BellIcon, automation: FlowArrowIcon, apps: SquaresFourIcon, about: InfoIcon,
-  'file-sharing': ShareNetworkIcon, 'plugin-keys': PuzzlePieceIcon,
+  'file-sharing': ShareNetworkIcon, 'plugin-keys': PuzzlePieceIcon, 'optional-features': ToggleLeftIcon,
 } as const satisfies Record<string, Icon>;
 
 export const DEFAULT_GLYPH: Icon = GlobeIcon;
