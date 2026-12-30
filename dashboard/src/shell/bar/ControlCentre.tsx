@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // The switches a person uses every day, in one panel: tiles and sliders, no list of links.
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useOptionalCustomize } from '@onemind/ui';
 import { useBoxScreen } from '../boxScreen';
 import { MODE_LABELS, useHubMode } from '../modes/hubMode';
@@ -11,7 +11,7 @@ import { useShell } from '../Shell';
 import { BarItem, useBar } from './barItem';
 import { NOT_CONNECTED, useControl } from './controls';
 import { Choice, Group, LevelRow, Row, Tile } from './parts';
-import { NETWORK, type useNetwork } from './StatusItems';
+import { NETWORK, NetworkPanel, type useNetwork } from './StatusItems';
 
 export interface ControlCentreProps {
   boxName: string;
@@ -22,21 +22,39 @@ export interface ControlCentreProps {
   onConsoleView?: () => void;
 }
 
-export function ControlCentre({ network, ...props }: ControlCentreProps & { network: ReturnType<typeof useNetwork> }) {
+type Props = ControlCentreProps & { network: ReturnType<typeof useNetwork> };
+
+export function ControlCentre({ network, ...props }: Props) {
   const [modes, setModes] = useState(false);
+  const { show } = useBar();
   return <>
     <BarItem id="controls" title="Control centre" label="Control centre" icon="settings" width="panel">
-      {({ run }) => <Panel {...props} link={network.link} run={run} onModes={() => run(() => setModes(true))} />}
+      {({ run }) => <Panel {...props} link={network.link} run={run} onNetwork={() => show('network')}
+        onModes={() => run(() => setModes(true))} />}
     </BarItem>
     {modes && <ModeControls close={() => setModes(false)} />}
   </>;
 }
 
-function Panel({ boxName, viewChoice, onViewChoice, onSearch, onAsk, onConsoleView, link, run, onModes }: ControlCentreProps & {
-  link: keyof typeof NETWORK; run: (action: () => void) => void; onModes: () => void;
+export function DetachedControlCentre({ network, ...props }: Props) {
+  const [modes, setModes] = useState(false);
+  const [networkOpen, setNetworkOpen] = useState(false);
+  const content = useRef<HTMLDivElement>(null);
+  useEffect(() => { content.current?.querySelector('button')?.focus(); }, [networkOpen]);
+  return <div ref={content}>
+    {networkOpen ? <>
+      <Row icon="menu" onClick={() => setNetworkOpen(false)}>Back to Control centre</Row>
+      <NetworkPanel boxName={props.boxName} network={network} />
+    </> : <Panel {...props} link={network.link} run={action => action()}
+      onNetwork={() => setNetworkOpen(true)} onModes={() => setModes(true)} />}
+    {modes && <ModeControls close={() => setModes(false)} />}
+  </div>;
+}
+
+function Panel({ boxName, viewChoice, onViewChoice, onSearch, onAsk, onConsoleView, link, run, onModes, onNetwork }: ControlCentreProps & {
+  link: keyof typeof NETWORK; run: (action: () => void) => void; onModes: () => void; onNetwork: () => void;
 }) {
   const { role, view } = useShell();
-  const { show } = useBar();
   const here = useBoxScreen();
   const theme = useOptionalCustomize();
   const mode = useHubMode()?.mode;
@@ -46,7 +64,7 @@ function Panel({ boxName, viewChoice, onViewChoice, onSearch, onAsk, onConsoleVi
   const pro = typeof role === 'string' && PRO_ROLES.has(role);
   return <>
     <div className="bar-tiles" role="group" aria-label="Switches">
-      <Tile icon={NETWORK[link].icon} name="Network" state={NETWORK[link].word} onClick={() => show('network')} />
+      <Tile icon={NETWORK[link].icon} name="Network" state={NETWORK[link].word} onClick={onNetwork} />
       <Tile icon="bluetooth" name="Bluetooth" state={bluetooth?.state ?? NOT_CONNECTED} on={bluetooth?.on ?? false} off={!bluetooth || bluetooth.busy} onClick={() => bluetooth?.set(!bluetooth.on)} />
       <Tile icon="bell" name="Do not disturb" state={quiet?.state ?? NOT_CONNECTED} on={quiet?.on ?? false} off={!quiet || quiet.busy} onClick={() => quiet?.set(!quiet.on)} />
       <Tile icon="gauge" name={mode ? `Mode: ${MODE_LABELS[mode]}` : 'Mode'} state={mode ? MODE_HINTS[mode] : 'Not known yet'} onClick={onModes} />

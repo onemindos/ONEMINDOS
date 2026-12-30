@@ -620,13 +620,15 @@ def register(app: FastAPI, gw: Gateway) -> None:
             rows = rows[:n]
             nxt = encode_cursor(rows[-1].created_at, rows[-1].id)
             response.headers["Link"] = f'</v1/notifications?limit={n}&cursor={nxt}>; rel="next"'
+        response.headers["Cache-Control"] = "no-store"
         return [notification_json(r) for r in rows]
 
     @app.get("/v1/notifications/summary", operation_id="notifications.summary", tags=[TAG],
              response_model=NotificationSummary, responses=error_responses(401, 403))
-    def summary(p: Principal = Depends(principal)):
+    def summary(response: Response, p: Principal = Depends(principal)):
         """One call for a badge: every client reads it again on a notification.* stream event."""
         _person(p)
+        response.headers["Cache-Control"] = "no-store"
         return repo.unread_summary(p.id)
 
     # A read is private: these events reach only the reader's own streams (routers/events.py), so
@@ -641,11 +643,12 @@ def register(app: FastAPI, gw: Gateway) -> None:
         return {"marked": marked}
 
     @app.get("/v1/notifications/{notification_id}", operation_id="notifications.get", tags=[TAG], responses=error_responses(401, 403, 404))
-    def get_notification(notification_id: str, p: Principal = Depends(principal)):
+    def get_notification(notification_id: str, response: Response, p: Principal = Depends(principal)):
         _person(p)
         row = repo.get_notification(notification_id)
         if row is None or row.person_id != p.id:
             raise ApiError(404, "not_found", "no such notification")
+        response.headers["Cache-Control"] = "no-store"
         return notification_json(row)
 
     @app.post("/v1/notifications/{notification_id}/read", operation_id="notifications.read", tags=[TAG], responses=error_responses(401, 403, 404))

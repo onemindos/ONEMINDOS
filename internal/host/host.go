@@ -330,15 +330,16 @@ type Service struct {
 	SMB     SMBManager     // file sharing (smb.go); nil: not on this box
 	Flatpak FlatpakManager // Flathub desktop apps (flatpak.go); nil: not on this box
 	SSH     SSHManager     // the owner's SSH keys and switch (ssh.go); nil: not on this box
-	Net     NetManager     // wired network changes with rollback (netset.go); nil: not on this box
-	Units   Units          // service-restart; nil: refused
-	Update  OSSettings     // os-update-settings; nil: refused
-	Zones   Zones          // set-timezone; nil: refused
-	Names   Hostnamer      // set-hostname; nil: refused
-	Media   Media          // storage housekeeping and eject (housekeeping.go); nil: not on this box
-	Keymap  Keymap         // set-keymap; nil: refused
-	BootID  string         // /proc/sys/kernel/random/boot_id
-	Delay   time.Duration  // before the box goes down, so the gateway records "accepted" first
+	WiFi    WiFiManager
+	Net     NetManager    // wired network changes with rollback (netset.go); nil: not on this box
+	Units   Units         // service-restart; nil: refused
+	Update  OSSettings    // os-update-settings; nil: refused
+	Zones   Zones         // set-timezone; nil: refused
+	Names   Hostnamer     // set-hostname; nil: refused
+	Media   Media         // storage housekeeping and eject (housekeeping.go); nil: not on this box
+	Keymap  Keymap        // set-keymap; nil: refused
+	BootID  string        // /proc/sys/kernel/random/boot_id
+	Delay   time.Duration // before the box goes down, so the gateway records "accepted" first
 	Now     func() time.Time
 	Log     *slog.Logger
 

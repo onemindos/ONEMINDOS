@@ -3,6 +3,7 @@
 
 from contextlib import contextmanager
 import fcntl
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -13,6 +14,7 @@ import subprocess
 import sys
 import time
 from urllib.parse import urlsplit
+from uuid import UUID
 
 
 NONCE = re.compile(r"[0-9a-f]{32}")
@@ -34,6 +36,8 @@ DASHBOARD_WINDOWS = (
 DASHBOARD_TITLES = ("OneMind", "OneMind is starting", "Opening OneMind")
 UNIT = ["/usr/bin/systemctl", "--user"]
 DISCONNECT = ["/usr/bin/python3", "-I", "/usr/lib/onemind/onemind_desktop_lifecycle.py", "--disconnect-files"]
+RECOVERED = Path("/run/onemind-desktop-recovered")
+BOOT_ID_PATH = Path("/proc/sys/kernel/random/boot_id")
 PROGRAM_UNIT = re.compile(r"onemind-(?:program-(?:[a-z0-9:.-]+-)?|flatpak-)[0-9a-f]{16}\.service")
 
 
@@ -133,7 +137,7 @@ def cleanup_for_switch(env: dict[str, str]) -> bool:
             if marker(done) == nonce:
                 return True
             if marker(directory / SCOPE) != nonce:
-                if not cleanup_managed_work(directory, env):
+                if not recovered_seat(nonce) and not cleanup_managed_work(directory, env):
                     return False
                 # The accepted nonce is also the next slice generation. If
                 # interrupted here, retry records completion without teardown.
@@ -144,23 +148,115 @@ def cleanup_for_switch(env: dict[str, str]) -> bool:
         return False
 
 
-def cleanup_managed_work(directory, env, run=subprocess.run):
-    generation = marker(directory / SCOPE)
-    if generation is not None:
-        scope = f"onemind-seat-{generation}.slice"
+def thunar_cgroup(env, run, root):
+    """Resolve the screen user manager's own Thunar group, even after a failed unit lost its group metadata."""
+    def show(*args):
+        result = run([*UNIT, "show", *args], env=env, timeout=1, check=False, capture_output=True, text=True)
+        if result.returncode:
+            raise OSError("user manager state is unavailable")
+        return result.stdout
 
-        def inactive():
-            state = run([*UNIT, "show", "--property=ActiveState", "--value", scope],
-                        env=env, timeout=1, check=False, capture_output=True)
-            return state.returncode == 0 and state.stdout.strip() == b"inactive"
+    manager = Path(show("--property=ControlGroup", "--value").strip())
+    if (not manager.is_absolute() or ".." in manager.parts
+            or manager.name != f"user@{os.getuid()}.service"):
+        raise ValueError("unexpected screen user manager cgroup")
+    parent = root / manager.relative_to("/")
+    group = parent / "app.slice/thunar.service"
+    expected = "/" + str(group.relative_to(root))
+    properties = dict(line.split("=", 1) for line in show(
+        "--property=KillMode,Slice,ControlGroup", "thunar.service",
+    ).splitlines())
+    if (properties.get("KillMode") != "control-group" or properties.get("Slice") != "app.slice"
+            or properties.get("ControlGroup") not in ("", expected)):
+        raise ValueError("unexpected Thunar unit configuration")
+    return group, parent
 
-        was_inactive = inactive()
-        stopped = run([*UNIT, "stop", scope], env=env, timeout=4, check=False, capture_output=True)
-        # Stop even an inactive slice to cancel pending manager work. After a
-        # new boot with no saved scope, there is no old slice to stop.
-        if (stopped.returncode and not was_inactive) or not inactive():
+
+def cgroup_empty(group, parent):
+    # Verify the delegated hierarchy is readable before interpreting a missing unit directory.
+    (parent / "cgroup.events").read_text(encoding="ascii")
+    try:
+        group.stat()
+    except FileNotFoundError:
+        return True
+    events = (group / "cgroup.events").read_text(encoding="ascii").splitlines()
+    return [line for line in events if line.startswith("populated ")] == ["populated 0"]
+
+
+def recovery_fingerprint(nonce):
+    boot = UUID(BOOT_ID_PATH.read_text(encoding="ascii").strip())
+    if boot.int == 0:
+        raise ValueError("empty boot identity")
+    return hashlib.sha256(f"{boot.hex}:{nonce}".encode("ascii")).hexdigest()
+
+
+def recovered_seat(nonce, path=RECOVERED):
+    """Only the existing root recovery service can acknowledge a verified account drain."""
+    try:
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+            info = os.fstat(stream.fileno())
+            return (stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022
+                    and stream.read(65) == recovery_fingerprint(nonce).encode("ascii"))
+    except (OSError, ValueError):
+        return False
+
+
+def desktop_quiescent(parent, generation, env, run):
+    # No Flatpak launch admission gate covers the office export. Even an empty snapshot
+    # is insufficient while an installed app can still activate on this user manager.
+    try:
+        apps = run(["/usr/bin/flatpak", "list", "--app", "--columns=application"], env=env, timeout=1,
+                   check=False, capture_output=True)
+    except FileNotFoundError:
+        pass  # Still look for residual scopes from a previous launch.
+    else:
+        if apps.returncode or apps.stdout.strip() or apps.stderr.strip():
             return False
-    return run(DISCONNECT, env=env, timeout=4, check=False, capture_output=True).returncode == 0
+    if generation is not None:
+        scope = parent / "onemind.slice/onemind-seat.slice" / f"onemind-seat-{generation}.slice"
+        if not cgroup_empty(scope, parent):
+            return False
+    app_slice = parent / "app.slice"
+    try:
+        for scope in app_slice.iterdir():
+            if scope.match("app-flatpak-*.scope") and not cgroup_empty(scope, parent):
+                return False
+    except FileNotFoundError:
+        if app_slice.exists():
+            return False
+    jobs = run([*UNIT, "list-jobs", "--no-legend", "--no-pager"], env=env, timeout=1,
+               check=False, capture_output=True)
+    return jobs.returncode == 0 and not jobs.stdout.strip()
+
+
+def cleanup_managed_work(directory, env, run=subprocess.run, cgroups=Path("/sys/fs/cgroup")):
+    generation = marker(directory / SCOPE)
+    # Debian's FileManager D-Bus activation can own Thunar outside the managed seat slice.
+    units = [f"onemind-seat-{generation}.slice"] if generation is not None else []
+    units.append("thunar.service")
+
+    def stopped_states():
+        state = run([*UNIT, "show", "--property=ActiveState", "--value", *units],
+                    env=env, timeout=1, check=False, capture_output=True)
+        values = state.stdout.split()
+        return (state.returncode == 0 and len(values) == len(units)
+                and values[:-1] == [b"inactive"] * (len(units) - 1)
+                and values[-1] in (b"inactive", b"failed"))
+
+    try:
+        group, parent = thunar_cgroup(env, run, cgroups)
+        was_empty = stopped_states() and cgroup_empty(group, parent)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    stopped = run([*UNIT, "stop", *units], env=env, timeout=4, check=False, capture_output=True)
+    # Even an inactive unit can have an activation job waiting to run.
+    try:
+        if (stopped.returncode and not was_empty) or not stopped_states() or not cgroup_empty(group, parent):
+            return False
+        return (run(DISCONNECT, env=env, timeout=4, check=False, capture_output=True).returncode == 0
+                and desktop_quiescent(parent, generation, env, run) and cgroup_empty(group, parent))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
 
 
 CLOSING_TIMEOUT = 20
@@ -222,7 +318,8 @@ class SeatEnd:
             if self.restart_requested == nonce and marker(directory / "desktop-restart-in-flight") == nonce:
                 return  # The prior compositor has committed to the supervised restart.
             deadline = closing_deadline(directory, nonce, self.now())
-            if (self.now() >= deadline and self.restart is not None and self.restart_requested != nonce
+            drained = recovered_seat(nonce)
+            if (not drained and self.now() >= deadline and self.restart is not None and self.restart_requested != nonce
                     and (state == "switching" or marker(receipt) != nonce)):
                 if self.restart(state, nonce):
                     self.restart_requested = nonce
@@ -232,7 +329,7 @@ class SeatEnd:
             with seat_operation(self.env):
                 if marker(receipt) != nonce:
                     if marker(directory / SCOPE) != nonce:
-                        if not cleanup(directory, self.env):
+                        if not drained and not cleanup(directory, self.env):
                             return
                         write_marker(directory / SCOPE, nonce)
                     # Publish durable idempotence before the keeper can consume
@@ -289,10 +386,15 @@ def disconnect_files():
 
 def restart_screen(run=subprocess.run, now=time.monotonic, sleep=time.sleep,
                    runfile=Path("/run/greetd.run"),
-                   events=Path("/sys/fs/cgroup/user.slice/user-965.slice/cgroup.events")):
+                   events=Path("/sys/fs/cgroup/user.slice/user-965.slice/cgroup.events"),
+                   request=Path("/data/onemind/kiosk/restart"), receipt=RECOVERED):
     """The existing root screen apply unit restarts only after Debian drained the seat account."""
     systemctl = "/usr/bin/systemctl"
     loginctl = "/usr/bin/loginctl"
+    try:
+        nonce = marker(request)
+    except (OSError, ValueError):
+        nonce = None
     if run([systemctl, "stop", "greetd.service"], check=False).returncode:
         return 1
 
@@ -328,6 +430,13 @@ def restart_screen(run=subprocess.run, now=time.monotonic, sleep=time.sleep,
     if not drained:
         tell_logind("kill-user", "--signal=SIGKILL")
         drained = wait_empty()
+    if drained:
+        if nonce is not None:
+            try:
+                write_marker(receipt, recovery_fingerprint(nonce))
+                receipt.chmod(0o644)
+            except (OSError, ValueError):
+                drained = False
     if drained:
         runfile.unlink(missing_ok=True)
     else:

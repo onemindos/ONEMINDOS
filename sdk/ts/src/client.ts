@@ -379,6 +379,15 @@ export class OneMind {
   };
 
   readonly network = {
+    wifi: (scan = false) => this.call<components["schemas"]["WiFiView"]>({
+      method: "GET", path: scan ? "/v1/network/wifi?scan=true" : "/v1/network/wifi",
+    }),
+    joinWifi: (body: components["schemas"]["WiFiJoin"]) =>
+      this.call<Action>({ method: "POST", path: "/v1/network/wifi/join", body, redirect: "error" }),
+    keepWifi: (actionId: string) => this.call<components["schemas"]["WiFiChange"]>({
+      method: "POST", path: "/v1/network/wifi/keep", body: { action_id: actionId, verified_reachable: true },
+    }),
+
     view: () => this.call<NetworkView>({ method: "GET", path: "/v1/network" }),
     /** network.check (I26): ten probes from the box to `target` (default 1.1.1.1); `ok` false carries a plain `message`. */
     check: (target?: string) => this.call<MtrReport>({ method: "POST", path: "/v1/network/check", body: target ? { target } : {} }),

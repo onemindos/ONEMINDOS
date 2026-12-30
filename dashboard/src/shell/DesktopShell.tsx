@@ -34,7 +34,8 @@ import { useSpacesDesktop } from './spacesDesktop';
 import { DiscProvider } from './disc/DiscProvider';
 import { Ambient } from './ambient/Ambient';
 import { ambientEnabled } from './ambient/ambientRules';
-import { askSeatBeforeSignOut, inKiosk } from './lock/state';
+import { csrfToken } from '../lib/browserSession';
+import { askSeatBeforeSignOut, inKiosk, isWaybarSignOut, onManagedDesktop } from './lock/state';
 import { RunBar, type WaitingRequest } from './RunBar';
 import { FleetCountsView, NeedsYouChip, type FleetCounts } from './StatusStrip';
 import { overlayOpen } from './overlay';
@@ -223,7 +224,7 @@ function PersonMenu({ person, displayName, demo, onConsoleView, onSignOut, onLoc
 export function DesktopShell(props: DesktopShellProps) {
   // Only the Spaces desktop shows what the box's own screen has, so only it asks.
   const content = <DesktopShellContent {...props} />;
-  const live = props.menuBar && !props.demo;
+  const live = !props.demo && (props.menuBar || inKiosk());
   return <SpacesController><WindowNamesProvider><BarProvider>
     {live ? <NeedsYouProvider><BoxScreenProvider>{content}</BoxScreenProvider></NeedsYouProvider> : content}
   </BarProvider></WindowNamesProvider></SpacesController>;
@@ -246,27 +247,38 @@ function DesktopShellContent(props: DesktopShellProps) {
   // behind it. The demo has no box that keeps a person's Home, so there Home stays the desktop.
   const nav = useMemo(() => demo ? screens : screens.map(item => item.id === 'home' ? { ...item, href: '/home' } : item), [demo, screens]);
   const box = useBoxScreen();
+  const hasNativeBar = !demo && (onManagedDesktop() || (inKiosk() && !!box?.programs.length));
+  const [nativeMenuOpen, setNativeMenuOpen] = useState(false);
+  const nativeMenuTrigger = useRef<HTMLButtonElement>(null);
   const atBox = Boolean(box);
   const readProgramCount = useScreenProgramCount();
   const [signOutCount, setSignOutCount] = useState<number | 'unknown' | null>(null);
   const askingToSignOut = useRef(false);
+  const waybarSignOutCsrf = useRef<string | undefined>(undefined);
   const active = useRef(false);
   useEffect(() => {
     active.current = true;
     return () => { active.current = false; };
   }, []);
-  const askToSignOut = async () => {
+  const askToSignOut = async (alwaysConfirm = false) => {
     if (askingToSignOut.current) return;
+    const csrf = alwaysConfirm ? csrfToken() : undefined;
+    if (csrf === '') return;
+    waybarSignOutCsrf.current = csrf;
     askingToSignOut.current = true;
     if (!atBox) {
       onSignOut();
       return;
     }
     // Asked together, so the sign-out that needs no question is not later for it.
-    const seat = askSeatBeforeSignOut();
+    const seat = alwaysConfirm ? undefined : askSeatBeforeSignOut();
     const count = await readProgramCount();
+    if (csrf !== undefined && csrfToken() !== csrf) {
+      askingToSignOut.current = false;
+      return;
+    }
     // Only a clear 0 leaves without a question: no answer may be a program with unsaved work.
-    if (count === 0) {
+    if (count === 0 && !alwaysConfirm) {
       await seat;
       onSignOut(); // also when this page has gone meanwhile: the person asked for it
     } else if (active.current) setSignOutCount(count ?? 'unknown');
@@ -275,8 +287,12 @@ function DesktopShellContent(props: DesktopShellProps) {
    *  gone and `askingToSignOut` stays set, so a second press while this waits does nothing. */
   const confirmSignOut = async () => {
     setSignOutCount(null);
-    await askSeatBeforeSignOut();
-    onSignOut();
+    const csrf = waybarSignOutCsrf.current;
+    if (csrf === undefined || csrfToken() === csrf) {
+      await askSeatBeforeSignOut();
+      if (csrf === undefined || csrfToken() === csrf) return onSignOut();
+    }
+    askingToSignOut.current = false;
   };
   const cancelSignOut = () => {
     askingToSignOut.current = false;
@@ -347,7 +363,7 @@ function DesktopShellContent(props: DesktopShellProps) {
     void navigate('/');
   }
   const consoleView = wm.narrow ? onConsoleView : undefined;
-  const account = <PersonMenu person={person} displayName={displayName} demo={demo} onConsoleView={consoleView} onSignOut={askToSignOut} onLock={onLock} usageHref={nav.some((n) => n.id === 'usage') ? '/usage' : undefined} />;
+  const account = <PersonMenu person={person} displayName={displayName} demo={demo} onConsoleView={consoleView} onSignOut={() => void askToSignOut()} onLock={onLock} usageHref={nav.some((n) => n.id === 'usage') ? '/usage' : undefined} />;
 
   // The window starts under the menu bar, which can wrap on phones: track its height.
   useEffect(() => {
@@ -375,7 +391,7 @@ function DesktopShellContent(props: DesktopShellProps) {
 
   useEffect(() => {
     if (openParam !== 'sign-out' || !atBox) return;
-    askToSignOut();
+    void askToSignOut(isWaybarSignOut(location.pathname, location.search));
     const next = new URLSearchParams(location.search);
     next.delete('open');
     navigate({ pathname: location.pathname, search: [...next].length ? `?${next}` : '' }, { replace: true });
@@ -403,6 +419,42 @@ function DesktopShellContent(props: DesktopShellProps) {
     ]).flat() as [string, () => void][]),
   });
 
+  const previewMenu = props.menuBar && (
+    <PreviewMenuBar nativeMenu={hasNativeBar}
+      workspace={wm.workspace}
+      onSwitchWorkspace={wm.switchWorkspace}
+      {...props.menuBar}
+      boxName={boxName}
+      now={now}
+      timeZone={timeZone}
+      person={{ initial: avatarInitial(displayName, person?.id), id: person?.id, name: displayName, role: person?.role }}
+      recent={recent}
+      onShowDesktop={showing.length ? showDesktop : undefined}
+      onConsoleView={consoleView}
+      onLock={onLock}
+      onSwitchPerson={props.onSwitchPerson}
+      onSignOut={() => void askToSignOut()}
+      demo={demo}
+      canStop={props.canStop}
+      onSearch={onSearch}
+      onAsk={() => props.onOpen?.('/ask')}
+      spaceSlot={setMenuSlot}
+      front={front ? {
+        id: front.id,
+        path: front.path,
+        title: identify(front.path).title,
+        maximised: front.maximised,
+        workspace: front.ws,
+        onSend: wm.narrow ? undefined : n => wm.sendWindow(front.id, n),
+        onSnap: wm.narrow || wm.tiles[front.id] ? undefined : rect => wm.update(snap(wm.windows, front.id, rect)),
+        onMakePanel: makePanel(front.id),
+        onMinimise: () => wm.dismiss(front.id, true),
+        onMaximise: wm.narrow ? undefined : () => wm.update(toggleMax(wm.windows, front.id)),
+        onClose: () => closeWindow(front.id),
+      } : undefined}
+    />
+  );
+
   return (
     <DiscProvider enabled={spacesOn || ambientEnabled(inKiosk())}>
     <div ref={rootRef} className={atHome ? 'dsk dsk-at-home' : 'dsk dsk-in-window'}>
@@ -420,42 +472,26 @@ function DesktopShellContent(props: DesktopShellProps) {
       </a>
       <EdgeSwipes onCommand={gesture} />
       <div ref={barRef} className="dsk-stop-header">
-      <header className={props.menuBar ? 'dsk-bar dsk-preview-bar' : 'dsk-bar'}>
-        {props.menuBar ? (
-          <PreviewMenuBar
-            workspace={wm.workspace}
-            onSwitchWorkspace={wm.switchWorkspace}
-            {...props.menuBar}
-            boxName={boxName}
-            now={now}
-            timeZone={timeZone}
-            person={{ initial: avatarInitial(displayName, person?.id), id: person?.id, name: displayName, role: person?.role }}
-            recent={recent}
-            onShowDesktop={showing.length ? showDesktop : undefined}
-            onConsoleView={consoleView}
-            onLock={onLock}
-            onSwitchPerson={props.onSwitchPerson}
-            onSignOut={askToSignOut}
-            demo={demo}
-            canStop={props.canStop}
-            onSearch={onSearch}
-            onAsk={() => props.onOpen?.('/ask')}
-            spaceSlot={setMenuSlot}
-            front={front ? {
-              id: front.id,
-              path: front.path,
-              title: identify(front.path).title,
-              maximised: front.maximised,
-              workspace: front.ws,
-              onSend: wm.narrow ? undefined : n => wm.sendWindow(front.id, n),
-              onSnap: wm.narrow || wm.tiles[front.id] ? undefined : rect => wm.update(snap(wm.windows, front.id, rect)),
-              onMakePanel: makePanel(front.id),
-              onMinimise: () => wm.dismiss(front.id, true),
-              onMaximise: wm.narrow ? undefined : () => wm.update(toggleMax(wm.windows, front.id)),
-              onClose: () => closeWindow(front.id),
-            } : undefined}
-          />
-        ) : <>
+      {hasNativeBar && (previewMenu || bell) && (
+        <div className="dsk-native-menu" onKeyDown={event => {
+          if (event.key !== 'Escape' || event.defaultPrevented || !nativeMenuOpen
+              || !event.currentTarget.contains(event.target as Node)) return;
+          event.preventDefault();
+          setNativeMenuOpen(false);
+          nativeMenuTrigger.current?.focus();
+        }}>
+          <Button ref={nativeMenuTrigger} size="sm" aria-expanded={nativeMenuOpen} aria-controls="native-desktop-menu"
+            onClick={() => setNativeMenuOpen(open => !open)}>Desktop menu</Button>
+          <div id="native-desktop-menu" className="dsk-native-menu-items" hidden={!nativeMenuOpen}>
+            {previewMenu || bell}
+            <Button size="sm" variant="ghost" onClick={onSearch}>Search</Button>
+            {spacesOn && <Button size="sm" variant="ghost" onClick={() => props.onOpen?.('/ask')}>Ask</Button>}
+            {!previewMenu && onLock && <Button size="sm" variant="ghost" onClick={onLock}>Lock screen</Button>}
+          </div>
+        </div>
+      )}
+      <header hidden={hasNativeBar} className={props.menuBar ? 'dsk-bar dsk-preview-bar' : 'dsk-bar'}>
+        {hasNativeBar ? null : previewMenu || <>
         <a href="/" className="dsk-brand" aria-label={`${boxName}: desktop`}>
           <BrandMark size={22} />
           <span className="dsk-box">{boxName}</span>

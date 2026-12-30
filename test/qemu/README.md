@@ -8,6 +8,7 @@ The QEMU harnesses boot the real image and check it against pre-registered crite
 |---|---|---|
 | `run-tests.py` | CRITERIA.md (T1-T11), then CRITERIA-DATAFAIL.md (TD1-TD3, data disk failure; when `UPTO` is T5 or later); with the same condition CRITERIA-NAS.md (TN0-TN2, SMB and NFS client loopback mounts, `nasmount.py`) right after T1 | `make battery` |
 | `firstboot.py` | CRITERIA-FIRSTBOOT.md (F0-F4) | `make firstboot` |
+| `twoscreens.py` | CRITERIA-TWO-SCREENS.md (F97 the lock on two screens, F98 a lock that fails once says so) | `make firstboot FDESKTOP=1` (called by `firstboot.py`, last) |
 | `powercut.py` | CRITERIA-FIRSTBOOT.md §21, §22 and §25 (F26-F28 and F33, power cut in the first minute, corrupt k3s state repaired, agent certificates repaired alone, k3s held while the owner decides, owner-approved reset) | `make powercut` |
 | `firewall.py` | CRITERIA-FIREWALL.md (FW1-FW4, port scan from a second VM) | `make firewall` |
 | `bootlock.py` | CRITERIA-BOOTLOCK.md (B1-B6, GRUB menu lock) | `make bootlock` |
@@ -55,3 +56,15 @@ turn up in the same look, the kernel's own times for the two decide, and a tie c
 
 The image is not changed: QEMU hands systemd the recorder's unit when the virtual machine is started, and the unit does
 nothing until F84 puts the recorder on the data disk. The whole recording is in F84's line in `results.json` (`RECORD`).
+
+### How F97 watches two screens
+
+QEMU gives the box one display card with two sockets. Only the first has a monitor when QEMU runs without a window, so the
+test plugs the second one in, over a VNC server that listens on a file in the work folder and never on the network. After
+that `twoscreens.py` asks QEMU for a picture of each socket by name. A picture alone proves little: it can be old, or show
+the other screen. So the box also draws its own small copy of each screen, and the two must match before a picture counts.
+The two screens have different sizes, so one can never stand in for the other.
+
+The desktop has no wallpaper, so an open second screen with nothing on it is simply black, and black is also what a broken
+picture looks like. That is why the test puts a window of its own, half orange and half blue, on the second screen after the
+sign-in: only when that window can be seen does the second screen count as open.

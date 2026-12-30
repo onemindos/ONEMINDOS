@@ -19,6 +19,7 @@ import { Load, TextField, useRun } from './parts';
 import { TopicDeliverySettings } from './TopicDeliverySettings';
 import { ChannelEdit, NotificationDetail, NotificationSources, NotificationTest } from './NotificationExtras';
 import { useGateway } from '../lib/gateway';
+import { notificationHubAvailable, useNotificationScope } from '../data/notificationPrivacy';
 
 const TONE: Record<Severity, Tone> = { info: 'info', warning: 'warn', critical: 'bad' };
 const KINDS = [
@@ -38,8 +39,9 @@ export function Inbox({ preferences = false }: { preferences?: boolean }) {
   const { api, person, mock, token } = useSignedIn();
   const sdk = useGateway(token);
   const hub = useHub();
+  const scope = useNotificationScope(notificationHubAvailable(hub));
   const run = useRun();
-  const inbox = usePoll(() => api.notifications({ limit: 100 }), 30_000);
+  const inbox = usePoll(() => api.notifications({ limit: 100, signal: scope ?? undefined }), 30_000, scope);
   const channels = usePoll(() => api.channels(), 0);
   const [adding, setAdding] = useState(false);
   const [kind, setKind] = useState<string>('unifiedpush');
@@ -50,7 +52,7 @@ export function Inbox({ preferences = false }: { preferences?: boolean }) {
   const [cap, setCap] = useState('20');
   const [mail, setMail] = useState({ host: '', from: '', to: '', username: '' });
   const [editing, setEditing] = useState<ChannelInfo>();
-  const [detail, setDetail] = useState<string>();
+  const [detail, setDetail] = useState<{ id: string; scope: AbortSignal }>();
   const [tested, setTested] = useState<{ label: string; result: ChannelTestResult } | null>(null);
   const urlOk = /^https?:\/\/[^\s/@]+(\/\S*)?$/.test(url.trim());
   const sms = kind === 'sms';
@@ -97,9 +99,12 @@ export function Inbox({ preferences = false }: { preferences?: boolean }) {
 
   return (
     <div className="dash-stack">
-      <PageHeader title={t('inbox.title')} lede={t('inbox.lede')} actions={<Button size="sm" variant="secondary" onClick={() => void run(async () => { await api.markAllRead(); await inbox.reload(); }, t('inbox.readAll'))}>{t('inbox.readAll')}</Button>} />
+      <PageHeader title={t('inbox.title')} lede={t('inbox.lede')} actions={scope && inbox.data && <Button size="sm" variant="secondary" onClick={() => void run(async () => { await api.markAllRead(); await inbox.reload(); }, t('inbox.readAll'))}>{t('inbox.readAll')}</Button>} />
+      {preferences && <Card title={t('inbox.privacy.title')}>
+        <p className="om-hint">{t('inbox.privacy.hint')}</p>
+      </Card>}
       {preferences && !mock && <TopicDeliverySettings key={person} channels={channels.data ?? []} />}
-      <Load res={inbox} what="Loading notifications">
+      {scope ? <Load res={inbox} what="Loading notifications">
         {(rows) =>
           rows.length === 0 ? (
             <p className="om-hint">{t('inbox.none')}</p>
@@ -116,7 +121,7 @@ export function Inbox({ preferences = false }: { preferences?: boolean }) {
                       </p>
                       <div className="dash-actions">
                         {to && <Link to={to}>Open</Link>}
-                        {!mock && <Button size="sm" variant="ghost" aria-label={`Details: ${n.title}`} onClick={() => setDetail(n.id)}>Details</Button>}
+                        {!mock && <Button size="sm" variant="ghost" aria-label={`Details: ${n.title}`} onClick={() => setDetail({ id: n.id, scope })}>Details</Button>}
                         {(n.actions ?? []).filter((a) => a.kind === 'revoke' && a.policy_id).map((a) => revoked[a.policy_id!]
                           ? <span key={a.id} role="status">{t('inbox.ruleRevoked')}</span>
                           : <Button key={a.id} size="sm" variant="secondary" aria-label={`${a.label}: ${n.title}`} onClick={() => revoke(a.policy_id!)}>{a.label}</Button>)}
@@ -133,7 +138,7 @@ export function Inbox({ preferences = false }: { preferences?: boolean }) {
             </ul>
           )
         }
-      </Load>
+      </Load> : <p role="status" className="om-hint">{t('inbox.privacy.refresh')}</p>}
       {preferences && !mock && <NotificationTest token={token} />}
       {preferences && !mock && <NotificationSources token={token} />}
       {preferences && <Card title={t('inbox.mail.title')} aside={
@@ -174,7 +179,7 @@ export function Inbox({ preferences = false }: { preferences?: boolean }) {
           </p>
         )}
       </Card>
-      {!mock && <NotificationDetail token={token} id={detail} onClose={() => setDetail(undefined)} />}
+      {!mock && scope && detail?.scope === scope && inbox.data && <NotificationDetail token={token} id={detail.id} onClose={() => setDetail(undefined)} />}
       {!mock && editing && <ChannelEdit key={editing.id} token={token} channel={editing} onClose={() => setEditing(undefined)} onSaved={() => void channels.reload()} />}
       <Dialog open={adding} onClose={() => setAdding(false)} title={t('inbox.channels.add')} actions={<><Button variant="ghost" onClick={() => setAdding(false)}>{t('common.cancel')}</Button><Button variant="primary" onClick={add} disabled={!canAdd}>{t('common.save')}</Button></>}>
         <form className="dash-form" onSubmit={add}>

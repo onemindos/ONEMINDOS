@@ -706,6 +706,7 @@ HUMAN_ONLY: dict[str, str] = {
     "GET /v1/system/time": CONSOLE,  # P-04: the hub's zone and clock sync state, owner only
     "GET /v1/system/hardware-keys": CONSOLE,  # I27: the TPM's PCR 7, security keys and NVMe sanitize support; owner only, read only
     "POST /v1/network/check": CONSOLE,  # I26: ten probes from the box to a target; owner only, audited, changes nothing
+    "GET /v1/network/wifi": CONSOLE,  # Nearby networks are visible only to owners.
     "GET /v1/network/firewall": CONSOLE,  # P-09: the live host firewall explained, owner only, read only
     "GET /v1/fabric/events": CONSOLE,  # N3 (#620): the NATS system account's sign-ins and refusals, audit:read
     "POST /v1/bridges/{bridge_id}/resume": WRITE,
@@ -743,6 +744,8 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/network/firewall/allow": WRITE,
     "POST /v1/network/firewall/allow/{rule_id}/confirm": WRITE,
     "DELETE /v1/network/firewall/allow/{rule_id}": WRITE,
+    "POST /v1/network/wifi/join": WRITE,
+    "POST /v1/network/wifi/keep": WRITE,
     "PUT /v1/network/{iface}": WRITE,
     "POST /v1/network/{iface}/confirm": WRITE,
     # ---- data commons (#615): the commons is itself the grant-checked door; grants are the owner's oversight

@@ -25,6 +25,7 @@ from pathlib import Path
 HUB = ("127.0.0.1", 8080)
 PEOPLE, UNLOCK = "/v1/auth/screen/people", "/v1/auth/screen/unlock"
 HANDOFF = "/v1/auth/screen/handoff"
+LOCK_REQUEST = "/data/onemind/display/lock-request"    # the hub's request for this lock; its id goes back with the password
 NAME = "onemind-sign-in"        # this process's name (15 characters, the kernel's limit); onemind_display.py looks for it
 UNLOCKED, DENIED, NO_DISPLAY, BROKEN = 10, 3, 4, 5   # exit codes
 MARK = "/usr/share/onemind/sign-in/mark.svg"
@@ -127,11 +128,20 @@ def people(ask=ask):
     return ("people", []) if status == 404 else ("starting", None)     # 404: no names for this screen; "Someone else" works
 
 
+def lock_request():
+    """The id of the lock request that is there now, as the hub wrote it (screenlock.py), for the body of a password. The
+    hub takes away only that request; one that comes later gets its own lock. The id opens nothing."""
+    words = _word(LOCK_REQUEST).split("\n")
+    kind, _, number = words[1].partition(" ") if len(words) == 2 else ("", "", "")
+    known = kind in ("setup", "owner") and len(number) == 32 and set(number) <= set("0123456789abcdef")
+    return {"lock_request": number} if known else {}
+
+
 def sign_in(password, person=None, name=None, ask=ask):
     """One try: ("open" | "wrong" | "owner" | "wait" | "busy" | "starting", seconds or None). Never sent twice. "wrong" only
     when the hub said so; an answer this program does not know is not the person's mistake."""
     who = {"person_id": person} if person is not None else {"username": name}
-    status, doc, after = ask("POST", UNLOCK, {"password": password, **who})
+    status, doc, after = ask("POST", UNLOCK, {"password": password, **who, **lock_request()})
     if status == 200:
         return "open", None
     if status == 429:
@@ -184,7 +194,8 @@ def desktop_sign_in(password, person, name, channel, confirmed, ask=ask):
     started = seconds_now()
     status, doc, after = ask("POST", f"{HANDOFF}/unlock",
                              {"password": password, **who, "resume_profile": resumed,
-                              "next_profile": profile, "replace_person_id": confirmed, "completed_end": complete})
+                              "next_profile": profile, "replace_person_id": confirmed, "completed_end": complete,
+                              **lock_request()})
     if status == 409 and doc.get("reason") == "screen_switch_confirmation":
         _, prior, _ = ask("GET", f"{HANDOFF}/state")
         return "switch", (prior.get("person_id"), prior.get("person"))
@@ -585,7 +596,7 @@ def run(ready):
                 self.door.say("Closing the previous desktop. Try again in a moment.", "bad")
             elif kind == "restart_required":
                 self.door.checking = False
-                self.door.say("Restart this computer to finish closing the previous desktop.", "bad")
+                self.door.say("The previous desktop could not be verified closed. Reboot the box to retry recovery.", "bad")
             elif self.door.answered(answer):
                 state["prior_end"] = value
                 unlock()

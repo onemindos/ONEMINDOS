@@ -35,6 +35,7 @@ login_start="app-$(systemd-escape xdg-user-dirs)@autostart.service"   # the name
 systemctl --global mask "$login_start"
 test "$(readlink "/etc/systemd/user/$login_start")" = /dev/null
 # The desktop's everyday apps and their wiring (CRITERIA-FIRSTBOOT.md F44 checks the same on a booted box).
+install -Dm644 /usr/share/onemind/desktop/mako-activation.dbus /usr/local/share/dbus-1/services/fr.emersion.mako.service
 test -x /usr/bin/thunar && test -x /usr/bin/foot && test -x /usr/libexec/xdg-desktop-portal-gtk
 test -x /usr/libexec/gvfsd-dav && test -x /usr/bin/systemd-run && test -x /usr/lib/onemind/onemind-shell
 /usr/bin/foot --check-config --config=/etc/xdg/onemind-foot/foot.ini

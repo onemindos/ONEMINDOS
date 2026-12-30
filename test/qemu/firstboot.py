@@ -29,6 +29,9 @@ _spec.loader.exec_module(recoveryconsole)  # RC1, CRITERIA-RECOVERY.md
 _spec = importlib.util.spec_from_file_location("screen_browser", os.path.join(HERE, "screen_browser.py"))
 screen_browser = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(screen_browser)   # the box screen's browser, for F36, F44 (g) and F96 (section 74)
+_spec = importlib.util.spec_from_file_location("twoscreens", os.path.join(HERE, "twoscreens.py"))
+twoscreens = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(twoscreens)       # F97 and F98, CRITERIA-TWO-SCREENS.md
 
 PY = "/usr/lib/onemind/gateway/venv/bin/python3"
 GW = "http://127.0.0.1:8080"
@@ -2834,7 +2837,7 @@ def f44(vm):
     record("F44", all(checks.values()), f"checks={checks} facts={got}" + (f" after_a_slow_start={look}" if look else ""))
 
 
-# F68 (CRITERIA-FIRSTBOOT.md section 49): the desktop bar is decluttered, its icons are on the image and its launchers
+# F68 (CRITERIA-FIRSTBOOT.md sections 49 and 75): the desktop bar is decluttered, its icons are on the image and its launchers
 # run packaged tools. Runs right after F44 on the same boot; reads only.
 F68_PROBE = r"""
 python3 - <<'PY'
@@ -2846,8 +2849,9 @@ mods = []
 for key in ("modules-left", "modules-center", "modules-right"):
     for m in bar[key]:
         mods += bar[m]["modules"] if m.startswith("group/") else [m]
-want = ["image#dashboard", "wlr/taskbar", "image#apps", "image#files", "image#terminal", "image#browser", "network", "image#alerts", "clock", "image#session"]
-print("A=" + ("ok" if mods == want and not {"battery", "wireplumber", "custom/local"} & set(mods) else "bad"))
+want = ["image#dashboard", "wlr/taskbar", "image#apps", "image#files", "image#terminal", "image#browser", "network", "image#alerts", "custom/controls", "custom/stop", "custom/lock", "clock", "image#session"]
+print("A=" + ("ok" if mods == want and bar.get("layer") == "top" and bar.get("exclusive") is True
+             and not {"battery", "wireplumber", "custom/local"} & set(mods) else "bad"))
 images = [bar[m] for m in mods if m.startswith("image#")]
 icons = Path("/usr/share/onemind/icons")
 good = True
@@ -2863,8 +2867,13 @@ for m in images:
 lic = (icons / "LICENSE").read_text() if (icons / "LICENSE").exists() else ""
 print("B=" + ("ok" if good and "MIT License" in lic and "Phosphor" in lic else "bad"))
 cmds = [m["on-click"].split()[0] for m in images]
+launcher = "/usr/lib/onemind/onemind-desktop"
+panels = all(bar[f"custom/{target}"]["on-click"].split() == [launcher, "panel", target]
+             for target in ("controls", "stop"))
+seat = (bar["custom/lock"]["on-click"].split() == [launcher, "lock"]
+        and bar["image#session"]["on-click"].split() == [launcher, "open", "sign-out"])
 entry = re.search(r"(?m)^Exec=(\S+)", Path("/usr/local/share/applications/onemind-dashboard.desktop").read_text())
-print("C=" + ("ok" if all(os.access(c, os.X_OK) for c in cmds) and entry and os.access(entry.group(1), os.X_OK) else "bad"))
+print("C=" + ("ok" if panels and seat and all(os.access(c, os.X_OK) for c in [*cmds, launcher]) and entry and os.access(entry.group(1), os.X_OK) else "bad"))
 PY
 s=$SECONDS; until pgrep -u onemind-kiosk -f '/usr/bin/waybar -c /etc/xdg/waybar/onemind.conf' >/dev/null || [ $((SECONDS - s)) -ge 30 ]; do sleep 1; done
 pgrep -u onemind-kiosk -f '/usr/bin/waybar -c /etc/xdg/waybar/onemind.conf' >/dev/null && echo D=ok || echo D=bad
@@ -3114,6 +3123,21 @@ fi
 rm -f "$g"
 """
 
+F81_NATIVE_LOCK = SCREEN_ENV + r"""
+wait_for sign_in 30
+ok SIGNIN "$(sign_in | wc -l)"
+"""
+
+F81_NATIVE_SEAT = SCREEN_ENV + r"""
+live_owner() {
+  as_screen curl -fsS --max-time 2 http://127.0.0.1:8080/v1/auth/screen/handoff/state | \
+    """ + PY + r""" -I -c 'import json, sys; s = json.load(sys.stdin); sys.exit(not (
+        s.get("state") == "live" and s.get("owner") is True and s.get("launch_generation")))' 2>/dev/null
+}
+wait_for live_owner 30
+if live_owner; then ok LIVE yes; else ok LIVE no; fi
+"""
+
 F81_OPEN = SCREEN_ENV + r"""
 ok A "$(pgrep -u $u -f 'onemind_display.py session' | wc -l)"
 # Section 63: as the bar's terminal button does: onemind-desktop terminal with the bar's own environment (it starts
@@ -3341,13 +3365,16 @@ def compositor_share(vm, work=None, name=None):
         return "none"
 
 
+def f81_owner_ready(pre):
+    return (pre.get("options") == 200 and pre.get("challenge") is True and pre.get("screen") == 200
+            and pre.get("six_digits") is True and pre.get("setup") == 201 and pre.get("token") is True
+            and pre.get("kit") == 200 and pre.get("finish") == 204)
+
+
 def f81_judge(pre, opened, locked, before, after):
     """F81's checks (a pure function: test/unit tests it). before: f8x_shot's answer; after: locked_state's."""
-    precondition = (pre.get("options") == 200 and pre.get("challenge") is True and pre.get("screen") == 200
-                    and pre.get("six_digits") is True and pre.get("setup") == 201 and pre.get("token") is True
-                    and pre.get("kit") == 200 and pre.get("finish") == 204)
     foot = opened.get("FOOT", "")
-    return precondition, {
+    return f81_owner_ready(pre), {
         "a_session_loop": opened.get("A") == "1",
         "b_window_open_unlocked": foot.isdigit() and opened.get("FOOTLATER") == foot and opened.get("LOCKS") == "0",
         "c_screen_shows_it": shows_no_lock(before) and not before[1],
@@ -3397,6 +3424,18 @@ def f81_to_f83(vm, work, token):
         _, out = run_with_secret(vm, f"{PY} -I /run/f81-owner.py; rm -f /run/f81-owner.py", password, 90)
         found = re.findall(r"^F81PRE (\{.*\})\s*$", out, re.M)
         pre = json.loads(found[-1]) if found else {}
+        owner = f81_owner_ready(pre)
+        if not owner:
+            raise RuntimeError(f"first owner was not enrolled: {pre}")
+        run_probe(vm, F81_NATIVE_LOCK, timeout=45)
+        time.sleep(3)  # allow the compositor's screenshot to catch up with the lock event
+        if not is_locked(locked_state(vm, work, "f81-after-enrollment")):
+            raise RuntimeError("the compositor did not lock after recovery kit confirmation")
+        send_file(vm, "/run/f8x-type.py", F8X_TYPE.strip() + "\n")
+        f8x_type(vm, "+secret", "+enter")
+        native = probe_facts(run_probe(vm, F81_NATIVE_SEAT, timeout=45), ("LIVE",))
+        if native.get("LIVE") != "yes":
+            raise RuntimeError("sign-in at the native lock did not establish an owner seat")
         out_open = run_probe(vm, F81_OPEN, timeout=120)
         opened = probe_facts(out_open, ("A", "FOOT", "FOOTLATER", "LOCKS", "LW", "GWSINCE", "LAUNCH", "LANGSESSION",
                                         "FOOTCG"))
@@ -3409,7 +3448,6 @@ def f81_to_f83(vm, work, token):
         shots["after"] = locked_state(vm, work, "f81-locked")
         compositor["after"] = compositor_share(vm, work, "f81-locked")
         ok_pre, checks = f81_judge(pre, opened, locked, shots.get("before"), shots.get("after"))
-        owner = ok_pre
         detail = (f"checks={checks} precondition={pre} facts={opened} {locked} shots={shots} settled={settled} "
                   f"compositor={compositor}" + (f" terminal_evidence={terminal}" if terminal else ""))
         record("F81", ok_pre and all(checks.values()),
@@ -4494,6 +4532,7 @@ def desktop_firstboot(vm, args, env):
         sign_in_pictures(vm, args.work, owner)   # section 72: evidence only
         f96(vm, args.work)   # section 74: last, it starts the screen again
         vm.poweroff()
+        twoscreens.run(vm, args.work, owner, record, env, globals())   # one more boot of this disk, with two screens
     except (TimeoutError, RuntimeError) as exc:
         record("F83", False, str(exc))
     finally:

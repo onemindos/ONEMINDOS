@@ -1140,6 +1140,28 @@ class ScreenLock(unittest.TestCase):
         self.assertTrue(mark.startswith("open"))
         self.assertEqual(self.opens([], configured=False), (False, [], []))   # and nothing to lift
 
+    def test_fresh_setup_closes_only_after_committed_enrollment_and_compositor_cover(self):
+        with tempfile.TemporaryDirectory() as work:
+            env = {"ONEMIND_SCREEN_READY": os.path.join(work, "ready"), "ONEMIND_DESKTOP_MODE": "desktop",
+                   "WAYLAND_DISPLAY": "wayland-0"}
+            enrolled = {"state": "waiting", "enrolled": True, "pending": False}
+            cover = unittest.mock.Mock(side_effect=[False, True])
+            # An upgraded boot never gets the temporary first-owner setup exception.
+            disp.finish_setup_cover(env, enrolled, cover)
+            cover.assert_not_called()
+            self.assertEqual(disp.boot_lock(env, is_configured=lambda: False), 0)
+            marker = disp.setup_marker(env)
+            self.assertTrue(marker.is_file())
+            for answer in (None, {"state": "waiting"}, {**enrolled, "pending": True}):
+                disp.finish_setup_cover(env, answer, cover)
+            cover.assert_not_called()
+            disp.finish_setup_cover(env, enrolled, cover)
+            self.assertTrue(marker.is_file())
+            disp.finish_setup_cover(env, enrolled, cover)
+            self.assertFalse(marker.exists())
+            disp.finish_setup_cover(env, enrolled, cover)
+            self.assertEqual(cover.call_count, 2)
+
     def test_the_lock_lifts_only_on_the_gateways_word_that_nobody_has_a_password(self):
         lifted, posted, sent = self.opens([(200, {"lock_screen": False})])
         self.assertTrue(lifted)

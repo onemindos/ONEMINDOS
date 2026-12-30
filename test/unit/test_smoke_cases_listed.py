@@ -35,7 +35,8 @@ HARNESS = {"firstboot": "firstboot.py", "rollback": "rollback.py", "powercut": "
 # loading another file fails test_every_loaded_helper_is_known, so its cases cannot slip past this guard.
 HELPERS = {
     "firstboot": {"battery": "run-tests.py", "netcheck": "netcheck.py", "netset": "netset.py",
-                  "recoveryconsole": "recoveryconsole.py", "screen_browser": "screen_browser.py"},
+                  "recoveryconsole": "recoveryconsole.py", "screen_browser": "screen_browser.py",
+                  "twoscreens": "twoscreens.py"},
     "rollback": {"fb": "firstboot.py"},
     "powercut": {"fb": "firstboot.py"},
     "bootlock": {"fb": "firstboot.py"},
@@ -78,6 +79,9 @@ EXEMPT = {
 
     # F87 (section 70) is the same as F68: recorded only by f87() and desktop_firstboot(), on the --desktop run after F68.
     "F87": ("firstboot", "desktop-only: needs --desktop (make FDESKTOP=1), which the smoke command never passes"),
+    # F97 and F98 (CRITERIA-TWO-SCREENS.md): recorded only by twoscreens.run(), which only desktop_firstboot() calls.
+    "F97": ("firstboot", "desktop-only: needs --desktop (make FDESKTOP=1), which the smoke command never passes"),
+    "F98": ("firstboot", "desktop-only: needs --desktop (make FDESKTOP=1), which the smoke command never passes"),
 }
 
 
@@ -229,6 +233,8 @@ class SmokeCasesListed(unittest.TestCase):
         for name in ("f92", "f93", "f94", "f95"):
             self.assertEqual(callers(name), {"desktop_firstboot"})
         self.assertEqual(callers("f96"), {"desktop_firstboot"})
+        self.assertEqual({name for name, f in funcs.items() for c in ast.walk(f)
+                          if isinstance(c, ast.Call) and ast.unparse(c.func) == "twoscreens.run"}, {"desktop_firstboot"})
         self.assertEqual(callers("desktop_firstboot"), {"main"})
         src = ast.get_source_segment((Q / "firstboot.py").read_text(encoding="utf-8"), funcs["main"])
         self.assertRegex(src, r"if a\.desktop:\s*\n\s*return desktop_firstboot\(")
@@ -256,7 +262,7 @@ class SmokeCasesListed(unittest.TestCase):
         self.assertEqual(sorted(suite_cases("powercut") - listed), ["F39"])
         listed = set(sl.SUITES["firstboot"]["cases"]) - {"FB1", "F16r"}
         self.assertEqual(sorted(suite_cases("firstboot") - listed - {"F36", "F44", "F67", "F68", "F81", "F82", "F83", "F84", "F85", "F86", "F87", "F90", "F91",
-                                                                     "F92", "F93", "F94", "F95", "F96"}), ["F16r", "FB1"])
+                                                                     "F92", "F93", "F94", "F95", "F96", "F97", "F98"}), ["F16r", "FB1"])
 
 
 if __name__ == "__main__":

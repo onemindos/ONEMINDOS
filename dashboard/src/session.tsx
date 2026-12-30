@@ -15,7 +15,8 @@ import {
 } from './lib/browserSession';
 import { tellHub } from './lib/tellHub';
 import { t } from './i18n';
-import { confirmDesktopArrival, desktopArrivalHint, heardLockTakesOver, lockTakesOver, onBoxScreen, readIdleLock, readLock, saveLock } from './shell/lock/state';
+import { nativePanel } from './shell/nativePanel';
+import { confirmDesktopArrival, desktopArrivalHint, heardLockTakesOver, isWaybarSignOut, lockTakesOver, onBoxScreen, readIdleLock, readLock, saveLock } from './shell/lock/state';
 
 /**
  * Can the signed-in principal approve or deny?
@@ -67,6 +68,7 @@ export interface Session {
   person: string;
   account?: PrincipalInfo;
   setupPending?: boolean;
+  nativeIdleUntil?: number;
   canDecide: DecideAbility;
   canRequest: DecideAbility;
   /** True once GET /v1/me has set the two abilities from the token's scopes (or the role was known). */
@@ -315,24 +317,39 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
   /** Ask the hub who is signed in here, and open their OneMind: on opening the page, and when another tab signed in. */
   const ask = useCallback(async () => {
     const epoch = ++authEpoch.current;
-    if (!sessionRef.current) setWaiting('asking');
+    window.clearTimeout(screenWait.current);
+    screenWait.current = undefined;
+    setWaiting('asking');
     let unlocked = false;
     for (let wait = 1000; ; wait = Math.min(LONGEST_WAIT_MS, wait * 2)) {
+      const cookie = csrfToken();
       const { api } = build('', deps);
       try {
         const me = await api.me();
         if (epoch !== authEpoch.current) return;
+        if (cookie !== csrfToken()) continue;
         const p = principalFromMe(me.principal);
         if (unlocked) writeLastUse(Date.now()); // somebody just gave a password at the box's screen
-        if (freshDesktop.current) {
-          const fresh = await confirmDesktopArrival();
+        const personId = p?.kind === 'person' ? p.id : undefined;
+        const idle = readIdleLock(personId, p?.role === 'owner');
+        const { pathname, search } = window.location;
+        const waybarSignOut = isWaybarSignOut(pathname, search);
+        const readOnlyIdle = Boolean(nativePanel(pathname)) || waybarSignOut;
+        let nativeIdleUntil: number | undefined;
+        if (freshDesktop.current || (readOnlyIdle && !usedWithin(idle))) {
+          // The box's own lock enforces the household limit. As on the main desktop, only the person's own limit can be
+          // stricter: the page's 5 minute kiosk fallback is for stale web use (below), not for the native lease.
+          const leaseLimit = waybarSignOut ? readIdleLock(personId, p?.role === 'owner', true) : idle;
+          const arrival = await confirmDesktopArrival(readOnlyIdle ? leaseLimit : undefined);
           if (epoch !== authEpoch.current) return;
+          if (cookie !== csrfToken()) continue;
+          if (freshDesktop.current && arrival.fresh) writeLastUse(Date.now());
           freshDesktop.current = false;
-          if (fresh) writeLastUse(Date.now());
+          nativeIdleUntil = arrival.idleUntil;
         }
-        if (!usedWithin(readIdleLock(p?.kind === 'person' ? p.id : undefined, p?.role === 'owner'))) return closeUnseen(false, me.principal);
+        if (!usedWithin(idle) && performance.now() >= (nativeIdleUntil ?? 0)) return closeUnseen(false, me.principal);
         if (sessionRef.current?.person === me.principal.id) return setWaiting(null); // the same person signed in again elsewhere
-        return show(buildBrowser(api, me, deps.mock));
+        return show({ ...buildBrowser(api, me, deps.mock), nativeIdleUntil });
       } catch (e) {
         if (epoch !== authEpoch.current) return;
         const err = e instanceof ApiError ? e : new ApiError(0, 'unknown', String(e));
@@ -407,14 +424,22 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
       if (reason === 'session_locked') return closeUnseen(true, s.account);
       if (screenWait.current !== undefined) return;
       setWaiting('screen_locked');
+      const epoch = authEpoch.current;
       const look = () => {
-        s.api.me().then(() => {
-          if (sessionRef.current !== s) return;
+        const cookie = csrfToken();
+        const { api } = build('', deps);
+        api.me().then((me) => {
+          if (sessionRef.current !== s || epoch !== authEpoch.current) return;
+          if (cookie !== csrfToken()) {
+            screenWait.current = window.setTimeout(look, SCREEN_CHECK_MS);
+            return;
+          }
           screenWait.current = undefined;
           writeLastUse(Date.now()); // the unlock was a use
-          setWaiting(null);
+          if (me.principal.id === s.person) setWaiting(null);
+          else show(buildBrowser(api, me, deps.mock));
         }, (e: unknown) => {
-          if (sessionRef.current !== s) return;
+          if (sessionRef.current !== s || epoch !== authEpoch.current) return;
           const err = e instanceof ApiError ? e : undefined;
           if (err?.status === 401 && !err.reason) close({ state: 'out', at: Date.now(), told: true });
           else screenWait.current = window.setTimeout(look, SCREEN_CHECK_MS);
@@ -431,7 +456,7 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
       window.clearTimeout(screenWait.current);
       screenWait.current = undefined;
     };
-  }, [ask, close, closeUnseen, deps, first]);
+  }, [ask, close, closeUnseen, deps, first, show]);
 
   // ---- ending a sign-in --------------------------------------------------------------------------------------------
   const endToken = useCallback((summary: LockSummary | null) => {

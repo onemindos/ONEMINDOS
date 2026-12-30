@@ -28,6 +28,7 @@ type NetManager interface {
 //	PUT  /v1/network/{iface}          {action_id, mode, address, gateway, dns, rollback_seconds}: apply with automatic rollback
 //	POST /v1/network/{iface}/confirm  {action_id}: keep the matching pending change on that interface
 func (s *Server) netRoutes(mux *http.ServeMux) {
+	s.wifiRoutes(mux)
 	mux.HandleFunc("GET /v1/network/changes", func(w http.ResponseWriter, r *http.Request) {
 		if s.S.Net == nil {
 			why := "this host service cannot change the network"

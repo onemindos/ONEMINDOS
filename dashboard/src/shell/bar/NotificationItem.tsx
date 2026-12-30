@@ -7,9 +7,11 @@ import { NeedsYouList, useOptionalNeedsYou } from '../NeedsYou';
 import { href } from '../routes';
 import { BarItem } from './barItem';
 import { Group, Row } from './parts';
+import { NotificationRecovery } from './NotificationRecovery';
 
 export interface Notices {
   items: readonly ShellNotification[];
+  privateHidden?: boolean;
   /** Messages about something that already stands under "Needs you". */
   covered: ReadonlySet<string>;
   state: 'ready' | 'stale' | 'offline';
@@ -30,16 +32,17 @@ const named = (source: string) => source ? source[0]!.toUpperCase() + source.sli
 
 export function NotificationItem({ now, timeZone, notices }: { now: number; timeZone: string; notices: Notices }) {
   const needs = useOptionalNeedsYou();
-  const total = needs?.total ?? 0;
+  const total = notices.privateHidden ? 0 : needs?.total ?? 0;
   const at = new Date(now);
   const day = formatDate(at, { weekday: 'short', month: 'short', day: 'numeric', timeZone });
   const time = formatDate(at, { hour: 'numeric', minute: '2-digit', timeZone });
-  const says = total ? `${total} need${total === 1 ? 's' : ''} you` : !needs || needs.complete ? 'nothing needs you' : 'what needs you is not known yet';
+  const says = notices.privateHidden ? 'critical alert status unavailable' : total ? `${total} need${total === 1 ? 's' : ''} you` : !needs || needs.complete ? 'nothing needs you' : 'what needs you is not known yet';
   return <BarItem id="notifications" title="Notifications" label={`${day}, ${time}. Notifications: ${says}`} width="panel" className="bar-clock" content={<>
     <time dateTime={at.toISOString()}><span className="bar-day">{day}</span> {time}</time>
     {total > 0 && <span className="bar-count" aria-hidden="true">{total > 99 ? '99+' : total}</span>}
   </>}>
-    {() => <Centre day={formatDate(at, { weekday: 'long', month: 'long', day: 'numeric', timeZone })} now={now} notices={notices} hasNeeds={!!needs} />}
+    {() => notices.privateHidden ? <NotificationRecovery onRetry={notices.onRetry} alertsHref={notices.alertsHref} ageSeconds={notices.ageSeconds} />
+      : <Centre day={formatDate(at, { weekday: 'long', month: 'long', day: 'numeric', timeZone })} now={now} notices={notices} hasNeeds={!!needs} />}
   </BarItem>;
 }
 

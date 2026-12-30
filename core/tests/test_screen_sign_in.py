@@ -5,6 +5,8 @@ GET /v1/auth/screen/people gives the tiles to a program of the box screen's own 
 POST /v1/auth/screen/unlock takes the chosen person or a typed sign-in name: then only that person's password counts."""
 from __future__ import annotations
 
+import json
+import os
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
@@ -19,11 +21,11 @@ from onemind_core.app import create_app
 from onemind_core.display import DisplaySettings
 from onemind_core.errors import ApiError
 from onemind_core.guard import GuardMiddleware, LimitSettings
-from onemind_core.identity import crypto
+from onemind_core.identity import crypto, screenlock
 from onemind_core.identity.crypto import hash_password, totp_code
-from onemind_core.identity.models import UserRow
+from onemind_core.identity.models import SessionRow, UserRow
 from onemind_core.identity.screenlock import FACTOR_COOKIE, ScreenLock
-from test_identity import LOCAL_PEER, PASSWORD, csrf, id_settings, setup_owner
+from test_identity import LOCAL_PEER, PASSWORD, claim_owner, confirm_setup_kit, csrf, id_settings, setup_owner
 
 PEOPLE, UNLOCK = "/v1/auth/screen/people", "/v1/auth/screen/unlock"
 HANDOFF = "/v1/auth/screen/handoff"
@@ -115,6 +117,92 @@ def open_handoff(box, code):
 
 def redeem(client, code, headers=LOCAL_FORM):
     return client.post(f"{HANDOFF}/redeem", data={"grant": code}, headers=headers, follow_redirects=False)
+
+
+@pytest.mark.parametrize("desktop", [False, True])
+def test_first_owner_setup_needs_native_handoff_for_desktop_rights(settings, clock, executor, tmp_path, monkeypatch,
+                                                                 desktop):
+    monkeypatch.setattr(screenpeer, "screen_uid", os.geteuid)
+    monkeypatch.setattr(screenpeer, "peer_uid", lambda client, server: os.geteuid())
+    if desktop:
+        (tmp_path / "programs").write_text("browser terminal files\n")
+    settings = id_settings(settings)
+    display = DisplaySettings(dir=tmp_path / "display", session_dir=tmp_path)
+    settings = replace(settings, sections={**settings.sections, "display": display})
+    app = create_app(settings, clock=clock, executor=executor)
+    with (TestClient(app, client=BOX, base_url=GATEWAY) as program,
+          TestClient(app, client=BOX, base_url=GATEWAY, headers={"Sec-Fetch-Site": "same-origin"}) as browser,
+          TestClient(app, client=LOCAL_PEER) as lan):
+        assert program.get(f"{HANDOFF}/state").json() == {"state": "waiting", "pending": False}
+        response = claim_owner(browser, username="operator", password=PASSWORD)
+        assert response.status_code == 201, response.text
+        setup_id = response.json()["session"]["id"]
+        assert program.get(f"{HANDOFF}/state").json() == {"state": "waiting", "pending": False}
+        assert browser.get(f"{HANDOFF}/state").status_code == lan.get(f"{HANDOFF}/state").status_code == 404
+        assert lan.post("/v1/auth/login", json={"username": "operator", "password": PASSWORD}).status_code == 200
+        confirm_setup_kit(browser, csrf(browser))
+        assert lan.get("/v1/me").status_code == 200
+        assert browser.get("/v1/me").status_code == (401 if desktop else 200)
+        assert program.get(f"{HANDOFF}/state").json() == {"state": "waiting", "pending": False, "enrolled": True}
+        assert app.state.identity.screen.desktop_launch_generation(setup_id) is None
+
+        if desktop:
+            wrong = program.post(f"{HANDOFF}/unlock", json={"username": "operator", "password": "incorrect"})
+            assert wrong.status_code == 401
+            proof = program.post(f"{HANDOFF}/unlock", json={"username": "operator", "password": PASSWORD,
+                                                            "next_profile": "a" * 32})
+            code = proof.json()["handoff"]
+            assert program.post(f"{HANDOFF}/open", data={"grant": code}).status_code == 204
+            assert redeem(browser, code).status_code == 303
+            seat = program.get(f"{HANDOFF}/state").json()
+            assert seat["state"] == "live" and seat["owner"] is True and seat["launch_generation"]
+            assert browser.post("/v1/auth/logout", headers=csrf(browser)).status_code == 204
+            assert program.get(f"{HANDOFF}/state").json()["state"] == "ended"
+            assert app.state.identity.screen.desktop_launch_generation() is None
+            assert browser.get("/v1/me").status_code == 401
+            assert lan.get("/v1/me").status_code == 200
+
+
+@pytest.mark.parametrize("offer", ["present", "late", "missing"])
+def test_first_owner_can_resume_setup_after_lock_without_granting_native_rights(
+    settings, clock, executor, tmp_path, monkeypatch, offer,
+):
+    monkeypatch.setattr(screenpeer, "screen_uid", os.geteuid)
+    monkeypatch.setattr(screenpeer, "peer_uid", lambda client, server: os.geteuid())
+    programs = tmp_path / "programs"
+    if offer == "present":
+        programs.write_text("browser terminal files\n")
+    settings = id_settings(settings)
+    display = DisplaySettings(dir=tmp_path / "display", session_dir=tmp_path)
+    settings = replace(settings, sections={**settings.sections, "display": display})
+    app = create_app(settings, clock=clock, executor=executor)
+    with (TestClient(app, client=BOX, base_url=GATEWAY) as program,
+          TestClient(app, client=BOX, base_url=GATEWAY) as browser):
+        assert claim_owner(browser, username="operator", password=PASSWORD).status_code == 201
+        assert program.post("/v1/auth/screen/lock").json()["lock_screen"] is True
+        password = {"username": "operator", "password": PASSWORD, "next_profile": "a" * 32}
+        proof = program.post(f"{HANDOFF}/unlock", json=password).json()["handoff"]
+        assert program.post(f"{HANDOFF}/open", data={"grant": proof}).status_code == 204
+        assert "set-cookie" in redeem(browser, proof).headers
+        assert browser.post("/v1/instance/screen/open", headers=csrf(browser),
+                            json={"program": "terminal"}).status_code == 403
+        setup_session = browser.get("/v1/me").json()["session"]["id"]
+        assert app.state.identity.repo.get(SessionRow, setup_session).screen_app_epoch is None
+        assert program.get(f"{HANDOFF}/state").json() == {"state": "waiting", "pending": False}
+        assert app.state.identity.screen.desktop_launch_generation() is None
+        if offer == "late":
+            programs.write_text("browser terminal files\n")
+        stale = program.post(f"{HANDOFF}/unlock", json=password).json()["handoff"]
+        assert program.post(f"{HANDOFF}/open", data={"grant": stale}).status_code == 204
+        confirm_setup_kit(browser, csrf(browser))
+        assert program.get(f"{HANDOFF}/state").json() == {"state": "waiting", "pending": False, "enrolled": True}
+        assert browser.get("/v1/me").status_code == (200 if offer == "missing" else 401)
+        assert app.state.identity.screen.desktop_launch_generation() is None
+        assert "set-cookie" not in redeem(browser, stale).headers
+        proof = program.post(f"{HANDOFF}/unlock", json=password).json()["handoff"]
+        assert program.post(f"{HANDOFF}/open", data={"grant": proof}).status_code == 204
+        assert "set-cookie" in redeem(browser, proof).headers
+        assert program.get(f"{HANDOFF}/state").json()["launch_generation"]
 
 
 def test_handoff_only_once_and_for_the_verified_person(box):
@@ -675,6 +763,45 @@ def test_handoff_idle_ack_requires_live_exact_local_seat_and_expires(box, monkey
     assert box.screen.get(f"{HANDOFF}/state").json()["idle_seconds"] == 600
 
 
+def test_handoff_arrival_reports_only_the_live_local_native_idle_policy(box, monkeypatch):
+    import onemind_core.identity.screenlock as lock_module
+
+    clock = [120.0]
+    monkeypatch.setattr(lock_module, "_boot_time", lambda: clock[0])
+    profile = "a" * 32
+    browser = box.client()
+    grant = issue_handoff(box, next_profile=profile)["handoff"]
+    open_handoff(box, grant)
+    assert "set-cookie" in redeem(browser, grant).headers
+    remote = box.client(peer=LOCAL_PEER)
+    remote.cookies.update(browser.cookies)
+    idle = f"{HANDOFF}/idle"
+    params = {"minutes": 0, "arrival": True}
+
+    def arrival(client=browser):
+        return client.post(idle, json=params, headers=csrf(client))
+
+    clock[0] += 30
+    box.clock.advance(16 * 60)
+    assert "idle_seconds" not in arrival().json()
+    assert browser.post(idle, json={"minutes": 5}, headers=csrf(browser)).status_code == 200
+    assert box.screen.post(f"{HANDOFF}/idle-active", json={"profile": profile, "seconds": 300}).status_code == 204
+    assert browser.get("/v1/me").status_code == 200
+    assert arrival().json() == {"lease_ms": 7000, "covered": False, "fresh": False, "idle_seconds": 300}
+    assert arrival(remote).status_code == 404
+    assert box.screen.get(f"{HANDOFF}/state").json()["idle_seconds"] == 300
+    clock[0] += 7
+    assert "idle_seconds" not in arrival().json()
+    box.clock.advance(16 * 60)
+    assert browser.get("/v1/me").json()["reason"] == "screen_locked"
+    assert box.screen.post(f"{HANDOFF}/idle-active", json={
+        "profile": profile, "seconds": 300, "covered": True,
+    }).status_code == 204
+    assert "idle_seconds" not in arrival().json()
+    assert browser.post("/v1/auth/logout", headers=csrf(browser)).status_code == 204
+    assert browser.post(idle, json=params).status_code == 401
+
+
 def test_handoff_fallback_lock_only_accepts_box_page_and_issues_no_grant(box):
     path = f"{HANDOFF}/fallback-lock"
     good = {"Origin": GATEWAY, "Sec-Fetch-Site": "same-origin"}
@@ -956,7 +1083,11 @@ def test_handoff_aged_seat_reports_real_ends_without_resurrecting_the_cookie(box
 
 
 @pytest.mark.parametrize("phase", ["ended", "switching"])
-def test_handoff_restart_signals_only_the_current_native_close_once(box, monkeypatch, phase):
+@pytest.mark.parametrize("legacy", [False, True])
+def test_handoff_restart_signals_only_the_current_native_close_once(box, monkeypatch, phase, legacy):
+    boot_id = box.folder.parent / "boot-id"
+    boot_id.write_text("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa\n")
+    monkeypatch.setattr(screenlock, "BOOT_ID_PATH", boot_id)
     directory = box.folder.parent / "kiosk"
     directory.mkdir()
     enabled = directory / "enabled"
@@ -995,10 +1126,28 @@ def test_handoff_restart_signals_only_the_current_native_close_once(box, monkeyp
         assert "set-cookie" not in redeem(box.client(), delayed).headers
         assert box.screen.get(f"{HANDOFF}/state").json()["switch"] == nonce
     first = signal.stat().st_ino
+    if legacy:
+        saved = box.svc.screen._private_folder() / screenlock.LAST_PERSON
+        document = json.loads(saved.read_text())
+        document.pop("restart_boot")
+        saved.write_text(json.dumps(document))
     box.svc.screen = ScreenLock(box.svc)
     assert box.screen.post(path, json={"nonce": nonce}).status_code == 208
     assert signal.stat().st_ino == first
     assert len([e for e in audit_events(box.settings) if e["event"] == "auth.screen.restart_requested"]) == 1
+    boot_id.write_text("unavailable")
+    assert box.screen.post(path, json={"nonce": nonce}).status_code == 409
+    assert signal.stat().st_ino == first
+    boot_id.write_text("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb\n")
+    box.svc.screen = ScreenLock(box.svc)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        requests = pool.map(lambda caller: caller.post(path, json={"nonce": nonce}).status_code,
+                            [box.client(), box.client()])
+        assert sorted(requests) == [204, 208]
+    first = signal.stat().st_ino
+    assert signal.read_text().strip() == nonce
+    assert box.screen.post(path, json={"nonce": nonce}).status_code == 208
+    assert len([e for e in audit_events(box.settings) if e["event"] == "auth.screen.restart_requested"]) == 2
     if phase == "switching":
         fresh = issue_handoff(box, username="ana", password=ANA, next_profile="e" * 32)
         assert fresh["switch"] == nonce
@@ -1007,6 +1156,13 @@ def test_handoff_restart_signals_only_the_current_native_close_once(box, monkeyp
         assert "set-cookie" in redeem(box.client(), fresh["handoff"]).headers
         assert box.screen.post(path, json={"nonce": nonce}).status_code == 404
         assert signal.stat().st_ino == first
+    else:
+        without_receipt = box.screen.post(f"{HANDOFF}/unlock", json={"username": "zeus", "password": PASSWORD})
+        assert without_receipt.status_code == 409
+        fresh = issue_handoff(box, completed_end=nonce, next_profile="e" * 32)
+        open_handoff(box, fresh["handoff"])
+        assert "set-cookie" in redeem(box.client(), fresh["handoff"]).headers
+        assert box.screen.post(path, json={"nonce": nonce}).status_code == 404
 
 
 def test_handoff_completed_switch_refuses_a_stale_restart_without_a_signal(box, monkeypatch):
