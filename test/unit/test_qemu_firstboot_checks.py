@@ -25,6 +25,150 @@ class FakeVM:
         return 0, self.out
 
 
+class F11GatewayOrder(unittest.TestCase):
+    def setUp(self):
+        self.fb = load_firstboot()
+
+    def verdict(self, order, seconds=40.8, results_dir=None):
+        echo = "root@onemind:~# grep -E '^(After|Wants|Requires)=' /unit; echo ---; systemctl stop gateway\n"
+        result = {"seconds": seconds, "bad": [], "phases": {"first_response_ms": 90, "gateway_exec_ms": 18}}
+        quiet(self.fb.f11, FakeVM(echo + order + "\nRESULT " + json.dumps(result) + "\n"), results_dir)
+        return self.fb.RESULTS[-1]["verdict"]
+
+    def test_echo_is_ignored_and_actual_order_is_required(self):
+        self.assertEqual(self.verdict("After=onemind-starting.service\r\nWants=onemind-starting.service"), "PASS")
+        self.assertEqual(self.verdict("Wants=onemind-starting.service"), "FAIL")
+
+    def test_real_network_online_dependency_fails(self):
+        for order in ("After=onemind-starting.service network-online.target\nWants=",
+                      "After=onemind-starting.service\nWants=network-online.target"):
+            with self.subTest(order=order):
+                self.assertEqual(self.verdict(order), "FAIL")
+                self.assertEqual(self.verdict(order.replace("network-online.target", "")), "PASS")
+
+    def test_incomplete_or_ambiguous_order_is_not_evidence(self):
+        after, wants = "After=onemind-starting.service", "Wants=onemind-starting.service"
+        for name, order in (
+            ("no answer", ""),
+            ("Wants= missing", after + "\nRequires=system.slice"),
+            ("Wants without its equals sign", after + "\nWants onemind-starting.service"),
+            ("Wants= only inside another line", after + "\n# systemctl show " + wants),
+            ("missing service", "After=\nWants=\nRequires="),
+            ("a second After= hides the first", "After=network-online.target\n" + after + "\n" + wants),
+            ("a second Wants= hides the first", after + "\nWants=network-online.target\n" + wants),
+            ("answers for two units", "\n".join((after, wants, "Requires=", "", after, wants, "Requires="))),
+            ("Requires= twice", "\n".join((after, wants, "Requires=", "Requires=system.slice"))),
+        ):
+            with self.subTest(name):
+                self.assertEqual(self.verdict(order), "FAIL")
+
+    def test_empty_wants_and_requires_are_real_answers(self):
+        self.assertEqual(self.verdict("Requires=\r\nWants=\r\nAfter=onemind-starting.service\r"), "PASS")
+
+    def test_over_budget_fails_and_keeps_phase_evidence(self):
+        order = "After=onemind-starting.service\nWants="
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(self.verdict(order, 40.8, d), "PASS")
+            self.assertEqual(self.verdict(order, 105.6, d), "FAIL")
+            with open(os.path.join(d, "perf-dashboard.json")) as stream:
+                summary = json.load(stream)
+            self.assertEqual(summary["time_to_dashboard_s"], 105.6)
+            self.assertEqual(summary["phases"]["gateway_exec_ms"], 18)
+
+
+class F11LifespanEvidence(unittest.TestCase):
+    unit = "onemind-gateway.service"
+    begin = "Waiting for application startup."
+    end = "Application startup complete."
+
+    def observe(self, entries, *, apply_grep=True):
+        def check_output(argv, **kwargs):
+            if argv[0] == "systemctl":
+                return b"1008000" if argv[-1] == self.unit else b"1004000"
+            self.assertEqual(argv[:6], ["journalctl", "-b", "-u", self.unit, "-n", "4"])
+            self.assertEqual(argv[7:], ["--output=json", "--output-fields=MESSAGE", "--no-pager"])
+            self.assertEqual(kwargs, {"stderr": subprocess.DEVNULL, "timeout": 5})
+            # Model journalctl's MESSAGE filter. Translate PCRE2's strict end for Python < 3.14.
+            pattern = argv[6].removeprefix("--grep=").replace(r"\z", r"\Z")
+            return "\n".join(
+                json.dumps({"MESSAGE": message, "__MONOTONIC_TIMESTAMP": str(stamp)})
+                for unit, stamp, message in entries
+                if unit == argv[3] and (not apply_grep or re.search(pattern, message))
+            ).encode()
+
+        probe = load_firstboot().F11_PY
+        with unittest.mock.patch("subprocess.check_output", side_effect=check_output), \
+             unittest.mock.patch("time.time", side_effect=[0, 180]), \
+             unittest.mock.patch("time.monotonic_ns", return_value=1_000_000_000), \
+             unittest.mock.patch("socket.create_connection") as connect, \
+             contextlib.redirect_stdout(io.StringIO()) as stream:
+            exec(probe, {})
+        connect.assert_not_called()
+        self.assertNotIn("synthetic-secret", stream.getvalue())
+        return json.loads(stream.getvalue().removeprefix("RESULT "))["phases"]
+
+    def test_reports_both_phases_with_or_without_uvicorn_prefix(self):
+        for prefix in ("INFO:     ", ""):
+            with self.subTest(prefix=prefix):
+                phases = self.observe([(self.unit, 1_020_000, prefix + self.begin),
+                                       (self.unit, 1_030_000, prefix + self.end)])
+                self.assertEqual(phases, {"first_response_ms": None, "page_ready_ms": 4,
+                                          "gateway_exec_ms": 8, "lifespan_begin_ms": 20, "lifespan_end_ms": 30})
+
+    def test_ignores_other_units_suffixes_and_unrelated_messages(self):
+        entries = [("other.service", 1_015_000, self.begin),
+                   (self.unit, 1_020_000, "INFO:     " + self.begin + " synthetic-secret"),
+                   (self.unit, 1_030_000, self.end + "\n"),
+                   (self.unit, 1_040_000, "INFO:     Unrelated message synthetic-secret")]
+        for apply_grep in (True, False):
+            with self.subTest(apply_grep=apply_grep):
+                self.assertEqual(self.observe(entries, apply_grep=apply_grep),
+                                 {"first_response_ms": None, "page_ready_ms": 4, "gateway_exec_ms": 8})
+
+
+class F24FirmwareEvidence(unittest.TestCase):
+    def setUp(self):
+        self.fb = load_firstboot()
+        self.probe = {"__name__": "test_fwupd"}
+        exec(self.fb.F24_FWUPD_PY, self.probe)
+
+    def test_activation_timeout_is_distinct_from_generic_timeout_and_denial(self):
+        classify = self.probe["classify"]
+        error = b"GDBus.Error:org.freedesktop.DBus.Error."
+        self.assertEqual(classify(1, error + b"TimedOut: Failed to activate service 'org.freedesktop.fwupd': timed out"),
+                         "activation-timeout")
+        self.assertEqual(classify(1, error + b"NoReply: Message recipient disconnected"), "bus-no-reply")
+        self.assertEqual(classify(1, error + b"TimedOut: Operation timed out"), "bus-timeout")
+        self.assertEqual(classify(1, error + b"AccessDenied: details"), "bus-access-denied")
+        self.assertEqual(classify(124, b""), "command-timeout")
+
+    def test_no_devices_is_only_a_success_for_discovery(self):
+        no_devices = self.probe["classify"](2, b"Idle...: 0%No detected devices\n")
+        self.assertEqual(no_devices, "no-devices")
+        lines = ('F24_FWUPD_version={"rc": 2, "error": "no-devices"}\r\n'
+                 'F24_FWUPD_discovery={"rc": 2, "error": "no-devices"}\r\n')
+        checks = self.fb.f24_fwupd_checks(self.fb.f24_fwupd_evidence(lines))
+        self.assertEqual(checks, {"fwupdmgr": False, "fwupd_get_devices_runs": True})
+        checks = self.fb.f24_fwupd_checks({"version": {"rc": 0}, "discovery": {"rc": 2, "error": "other-error"}})
+        self.assertEqual(checks, {"fwupdmgr": True, "fwupd_get_devices_runs": False})
+
+    def test_probe_emits_only_fixed_error_category_and_runs_version_once(self):
+        def call(argv, **kwargs):
+            self.assertEqual(argv, ["fwupdmgr", "--version"])
+            kwargs["stdout"].write(b"Failed to connect to daemon: synthetic-device-id")
+            return 1
+
+        with unittest.mock.patch("tempfile.TemporaryFile", return_value=io.BytesIO()), \
+             unittest.mock.patch("subprocess.call", side_effect=call) as command, \
+             unittest.mock.patch.dict(self.probe, {"state": lambda: {"ActiveState": "inactive"}}), \
+             contextlib.redirect_stdout(io.StringIO()) as stream:
+            self.probe["main"]("version")
+        command.assert_called_once()
+        self.assertNotIn("synthetic-device-id", stream.getvalue())
+        evidence = self.fb.f24_fwupd_evidence(stream.getvalue())["version"]
+        self.assertEqual((evidence["rc"], evidence["error"]), (1, "daemon-connect-error"))
+
+
 def quiet(fn, *args):
     """Run a check without its ===> line on the test output (the verdict is read from RESULTS)."""
     with contextlib.redirect_stdout(io.StringIO()):
