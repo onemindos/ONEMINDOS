@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { OneMind, type components } from '@onemind/sdk';
+import type { components } from '@onemind/sdk';
 import { Button, Card } from '@onemind/ui';
 import { ApiError, type CatalogApp } from '../api/types';
 import { isActive } from '../data/adapters';
 import { POLL_MS, useHub } from '../data/hub';
 import { isLocked } from '../lib/browserSession';
-import { optionalStatusFetch, viaSdk } from '../lib/gateway';
+import { boundedGatewayRead, useGateway } from '../lib/gateway';
 import { useSession, useSignedIn } from '../session';
 import { href } from '../shell/routes';
 
@@ -24,7 +24,8 @@ const STATUS_TIMEOUT_MS = 8_000;
 type StatusRead<T> = { data?: T; error?: ApiError; loading: boolean };
 
 function useOptionalStatus<T>(path: string, interval: number) {
-  const { token, mock } = useSignedIn();
+  const { token, mock, key } = useSignedIn();
+  const client = useGateway(token);
   const { signOut } = useSession();
   const [read, setRead] = useState<StatusRead<T>>({ loading: true });
   const active = useRef<AbortController | null>(null);
@@ -43,12 +44,7 @@ function useOptionalStatus<T>(path: string, interval: number) {
 
     // Give this read its own abort signal through headers and body. An in-flight
     // shared read must not hold up the next attempt.
-    const client = new OneMind({
-      baseUrl: window.location.origin,
-      token,
-      fetch: (input, init) => optionalStatusFetch(input, { ...init, signal: request.signal }),
-    });
-    void viaSdk(() => client.call<T>({ method: 'GET', path, retry: false })).then(data => {
+    void boundedGatewayRead<T>(client, path, request.signal).then(data => {
       if (active.current === request) setRead({ loading: false, data });
     }, (error: unknown) => {
       if (active.current !== request) return;
@@ -59,7 +55,7 @@ function useOptionalStatus<T>(path: string, interval: number) {
       window.clearTimeout(deadline);
       if (active.current === request) active.current = null;
     });
-  }, [path, signOut, token]);
+  }, [client, path, signOut]);
 
   useEffect(() => {
     if (mock) return;
@@ -74,7 +70,7 @@ function useOptionalStatus<T>(path: string, interval: number) {
       window.removeEventListener('offline', reload);
       window.removeEventListener('online', reload);
     };
-  }, [interval, mock, reload]);
+  }, [interval, key, mock, reload]);
 
   return { ...read, reload };
 }

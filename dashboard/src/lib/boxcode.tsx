@@ -3,11 +3,12 @@
 // (onemind-screen on tty1). The hub never sends the code over the network: the person reads it at the box
 // and types it here. askBoxCode is called from the API client (no React there), so a host mounted once in
 // the app draws the dialog and answers the promise.
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Button, Dialog } from '@onemind/ui';
 import { ApiError } from '../api/types';
+import { useOwnedIdentityPrompt } from './identityPrompt';
 
-type Ask = { what: string; resolve: (code: string) => void; reject: (e: unknown) => void };
+type Ask = { what: string; signal?: AbortSignal; resolve: (code: string) => void; reject: (e: unknown) => void };
 let show: ((a: Ask) => void) | undefined;
 const cancelled = () => new ApiError(400, 'unknown', 'Box confirmation cancelled.', 'cancelled');
 
@@ -17,38 +18,31 @@ export function boxCodeWhat(op: string): string {
 }
 
 /** Ask the person for the code the box's screen shows. Rejects when they cancel or no host is mounted. */
-export function askBoxCode(what: string): Promise<string> {
+export function askBoxCode(what: string, signal?: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
     if (!show) {
       reject(new ApiError(409, 'conflict', 'This needs the code on the box\'s own screen. Open the dashboard and try again.', 'box_code_required'));
       return;
     }
-    show({ what, resolve, reject });
+    show({ what, signal, resolve, reject });
   });
 }
 
 export function BoxCodeHost() {
   const [ask, setAsk] = useState<Ask | undefined>();
   const [code, setCode] = useState('');
-  const pending = useRef<Ask | undefined>(undefined);
-  useEffect(() => {
-    show = (a) => {
-      pending.current?.reject(cancelled());
-      pending.current = a;
-      setCode('');
-      setAsk(a);
-    };
-    return () => { show = undefined; pending.current?.reject(cancelled()); };
+  const showPrompt = useCallback((value?: Ask) => {
+    setCode('');
+    setAsk(value);
   }, []);
+  const { open, done: finish, dispose } = useOwnedIdentityPrompt<string, Ask>(showPrompt, cancelled);
+  useEffect(() => {
+    show = open;
+    return () => { show = undefined; dispose(); };
+  }, [open, dispose]);
   if (!ask) return null;
   const digits = code.replace(/\s+/g, '');
-  const done = (ok: boolean) => {
-    pending.current = undefined;
-    setCode('');
-    setAsk(undefined);
-    if (ok) ask.resolve(digits);
-    else ask.reject(cancelled());
-  };
+  const done = (ok: boolean) => finish(ask, ok ? digits : undefined);
   return (
     <Dialog open onClose={() => done(false)} title="Confirm at the box" role="alertdialog" size="sm"
       description={<>
