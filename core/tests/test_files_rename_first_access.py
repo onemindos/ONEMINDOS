@@ -2,15 +2,17 @@
 """F01: whoever looks first after an interrupted rename or Undo, a history stays with its own file or with none."""
 
 import os
+from hashlib import sha256
 
 import pytest
 from sqlalchemy import event, select, text
 
 from onemind_core.files import paths
+from onemind_core.files.errors import FilesError
 from onemind_core.files.index import IndexRow
-from onemind_core.files.rename_undo import RenameRow, SharedRenames
+from onemind_core.files.rename_undo import RenameRow, SHARED, SharedRenames
 from onemind_core.files.service import FilesService
-from onemind_core.files.transfer import VersionRow
+from onemind_core.files.transfer import Transfer, VersionRow
 
 from files_support import ADULT, OWNER, files_root, files_settings, mkdir, ok, upload  # noqa: F401
 from test_files_rename_recovery import UNCONFIRMED, fail_once
@@ -64,35 +66,95 @@ def assert_unrelated(box, path, original):
     assert file_id != original[0] and not set(versions) & set(original[1])
 
 
+def assert_detached(box, quiet, original, names):
+    """Check both live names and the internal history they cannot expose."""
+    ids = {}
+    for path, content in names.items():
+        params = {"root": SHARED.id, "path": path}
+        if content is None:
+            assert box.get("/v1/sync/versions", headers=OWNER, params=params).status_code == 404
+        else:
+            ids[path], versions = history(box, path)
+            assert ids[path] != original[0] and not set(versions).intersection(original[1])
+        download = box.get("/v1/files/download", headers=OWNER, params=params)
+        if content is None:
+            assert download.status_code == 404
+        else:
+            assert download.status_code == 200 and download.content == content
+        for endpoint in ("/v1/sync/versions", "/v1/files/download"):
+            assert box.get(endpoint, params=params).status_code == 401
+    assert len(set(ids.values())) == len(ids)
+    with quiet.db.session() as db:
+        op = db.scalars(select(RenameRow)).one()
+        assert db.get(IndexRow, original[0]).deleted
+        assert op.observation["detached"] == original[0]
+        query = select(VersionRow).where(VersionRow.root == SHARED.id, VersionRow.file_id == original[0])
+        versions = db.scalars(query.order_by(VersionRow.revision.desc(), VersionRow.created_at.desc())).all()
+        assert [version.id for version in versions] == original[1]
+        transfer = Transfer(quiet.files)
+        with transfer._chunks_dir(SHARED) as directory:
+            for version in versions:
+                pieces = []
+                for digest, size in version.chunks:
+                    data = transfer._read_chunk(directory, digest)
+                    assert data is not None and len(data) == size
+                    pieces.append(data)
+                data = b"".join(pieces)
+                assert data == b"file contents" and sha256(data).hexdigest() == version.sha256
+    return ids
+
+
+def assert_detachment_is_stable(box, quiet, original, names):
+    ids = assert_detached(box, quiet, original, names)
+    with quiet.files._space(SHARED) as space:
+        quiet.files.index.reconcile(space, SHARED.id)
+    assert assert_detached(box, quiet, original, names) == ids
+    return ids
+
+
 @points
 @pytest.mark.parametrize("reader", ["sync", "another Files service", "background scan"])
 def test_any_first_reader_of_the_new_name_keeps_the_identity(box, quiet, renamed, monkeypatch, point, reader):
     original, token, _ = start(box, quiet, monkeypatch, point)
     if reader == "another Files service":
-        assert FilesService(quiet.files.gw).stat(person(quiet), "shared", "/after.txt")["id"] == original[0]
+        entry = FilesService(quiet.files.gw).stat(person(quiet), "shared", "/after.txt")
+        assert (entry["id"] == original[0]) == (point == SAVED)
     elif reader == "background scan":
         box.app.state.files_index_watcher.scan()
-    assert history(box, "/after.txt") == original
+    if point == SAVED:
+        assert history(box, "/after.txt") == original
+    else:
+        assert_detachment_is_stable(box, quiet, original, {"/after.txt": b"file contents", "/before.txt": None})
     assert refusal(lambda: move(SharedRenames(quiet.files), token)) == UNCONFIRMED
     assert renamed == [("before.txt", "after.txt")]
 
 
 @points
-def test_a_first_look_at_the_old_name_keeps_the_identity(box, quiet, monkeypatch, point):
-    original, _, _ = start(box, quiet, monkeypatch, point)
+def test_a_first_look_at_the_old_name_keeps_the_identity(box, quiet, renamed, monkeypatch, point):
+    original, token, _ = start(box, quiet, monkeypatch, point)
     gone = box.get("/v1/sync/versions", headers=OWNER, params={"root": "shared", "path": "/before.txt"})
     assert gone.status_code == 404
-    assert history(box, "/after.txt") == original
+    if point == SAVED:
+        assert history(box, "/after.txt") == original
+    else:
+        assert_detachment_is_stable(box, quiet, original, {"/before.txt": None, "/after.txt": b"file contents"})
+    assert refusal(lambda: move(quiet, token)) == UNCONFIRMED
+    assert renamed == [("before.txt", "after.txt")]
 
 
 @points
 @pytest.mark.parametrize("how", ["sync", "webdav", "files"])
-def test_any_first_writer_at_the_old_name_inherits_nothing(box, quiet, monkeypatch, point, how):
-    original, _, shared = start(box, quiet, monkeypatch, point)
+def test_any_first_writer_at_the_old_name_inherits_nothing(box, quiet, renamed, monkeypatch, point, how):
+    original, token, shared = start(box, quiet, monkeypatch, point)
     new_at(box, "/before.txt", how)
     assert_unrelated(box, "/before.txt", original)
-    assert history(box, "/after.txt") == original
+    if point == SAVED:
+        assert history(box, "/after.txt") == original
+    else:
+        assert_detachment_is_stable(box, quiet, original, {"/before.txt": b"new file", "/after.txt": b"file contents"})
     assert (shared / "before.txt").read_bytes() == b"new file" and (shared / "after.txt").read_bytes() == b"file contents"
+    assert refusal(lambda: move(quiet, token)) == UNCONFIRMED
+    assert renamed == [("before.txt", "after.txt")]
 
 
 @points
@@ -135,14 +197,31 @@ def test_a_reused_inode_number_at_the_old_name_inherits_nothing(box, quiet, monk
 
 
 @points
-def test_a_file_moved_back_by_hand_and_saved_later_keeps_its_history(box, quiet, renamed, tmp_path, monkeypatch, point):
+def test_a_file_moved_back_by_hand_and_saved_later_keeps_history_detached(box, quiet, renamed, tmp_path, monkeypatch, point):
     original, token, shared = start(box, quiet, monkeypatch, point)
     os.rename(shared / "after.txt", shared / "before.txt")
-    assert history(box, "/before.txt") == original
+    ids = assert_detachment_is_stable(box, quiet, original, {"/before.txt": b"file contents", "/after.txt": None})
     (tmp_path / "save").write_bytes(b"saved much later")
     os.replace(tmp_path / "save", shared / "before.txt")
-    assert history(box, "/before.txt") == original and (shared / "before.txt").read_bytes() == b"saved much later"
+    assert_detachment_is_stable(box, quiet, original, {"/before.txt": b"saved much later", "/after.txt": None})
+    assert history(box, "/before.txt")[0] == ids["/before.txt"]
+    assert (shared / "before.txt").read_bytes() == b"saved much later"
     assert refusal(lambda: move(quiet, token)) == UNCONFIRMED and renamed == [("before.txt", "after.txt")]
+
+
+def test_protected_return_and_later_save_keep_proven_history(box, quiet, renamed, tmp_path, monkeypatch):
+    p = person(quiet)
+    original = synced(box, "/before.txt", b"file contents")
+    receipt = move(quiet, selected(quiet))["undo_receipt"]
+    interrupted(monkeypatch, quiet, SAVED, lambda: quiet.undo(p, receipt, "undo-1"))
+    assert history(box, "/before.txt") == original
+    before = quiet.files.settings.root / "shared" / "before.txt"
+    (tmp_path / "save").write_bytes(b"saved much later")
+    os.replace(tmp_path / "save", before)
+    assert history(box, "/before.txt") == original and before.read_bytes() == b"saved much later"
+    assert refusal(lambda: quiet.undo(p, receipt, "undo-1")) == UNCONFIRMED
+    assert refusal(lambda: quiet.undo(p, receipt, "undo-2")) == (409, "undo_used")
+    assert renamed == [("before.txt", "after.txt"), ("after.txt", "before.txt")]
 
 
 def test_a_rename_that_never_reached_the_disk_leaves_the_file_as_it_was(box, quiet, renamed, tmp_path, monkeypatch):
@@ -157,15 +236,25 @@ def test_a_rename_that_never_reached_the_disk_leaves_the_file_as_it_was(box, qui
 
 
 @points
-def test_renaming_the_folder_before_the_first_look_keeps_the_identity(box, quiet, monkeypatch, point):
+def test_renaming_the_folder_before_the_first_look_keeps_the_identity(box, quiet, renamed, monkeypatch, point):
     p = person(quiet)
     mkdir(box, OWNER, "shared", "/folder")
     original = synced(box, "/folder/before.txt", b"file contents")
     token = quiet.precondition(p, "shared", "/folder/before.txt")
-    interrupted(monkeypatch, quiet, point,
-                lambda: quiet.rename(p, "shared", "/folder/before.txt", "after.txt", token, "rename-1"))
+    def call():
+        return quiet.rename(p, "shared", "/folder/before.txt", "after.txt", token, "rename-1")
+
+    interrupted(monkeypatch, quiet, point, call)
     quiet.files.move(p, "shared", "/folder", "shared", "/elsewhere")
-    assert history(box, "/elsewhere/after.txt") == original
+    if point == SAVED:
+        assert history(box, "/elsewhere/after.txt") == original
+    else:
+        assert_detachment_is_stable(box, quiet, original, {
+            "/folder/before.txt": None, "/folder/after.txt": None,
+            "/elsewhere/before.txt": None, "/elsewhere/after.txt": b"file contents",
+        })
+    assert refusal(call) == UNCONFIRMED
+    assert renamed == [("before.txt", "after.txt")]
 
 
 @points
@@ -176,7 +265,13 @@ def test_an_interrupted_undo_keeps_each_history_with_its_own_file(box, quiet, re
     interrupted(monkeypatch, quiet, point, lambda: quiet.undo(p, receipt, "undo-1"))
     new_at(box, "/after.txt", "sync")
     assert_unrelated(box, "/after.txt", original)
-    assert history(box, "/before.txt") == original
+    if point == SAVED:
+        assert history(box, "/before.txt") == original
+    else:
+        assert_detachment_is_stable(box, quiet, original, {"/before.txt": b"file contents", "/after.txt": b"new file"})
+    with pytest.raises(FilesError) as denied:
+        quiet.undo(person(quiet, "adult"), receipt, "undo-1")
+    assert (denied.value.status, denied.value.error) == (404, "not_found")
     assert refusal(lambda: quiet.undo(p, receipt, "undo-1")) == UNCONFIRMED
     assert refusal(lambda: quiet.undo(p, receipt, "undo-2")) == (409, "undo_used")
     assert renamed == [("before.txt", "after.txt"), ("after.txt", "before.txt")]
