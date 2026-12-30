@@ -47,7 +47,7 @@ place_inputs() {
   place_mode=$3
   if [ -n "$place_source" ]; then
     # Reject symlinked directories and ancestors, including on a restored hit.
-    [ "$(CDPATH= cd -P -- "$place_source" && pwd -P)" = "$place_source" ] || {
+    [ "$(CDPATH='' cd -P -- "$place_source" && pwd -P)" = "$place_source" ] || {
       echo "fetch-basemap: invalid place input directory" >&2
       return 1
     }
