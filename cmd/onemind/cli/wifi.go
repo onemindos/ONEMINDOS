@@ -35,7 +35,7 @@ type listedWiFiView struct {
 func wifiCommands(a *App) *cobra.Command {
 	root := &cobra.Command{Use: "wifi", Short: "Find, request and confirm a Wi-Fi connection"}
 	var scan bool
-	list := &cobra.Command{Use: "list", Args: cobra.NoArgs, RunE: func(_ *cobra.Command, _ []string) error {
+	list := &cobra.Command{Use: "list", Short: "List nearby Wi-Fi networks and the current connection trial", Args: cobra.NoArgs, RunE: func(_ *cobra.Command, _ []string) error {
 		c, _, err := a.client()
 		if err != nil {
 			return err
@@ -128,7 +128,7 @@ func wifiCommands(a *App) *cobra.Command {
 	}}
 	join.Flags().StringVar(&zone, "zone", "", "home for a trusted network, away to close local access")
 	var verified bool
-	keep := &cobra.Command{Use: "keep APPROVAL_ID --verified-reachable", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, args []string) error {
+	keep := &cobra.Command{Use: "keep APPROVAL_ID --verified-reachable", Short: "Request to keep a Wi-Fi trial after verifying the hub from another device", Args: cobra.ExactArgs(1), RunE: func(_ *cobra.Command, args []string) error {
 		if !verified {
 			return exitWith(ExitUsage, "usage", "Open the hub from another device before passing --verified-reachable.")
 		}
