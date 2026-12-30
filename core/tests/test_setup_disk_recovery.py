@@ -118,3 +118,36 @@ def test_gateway_uses_the_named_disk_key_descriptor_and_clears_it_after_confirma
             assert client.post("/v1/auth/setup/finish", headers=csrf(client), json=saved).status_code == 204
         assert key.read_bytes() == b""
         assert key.stat().st_mode & 0o777 == 0o600
+
+
+def test_failed_kit_confirmation_keeps_setup_pending_and_disk_key_available(
+    settings, clock, executor, tmp_path, monkeypatch,
+):
+    disk_state = tmp_path / "crypt-state"
+    disk_state.write_text('{"state": "encrypted"}')
+    disk_key = tmp_path / "disk-key"
+    disk_key.write_text("disk key kept until setup commits")
+    cfg = id_settings(settings, recovery_key_file=disk_key, recovery_disk_state_file=disk_state)
+    app = create_app(cfg, clock=clock, executor=executor)
+
+    confirm = app.state.backups.confirm_setup_owner_key
+
+    def fail_commit(*args, **kwargs):
+        confirm(*args, **kwargs)
+        raise RuntimeError("simulated confirmation write failure")
+
+    with TestClient(app, client=LOCAL_PEER, raise_server_exceptions=False) as client:
+        screen_signup(client)
+        kit = client.post("/v1/auth/setup/kit", headers=csrf(client)).json()
+        saved = {"saved": True, "method": "print", "recovery_code": kit["recovery_code"]}
+        with monkeypatch.context() as patch:
+            patch.setattr(app.state.backups, "confirm_setup_owner_key", fail_commit)
+            failed = client.post("/v1/auth/setup/finish", headers=csrf(client), json=saved)
+            assert failed.status_code == 500
+
+        assert client.get("/v1/me").json()["setup_pending"] is True
+        assert disk_key.read_text() == kit["disk_recovery_key"]
+        assert app.state.backups.repo.kit().state == "issued"
+        assert client.post("/v1/auth/setup/finish", headers=csrf(client), json=saved).status_code == 204
+        assert app.state.backups.repo.kit().state == "confirmed"
+        assert disk_key.read_text() == ""
