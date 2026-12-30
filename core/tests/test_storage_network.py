@@ -53,7 +53,7 @@ class FakeManager:
 
 @pytest.fixture
 def manager():
-    d = tempfile.mkdtemp(prefix="om-net-", dir="/tmp")  # Unix socket paths are limited to ~104 bytes
+    d = tempfile.mkdtemp(prefix="om-net-")  # keep TMPDIR short for the Unix socket
     m = FakeManager()
     m.sock = Path(d) / "s.sock"
 
@@ -452,7 +452,17 @@ def test_a_target_changed_after_the_request_is_never_shown_or_connected(c, manag
 
 
 @pytest.mark.parametrize("said", [False, None, "true"])
-def test_no_sign_in_or_mount_without_proof_of_the_server(c, manager, said):
+def test_no_sign_in_or_mount_without_proof_of_the_server(c, manager, said, monkeypatch):
+    svc = c.app.state.network_locations
+    opened = []
+    real = type(svc.key).open_sealed
+
+    def track_open(key, *args):
+        opened.append(True)
+        return real(key, *args)
+
+    monkeypatch.setattr(type(svc.key), "open_sealed", track_open)
+    before = c.get("/v1/actions", headers=csrf(c)).json()
     manager.identity = {"smb": said, "nfs": said} if said is not None else {}
     view = c.get(BASE, headers=csrf(c)).json()
     assert view["available"] is False
@@ -461,6 +471,56 @@ def test_no_sign_in_or_mount_without_proof_of_the_server(c, manager, said):
         r = ask(c, target)
         assert r.status_code == 409 and "cannot prove which machine answers" in r.json()["message"]
     assert c.app.state.network_locations._held == {} and manager.changes("PUT") == []
+    assert opened == []
+    assert c.get("/v1/actions", headers=csrf(c)).json() == before
+
+
+@pytest.mark.parametrize("changed", ["owner", "capability"])
+@pytest.mark.parametrize("stage", ["preflight", "reservation"])
+def test_connect_checks_current_authority_after_waiting(c, manager, monkeypatch, changed, stage):
+    svc = c.app.state.network_locations
+    action = ask(c, SMB).json()
+    entered, resume = threading.Event(), threading.Event()
+    called = svc._probe if stage == "preflight" else svc.repo.add
+
+    def paused(*args):
+        entered.set()
+        if not resume.wait(5):
+            raise RuntimeError("fixture was not released")
+        return called(*args)
+
+    if stage == "preflight":
+        monkeypatch.setattr(svc, "_probe", paused)
+    else:
+        monkeypatch.setattr(svc.repo, "add", paused)
+    try:
+        assert approve(c, action).status_code == 200
+        assert entered.wait(5)
+        if changed == "owner":
+            monkeypatch.setattr(svc, "_is_owner_now", lambda _: False)
+        else:
+            manager.identity["smb"] = False
+    finally:
+        resume.set()
+    assert settled(c, action)["state"] == "failed"
+    assert manager.changes("PUT") == []
+
+
+def test_disconnect_with_an_unreadable_mount_table_stays_unknown(c, manager, monkeypatch):
+    connect(c, NFS)
+    location = locations(c)[0]
+    svc = c.app.state.network_locations
+    real = svc.client.call
+
+    def unreadable(method, path, body=None):
+        if path.endswith(location["id"]):
+            return 200, {"id": location["id"], "state": "failing", "reason": "mount_state_unknown"}
+        return real(method, path, body)
+
+    monkeypatch.setattr(svc.client, "call", unreadable)
+    result = drop(c, location).json()
+    assert result["state"] == "unknown" and result["checked_at"] is None
+    assert result["can_disconnect"]
 
 
 def test_proof_of_the_server_is_asked_again_at_approval(c, manager):

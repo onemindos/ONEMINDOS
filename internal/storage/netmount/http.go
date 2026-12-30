@@ -9,16 +9,20 @@ import (
 )
 
 // Routes adds the network-mount calls to the storage socket (onemindd storage
-// serve; the socket's peer check covers them). They are idempotent: the
-// gateway sends a whole approved mount and the hub converges on it.
+// serve; the socket's peer check covers them). Readback and detach are
+// available. The shipped socket refuses new mounts before reading the body.
 //
 //	GET    /v1/netmounts        {available, *_unavailable: why not, *_server_identity, mounts: [...]}
-//	PUT    /v1/netmounts/{id}   Spec → Status (test mount read-only, then mount)
+//	PUT    /v1/netmounts/{id}   refused until the named server can be verified
 //	GET    /v1/netmounts/{id}   Status, read now (mounted | failing | unmounted)
 //	DELETE /v1/netmounts/{id}   detach and forget
 //
 // A request body is never echoed, logged or quoted in an error.
 func (m *Manager) Routes(mux *http.ServeMux) {
+	m.routes(mux, nil)
+}
+
+func (m *Manager) routes(mux *http.ServeMux, mount func(*http.Request, Spec) (Status, error)) {
 	mux.HandleFunc("GET /v1/netmounts", func(w http.ResponseWriter, r *http.Request) {
 		why := map[string]*string{}
 		for _, p := range []string{SMB, NFS} {
@@ -38,6 +42,10 @@ func (m *Manager) Routes(mux *http.ServeMux) {
 		})
 	})
 	mux.HandleFunc("PUT /v1/netmounts/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if mount == nil {
+			m.answer(w, Status{}, unverifiedServer())
+			return
+		}
 		var s Spec
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10))
 		dec.DisallowUnknownFields()
@@ -45,7 +53,7 @@ func (m *Manager) Routes(mux *http.ServeMux) {
 			apiError(w, http.StatusBadRequest, "bad_request", "malformed", "the request body is not valid")
 			return
 		}
-		st, err := m.Mount(r.Context(), r.PathValue("id"), s)
+		st, err := mount(r, s)
 		m.answer(w, st, err)
 	})
 	mux.HandleFunc("GET /v1/netmounts/{id}", func(w http.ResponseWriter, r *http.Request) {

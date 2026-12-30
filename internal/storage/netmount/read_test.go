@@ -28,7 +28,7 @@ func stuck(t *testing.T, m *Manager) *atomic.Int32 {
 
 func TestAStuckMarkerReadIsBoundedAndStartedOnce(t *testing.T) {
 	m, _, _ := newManager(t)
-	if _, err := m.Mount(context.Background(), "nas1", smbSpec()); err != nil {
+	if _, err := m.mount(context.Background(), "nas1", smbSpec()); err != nil {
 		t.Fatal(err)
 	}
 	calls := stuck(t, m)
@@ -79,7 +79,7 @@ func TestANewMountIsNeverJudgedByAnOldRead(t *testing.T) {
 
 func TestAShareTheBoxMayNotReadIsNotCalledUnreachable(t *testing.T) {
 	m, _, _ := newManager(t)
-	if _, err := m.Mount(context.Background(), "nas1", smbSpec()); err != nil {
+	if _, err := m.mount(context.Background(), "nas1", smbSpec()); err != nil {
 		t.Fatal(err)
 	}
 	m.Probe = func(context.Context, string) error {
@@ -105,7 +105,7 @@ func TestTheJournalNeverHoldsWhatTheMountProgramPrinted(t *testing.T) {
 	s := smbSpec()
 	s.User = `WORK\alex`
 	f.fail = "mount error(111): could not connect to 192.0.2.10 //NAS.EXAMPLE/Family for alex"
-	if _, err := m.Mount(context.Background(), "nas1", s); reason(err) != "unreachable" {
+	if _, err := m.mount(context.Background(), "nas1", s); reason(err) != "unreachable" {
 		t.Fatal(err)
 	}
 	for _, v := range []string{"192.0.2.10", "NAS.EXAMPLE", "Family", "alex", secret} {

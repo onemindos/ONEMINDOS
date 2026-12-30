@@ -397,7 +397,8 @@ class NetworkLocationService:
         except (StorageUnavailable, StorageTimeout):
             return None
         if status != 200 or not isinstance(doc, dict) or doc.get("id") != location_id \
-                or doc.get("state") not in ("mounted", "failing", "unmounted"):
+                or doc.get("state") not in ("mounted", "failing", "unmounted") \
+                or doc.get("reason") == "mount_state_unknown":
             return None
         return doc
 
@@ -477,13 +478,15 @@ class NetworkLocationService:
 
     def request(self, p: Principal, req: NetworkLocationConnectRequest, idem: str) -> tuple[dict, bool]:
         host, share = normal_host(req.host), normal_share(req.protocol, req.share)
+        if (why := self._capability_refusal(req.protocol)) is not None:
+            raise ApiError(409, "policy_refused", why)
         cred = self._credential(req)
         key = "netlocation:" + hashlib.sha256(f"{p.id}\0{idem}".encode()).hexdigest()
         target = {"protocol": req.protocol, "host": host, "share": share, "access": ACCESS}
         old = self.gw.actions.repo.get_by_idempotency_key(key)
         if old is not None:
             return self._replay(p, self.gw.actions.expire_if_due(old), target, cred), False
-        if (why := self._refusal(target)) is not None:
+        if (why := self._location_conflict(target)) is not None:
             raise ApiError(409, "policy_refused", why)
         location_id = "net-" + uuid.uuid4().hex
         tag = self._tag(p.id, location_id, target)
@@ -542,11 +545,11 @@ class NetworkLocationService:
             self._held[tag] = replace(held, shown=True)
         return {"action_id": a.id, "plan_sha256": a.plan_sha256, **held.target()}
 
-    def _refusal(self, target: dict) -> str | None:
-        """Why this target cannot be connected now. Asked at the request, at approval and before the PUT."""
+    def _capability_refusal(self, protocol: str) -> str | None:
         protocols, _ = self._manager()
-        if (why := protocols.get(target["protocol"], "Unknown protocol.")) is not None:
-            return why
+        return protocols.get(protocol, "Unknown protocol.")
+
+    def _location_conflict(self, target: dict) -> str | None:
         live = [r for r in self.repo.all() if r.state not in ENDED]
         for r in live:
             if r.protocol == target["protocol"] and r.host == target["host"] and same_share(r.protocol, r.share, target["share"]):
@@ -582,7 +585,17 @@ class NetworkLocationService:
             return "Open this request and read the exact NAS and share first."
         if self.repo.get(held.location_id) is not None:
             return "This request was already used."
-        return self._refusal(held.target())
+        return self._capability_refusal(held.protocol) or self._location_conflict(held.target())
+
+    def _dispatch_refusal(self, tag: str, held: Proposal) -> str | None:
+        # The manager read can wait, so read the live owner and proposal after it returns.
+        if (why := self._capability_refusal(held.protocol)) is not None:
+            return why
+        if not self._is_owner_now(held.owner_id):
+            return "The person who asked is no longer an owner."
+        if self._proposal(tag) is not held or not held.valid() or not self._exact(tag, held):
+            return "The request is over."
+        return None
 
     def _run(self, a: Action, finish: Callable[[ExecResult], None]) -> None:
         outcome, message = "outcome_unknown", WORDS["uncertain"]
@@ -608,21 +621,27 @@ class NetworkLocationService:
                 or feature_plan(CONNECT, a.params)[1] != a.plan_sha256:
             return "failed", "The approval does not match this exact target. Nothing was connected."
         # Checked and reserved in one step, so two approvals for one share never both run.
+        tag = a.params["target"]
         with self._claim:
             if (why := self._recheck(a)) is not None:
                 return "failed", f"{why} Nothing was connected."
-            held = self._proposal(a.params["target"])
-            if held is None or not self._exact(a.params["target"], held):
+            held = self._proposal(tag)
+            if held is None or not self._exact(tag, held):
                 return "failed", "The request is over. Nothing was connected."
             location_id = held.location_id
             before = self._probe(location_id)
             if before is None or before["state"] != "unmounted":
                 return "failed", "The box could not confirm that this location is free. Nothing was connected."
+            if (why := self._dispatch_refusal(tag, held)) is not None:
+                return "failed", f"{why} Nothing was connected."
             with self._lock:
                 self._busy.add(location_id)
             self.repo.add(NetworkLocationRow(
                 id=location_id, generation=a.plan_sha256, protocol=held.protocol, host=held.host, share=held.share,
                 action_id=a.id, state="connecting", created_at=self.gw.clock()))
+        if (why := self._dispatch_refusal(tag, held)) is not None:
+            self.repo.move(location_id, ("connecting",), "failed", reason="not_sent")
+            return "failed", f"{why} Nothing was connected."
         spec = held.target()
         if held.credential is not None:
             spec |= {"user": held.credential.user, "password": held.credential.password}

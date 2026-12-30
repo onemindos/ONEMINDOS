@@ -73,11 +73,37 @@ func newManager(t *testing.T) (*Manager, *fakeHost, *bytes.Buffer) {
 	return m, f, logs
 }
 
+func TestUnreadableMountTableCannotConfirmDetach(t *testing.T) {
+	for _, failAfterDetach := range []bool{false, true} {
+		m, f, _ := newManager(t)
+		m.set("nas1", Status{ID: "nas1", State: StateMounted})
+		f.mounted[m.dir("nas1")] = true
+		m.IsMounted = func(string) (bool, error) {
+			if failAfterDetach && len(f.argv) == 0 {
+				return true, nil
+			}
+			return false, errors.New("fixture mount table unavailable")
+		}
+		if err := m.Unmount(context.Background(), "nas1"); reason(err) != "mount_state_unknown" {
+			t.Errorf("failAfterDetach=%v: detach error = %v", failAfterDetach, err)
+		}
+		if len(m.List()) != 1 || (len(f.argv) != 0) != failAfterDetach {
+			t.Errorf("failAfterDetach=%v: changed state without verification", failAfterDetach)
+		}
+		for _, id := range []string{"nas1", "unknown"} {
+			got, err := m.Check(context.Background(), id)
+			if err != nil || got.State != StateFailing || got.Reason != "mount_state_unknown" {
+				t.Errorf("check %s: %+v, %v", id, got, err)
+			}
+		}
+	}
+}
+
 func TestMountTestsReadOnlyThenMountsAndDeletesCredentials(t *testing.T) {
 	m, f, logs := newManager(t)
 	s := smbSpec()
 	s.Access = "rw"
-	st, err := m.Mount(context.Background(), "nas1", s)
+	st, err := m.mount(context.Background(), "nas1", s)
 	if err != nil || st.State != StateMounted || st.Access != "rw" {
 		t.Fatalf("mount: %+v %v", st, err)
 	}
@@ -109,7 +135,7 @@ func TestMountTestsReadOnlyThenMountsAndDeletesCredentials(t *testing.T) {
 	m2, f2, _ := newManager(t)
 	stuck := true
 	m2.IsMounted = func(d string) (bool, error) { return f2.mounted[d] || (stuck && len(f2.argv) > 1), nil }
-	if _, err := m2.Mount(context.Background(), "nas2", s); reason(err) != "busy" {
+	if _, err := m2.mount(context.Background(), "nas2", s); reason(err) != "busy" {
 		t.Errorf("stuck test mount: %v", err)
 	}
 	for _, a := range f2.argv {
@@ -119,7 +145,7 @@ func TestMountTestsReadOnlyThenMountsAndDeletesCredentials(t *testing.T) {
 	}
 	// Mounting a healthy mount again changes nothing.
 	n := len(f.argv)
-	if _, err := m.Mount(context.Background(), "nas1", s); err != nil || len(f.argv) != n {
+	if _, err := m.mount(context.Background(), "nas1", s); err != nil || len(f.argv) != n {
 		t.Errorf("remount of a healthy mount ran %v (%v)", f.argv[n:], err)
 	}
 }
@@ -133,18 +159,18 @@ func TestMountRefusesAWrittenMountPointAndCredsOffTmpfs(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "photo.jpg"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m.Mount(context.Background(), "nas1", smbSpec()); reason(err) != "mountpoint_not_empty" {
+	if _, err := m.mount(context.Background(), "nas1", smbSpec()); reason(err) != "mountpoint_not_empty" {
 		t.Errorf("written mount point: %v", err)
 	}
 	m.IsTmpfs = func(string) (bool, error) { return false, nil }
-	if _, err := m.Mount(context.Background(), "nas2", smbSpec()); reason(err) != "creds_not_tmpfs" {
+	if _, err := m.mount(context.Background(), "nas2", smbSpec()); reason(err) != "creds_not_tmpfs" {
 		t.Errorf("credentials off tmpfs: %v", err)
 	}
 	if len(f.argv) != 0 {
 		t.Errorf("mount ran: %v", f.argv)
 	}
 	m.LookPath = func(string) (string, error) { return "", errors.New("no") }
-	if _, err := m.Mount(context.Background(), "nas3", smbSpec()); reason(err) != "client_missing" {
+	if _, err := m.mount(context.Background(), "nas3", smbSpec()); reason(err) != "client_missing" {
 		t.Errorf("no cifs-utils: %v", err)
 	}
 	for _, base := range []string{"", "relative", "/", "/etc", "/data"} {
@@ -166,7 +192,7 @@ func TestFailedMountIsClassifiedAndRedacted(t *testing.T) {
 	} {
 		m, f, logs := newManager(t)
 		f.fail = out
-		_, err := m.Mount(context.Background(), "nas1", smbSpec())
+		_, err := m.mount(context.Background(), "nas1", smbSpec())
 		if reason(err) != want {
 			t.Errorf("%q: got %v, want %s", out, err, want)
 		}
@@ -184,7 +210,7 @@ func TestDownNasIsFailingAndRecovers(t *testing.T) {
 	if st, _ := m.Check(context.Background(), "nas1"); st.State != StateUnmounted {
 		t.Errorf("never mounted: %+v", st)
 	}
-	if _, err := m.Mount(context.Background(), "nas1", smbSpec()); err != nil {
+	if _, err := m.mount(context.Background(), "nas1", smbSpec()); err != nil {
 		t.Fatal(err)
 	}
 	down := true
@@ -208,7 +234,7 @@ func TestDownNasIsFailingAndRecovers(t *testing.T) {
 	if st, _ = m.Check(context.Background(), "nas1"); st.State != StateFailing || st.Reason != "not_mounted" {
 		t.Fatalf("gone: %+v", st)
 	}
-	if st, err := m.Mount(context.Background(), "nas1", smbSpec()); err != nil || st.State != StateMounted {
+	if st, err := m.mount(context.Background(), "nas1", smbSpec()); err != nil || st.State != StateMounted {
 		t.Fatalf("recover: %+v %v", st, err)
 	}
 	if err := m.Unmount(context.Background(), "nas1"); err != nil || len(m.List()) != 0 {
@@ -226,7 +252,7 @@ func TestMountConvergesOnTheApprovedSpec(t *testing.T) {
 	ctx := context.Background()
 	rw := smbSpec()
 	rw.Access = "rw"
-	if _, err := m.Mount(ctx, "nas1", rw); err != nil {
+	if _, err := m.mount(ctx, "nas1", rw); err != nil {
 		t.Fatal(err)
 	}
 	lastMount := func() string {
@@ -241,7 +267,7 @@ func TestMountConvergesOnTheApprovedSpec(t *testing.T) {
 	ro := smbSpec()
 	ro.Share, ro.Access = "other", "ro"
 	n := len(f.argv)
-	st, err := m.Mount(ctx, "nas1", ro)
+	st, err := m.mount(ctx, "nas1", ro)
 	if err != nil || st.State != StateMounted || st.Access != "ro" {
 		t.Fatalf("narrow: %+v %v", st, err)
 	}
@@ -258,23 +284,23 @@ func TestMountConvergesOnTheApprovedSpec(t *testing.T) {
 		}
 	}
 	// The same share with the access narrowed (rw -> ro) remounts too.
-	if _, err := m.Mount(ctx, "nas1", rw); err != nil {
+	if _, err := m.mount(ctx, "nas1", rw); err != nil {
 		t.Fatal(err)
 	}
 	n = len(f.argv)
-	if _, err := m.Mount(ctx, "nas1", smbSpec()); err != nil || len(f.argv) == n || !strings.Contains(lastMount(), " -o ro,") {
+	if _, err := m.mount(ctx, "nas1", smbSpec()); err != nil || len(f.argv) == n || !strings.Contains(lastMount(), " -o ro,") {
 		t.Fatalf("rw -> ro on the same share: ran %v (%v)", f.argv[n:], err)
 	}
 	// Another user for the same share remounts; a new password alone does not.
 	n = len(f.argv)
 	other := smbSpec()
 	other.User = "sam"
-	if _, err := m.Mount(ctx, "nas1", other); err != nil || len(f.argv) == n {
+	if _, err := m.mount(ctx, "nas1", other); err != nil || len(f.argv) == n {
 		t.Fatalf("new user: ran %v (%v)", f.argv[n:], err)
 	}
 	n = len(f.argv)
 	other.Password = "a-new-" + secret
-	if _, err := m.Mount(ctx, "nas1", other); err != nil || len(f.argv) != n {
+	if _, err := m.mount(ctx, "nas1", other); err != nil || len(f.argv) != n {
 		t.Fatalf("new password alone ran %v (%v)", f.argv[n:], err)
 	}
 	// A mount this service did not make (it restarted) is made again.
@@ -282,7 +308,7 @@ func TestMountConvergesOnTheApprovedSpec(t *testing.T) {
 	m2.Base, m2.Run = m.Base, f
 	m2.IsMounted = m.IsMounted
 	n = len(f.argv)
-	if _, err := m2.Mount(ctx, "nas1", other); err != nil || len(f.argv) == n {
+	if _, err := m2.mount(ctx, "nas1", other); err != nil || len(f.argv) == n {
 		t.Fatalf("unknown mount in place: ran %v (%v)", f.argv[n:], err)
 	}
 }
@@ -294,14 +320,14 @@ func TestMountNeverStacksOnAMountItCannotRelease(t *testing.T) {
 	ctx := context.Background()
 	rw := smbSpec()
 	rw.Access = "rw"
-	if _, err := m.Mount(ctx, "nas1", rw); err != nil {
+	if _, err := m.mount(ctx, "nas1", rw); err != nil {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(m.Base, "nas1")
 	m.IsMounted = func(d string) (bool, error) { return d == dir, nil } // umount never takes it off
 	n := len(f.argv)
 	ro := smbSpec()
-	if _, err := m.Mount(ctx, "nas1", ro); reason(err) != "busy" {
+	if _, err := m.mount(ctx, "nas1", ro); reason(err) != "busy" {
 		t.Fatalf("stuck mount in place: %v", err)
 	}
 	for _, a := range f.argv[n:] {
@@ -327,7 +353,7 @@ func TestCheckOfAnUnknownIDRecordsNothing(t *testing.T) {
 		t.Fatalf("a stray read is in the list: %+v", l)
 	}
 	// A Check that races an Unmount never brings the mount back.
-	if _, err := m.Mount(context.Background(), "nas1", smbSpec()); err != nil {
+	if _, err := m.mount(context.Background(), "nas1", smbSpec()); err != nil {
 		t.Fatal(err)
 	}
 	m.Probe = func(context.Context, string) error {
