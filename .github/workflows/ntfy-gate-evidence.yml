@@ -1,0 +1,107 @@
+name: ntfy gate evidence
+
+on:
+  push:
+    branches: [test/ntfy-gate-evidence]
+
+permissions:
+  contents: read
+
+jobs:
+  official-ntfy-gate:
+    if: >-
+      github.event_name == 'push' &&
+      github.repository == 'onemindos/ONEMINDOS' &&
+      github.ref == 'refs/heads/test/ntfy-gate-evidence' &&
+      github.event.ref == github.ref &&
+      github.event.created == true &&
+      github.event.deleted == false &&
+      github.event.forced == false &&
+      github.event.before == '0000000000000000000000000000000000000000' &&
+      github.event.after == github.sha &&
+      github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require the creation push and a standard hosted Linux runner
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          EVENT_REF: ${{ github.event.ref }}
+          EVENT_CREATED: ${{ github.event.created }}
+          EVENT_DELETED: ${{ github.event.deleted }}
+          EVENT_FORCED: ${{ github.event.forced }}
+          EVENT_BEFORE: ${{ github.event.before }}
+          EVENT_AFTER: ${{ github.event.after }}
+        run: |
+          set -eu
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]] || exit 1
+          [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REPOSITORY" == onemindos/ONEMINDOS ]] || exit 1
+          [[ "$GITHUB_REF" == refs/heads/test/ntfy-gate-evidence && "$EVENT_REF" == "$GITHUB_REF" ]] || exit 1
+          [[ "$EVENT_CREATED" == true && "$EVENT_DELETED" == false && "$EVENT_FORCED" == false ]] || exit 1
+          [[ "$EVENT_BEFORE" == 0000000000000000000000000000000000000000 && "$GITHUB_RUN_ATTEMPT" == 1 ]] || exit 1
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ && "$EVENT_AFTER" == "$GITHUB_SHA" ]] || exit 1
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13'
+      - name: Run the complete official gate and qualify its record
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          base=261374cf3c6cbfffe1f77ab6005d5922b45b80b5
+          expected_paths=$'.github/workflows/ntfy-gate-evidence.yml\nchanges/test-ntfy-gate-evidence.md\nsdk/tools/ci/ntfy-gate-evidence.py'
+          [[ "$(git rev-list --parents -n 1 HEAD)" == "$GITHUB_SHA $base" ]] || exit 1
+          [[ -z "$(git status --porcelain)" ]] || exit 1
+          [[ "$(git diff --name-only "$base" HEAD)" == "$expected_paths" ]] || exit 1
+          tree=$(git rev-parse HEAD^{tree})
+          scratch=$(mktemp -d "$RUNNER_TEMP/ntfy-gate.XXXXXXXX")
+          mkdir "$scratch"/{source,home,tmp,docker,work,trivy,evidence}
+          git archive HEAD | tar -x -C "$scratch/source"
+          cd "$scratch/source"
+          stage=tools
+          trap 'printf "ntfy gate failed stage=%s\n" "$stage" >&2' ERR
+          python=$(command -v python3)
+          clean=(env -i "PATH=$scratch/bin:$scratch/venv/bin:/usr/bin:/bin" "HOME=$scratch/home"
+            "TMPDIR=$scratch/tmp" "DOCKER_HOST=unix:///var/run/docker.sock"
+            "DOCKER_CONFIG=$scratch/docker" "KUBECONFIG=$scratch/kubeconfig")
+          "${clean[@]}" "$python" -m venv "$scratch/venv" >"$scratch/tools.log" 2>&1
+          "${clean[@]}" python -m pip install --disable-pip-version-check -r sdk/tools/requirements.txt >>"$scratch/tools.log" 2>&1
+          "${clean[@]}" bash sdk/tools/ci/install-tools.sh "$scratch/bin" trivy crane cosign k3d kubectl kustomize kubeconform >>"$scratch/tools.log" 2>&1
+          "${clean[@]}" bash sdk/tools/ci/install-clamav-ubuntu.sh >>"$scratch/tools.log" 2>&1
+          stage=index
+          image=docker.io/binwiederhier/ntfy:v2.38.4@sha256:921f9adcb8687d2e72904519b572f7dafdcba51fc37984d0df5466c88ec15559
+          "${clean[@]}" crane manifest "$image" >"$scratch/index.json" 2>"$scratch/index.log"
+          "${clean[@]}" python -I sdk/tools/ci/ntfy-gate-evidence.py index "$scratch" >"$scratch/index-check.log" 2>&1
+          stage=cluster
+          cluster="ntfy-gate-$GITHUB_RUN_ID"
+          "${clean[@]}" k3d cluster create "$cluster" --wait --timeout 300s --no-lb --api-port 127.0.0.1:6445 \
+            --kubeconfig-update-default=false --kubeconfig-switch-context=false \
+            --image docker.io/rancher/k3s:v1.37.2-k3s1@sha256:21ea6e0fac4e3930c2ce8aa40ddd41a8b18cb3e9a0222c030dc005e7e88c4332 \
+            >"$scratch/cluster.log" 2>&1
+          "${clean[@]}" k3d kubeconfig get "$cluster" >"$scratch/kubeconfig" 2>>"$scratch/cluster.log"
+          "${clean[@]}" kubectl --context "k3d-$cluster" get nodes >>"$scratch/cluster.log" 2>&1
+          export KUBECONFIG="$scratch/kubeconfig"
+          stage=official-gate
+          prior=$(sha256sum apps/ntfy/scan.json | cut -d ' ' -f 1)
+          started=$(date -u +%s)
+          "${clean[@]}" python -I sdk/tools/app-gate ntfy --smoke --smoke-keep --tier check --fail-on fail \
+            --clamav-db /var/lib/clamav --workdir "$scratch/work" --trivy-cache "$scratch/trivy" \
+            --report "$scratch/report.json" --sbom-dir "$scratch/sbom" >"$scratch/gate.log" 2>&1
+          ended=$(date -u +%s)
+          stage=record
+          "${clean[@]}" python -I sdk/tools/ci/ntfy-gate-evidence.py record "$scratch" "$prior" \
+            "$started" "$ended" "$base" "$GITHUB_SHA" "$tree" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$GITHUB_JOB" \
+            >"$scratch/record-check.log" 2>&1
+          printf 'evidence=%s\n' "$scratch/evidence" >>"$GITHUB_OUTPUT"
+      - name: Upload the unchanged scan and its receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ntfy-gate-evidence
+          path: ${{ steps.gate.outputs.evidence }}
+          if-no-files-found: error
+          retention-days: 3
