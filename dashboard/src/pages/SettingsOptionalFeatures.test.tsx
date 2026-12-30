@@ -62,8 +62,9 @@ afterEach(() => {
 
 function controlStatusDeadline() {
   const deadlines: (() => void)[] = [];
-  const schedule = window.setTimeout.bind(window);
-  const timer = vi.spyOn(window, 'setTimeout').mockImplementation((handler, delay, ...args) => {
+  const browserTimers: Pick<WindowOrWorkerGlobalScope, 'setTimeout'> = window;
+  const schedule = browserTimers.setTimeout.bind(window);
+  const timer = vi.spyOn(browserTimers, 'setTimeout').mockImplementation((handler, delay, ...args) => {
     if (delay === 8_000 && typeof handler === 'function') deadlines.push(() => handler(...args));
     return schedule(handler, delay, ...args);
   });
