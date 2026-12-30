@@ -42,6 +42,7 @@ jobs:
           exec 3>&1 >/dev/null 2>&1
           set -euo pipefail
           stage=guard
+          reason=runner_environment
           scratch=
           started=$SECONDS
           finish() {
@@ -73,12 +74,13 @@ jobs:
           PY
               then
                 stage=teardown
+                reason=guest_stop
                 rc=1
               fi
             fi
             if [[ "$stage" != complete ]]; then rc=1; fi
             if (( rc != 0 )); then
-              printf 'stage=%s status=failed seconds=%d\n' "$stage" "$((SECONDS-started))" >&3
+              printf 'stage=%s status=failed reason=%s seconds=%d\n' "$stage" "$reason" "$((SECONDS-started))" >&3
               exit "$rc"
             fi
             printf 'stage=complete status=passed cases=1 skipped=0 retries=0 seconds=%d\n' "$((SECONDS-started))" >&3
@@ -92,81 +94,214 @@ jobs:
           tree=a90455c8dfc417c35a80bac29d4e814e7e75a5bc
           spec=tests/e2e/specs/03a-files.spec.ts
           blob=0992d4b450ce20c4a4c63e47a205f5c55d0c9666
-          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_OS" == Linux && "$RUNNER_ARCH" == X64 ]]
-          [[ "$GITHUB_REPOSITORY" == onemindos/ONEMINDOS && "$GITHUB_EVENT_NAME" == workflow_dispatch &&
-             "$GITHUB_REF" == refs/heads/test/files-preview-focus-check && "$GITHUB_RUN_ATTEMPT" == 1 &&
-             "$REVIEWED_CONTROL_SHA" =~ ^[0-9a-f]{40}$ && "$GITHUB_SHA" == "$REVIEWED_CONTROL_SHA" &&
-             "$(git rev-parse HEAD)" == "$REVIEWED_CONTROL_SHA" && -z "$(git status --porcelain)" ]]
-
+          [[ "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${RUNNER_OS:-}" == Linux && "${RUNNER_ARCH:-}" == X64 ]] || exit 1
+          reason=dispatch_identity
+          [[ "${GITHUB_REPOSITORY:-}" == onemindos/ONEMINDOS && "${GITHUB_EVENT_NAME:-}" == workflow_dispatch &&
+             "${GITHUB_REF:-}" == refs/heads/test/files-preview-focus-check && "${GITHUB_RUN_ATTEMPT:-}" == 1 &&
+             "${GITHUB_RUN_ID:-}" =~ ^[1-9][0-9]*$ &&
+             "${REVIEWED_CONTROL_SHA:-}" =~ ^[0-9a-f]{40}$ && "${GITHUB_SHA:-}" == "$REVIEWED_CONTROL_SHA" ]] || exit 1
+          reason=workspace
+          [[ "$PWD" == "${GITHUB_WORKSPACE:-}" ]] || exit 1
+          reason=control_checkout
+          head=$(git rev-parse HEAD)
+          [[ "$head" == "$REVIEWED_CONTROL_SHA" ]] || exit 1
+          reason=control_cleanliness
+          status=$(git status --porcelain)
+          [[ -z "$status" ]] || exit 1
+          reason=scratch
           scratch=$(mktemp -d "$RUNNER_TEMP/files-preview-focus.XXXXXXXX")
           mkdir "$scratch/home" "$scratch/target"
           clean() {
             env -i PATH="$PATH" HOME="$scratch/home" TMPDIR="$scratch" CI=1 \
               GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 "$@" 3>&-
           }
-          api() {
-            clean curl -q --fail --silent --proto '=https' --max-time 30 --max-filesize 1048576 \
-              "https://api.github.com/repos/onemindos/ONEMINDOS/$1"
-          }
+          reason=clean_tools
+          clean sh -c 'for tool in curl git python3 sed; do command -v "$tool" || exit 1; done'
+          reason=scratch
           cat > "$scratch/check.py" <<'PY'
           import json
+          import re
+          import subprocess
           import sys
 
-          mode = sys.argv[1]
-          raw = sys.stdin.buffer.read(1048577)
-          assert len(raw) <= 1048576
-          value = json.loads(raw)
-          if mode == "draft":
+          LIMIT = 1048576
+          REPO = "onemindos/ONEMINDOS"
+          WORKFLOW = 415869899
+          BRANCH = "test/files-preview-focus-check"
+          OLD_ID = 52752283475
+          OLD_SHA = "0c82fe63f6de6efb7a7fdc211861836a051ad03b"
+          TITLE = "Files uploads bytes and shares them only after owner approval"
+
+          def require(condition, reason):
+              if not condition:
+                  print(reason)
+                  raise SystemExit(1)
+
+          def unique_pairs(pairs):
+              value = dict(pairs)
+              if len(value) != len(pairs):
+                  raise ValueError
+              return value
+
+          def invalid_constant(value):
+              raise ValueError
+
+          def decode(raw):
+              require(len(raw) <= LIMIT, "size")
+              try:
+                  value = json.loads(raw, object_pairs_hook=unique_pairs, parse_constant=invalid_constant)
+              except (UnicodeError, ValueError, RecursionError):
+                  require(False, "decoding")
+              require(isinstance(value, dict), "malformed")
+              return value
+
+          def api(endpoint):
+              try:
+                  response = subprocess.run(
+                      ["curl", "-q", "--silent", "--proto", "=https", "--max-time", "30",
+                       "--max-filesize", str(LIMIT), "--write-out", "\n%{http_code}",
+                       f"https://api.github.com/repos/{REPO}/{endpoint}"],
+                      stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=31)
+              except (OSError, subprocess.TimeoutExpired):
+                  require(False, "transport")
+              require(response.returncode != 63, "size")
+              require(response.returncode == 0, "transport")
+              body, separator, status = response.stdout.rpartition(b"\n")
+              require(separator and status == b"200", "http")
+              return decode(body)
+
+          def check_run(run, role, sha, status, conclusion):
+              require(type(run["workflow_id"]) is int and run["workflow_id"] == WORKFLOW, role + "_workflow")
+              require(run["repository"]["full_name"] == REPO, role + "_repository")
+              require(run["head_repository"]["full_name"] == REPO, role + "_head_repository")
+              require(run["head_branch"] == BRANCH, role + "_branch")
+              require(run["event"] == "workflow_dispatch", role + "_event")
+              require(type(run["run_attempt"]) is int and run["run_attempt"] == 1, role + "_attempt")
+              require(run["head_sha"] == sha, role + "_sha")
+              require(run["status"] == status, role + "_status")
+              require(run["conclusion"] == conclusion, role + "_conclusion")
+
+          def history(current_id, sha):
+              value = api("actions/workflows/e2e.yml/runs?branch=test%2Ffiles-preview-focus-check&event=workflow_dispatch&per_page=3")
+              runs = value["workflow_runs"]
+              require(type(value["total_count"]) is int and isinstance(runs, list), "malformed")
+              require(value["total_count"] <= 2 and len(runs) <= 2, "extra")
+              require(all(isinstance(run, dict) and type(run.get("id")) is int for run in runs), "malformed")
+              by_id = {run["id"]: run for run in runs}
+              require(len(by_id) == len(runs) and current_id != OLD_ID and sha != OLD_SHA, "run_identity")
+              require(value["total_count"] == len(runs), "missing")
+              require(OLD_ID in by_id and current_id in by_id, "missing" if len(runs) < 2 else "run_identity")
+              check_run(by_id[OLD_ID], "old", OLD_SHA, "completed", "failure")
+              check_run(by_id[current_id], "current", sha, "in_progress", None)
+
+          def draft(target):
+              value = api("pulls/2614")
               head = value["head"]
-              assert value["number"] == 2614 and value["state"] == "open" and value["draft"] is True
-              assert value["base"]["ref"] == "main"
-              assert head["repo"]["full_name"] == "onemindos/ONEMINDOS"
-              assert head["ref"] == "fix/files-preview-return-focus" and head["sha"] == sys.argv[2]
-          elif mode == "run":
-              assert value["total_count"] == 1 and len(value["workflow_runs"]) == 1
-              run = value["workflow_runs"][0]
-              assert str(run["id"]) == sys.argv[2] and run["head_sha"] == sys.argv[3]
-              assert run["head_branch"] == "test/files-preview-focus-check"
-              assert run["event"] == "workflow_dispatch" and run["run_attempt"] == 1
-          elif mode == "result":
+              require(type(value["number"]) is int and value["number"] == 2614, "draft_number")
+              require(value["state"] == "open", "draft_state")
+              require(value["draft"] is True, "draft_flag")
+              require(value["base"]["ref"] == "main", "draft_base")
+              require(head["repo"]["full_name"] == REPO, "repository")
+              require(head["ref"] == "fix/files-preview-return-focus", "branch")
+              require(head["sha"] == target, "sha")
+
+          def result(spec_path):
               def specs(suite):
                   yield from suite.get("specs", [])
                   for child in suite.get("suites", []):
                       yield from specs(child)
 
+              value = decode(sys.stdin.buffer.read(LIMIT + 1))
+              require(not value["errors"], "collection")
               cases = [case for suite in value["suites"] for case in specs(suite)]
-              assert not value["errors"] and len(cases) == 1
+              require(cases, "no_test")
+              require(len(cases) == 1, "extra")
               case, = cases
-              assert case["title"] == "Files uploads bytes and shares them only after owner approval"
-              assert case["file"] == "specs/03a-files.spec.ts" and case["line"] == 22 and case["ok"] is True
+              require((case["title"], case["file"], case["line"], case["column"]) ==
+                      (TITLE, "specs/03a-files.spec.ts", 22, 1), "case_identity")
+              require(len(case["tests"]) == 1, "unexpected")
               test, = case["tests"]
-              assert (test["projectName"], test["expectedStatus"], test["status"], test["timeout"]) == (
-                  "golden", "passed", "expected", 600000)
+              require((test["projectName"], test["expectedStatus"], test["timeout"]) ==
+                      ("golden", "passed", 600000), "case_identity")
+              stats = tuple(value["stats"][key] for key in ("expected", "skipped", "unexpected", "flaky"))
+              require(stats[1] == 0 and test["status"] != "skipped", "skip")
+              require(len(test["results"]) == 1, "unexpected")
               attempt, = test["results"]
-              assert (attempt["status"], attempt["retry"], attempt["parallelIndex"]) == ("passed", 0, 0)
-              assert not attempt["errors"] and not attempt["attachments"]
-              assert tuple(value["stats"][key] for key in ("expected", "skipped", "unexpected", "flaky")) == (1, 0, 0, 0)
-          else:
-              raise SystemExit(1)
+              require(attempt["retry"] == 0 and attempt["parallelIndex"] == 0, "unexpected")
+              require(not attempt["attachments"], "unexpected")
+              require(all(type(v) is int for v in (*stats, attempt["retry"], attempt["parallelIndex"],
+                                                      test["timeout"], case["line"], case["column"])), "malformed")
+              if attempt["status"] == "failed" and test["status"] == "unexpected" and stats == (0, 0, 1, 0):
+                  location = attempt.get("errorLocation") or {}
+                  error = attempt.get("error") or {}
+                  message = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", error.get("message", ""))
+                  focus = (location.get("file") == spec_path and location.get("line") == 49 and
+                           message.startswith("Error: expect(locator).toBeFocused() failed"))
+                  require(False, "focus_assertion" if focus else "case_failed")
+              require((attempt["status"], test["status"], stats) == ("passed", "expected", (1, 0, 0, 0))
+                      and case["ok"] is True and not attempt["errors"], "unexpected")
+
+          try:
+              mode, *args = sys.argv[1:]
+              {"history": lambda run, sha: history(int(run), sha), "draft": draft, "result": result}[mode](*args)
+          except (KeyError, TypeError, ValueError, AttributeError, RecursionError):
+              require(False, "malformed")
+          print("passed")
           PY
 
-          api 'actions/workflows/e2e.yml/runs?branch=test%2Ffiles-preview-focus-check&event=workflow_dispatch&per_page=2' |
-            clean python3 "$scratch/check.py" run "$GITHUB_RUN_ID" "$REVIEWED_CONTROL_SHA"
-          api 'pulls/2614' | clean python3 "$scratch/check.py" draft "$target"
+          checked_reason() {
+            # An arbitrary child string must never become part of the public record.
+            case "$1" in
+              transport|http|size|decoding|malformed|extra|missing|run_identity|repository|branch|sha|draft_number|draft_state|draft_flag|draft_base|collection|no_test|case_identity|skip|unexpected|focus_assertion|case_failed) reason=$1 ;;
+              old_workflow|old_repository|old_head_repository|old_branch|old_event|old_attempt|old_sha|old_status|old_conclusion|current_workflow|current_repository|current_head_repository|current_branch|current_event|current_attempt|current_sha|current_status|current_conclusion) reason=$1 ;;
+              *) reason=tool_exit ;;
+            esac
+          }
+          check() {
+            stage=$1
+            shift
+            reason=tool_exit
+            local verdict
+            if verdict=$(clean python3 "$scratch/check.py" "$@") && [[ "$verdict" == passed ]]; then
+              return 0
+            fi
+            checked_reason "$verdict"
+            return 1
+          }
+
+          check history history "$GITHUB_RUN_ID" "$REVIEWED_CONTROL_SHA" || exit 1
+          check draft_initial draft "$target" || exit 1
+          stage=target
+          reason=directory
           cd "$scratch/target"
+          reason=git_init
           clean git -c init.defaultBranch=main init
+          reason=git_fetch
           clean git fetch --depth=1 --no-tags https://github.com/onemindos/ONEMINDOS.git "$target"
+          reason=git_checkout
           clean git checkout --detach FETCH_HEAD
-          [[ "$(clean git rev-parse HEAD)" == "$target" && "$(clean git rev-parse 'HEAD^{tree}')" == "$tree" ]]
+          reason=target_commit
+          head=$(clean git rev-parse HEAD)
+          [[ "$head" == "$target" ]] || exit 1
+          reason=target_tree
+          actual_tree=$(clean git rev-parse 'HEAD^{tree}')
+          [[ "$actual_tree" == "$tree" ]] || exit 1
           # Read the parent from the commit object; the shallow fetch need not include that object.
-          [[ "$(clean git cat-file -p HEAD | sed -n 's/^parent //p')" == "$parent" ]]
-          [[ "$(clean git rev-parse "HEAD:$spec")" == "$blob" &&
-             "$(clean git hash-object "$spec")" == "$blob" &&
-             -z "$(clean git status --porcelain --untracked-files=all)" ]]
-          api 'pulls/2614' | clean python3 "$scratch/check.py" draft "$target"
+          reason=target_parent
+          actual_parent=$(clean git cat-file -p HEAD | clean sed -n 's/^parent //p')
+          [[ "$actual_parent" == "$parent" ]] || exit 1
+          reason=target_spec
+          spec_object=$(clean git rev-parse "HEAD:$spec")
+          spec_bytes=$(clean git hash-object "$spec")
+          [[ "$spec_object" == "$blob" && "$spec_bytes" == "$blob" ]] || exit 1
+          reason=target_cleanliness
+          status=$(clean git status --porcelain --untracked-files=all)
+          [[ -z "$status" ]] || exit 1
+          check draft_checkout draft "$target" || exit 1
           printf 'stage=guard status=passed\n' >&3
 
           stage=dependencies
+          reason=kvm
           # These are the normal Ubuntu hosted QEMU steps, in the disposable runner only.
           if [[ ! -r /dev/kvm || ! -w /dev/kvm ]]; then
             printf '%s\n' 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
@@ -174,33 +309,48 @@ jobs:
             clean sudo udevadm control --reload-rules
             clean sudo udevadm trigger --name-match=kvm
           fi
-          [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]]
+          [[ -c /dev/kvm && -r /dev/kvm && -w /dev/kvm ]] || exit 1
+          reason=qemu_packages
           clean sudo apt-get update -qq
           clean sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils
+          reason=browser_dependencies
           (cd tests/e2e && clean npm ci --ignore-scripts --no-audit --no-fund &&
             clean env PLAYWRIGHT_BROWSERS_PATH="$scratch/browsers" npx --no-install playwright install --with-deps chromium)
-          [[ -z "$(clean git status --porcelain --untracked-files=all)" ]]
+          reason=target_cleanliness
+          status=$(clean git status --porcelain --untracked-files=all)
+          [[ -z "$status" ]] || exit 1
 
+          check history_final history "$GITHUB_RUN_ID" "$REVIEWED_CONTROL_SHA" || exit 1
+          check draft_final draft "$target" || exit 1
           stage=fixture
+          reason=provision
           # Omit CI for provisioning; the harness can then leave host DNS settings alone.
-          api 'pulls/2614' | clean python3 "$scratch/check.py" draft "$target"
           clean env -u CI tests/e2e/harness/run.sh --backend qemu --no-verify --no-playwright --keep --out "$scratch/fixture"
-          [[ -s "$scratch/fixture/vm/qemu.pid" ]]
+          reason=guest_identity
+          [[ -s "$scratch/fixture/vm/qemu.pid" ]] || exit 1
+          reason=guest_ca
           ca="$scratch/fixture/secrets/box-ca.pem"
           spki=$(clean openssl x509 -in "$ca" -pubkey -noout | clean openssl pkey -pubin -outform der |
             clean openssl dgst -sha256 -binary | clean base64 -w0)
-          [[ "$spki" =~ ^[a-zA-Z0-9+/]{43}=$ ]]
+          [[ "$spki" =~ ^[a-zA-Z0-9+/]{43}=$ ]] || exit 1
           printf 'stage=fixture status=passed\n' >&3
 
           stage=case
+          reason=directory
           cd tests/e2e
           # Parse only the JSON result in memory; suppress errors, recordings and HTML/JUnit reports.
-          clean env PLAYWRIGHT_BROWSERS_PATH="$scratch/browsers" NODE_EXTRA_CA_CERTS="$ca" \
+          reason=tool_exit
+          if verdict=$(clean env PLAYWRIGHT_BROWSERS_PATH="$scratch/browsers" NODE_EXTRA_CA_CERTS="$ca" \
             NODE_OPTIONS="--require=$PWD/harness/loopback.cjs" \
             E2E_CHROMIUM_ARGS="[\"--ignore-certificate-errors-spki-list=$spki\",\"--host-resolver-rules=MAP onemind.local 127.0.0.1\"]" \
             E2E_HUB_URL=https://onemind.local:18080 E2E_HUB_EXPECTED=1 E2E_DISPOSABLE_HUB=1 \
             E2E_OWNER_TOKEN_FILE="$scratch/fixture/secrets/owner.token" E2E_OUT="$scratch/results" \
             npx --no-install playwright test --project=golden --workers=1 --retries=0 --reporter=json \
               'specs/03a-files\.spec\.ts$' --grep 'Files uploads bytes and shares them only after owner approval$' |
-            clean python3 "$scratch/check.py" result
-          stage=complete
+            clean python3 "$scratch/check.py" result "$PWD/specs/03a-files.spec.ts") &&
+            [[ "$verdict" == passed ]]; then
+            stage=complete
+          else
+            checked_reason "$verdict"
+            exit 1
+          fi
