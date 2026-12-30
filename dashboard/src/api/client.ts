@@ -834,8 +834,28 @@ export class HttpApi implements OneMindApi {
   monitoring() {
     return this.req<W.MonitoringSummary>('GET', '/v1/monitoring/summary');
   }
-  alerts(state = 'open', signal?: AbortSignal) {
-    return this.req<W.AlertInfo[]>('GET', `/v1/alerts?state=${encodeURIComponent(state)}`, undefined, 'array', undefined, undefined, signal);
+  async alerts(state = 'open', signal?: AbortSignal) {
+    const path = `/v1/alerts?state=${encodeURIComponent(state)}`;
+    if (!signal) return this.req<W.AlertInfo[]>('GET', path, undefined, 'array');
+
+    // Private previews must withdraw an old report if their own read goes unanswered.
+    const deadline = new AbortController();
+    const lifetime = AbortSignal.any([signal, deadline.signal]);
+    let timer: number | undefined;
+    const silence = new Promise<never>((_, reject) => {
+      timer = window.setTimeout(() => {
+        reject(new ApiError(0, 'network', 'The alerts request did not answer'));
+        deadline.abort();
+      }, 10_000);
+    });
+    try {
+      return await Promise.race([
+        this.req<W.AlertInfo[]>('GET', path, undefined, 'array', undefined, undefined, lifetime),
+        silence,
+      ]);
+    } finally {
+      window.clearTimeout(timer);
+    }
   }
   ackAlert(id: string) {
     return this.req<W.AlertInfo>('POST', `/v1/alerts/${encodeURIComponent(id)}/ack`, {});

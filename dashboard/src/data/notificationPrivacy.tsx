@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createContext, useContext, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useSignedIn } from '../session';
+import { localScreenHost } from '../shell/lock/state';
 import type { Hub } from './hub';
 
 export function notificationHubAvailable(hub: Pick<Hub, 'state'> & Partial<Pick<Hub, 'heldAt'>>) {
@@ -36,8 +37,9 @@ export function useNotificationScope(available = true): AbortSignal | null {
   const { pending } = useContext(LockRequest);
   const online = useSyncExternalStore(subscribeOnline, () => navigator.onLine);
   const identity = account?.id ?? principal?.id;
-  const enabled = available && online && !!identity && !waiting && !locked && !pending;
-  const scope = useMemo(() => enabled ? { api, person, identity } : null, [api, person, identity, enabled]);
+  // The network indicator cannot tell whether the same-origin loopback hub answers.
+  const enabled = available && (online || localScreenHost()) && !!identity && !waiting && !locked && !pending;
+  const scope = useMemo(() => enabled ? { api, person, identity, online } : null, [api, person, identity, online, enabled]);
   const [request, setRequest] = useState<{ scope: object; signal: AbortSignal }>();
   useLayoutEffect(() => {
     if (!scope) return;
