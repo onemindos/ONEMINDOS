@@ -446,7 +446,7 @@ class EverydayApps(unittest.TestCase):
         })
         self.assertIn("sort=-priority", defaults.splitlines())
         restored = [block.splitlines()[0] for block in fixed]
-        self.assertEqual(len(restored), 2)
+        self.assertEqual(len(restored), 4)
         for match in restored:
             self.assertIn('app-name="OneMind" app-icon="" category="" desktop-entry="" !actionable', match)
             self.assertIn('body="', match)
