@@ -7,9 +7,12 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
+
+from test_ci_hosted_to_droplets import GUARD, evaluate
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -114,11 +117,57 @@ class Receipt(unittest.TestCase):
 
     def test_summary_excludes_receipt_fields_and_upload_is_isolated(self):
         workflow = (ROOT / ".github/workflows/net-2vm.yml").read_text()
-        condition = ("github.event_name == 'workflow_dispatch' && github.repository == 'onemindos/ONEMINDOS'"
-                     " && github.ref == 'refs/heads/test/two-vm-filing-checks'"
-                     " && inputs.strict == true && inputs.source_ref == 'HEAD'")
-        self.assertIn(f"({condition}) && 'ubuntu-24.04' ||", workflow)
-        self.assertIn(f"({condition}) && '1' || '0'", workflow)
+        selection = next(line.strip() for line in workflow.splitlines() if line.startswith("    runs-on:"))
+        self.assertEqual(selection, f"runs-on: ${{{{ {GUARD} || 'ubuntu-24.04' }}}}")
+        diagnostic_ref = "refs/heads/test/two-vm-filing-checks"
+        intent = ("github.event_name == 'workflow_dispatch' && github.repository == 'onemindos/ONEMINDOS'"
+                  f" && github.ref == '{diagnostic_ref}' && inputs.source_ref == 'HEAD'")
+        self.assertIn(f"if: ${{{{ {intent} }}}}", workflow)
+        self.assertIn(f"OBSERVE_FILING: ${{{{ ({intent}) && '1' || '0' }}}}", workflow)
+        observer = next(line.split(": ", 1)[1] for line in workflow.splitlines()
+                        if line.strip().startswith("OBSERVE_FILING:"))
+        for ref, source_ref, expected in (
+            ("refs/heads/main", "HEAD", "0"),
+            ("refs/heads/ordinary", "HEAD", "0"),
+            (diagnostic_ref, "", "0"),
+            (diagnostic_ref, "b" * 40, "0"),
+            (diagnostic_ref, "HEAD", "1"),
+        ):
+            with self.subTest(ref=ref, source_ref=source_ref):
+                self.assertEqual(evaluate(observer, "workflow_dispatch", ref=ref,
+                                          inputs={"source_ref": source_ref}), expected)
+        self.assertIn("ONEMIND_NET_SRC_REF: ${{ github.event.inputs.source_ref }}", workflow)
+        self.assertIn('python3 -I test/net/two_vm.py --results test/net/results/run.json', workflow)
+        gate = workflow.split("      - name: Validate filing observer dispatch\n", 1)[1]
+        dispatch_at = workflow.index("name: Validate filing observer dispatch")
+        checkout_at = workflow.index("uses: actions/checkout")
+        verify_at = workflow.index("name: Validate filing observer checkout")
+        self.assertLess(dispatch_at, checkout_at)
+        self.assertLess(checkout_at, verify_at)
+        self.assertLess(verify_at, workflow.index("name: Install QEMU and cloud-init tools"))
+        for name, expression in (("OBSERVER_RUNNER", "runner.environment"), ("OBSERVER_OS", "runner.os"),
+                                 ("OBSERVER_STRICT", "inputs.strict")):
+            self.assertIn(f"{name}: ${{{{ {expression} }}}}", gate)
+        checkout = workflow[verify_at:].split("      - uses:", 1)[0]
+        self.assertIn(f"if: ${{{{ {intent} }}}}", checkout)
+        script = gate.split("        run: |\n", 1)[1].split("      - uses:", 1)[0]
+        script += checkout.split("        run: |\n", 1)[1]
+        valid = {"GITHUB_REPOSITORY": "onemindos/ONEMINDOS",
+                 "GITHUB_REF": "refs/heads/test/two-vm-filing-checks",
+                 "OBSERVER_STRICT": "true", "OBSERVER_RUNNER": "github-hosted", "OBSERVER_OS": "Linux",
+                 "GITHUB_SHA": "a" * 40, "CHECKED_OUT": "a" * 40}
+        for field, invalid in (("", ""), ("GITHUB_REPOSITORY", "example/fork"),
+                               ("GITHUB_REF", "refs/heads/main"), ("OBSERVER_STRICT", "false"),
+                               ("OBSERVER_RUNNER", "self-hosted"), ("OBSERVER_OS", "macOS"),
+                               ("CHECKED_OUT", "b" * 40), ("CHECKED_OUT", "")):
+            with self.subTest(field=field):
+                env = {**valid, **({field: invalid} if field else {})}
+                fake_git = 'git() { test -n "$CHECKED_OUT" && printf "%s\\n" "$CHECKED_OUT"; }\n'
+                result = subprocess.run(["/bin/bash", "-eu", "-c", fake_git + script],
+                                        env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, int(bool(field)))
+                self.assertEqual(result.stdout, "Filing observer dispatch rejected.\n" if field else "")
+                self.assertEqual(result.stderr, "")
         self.assertIn("ONEMIND_NET_SRC_REF='' python3 -I test/net/two_vm.py --observe-filing", workflow)
         self.assertIn('mktemp -d "$RUNNER_TEMP/net-2vm-results.XXXXXXXX"', workflow)
         self.assertIn("path: ${{ steps.proof.outputs.results }}", workflow)

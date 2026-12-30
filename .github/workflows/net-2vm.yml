@@ -35,7 +35,7 @@ on:
   workflow_dispatch:
     inputs:
       source_ref:
-        description: 'Commit-ish whose tree is installed in the VMs (default: this checkout)'
+        description: 'Guest source ref (blank uses this checkout). On the diagnostic branch only, HEAD requests the hosted filing observer.'
         required: false
         default: ''
       strict:
@@ -50,13 +50,35 @@ concurrency:
 jobs:
   two-vm:
     if: ${{ !github.event.pull_request.draft }}
-    # This exact strict comparison stays on the hosted runner even if its SHA is on the train.
-    runs-on: ${{ (github.event_name == 'workflow_dispatch' && github.repository == 'onemindos/ONEMINDOS' && github.ref == 'refs/heads/test/two-vm-filing-checks' && inputs.strict == true && inputs.source_ref == 'HEAD') && 'ubuntu-24.04' || (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
+    runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     timeout-minutes: 75
     steps:
+      - name: Validate filing observer dispatch
+        if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'onemindos/ONEMINDOS' && github.ref == 'refs/heads/test/two-vm-filing-checks' && inputs.source_ref == 'HEAD' }}
+        env:
+          OBSERVER_STRICT: ${{ inputs.strict }}
+          OBSERVER_RUNNER: ${{ runner.environment }}
+          OBSERVER_OS: ${{ runner.os }}
+        run: |
+          if [ "$GITHUB_REPOSITORY" != 'onemindos/ONEMINDOS' ] ||
+             [ "$GITHUB_REF" != 'refs/heads/test/two-vm-filing-checks' ] ||
+             [ "$OBSERVER_STRICT" != 'true' ] ||
+             [ "$OBSERVER_RUNNER" != 'github-hosted' ] ||
+             [ "$OBSERVER_OS" != 'Linux' ]; then
+            echo 'Filing observer dispatch rejected.'
+            exit 1
+          fi
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0
+      - name: Validate filing observer checkout
+        if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'onemindos/ONEMINDOS' && github.ref == 'refs/heads/test/two-vm-filing-checks' && inputs.source_ref == 'HEAD' }}
+        run: |
+          if ! checked_out=$(git rev-parse --verify HEAD 2>/dev/null) ||
+             [ "$checked_out" != "$GITHUB_SHA" ]; then
+            echo 'Filing observer dispatch rejected.'
+            exit 1
+          fi
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
           go-version-file: go.mod
@@ -70,7 +92,7 @@ jobs:
       - name: Run the 2-VM proof
         id: proof
         env:
-          OBSERVE_FILING: ${{ (github.event_name == 'workflow_dispatch' && github.repository == 'onemindos/ONEMINDOS' && github.ref == 'refs/heads/test/two-vm-filing-checks' && inputs.strict == true && inputs.source_ref == 'HEAD') && '1' || '0' }}
+          OBSERVE_FILING: ${{ (github.event_name == 'workflow_dispatch' && github.repository == 'onemindos/ONEMINDOS' && github.ref == 'refs/heads/test/two-vm-filing-checks' && inputs.source_ref == 'HEAD') && '1' || '0' }}
           ONEMIND_NET_SRC_REF: ${{ github.event.inputs.source_ref }}
           # Strict on every pull request and every push to main (and any schedule): a BLOCKED criterion fails the job
           # (nothing is counted as passed that did not run). A manual run is strict only when asked. FAIL always fails the job.
