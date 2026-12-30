@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { PROTOCOL_MAX_HEADER, PROTOCOL_MIN_HEADER, PROTOCOL_VERSION } from '@onemind/sdk';
-import { Profiler } from 'react';
-import { MemoryRouter } from 'react-router';
+import { Profiler, type ReactNode } from 'react';
+import { MemoryRouter, useNavigate } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import { DEMO_TOKENS, INSTANCE } from '../api/fixtures';
@@ -11,15 +11,22 @@ import { ApiError, type CatalogApp } from '../api/types';
 import { HubProvider, useHub } from '../data/hub';
 import { isLocked, onLockedAnswer, readRecord, withBrowserSession } from '../lib/browserSession';
 import { resetProtocolState, useUpdateNeeded } from '../lib/protocol';
+import { askApprovalPassword, VerificationHost } from '../lib/verification';
 import { SessionProvider, useSession } from '../session';
 import { seriousViolations } from '../test/helpers';
 import { SettingsOptionalFeatures } from './SettingsOptionalFeatures';
 
 const token = 'owner-demo';
 
-function mount({ observedNode = INSTANCE.hub_node_id, custom = false, denied = false, status = 'installed', reachable = true, age = 1_000, health = 'healthy', detail = undefined as (() => Response | Promise<Response>) | undefined, hang = undefined as { on: boolean; late: ((apps: CatalogApp[]) => void)[] } | undefined } = {}) {
-  const calls = vi.fn(async (url: string) => {
-    switch (new URL(url, window.location.origin).pathname) {
+function mount({ observedNode = INSTANCE.hub_node_id, custom = false, denied = false, status = 'installed', reachable = true, age = 1_000, health = 'healthy', detail = undefined as (() => Response | Promise<Response>) | undefined, hang = undefined as { on: boolean; late: ((apps: CatalogApp[]) => void)[] } | undefined } = {},
+  answer?: (path: string, init?: RequestInit) => Response | Promise<Response> | undefined,
+  controls?: ReactNode,
+) {
+  const calls = vi.fn(async (url: string, init?: RequestInit) => {
+    const path = new URL(url, window.location.origin).pathname;
+    const fixture = answer?.(path, init);
+    if (fixture) return fixture;
+    switch (path) {
       case '/v1/apps':
         try {
           return Response.json(await apps());
@@ -48,7 +55,8 @@ function mount({ observedNode = INSTANCE.hub_node_id, custom = false, denied = f
   const request = vi.spyOn(api, 'createAction');
   window.sessionStorage.setItem('onemind.token', token);
   render(<MemoryRouter initialEntries={['/settings/optional-features']}>
-    <SessionProvider deps={{ mock: false, makeApi: () => api, knownPrincipal: () => DEMO_TOKENS[token] }}>
+    <SessionProvider deps={{ mock: false, makeApi: () => api, knownPrincipal: (who) => DEMO_TOKENS[who] }}>
+      {controls}
       <App mock={false} />
     </SessionProvider>
   </MemoryRouter>);
@@ -58,6 +66,46 @@ function mount({ observedNode = INSTANCE.hub_node_id, custom = false, denied = f
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it('continues a workload check after the shared identity prompt verifies the owner', async () => {
+  const proofPaths = ['/v1/auth/step-up/options', '/v1/auth/step-up'];
+  const healthPath = '/v1/apps/ollama';
+  const observed: { path: string; signal?: AbortSignal | null; method?: string; grant: string | null }[] = [];
+  const { request } = mount({}, (path, init) => {
+    if (path !== healthPath && !proofPaths.includes(path)) return;
+    const grant = new Headers(init?.headers).get('OneMind-Step-Up');
+    observed.push({ path, signal: init?.signal, method: init?.method, grant });
+    if (path === proofPaths[0]) return Response.json({ challenge: 'fixture-challenge' });
+    if (path === proofPaths[1]) {
+      expect(JSON.parse(String(init?.body))).toEqual({
+        password: { challenge: 'fixture-challenge', password: 'fixture phrase' },
+      });
+      return Response.json({ step_up: 'fixture-grant' });
+    }
+    if (grant !== 'fixture-grant') {
+      return Response.json({
+        error: 'unauthenticated', message: 'Confirm your identity', reason: 'step_up_required',
+        details: [{ step_up: { op: 'apps.read', target: 'ollama', body: {}, required_level: 'L1', password_available: true } }],
+      }, { status: 401 });
+    }
+  });
+  const dialog = within(await screen.findByRole('dialog'));
+  const signal = observed[0]?.signal;
+  expect(signal?.aborted).toBe(false);
+  expect(observed.map(({ path }) => path)).toEqual([healthPath]);
+  expect(screen.queryByText('Workload ready')).toBeNull();
+  fireEvent.change(dialog.getByLabelText('Password'), { target: { value: 'fixture phrase' } });
+  fireEvent.click(dialog.getByRole('button', { name: 'Approve with password' }));
+  expect(await screen.findByText('Workload ready')).toBeVisible();
+  expect(observed).toEqual([
+    { path: healthPath, signal, method: 'GET', grant: null },
+    { path: proofPaths[0], signal, method: 'POST', grant: null },
+    { path: proofPaths[1], signal, method: 'POST', grant: null },
+    { path: healthPath, signal, method: 'GET', grant: 'fixture-grant' },
+  ]);
+  for (const call of observed) expect(call.signal).toBe(signal);
+  expect(request).not.toHaveBeenCalled();
 });
 
 function controlStatusDeadline() {
@@ -70,6 +118,164 @@ function controlStatusDeadline() {
   });
   return { expire: () => deadlines.splice(0).forEach(run => run()), restore: () => timer.mockRestore() };
 }
+
+function identityChallenge(mode: 'password' | 'box' | 'passkey' = 'password') {
+  return Response.json({
+    error: 'unauthenticated', message: 'Confirm your identity', reason: 'step_up_required',
+    details: [{ step_up: {
+      op: 'apps.read', target: 'ollama', body: {}, required_level: 'L1',
+      ...(mode === 'box' ? { box: 'required' } : mode === 'password' ? { password_available: true } : {}),
+    } }],
+  }, { status: 401 });
+}
+
+function LifetimeControls() {
+  const navigate = useNavigate();
+  const { signIn } = useSession();
+  return <>
+    <button onClick={() => navigate('/settings/about')}>Leave fixture page</button>
+    <button onClick={() => void signIn('adult-demo')}>Switch fixture session</button>
+  </>;
+}
+
+it.each(['deadline', 'supersession', 'route', 'session'])('dismisses only the pending workload identity check on %s', async (end) => {
+  const deadline = controlStatusDeadline();
+  const proof = vi.fn();
+  let owner: AbortSignal | null | undefined;
+  let first = true;
+  try {
+    mount({}, (path, init) => {
+      if (path.startsWith('/v1/auth/step-up')) {
+        proof(path);
+        return Response.json({}, { status: 403 });
+      }
+      if (path !== '/v1/apps/ollama' || !first) return;
+      first = false;
+      owner = init?.signal;
+      return identityChallenge();
+    }, <LifetimeControls />);
+    await screen.findByRole('dialog');
+    expect(owner?.aborted).toBe(false);
+    await act(async () => {
+      if (end === 'deadline') deadline.expire();
+      if (end === 'supersession') window.dispatchEvent(new Event('online'));
+      if (end === 'route') fireEvent.click(screen.getByText('Leave fixture page', { selector: 'button' }));
+      if (end === 'session') fireEvent.click(screen.getByText('Switch fixture session', { selector: 'button' }));
+    });
+    expect(owner?.aborted).toBe(true);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    if (end === 'deadline') expect(screen.getByText('Workload health check timed out')).toBeVisible();
+    expect(proof).not.toHaveBeenCalled();
+  } finally {
+    deadline.restore();
+  }
+});
+
+it('does not replace another verification when a workload challenge arrives or is canceled', async () => {
+  const delayed = deferred<Response>();
+  let owner: AbortSignal | null | undefined;
+  const proof = vi.fn();
+  mount({}, (path, init) => {
+    if (path.startsWith('/v1/auth/step-up')) proof(path);
+    if (path !== '/v1/apps/ollama') return;
+    owner = init?.signal;
+    return delayed.promise;
+  }, <LifetimeControls />);
+  await vi.waitFor(() => expect(owner?.aborted).toBe(false));
+  let other!: Promise<string>;
+  act(() => { other = askApprovalPassword({ op: 'fixture.other', target: '', body: {}, required_level: 'L1' }); });
+  const dialog = within(await screen.findByRole('dialog'));
+  fireEvent.change(dialog.getByLabelText('Password'), { target: { value: 'another fixture' } });
+  await act(async () => delayed.resolve(identityChallenge()));
+  await act(async () => fireEvent.click(screen.getByText('Leave fixture page', { selector: 'button' })));
+  expect(dialog.getByLabelText('Password')).toHaveValue('another fixture');
+  fireEvent.click(dialog.getByRole('button', { name: 'Approve with password' }));
+  await expect(other).resolves.toBe('another fixture');
+  expect(proof).not.toHaveBeenCalled();
+});
+
+it.each(['continue', 'expire'])('owns the box code prompt when a workload check must %s', async (finish) => {
+  const deadline = controlStatusDeadline();
+  const verify = vi.fn();
+  let owner: AbortSignal | null | undefined;
+  let reads = 0;
+  try {
+    mount({}, (path, init) => {
+      if (path === '/v1/auth/step-up/options') return Response.json({ challenge: 'fixture-challenge', box_code_required: true });
+      if (path === '/v1/auth/step-up') {
+        verify(JSON.parse(String(init?.body)), init?.signal);
+        return Response.json({ step_up: 'fixture-grant' });
+      }
+      if (path !== '/v1/apps/ollama') return;
+      reads++;
+      if (new Headers(init?.headers).get('OneMind-Step-Up') === 'fixture-grant') return;
+      owner = init?.signal;
+      return identityChallenge('box');
+    });
+    const identity = within(await screen.findByRole('dialog'));
+    fireEvent.change(identity.getByLabelText('Password'), { target: { value: 'fixture phrase' } });
+    fireEvent.change(identity.getByLabelText('Six-digit authenticator code'), { target: { value: '111111' } });
+    fireEvent.click(identity.getByRole('button', { name: 'Use password and authenticator' }));
+    const box = within(await screen.findByRole('alertdialog', { name: 'Confirm at the box' }));
+    expect(owner?.aborted).toBe(false);
+    if (finish === 'expire') {
+      await act(async () => deadline.expire());
+      expect(owner?.aborted).toBe(true);
+      expect(screen.queryByRole('alertdialog', { name: 'Confirm at the box' })).toBeNull();
+      expect(screen.getByText('Workload health check timed out')).toBeVisible();
+      expect(verify).not.toHaveBeenCalled();
+      expect(reads).toBe(1);
+    } else {
+      fireEvent.change(box.getByLabelText('Code on the box\'s screen'), { target: { value: '222222' } });
+      fireEvent.click(box.getByRole('button', { name: 'Continue' }));
+      expect(await screen.findByText('Workload ready')).toBeVisible();
+      expect(verify).toHaveBeenCalledExactlyOnceWith({
+        password_totp: { challenge: 'fixture-challenge', password: 'fixture phrase', totp: '111111' },
+        box_code: '222222',
+      }, owner);
+      expect(reads).toBe(2);
+    }
+  } finally {
+    deadline.restore();
+  }
+});
+
+it('aborts the browser passkey prompt and ignores a late answer after route teardown', async () => {
+  const reply = deferred<Credential | null>();
+  const get = vi.fn<(options: CredentialRequestOptions) => Promise<Credential | null>>(() => reply.promise);
+  vi.stubGlobal('PublicKeyCredential', class {});
+  const original = Object.getOwnPropertyDescriptor(navigator, 'credentials');
+  Object.defineProperty(navigator, 'credentials', { configurable: true, value: { get } });
+  const verify = vi.fn();
+  let owner: AbortSignal | null | undefined;
+  let reads = 0;
+  try {
+    mount({}, (path, init) => {
+      if (path === '/v1/auth/step-up/options') return Response.json({ challenge: 'fixture', publicKey: { challenge: 'eA' } });
+      if (path === '/v1/auth/step-up') {
+        verify();
+        return Response.json({ step_up: 'fixture-grant' });
+      }
+      if (path !== '/v1/apps/ollama') return;
+      reads++;
+      owner = init?.signal;
+      return identityChallenge('passkey');
+    }, <LifetimeControls />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Use a passkey' }));
+    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(1));
+    const signal = get.mock.calls[0]![0].signal;
+    expect(signal).toBe(owner);
+    expect(signal?.aborted).toBe(false);
+    await act(async () => fireEvent.click(screen.getByText('Leave fixture page', { selector: 'button' })));
+    expect(signal?.aborted).toBe(true);
+    await act(async () => reply.resolve(null));
+    expect(verify).not.toHaveBeenCalled();
+    expect(reads).toBe(1);
+  } finally {
+    if (original) Object.defineProperty(navigator, 'credentials', original);
+    else Reflect.deleteProperty(navigator, 'credentials');
+  }
+});
 
 it.each(['headers', 'body'])('times out while waiting for workload response %s and restores retry', async (stall) => {
   const deadline = controlStatusDeadline();
@@ -182,6 +388,7 @@ it('shows loading on recheck and ignores an older catalog success after a newer 
     .mockRejectedValueOnce(new ApiError(403, 'permission_denied', 'denied'));
   act(() => window.dispatchEvent(new Event('offline')));
   expect(screen.getByText('Checking the gateway catalog…')).toBeVisible();
+  await vi.waitFor(() => expect(finishOlder).toBeTypeOf('function'));
   act(() => window.dispatchEvent(new Event('online')));
   await screen.findByText('Access denied. Ask the owner to check the catalog.');
   await act(async () => finishOlder(prior));
@@ -308,6 +515,7 @@ async function withCookieStatus(
     onPageCommit?: () => void;
     laterHealth?: readonly Promise<Response>[];
     denyAllPlacement?: boolean;
+    verifyIdentity?: boolean;
   } = {},
 ) {
   vi.useFakeTimers({ now: Math.ceil(Date.now() / 1000) * 1000 });
@@ -362,6 +570,7 @@ async function withCookieStatus(
   const view = (visible: boolean) => <MemoryRouter>
     <SessionProvider deps={deps}>
       <CookieSessionProbe />
+      {options.verifyIdentity && <VerificationHost />}
       {options.laterHealth && <ProtocolProbe />}
       {options.onPageCommit
         ? <Profiler id="optional-features-fixture" onRender={options.onPageCommit}><CookieSettings visible={visible} /></Profiler>
@@ -406,6 +615,31 @@ function CookieSettings({ visible }: { visible: boolean }) {
   const { session } = useSession();
   return session && visible ? <HubProvider><OptionalFeaturesWithTargetControl /></HubProvider> : null;
 }
+
+it.each(['deadline', 'target change'])('discards a cookie identity prompt on %s', async (end) => {
+  const headers = deferred<Response>();
+  await withCookieStatus(headers.promise, async ({ signals, changeTarget, pendingDeadlines }) => {
+    expect(signals).toHaveLength(1);
+    const owner = signals[0]!;
+    await act(async () => headers.resolve(identityChallenge()));
+    expect(screen.getByRole('dialog')).toBeVisible();
+    expect(owner.aborted).toBe(false);
+    if (end === 'deadline') {
+      await act(async () => { await vi.advanceTimersByTimeAsync(7_999); });
+      expect(screen.getByRole('dialog')).toBeVisible();
+      expect(owner.aborted).toBe(false);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(screen.getByText('Workload health check timed out')).toBeVisible();
+    } else {
+      await changeTarget();
+      expect(screen.getByText('Workload ready')).toBeVisible();
+    }
+    expect(owner.aborted).toBe(true);
+    expect(pendingDeadlines()).toHaveLength(0);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByLabelText('Lock state')).toHaveTextContent(/^Open$/);
+  }, false, { verifyIdentity: true });
+});
 
 it.each((['headers', 'body'] as const).flatMap(stall =>
   (['retry', 'supersession', 'unmount', 'target change'] as const).map(transition => [stall, transition] as const),

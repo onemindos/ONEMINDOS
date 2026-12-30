@@ -8,7 +8,7 @@ import { SETTINGS_GROUPS, SETTINGS_SECTIONS } from '@onemind/ui';
 import { App } from '../App';
 import { DEMO_TOKENS } from '../api/fixtures';
 import { MockApi } from '../api/mock';
-import { SETTINGS_PAGES, SCREENS } from '../screens/registry';
+import { pageIdFor, SETTINGS_PAGES, SCREENS } from '../screens/registry';
 import { SETTINGS_DESTINATIONS } from '../screens/settingsDestinations';
 import { SETTINGS_ALIAS, toRoute } from '../shell/routes';
 import { SessionProvider } from '../session';
@@ -109,7 +109,7 @@ it('keeps the sign-in group together: Sign-in keys, Permissions and Approval rul
   expect(group).toEqual(expect.arrayContaining(['sign-in-keys', 'permissions', 'standing-approvals']));
 });
 
-it('keeps every previous settings route: each is a section with a page or a screen of its own', () => {
+it('keeps every previous settings route and lets the owner open Optional Features', async () => {
   for (const id of PREVIOUS_ROUTES) {
     expect(SETTINGS_SECTIONS.map((s) => s.id), id).toContain(id);
     const page = SETTINGS_PAGES.get(id)!;
@@ -119,7 +119,18 @@ it('keeps every previous settings route: each is a section with a page or a scre
       expect(screen?.redirects ?? [], id).toContainEqual({ from: `/settings/${id}`, to: page.to });
     } else expect(page.load, id).toBeTypeOf('function');
   }
-  expect(SETTINGS_SECTIONS.map((section) => section.id).sort()).toEqual([...PREVIOUS_ROUTES, 'lock-screen'].sort());
+  expect(SETTINGS_SECTIONS.map((section) => section.id).sort()).toEqual([...PREVIOUS_ROUTES, 'lock-screen', 'optional-features'].sort());
+  expect(SETTINGS_PAGES.get('optional-features')?.load).toBeTypeOf('function');
+  expect(pageIdFor('/settings/optional-features')).toBe('settings');
+  mount('/settings', 'owner-demo');
+  const user = userEvent.setup();
+  await user.type(await screen.findByRole('searchbox', { name: 'Search settings' }), 'Optional Features');
+  const nav = within(screen.getByRole('navigation', { name: 'Settings sections' }));
+  const link = nav.getByRole('link', { name: 'Optional Features' });
+  expect(link).toHaveAttribute('href', '/settings/optional-features');
+  await user.click(link);
+  expect(screen.getByTestId('where')).toHaveTextContent('/settings/optional-features');
+  expect(await screen.findByRole('heading', { name: 'Optional Features' })).toBeVisible();
 });
 
 it.each(['lock', 'password', 'screen', 'sleep', 'idle', 'timeout'])('finds Lock screen by searching for %s', async (term) => {

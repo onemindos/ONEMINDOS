@@ -27,15 +27,16 @@ export interface StepUpRequest {
 }
 
 /** Asks the person for the code the box's own screen shows now; `what` says what it confirms. */
-export type BoxCodeAsker = (what: string) => Promise<string>;
+export type BoxCodeAsker = (what: string, signal?: AbortSignal) => Promise<string>;
 
-export type StepUpVerification = (request: StepUpRequest) => Promise<
+export type StepUpVerification = (request: StepUpRequest, signal?: AbortSignal) => Promise<
   | { method: "passkey"; atBox?: boolean }
   | { method: "password+totp"; password: string; totp: string; atBox?: boolean }
   | { method: "password"; password: string; atBox?: boolean }  // atBox is ignored: never with the box code
 >;
 
 export interface StepUpOptions {
+  signal?: AbortSignal;
   boxCode?: BoxCodeAsker;
   /** For `box: "alt"` (e.g. revoking a lost last proven key): confirm at the box instead of with that key. */
   atBox?: boolean;
@@ -43,7 +44,7 @@ export interface StepUpOptions {
 }
 
 /** Asks the person's authenticator to answer a WebAuthn request (the hub's `publicKey` JSON). */
-export type PasskeySigner = (publicKey: Record<string, unknown>) => Promise<Record<string, unknown>>;
+export type PasskeySigner = (publicKey: Record<string, unknown>, signal?: AbortSignal) => Promise<Record<string, unknown>>;
 
 /** The step-up a refusal names, or undefined when it is not one a client can make in place. */
 export function stepUpOf(e: unknown): StepUpRequest | undefined {
@@ -63,7 +64,14 @@ export interface StepUpTransport {
 
 /** options -> (the box's code) -> the authenticator -> verify: returns the grant to send once as OneMind-Step-Up. */
 export async function completeStepUp(client: StepUpTransport, s: StepUpRequest, sign?: PasskeySigner, o: StepUpOptions = {}): Promise<string> {
-  const verify = await o.verification?.(s);
+  const signal = o.signal;
+  const prompt = async <T, R>(ask: (input: T, signal?: AbortSignal) => Promise<R>, input: T) => {
+    signal?.throwIfAborted();
+    const answer = await (signal ? ask(input, signal) : ask(input));
+    signal?.throwIfAborted();
+    return answer;
+  };
+  const verify = o.verification ? await prompt(o.verification, s) : undefined;
   const method = verify?.method ?? "passkey";
   // D-046: the password alone (password_bootstrap) never goes with the box's code; the hub drops the box for it.
   const atBox = method !== "password" && s.box === "alt" && (verify?.atBox ?? o.atBox ?? false);
@@ -79,7 +87,7 @@ export async function completeStepUp(client: StepUpTransport, s: StepUpRequest, 
   let box_code: string | undefined;
   if (opts.box_code_required) {
     if (!o.boxCode) throw boxCodeUnavailable();
-    box_code = (await o.boxCode(s.op)).replace(/\s+/g, "");
+    box_code = (await prompt(o.boxCode, s.op)).replace(/\s+/g, "");
   }
   if (verify?.method !== "password+totp" && verify?.method !== "password" && !sign)
     throw new OneMindError(409, "conflict", "A passkey is required for this change.");
@@ -87,7 +95,7 @@ export async function completeStepUp(client: StepUpTransport, s: StepUpRequest, 
     ? { password_totp: { challenge: opts.challenge, password: verify.password, totp: verify.totp } }
     : verify?.method === "password"
       ? { password: { challenge: opts.challenge, password: verify.password } }
-      : { credential: await sign!(opts.publicKey) };
+      : { credential: await prompt(sign!, opts.publicKey) };
   // A consumed proof must never be resent automatically: retry stays off.
   const g = await client.call<{ step_up: string }>({ method: "POST", path: "/v1/auth/step-up", body: { ...proof, ...(box_code ? { box_code } : {}) }, retry: false });
   if (!g || typeof g.step_up !== "string" || !g.step_up) throw new OneMindError(200, "unexpected_response", "the hub answered the step-up without a grant");
