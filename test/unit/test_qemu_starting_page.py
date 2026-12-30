@@ -374,7 +374,7 @@ esac
             """All of F96, with everything after (a) as it should be for this browser."""
             before = self.younger(*rounds, **clock)
             # Keep the observed identity and fixed starting argument in evidence, late or not.
-            self.assertEqual(before["browsers"], [{**new, "argv": [CHROMIUM, sb.STARTING_ARG]}])
+            self.assertEqual(before["browsers"], [{**new, "argv": [CHROMIUM, sb.STARTING_ARG], "address": [sb.STARTING_ARG[6:]]}])
             log = LOG_MOVED.replace("[  100.", "[  300.")
             return before["in_time"], self.failed(held=100.0, before=before, after=self.after(log, found=[new]))
 
