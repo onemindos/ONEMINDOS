@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
+import json
 import os
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from datetime import timedelta
 from threading import Event
@@ -10,6 +12,7 @@ from files_support import ADULT, AGENT, OWNER, fc, files_root, files_settings, o
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import InvalidRequestError, OperationalError
 
 from media_support import FakeMedia
 from test_identity import LOCAL_PEER, PASSWORD, csrf, enrol, id_settings, setup_owner, stepped
@@ -381,3 +384,228 @@ def test_receipt_survives_cancel_and_sign_out_after_the_link(household):
     household.sign_out()
     assert household.ana.post("/v1/auth/login", json={"username": "ana", "password": PASSWORD}).status_code == 200
     assert ok(household.run())["items"][0] == item and len(household.copies()) == 1
+
+
+@pytest.mark.parametrize("case", ["unchanged", "changed_bytes", "replaced_source", "moved_folder", "revoked", "replaced_copy"])
+def test_selected_copy_stage_boundary(household, monkeypatch, case):
+    folder = household.folder
+    session_headers = csrf(household.ana)
+    assert folder.is_relative_to(household.svc.settings.root)
+    source = folder / "race.png"
+    original_inode = source.stat().st_ino
+    moved = folder.with_name("moved")
+    retained = folder / "retained.png"
+    links = []
+    stage_seen = []
+    sync, link = os.fsync, os.link
+
+    def observe_stage():
+        stages = household.stages()
+        assert len(stages) == 1 and stages[0].read_bytes() == JPEG
+        assert household.copies() == []
+        stage_seen.append(stages[0].name)
+
+    def staged(fd):
+        sync(fd)
+        if not household.converted or stage_seen or os.fstat(fd).st_size != len(JPEG):
+            return
+        observe_stage()
+        if case == "changed_bytes":
+            with source.open("ab") as stream:
+                stream.write(b"fixture change")
+        elif case == "replaced_source":
+            source.rename(retained)
+            source.write_bytes(PNG)
+            assert source.stat().st_ino != original_inode
+
+    def at_link(*args, **kwargs):
+        if args[1] == COPY:
+            assert stage_seen
+            if case == "moved_folder":
+                household.move_folder()
+                (folder / COPY).write_bytes(b"synthetic existing destination")
+            links.append(args[1])
+        link(*args, **kwargs)
+        if args[1] == COPY and case == "revoked":
+            household.sign_out()
+        if args[1] == COPY and case == "replaced_copy":
+            (folder / COPY).rename(folder / "relocated.jpg")
+            (folder / COPY).write_bytes(b"synthetic replacement")
+
+    with monkeypatch.context() as hooks:
+        hooks.setattr(os, "fsync", staged)
+        hooks.setattr(os, "link", at_link)
+        first = ok(household.run())
+        if case == "revoked":
+            assert run(household.ana, household.plan, headers=session_headers).status_code == 401
+            assert household.ana.post("/v1/auth/login", json={"username": "ana", "password": PASSWORD}).status_code == 200
+        replay = ok(household.run())
+    copies = household.copies()
+    stages = household.stages()
+    item = first["items"][0]
+    print(f"case={case} stage_at_boundary={stage_seen} stages_after={len(stages)} links={len(links)}")
+    print(f"receipt={first} replay_equal={replay == first} paths_on_disk={copies} "
+          f"saved_count={sum(row['state'] == 'copied' for row in first['items'])}")
+    assert len(stage_seen) == 1 and not stages
+    assert replay == first
+    if case == "unchanged":
+        assert links == [COPY] and len(copies) == 1
+        assert source.read_bytes() == PNG and source.stat().st_ino == original_inode
+        assert (folder / COPY).read_bytes() == JPEG and item["state"] == "copied"
+    elif case in {"changed_bytes", "replaced_source"}:
+        assert links == [] and copies == []
+        assert item["state"] == "failed" and "changed" in item["message"].lower()
+        if case == "changed_bytes":
+            assert source.read_bytes() == PNG + b"fixture change" and source.stat().st_ino == original_inode
+        else:
+            assert retained.read_bytes() == source.read_bytes() == PNG
+            assert retained.stat().st_ino == original_inode
+    elif case == "moved_folder":
+        assert links == [COPY] and len(copies) == 2
+        assert (moved / "race.png").read_bytes() == PNG
+        assert (moved / "race.png").stat().st_ino == original_inode
+        assert (folder / COPY).read_bytes() == b"synthetic existing destination"
+        assert (moved / COPY).read_bytes() == JPEG
+        assert item["state"] == "uncertain" and not item.get("retryable")
+        assert item["destination"] == f"/album/{COPY}" and "moved" not in str(first)
+    else:
+        assert links == [COPY] and len(copies) == 1
+        assert source.read_bytes() == PNG and source.stat().st_ino == original_inode
+        assert item["state"] == "uncertain" and not item.get("retryable")
+        if case == "revoked":
+            assert (folder / COPY).read_bytes() == JPEG
+        else:
+            assert (folder / COPY).read_bytes() == b"synthetic replacement"
+            assert (folder / "relocated.jpg").read_bytes() == JPEG
+
+
+@pytest.mark.parametrize(("db_error", "audit_mode", "sqlite_code", "invalidated", "unexpected_fault"), [
+    pytest.param(OperationalError, "writable", None, True, False, id="operational-writable"),
+    pytest.param(OperationalError, "rejected", None, True, False, id="operational-rejected"),
+    pytest.param(InvalidRequestError, "writable", None, False, True, id="invalid-request-writable"),
+    pytest.param(InvalidRequestError, "interrupted", None, False, True, id="invalid-request-interrupted"),
+    pytest.param(OperationalError, "writable", sqlite3.SQLITE_ERROR, False, True, id="sqlite-missing-column"),
+    pytest.param(OperationalError, "writable", sqlite3.SQLITE_BUSY, False, False, id="sqlite-busy"),
+    pytest.param(OperationalError, "writable", None, False, True, id="operational-unclassified"),
+])
+def test_post_link_session_db_error_returns_uncertain_receipt(
+    household, monkeypatch, caplog, tmp_path, db_error, audit_mode, sqlite_code, invalidated, unexpected_fault,
+):
+    identity = household.ana.app.state.identity
+    svc = household.svc
+    source = household.folder / "race.png"
+    copy = household.folder / COPY
+    relocated = household.folder / "synthetic-relocated.jpg"
+    existing = household.folder / "existing.jpg"
+    existing.write_bytes(b"existing synthetic file")
+    private_detail = "synthetic private lookup detail"
+    statement = "SELECT synthetic_private_field WHERE ?"
+    busy_statement = "SELECT name FROM sqlite_schema WHERE name = ?"
+    sqlite_path = tmp_path / "synthetic-readback-lock.db"
+    parameter = "synthetic bound parameter"
+    audit_detail = "synthetic audit storage unavailable"
+    diagnostic = "Unexpected database error verifying a linked smaller copy"
+    audit_warning = "Could not confirm the audit write for an unverified smaller copy"
+    writes = []
+    failures = []
+    reindexed = []
+    audit_attempts = []
+    link, one, reindex = os.link, identity.repo.one, svc.reindex
+    audit = svc.gw.audit
+    append = audit.append
+    event = "files.smaller_copy.publication_uncertain"
+
+    def record_link(*args, **kwargs):
+        link(*args, **kwargs)
+        if args[1] == COPY:
+            writes.append(args[1])
+
+    def raise_sqlite_error():
+        query = statement
+        with pytest.raises(sqlite3.OperationalError) as raised:
+            if sqlite_code == sqlite3.SQLITE_BUSY:
+                query = busy_statement
+                with closing(sqlite3.connect(sqlite_path, timeout=0)) as writer:
+                    writer.execute("CREATE TABLE synthetic_lock (id INTEGER)")
+                    writer.commit()
+                    writer.execute("BEGIN EXCLUSIVE")
+                    with closing(sqlite3.connect(sqlite_path, timeout=0)) as reader:
+                        reader.execute(query, (parameter,)).fetchall()
+            else:
+                with closing(sqlite3.connect(":memory:")) as reader:
+                    reader.execute(query, (parameter,)).fetchall()
+        assert raised.value.sqlite_errorcode == sqlite_code
+        raise OperationalError(query, (parameter,), raised.value) from raised.value
+
+    def fail_readback_once(*args, **kwargs):
+        if writes and not failures:
+            assert copy.read_bytes() == JPEG
+            failures.append(True)
+            if unexpected_fault:
+                copy.rename(relocated)
+                copy.write_bytes(b"synthetic replacement")
+            if sqlite_code is not None:
+                raise_sqlite_error()
+            if db_error is OperationalError:
+                # True models a dialect-confirmed disconnect. False leaves the driver fault unclassified.
+                raise OperationalError(statement, (parameter,), RuntimeError(private_detail),
+                                       connection_invalidated=invalidated)
+            raise InvalidRequestError(f"{statement} {parameter} {private_detail} {household.folder}")
+        return one(*args, **kwargs)
+
+    def record_reindex(root, parts, **kwargs):
+        reindexed.append(parts)
+        reindex(root, parts, **kwargs)
+
+    def interrupt_sync(_):
+        raise OSError(audit_detail)
+
+    def write_audit(name, principal=None, action_id=None, data=None):
+        if name != event:
+            return append(name, principal, action_id, data)
+        audit_attempts.append(data["payload"])
+        if audit_mode == "rejected":
+            raise OSError(audit_detail)
+        with monkeypatch.context() as interrupted:
+            if audit_mode == "interrupted":
+                interrupted.setattr(audit, "_sync_to", interrupt_sync)
+            return append(name, principal, action_id, data)
+
+    monkeypatch.setattr(os, "link", record_link)
+    monkeypatch.setattr(identity.repo, "one", fail_readback_once)
+    monkeypatch.setattr(svc, "reindex", record_reindex)
+    monkeypatch.setattr(audit, "append", write_audit)
+    with closing(TestClient(household.ana.app, base_url=str(household.ana.base_url), client=LOCAL_PEER,
+                            cookies=household.ana.cookies, raise_server_exceptions=False)) as client:
+        reply = run(client, household.plan, headers=csrf(client))
+        assert writes == [COPY] and failures == [True]
+        assert source.read_bytes() == PNG
+        if unexpected_fault:
+            assert copy.read_bytes() == b"synthetic replacement"
+            assert relocated.read_bytes() == JPEG
+        else:
+            assert copy.read_bytes() == JPEG
+        assert existing.read_bytes() == b"existing synthetic file"
+        assert reply.status_code == 200
+        result = reply.json()
+        assert not any(item["state"] == "copied" for item in result["items"])
+        item = result["items"][0]
+        assert item["state"] == "uncertain" and "could not be verified" in item["message"]
+        assert item["destination"] == f"/album/{COPY}" and not item.get("retryable")
+        assert ok(run(client, household.plan, headers=csrf(client))) == result
+    assert reindexed == [("album", COPY)]
+    assert writes == [COPY] and household.stages() == []
+    payload = {"request_id": household.plan["id"], "index": 0, "size": len(JPEG)}
+    assert audit_attempts == [payload]
+    rows = [json.loads(line) for line in audit.path.read_text().splitlines()]
+    rows = [row for row in rows if row["event"] == event]
+    # The interrupted append reached the file before sync failed. A readable line leaves durability unknown.
+    assert [row["data"]["payload"] for row in rows] == ([] if audit_mode == "rejected" else [payload])
+    messages = [record.getMessage() for record in caplog.records
+                if record.name == "onemind_core.files.smaller_copies"]
+    assert messages.count(audit_warning) == int(audit_mode != "writable")
+    for detail in (statement, busy_statement, "synthetic_private_field", parameter, private_detail, audit_detail,
+                   str(household.folder), str(sqlite_path), relocated.name):
+        assert detail not in reply.text and detail not in caplog.text and detail not in json.dumps(rows)
+    assert messages.count(diagnostic) == int(unexpected_fault)
+    assert ("internal error" in item["message"]) == unexpected_fault

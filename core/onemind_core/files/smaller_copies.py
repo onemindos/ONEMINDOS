@@ -2,13 +2,18 @@
 """Short-lived, person-bound consent for the Files resize action (R03)."""
 from __future__ import annotations
 
+import logging
 import os
+import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from threading import Lock
 
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
+
 from ..auth import Principal
+from ..errors import ApiError
 from . import paths
 from .access import Root, parse_root
 from .errors import FilesError, conflict, not_found
@@ -22,6 +27,17 @@ MAX_SELECTION = 4
 MAX_PLANS = 64
 TTL = timedelta(minutes=10)
 FORMATS = {".jpg": b"\xff\xd8\xff", ".jpeg": b"\xff\xd8\xff", ".png": b"\x89PNG\r\n\x1a\n"}
+log = logging.getLogger(__name__)
+
+
+def _temporary_readback_error(exc: SQLAlchemyError) -> bool:
+    if not isinstance(exc, OperationalError):
+        return False
+    if isinstance(exc.orig, sqlite3.Error):
+        code = getattr(exc.orig, "sqlite_errorcode", None)
+        # SQLite keeps the primary result code in the low byte of an extended code.
+        return code is not None and (code & 0xFF) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+    return exc.connection_invalidated
 
 
 @dataclass
@@ -170,8 +186,13 @@ class SmallerCopies:
         if result and result["state"] in {"copied", "uncertain"}:
             self.files.reindex(parse_root(plan.root), plan.folder + (item.name,), depth=0)
             event = "created" if result["state"] == "copied" else "publication_uncertain"
-            self.files.event(f"smaller_copy.{event}", p, {"request_id": plan.id, "index": index,
-                                                          "size": result["size"]})
+            try:
+                self.files.event(f"smaller_copy.{event}", p, {"request_id": plan.id, "index": index,
+                                                              "size": result["size"]})
+            except OSError:
+                if result["state"] != "uncertain":
+                    raise
+                log.warning("Could not confirm the audit write for an unverified smaller copy")
         elif failure:
             self.files.event("smaller_copy.failed", p, {"request_id": plan.id, "index": index, "reason": failure})
         return view
@@ -206,7 +227,8 @@ class SmallerCopies:
                 with self.files._space(dst.root) as space, paths.dir_at(space, dst.parts) as dest:
                     self._check_destination(plan, item, dest)
                     self._publish(dst.root, dest, src, item, data,
-                                  lambda: self._confirm(plan, item, authenticate))
+                                  confirm=lambda: self._confirm(plan, item, authenticate),
+                                  readback=lambda: self._readback(plan, item, authenticate))
 
     def _confirm(self, plan: Plan, item: Item, authenticate: Callable[[], Principal]) -> None:
         """Repeat every check just before the link: waiting for the locks and staging the bytes both take time.
@@ -228,7 +250,19 @@ class SmallerCopies:
         if paths.exists_at(dest, item.name):
             raise conflict("A copy name is already taken. Refresh the destination.", "exists")
 
-    def _publish(self, root: Root, dest: int, src: int, item: Item, data: bytes, confirm: Callable[[], None]) -> None:
+    def _readback(self, plan: Plan, item: Item, authenticate: Callable[[], Principal]) -> os.stat_result | None:
+        # The descriptor used by link can still name a directory that moved. Resolve the
+        # authorized path again for the receipt, without looking up the directory's new name.
+        p = authenticate()
+        self._get(p, plan.id)
+        dst = self.files.target(p, plan.root, paths.join(plan.folder), "write")
+        with self.files._space(dst.root) as space, paths.dir_at(space, dst.parts) as dest:
+            if folder_identity(dest) != plan.folder_identity:
+                return None
+            return paths.lstat_at(dest, item.name)
+
+    def _publish(self, root: Root, dest: int, src: int, item: Item, data: bytes, *,
+                 confirm: Callable[[], None], readback: Callable[[], os.stat_result | None]) -> None:
         self.files.check_space(root, len(data))
         with self.files._system(RESTORE_DIR) as work:
             name = new_id("rst")
@@ -254,10 +288,20 @@ class SmallerCopies:
                 except OSError:
                     synced = False
                 try:
-                    found = paths.lstat_at(dest, item.name)
-                except (FilesError, OSError):
+                    found = readback()
+                except (ApiError, FilesError, OSError):
                     return
-                if os.path.samestat(written, found) and found.st_size == len(data):
+                except SQLAlchemyError as exc:
+                    if _temporary_readback_error(exc):
+                        return
+                    # Keep the linked receipt terminal and report the fault without exception details.
+                    item.result["message"] = (
+                        "A copy was linked, but its location could not be verified due to an internal error. "
+                        "Refresh the destination to check it."
+                    )
+                    log.error("Unexpected database error verifying a linked smaller copy")
+                    return
+                if found is not None and os.path.samestat(written, found) and found.st_size == len(data):
                     item.result = {"state": "copied", "size": len(data)}
                     if not synced:
                         item.result["message"] = "The copy is visible. The box could not confirm it was synced to disk."
