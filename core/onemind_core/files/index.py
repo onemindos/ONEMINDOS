@@ -26,7 +26,8 @@ import hmac
 import os
 import secrets
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import BigInteger, Boolean, DateTime, Index, String, delete, func, or_, select, text
@@ -53,6 +54,10 @@ def mtime_from_ns(value: int) -> datetime:
 
 # One writer at a time per process: the API threads, the scanner and the watcher share it.
 _LOCK = threading.RLock()
+_SHARED_RENAME_EPOCH = 0
+# Set once, when rename_undo.py is loaded, and run by every FileIndex: sync, WebDAV, Samba and the scanner each
+# have their own, and any of them can be the first to look after an interrupted Shared rename.
+_SETTLE_SHARED: Callable[[FileIndex, Session, int, Seen], None] | None = None
 
 
 class IndexRow(Base):
@@ -125,7 +130,17 @@ def _under(path: str) -> str:
     return "/" if path == "/" else path + "/"
 
 
-Seen = dict[str, tuple[tuple[str, ...], os.stat_result, str | None]]  # path -> (parts, stat, hash)
+class Seen(dict[str, tuple[tuple[str, ...], os.stat_result, str | None]]):
+    """What one walk at and under `parts` (to `depth` levels) saw: path -> (parts, stat, hash)."""
+
+    def __init__(self, parts: tuple[str, ...], depth: int | None):
+        super().__init__()
+        self.parts, self.depth = parts, depth
+
+    def covers(self, parts: tuple[str, ...]) -> bool:
+        """The walk looked for this name, so its absence here means the walk did not find it."""
+        below = len(parts) - len(self.parts)
+        return parts[:len(self.parts)] == self.parts and (self.depth is None or below <= self.depth)
 
 
 class FileIndex:
@@ -137,7 +152,7 @@ class FileIndex:
     def _walk(self, space_fd: int, parts: tuple[str, ...], depth: int | None, snapshot: dict[str, IndexRow],
               hash_max: int | None, on_dir: Callable[[int], None] | None) -> Seen:
         """Stat everything at and under `parts` (to `depth` levels) and hash files that changed."""
-        seen: Seen = {}
+        seen = Seen(parts, depth)
 
         def note(d: int, name: str, entry_parts: tuple[str, ...], st: os.stat_result) -> bool:
             kind = paths.kind_of(st)
@@ -299,9 +314,24 @@ class FileIndex:
         `known_hash`: the hash of the file at `parts` (an upload already computed it), so it is not read again.
         `known_stat`: the file that hash belongs to. The index records that file even when the disk has moved
         on since, so the next look sees the newer edit instead of taking it for these bytes.
+        A walk that a protected Shared rename overlaps is walked again from fresh rows; the last try holds the
+        index lock and reads no file contents, so it cannot be overlapped and always ends.
         Returns how many rows changed."""
+        changed = self._reconcile_once(space_fd, root, parts, depth, also, known_hash, known_stat, hash_max, on_dir)
+        if changed is None:  # the path may hold a newer file by now: do not give it the hash known for the first one
+            changed = self._reconcile_once(space_fd, root, parts, depth, also, None, None, hash_max, on_dir, retry=True)
+        if changed is None:
+            with _LOCK:
+                changed = self._reconcile_once(space_fd, root, parts, depth, also, None, None, 0, on_dir, retry=True)
+        return changed or 0
+
+    def _reconcile_once(self, space_fd: int, root: str, parts: tuple[str, ...], depth: int | None,
+                        also: tuple[str, ...] | None, known_hash: str | None, known_stat: os.stat_result | None,
+                        hash_max: int | None, on_dir: Callable[[int], None] | None, *, retry: bool = False) -> int | None:
+        """One walk and its commit. None: a protected rename overlapped the walk, and nothing was recorded."""
         if known_hash is not None and depth == 0:
             hash_max = 0
+        rename_epoch = _SHARED_RENAME_EPOCH
         with self.db.session() as s:
             snapshot = self._scope(s, root, parts, depth)
         seen = self._walk(space_fd, parts, depth, snapshot, hash_max, on_dir)
@@ -310,18 +340,16 @@ class FileIndex:
             seen[paths.join(parts)] = (entry[0], known_stat or entry[1], known_hash)
         changed = 0
         with _LOCK, self.db.session.begin() as s:
+            # A walk that overlaps a protected rename may have seen the old name or both names.
+            # Publishing that walk would move the id back or assign it to another file.
+            if root == "shared" and rename_epoch != _SHARED_RENAME_EPOCH:
+                return None
             start = self._root_row(s, root).revision
-            ids: dict[str, str] = {}
-            for i in range(1, len(parts)):  # the folders above the entry, so it has a parent id
-                anc = parts[:i]
-                try:
-                    with paths.dir_at(space_fd, anc[:-1]) as d:
-                        st = paths.lstat_at(d, anc[-1])
-                except FilesError:
-                    break
-                row = self._place(s, root, self._live(s, root, paths.join(anc)), anc, st, ids.get(paths.join(anc[:-1])), None)
-                ids[row.path] = row.file_id
+            if root == "shared" and _SETTLE_SHARED is not None:
+                _SETTLE_SHARED(self, s, space_fd, seen)  # before any path is matched: a new file may have the old name by now
+            ids = self._ancestors(s, space_fd, root, parts)
             rows = self._scope(s, root, parts, depth)
+            scope = set(rows)
             if also is not None:
                 rows.update(self._scope(s, root, also, None))
             if parts and len(parts) > 1 and paths.join(parts[:-1]) not in ids:
@@ -348,9 +376,57 @@ class FileIndex:
                 ids[path] = row.file_id
             for row in rows.values():
                 if row.file_id not in claimed and row.path not in seen and not row.deleted:
+                    if retry and row.path not in scope and self._walk(space_fd, paths.split_path(row.path), 0, {}, 0, None):
+                        continue  # a newer file has taken the name in `also` since the move
                     self._tombstone(s, row)
             changed = self._root_row(s, root).revision - start
         return changed
+
+    def _ancestors(self, s: Session, space_fd: int, root: str, parts: tuple[str, ...]) -> dict[str, str]:
+        ids: dict[str, str] = {}
+        for i in range(1, len(parts)):
+            anc = parts[:i]
+            try:
+                with paths.dir_at(space_fd, anc[:-1]) as d:
+                    st = paths.lstat_at(d, anc[-1])
+            except FilesError:
+                break
+            row = self._place(s, root, self._live(s, root, paths.join(anc)), anc, st,
+                              ids.get(paths.join(anc[:-1])), None)
+            ids[row.path] = row.file_id
+        return ids
+
+    @contextmanager
+    def shared_rename(self) -> Iterator[None]:
+        """Keep out index commits during a protected filesystem rename without blocking disk walks."""
+        global _SHARED_RENAME_EPOCH
+        with _LOCK:
+            _SHARED_RENAME_EPOCH += 1
+            try:
+                yield
+            finally:
+                _SHARED_RENAME_EPOCH += 1
+
+    def record_shared_rename(self, s: Session, space_fd: int, source: tuple[str, ...],
+                             destination: tuple[str, ...], st: os.stat_result) -> str:
+        """Move the exact file's row in the transaction that records the rename outcome."""
+        root = "shared"
+        ids = self._ancestors(s, space_fd, root, destination)
+        row = self._live(s, root, paths.join(source))
+        if row is not None and (row.type != "file" or row.ino != _ino(st)):
+            self._tombstone(s, row)
+            row = None
+        return self._place(s, root, row, destination, st, ids.get(paths.join(destination[:-1])), None).file_id
+
+    def restore_row(self, s: Session, space_fd: int, row: IndexRow, parts: tuple[str, ...], st: os.stat_result) -> None:
+        """Give a retired row back to its file at `parts`, in place of any row that name got meanwhile."""
+        other = self._live(s, row.root, paths.join(parts))
+        if other is not None:
+            self._tombstone(s, other)
+        ids = self._ancestors(s, space_fd, row.root, parts)
+        self._place(s, row.root, row, parts, st, ids.get(paths.join(parts[:-1])), None)
+        row.deleted, row.revision = False, self._bump(s, row.root)
+        s.flush()
 
     # ---- reading --------------------------------------------------------------------------
     def rows(self, root: str, paths_: list[str]) -> dict[str, IndexRow]:

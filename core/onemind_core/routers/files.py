@@ -24,6 +24,7 @@ from ..errors import error_responses
 from ..guard import reads_body
 from ..identity.scopes import ALL, register_route_scope
 from ..files import errors as ferrors, paths, recent
+from ..files import rename_undo  # noqa: F401  # Register Files schema v5 before create_app migrates.
 from ..files.access import parse_root
 from ..files.errors import FilesError
 from ..files.media import THUMB_MAX, MediaRefused, MediaUnavailable, can_thumbnail, refusal
