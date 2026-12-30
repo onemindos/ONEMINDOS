@@ -4365,6 +4365,9 @@ def f96(vm, work):
         checks = f96_judge(held, before, picture, after, last)
         ok = all(checks.values())
         detail = f"checks={checks} hold={got} before={before} picture={picture} after={after} last_picture={last}"
+        if not checks["a_started_with_the_starting_page"]:   # section 78: never another address than the starting page's
+            print(f"F96 (a) saw {[b.get('address') for b in before.get('browsers') or []]}, expected "
+                  f"{screen_browser.STARTING_ARG.removeprefix('--app=')}", flush=True)
         if not ok:
             evidence = run_probe(vm, F96_EVIDENCE, timeout=60)
             print("F96 evidence:\n" + evidence[-6000:], flush=True)
