@@ -180,10 +180,63 @@ jobs:
   # Boot 3. A run's peak is then about 12 hosted jobs, inside the org's 20. Measured before (PR #2450, run 50455598019, hosted with the CAP): 154 min, the
   # battery tests leg (79 min) waiting for the boot leg (38). The `needs:` order of lane 4 stays: on hosted it is off the
   # critical path (rootfs 4 + fixtures 28 + tests 79 min).
-  build-rootfs:
-    name: build-once (rootfs)
+  # Fetch the architecture-independent inputs once. Only trusted main events
+  # publish the durable cache. Builders always consume the same-run artifact.
+  basemap-inputs:
     needs: scope
     if: ${{ !github.event.pull_request.draft && needs.scope.outputs.rootfs == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - id: key
+        run: |
+          mkdir .basemap-inputs
+          printf 'value=%s\n' "$(sh os/rootfs/fetch-basemap.sh --place-cache-key)" >> "$GITHUB_OUTPUT"
+      - id: restore
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            .basemap-inputs/cities1000.zip
+            .basemap-inputs/admin1.txt
+          key: ${{ steps.key.outputs.value }}
+      - name: Prepare and verify pinned place inputs
+        env:
+          CACHE_MATCH: ${{ steps.restore.outputs.cache-matched-key }}
+          CACHE_KEY: ${{ steps.key.outputs.value }}
+        run: |
+          if [ -n "$CACHE_MATCH" ]; then
+            [ "$CACHE_MATCH" = "$CACHE_KEY" ] || exit 1
+          else
+            sh os/rootfs/fetch-basemap.sh --prepare-places "$PWD/.basemap-inputs"
+          fi
+          sh os/rootfs/fetch-basemap.sh --verify-places "$PWD/.basemap-inputs"
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        if: ${{ steps.restore.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule') }}
+        with:
+          path: |
+            .basemap-inputs/cities1000.zip
+            .basemap-inputs/admin1.txt
+          key: ${{ steps.key.outputs.value }}
+      - id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: basemap-inputs-${{ github.run_attempt }}
+          path: |
+            .basemap-inputs/cities1000.zip
+            .basemap-inputs/admin1.txt
+          include-hidden-files: true
+          retention-days: 3
+          if-no-files-found: error
+
+  build-rootfs:
+    name: build-once (rootfs)
+    needs: [scope, basemap-inputs]
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.scope.outputs.rootfs == 'true' }}
     runs-on: ${{ (vars.R530_IMAGE == 'on' && vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     timeout-minutes: 90
     outputs:
@@ -200,10 +253,17 @@ jobs:
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
       # Lets `docker buildx` in run steps reach the GitHub Actions cache (without it buildx skips type=gha silently).
       - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
+      - id: places
+        uses: ./.github/actions/fetch-basemap-inputs
+        with:
+          artifact-id: ${{ needs.basemap-inputs.outputs.artifact_id }}
       - name: Build rootfs (x86_64-efi)
+        env:
+          BASEMAP_INPUTS: ${{ steps.places.outputs.path }}
         run: |
           mkdir -p out
           sh os/rootfs/buildx-cache.sh rootfs-debian-x86_64-efi -- docker buildx build -f os/rootfs/Containerfile --target rootfs --progress plain \
+            --build-context "basemap-inputs=$BASEMAP_INPUTS" --build-arg REQUIRE_BASEMAP_INPUTS=1 \
             --build-arg BOARD=x86_64-efi $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
             --output type=tar,dest=out/rootfs-debian-x86_64-efi.tar .
       - name: SHA-256
@@ -223,7 +283,7 @@ jobs:
         run: sh scripts/ci-disk-peak.sh report
   build-rootfs-arm64:
     name: build-once (arm64 rootfs)
-    needs: scope
+    needs: [scope, basemap-inputs]
     if: ${{ !cancelled() && !github.event.pull_request.draft && needs.scope.outputs.full == 'true' && (inputs.only || 'all') == 'all' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
@@ -238,10 +298,17 @@ jobs:
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
       # Lets `docker buildx` in run steps reach the GitHub Actions cache (without it buildx skips type=gha silently).
       - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
+      - id: places
+        uses: ./.github/actions/fetch-basemap-inputs
+        with:
+          artifact-id: ${{ needs.basemap-inputs.outputs.artifact_id }}
       - name: Build rootfs (arm64-efi)
+        env:
+          BASEMAP_INPUTS: ${{ steps.places.outputs.path }}
         run: |
           mkdir -p out
           sh os/rootfs/buildx-cache.sh rootfs-debian-arm64-efi -- docker buildx build -f os/rootfs/Containerfile --target rootfs --progress plain \
+            --build-context "basemap-inputs=$BASEMAP_INPUTS" --build-arg REQUIRE_BASEMAP_INPUTS=1 \
             --build-arg BOARD=arm64-efi $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
             --output type=tar,dest=out/rootfs-debian-arm64-efi.tar .
       - name: SHA-256
@@ -428,7 +495,7 @@ jobs:
         run: sh scripts/ci-disk-peak.sh report
   image:
     # R530 CAP lane 4: after the installer (see R530 CAP at build-rootfs).
-    needs: [scope, build-rootfs, build-rootfs-arm64, installer]
+    needs: [scope, build-rootfs, build-rootfs-arm64, installer, basemap-inputs]
     if: ${{ !cancelled() && !github.event.pull_request.draft && needs.scope.outputs.os == 'true' && (inputs.only || 'all') == 'all' }}
     strategy:
       fail-fast: false
@@ -463,11 +530,19 @@ jobs:
           kind: rootfs-arm64-efi
           artifact-id: ${{ needs.build-rootfs-arm64.outputs.artifact_id }}
           sha256: ${{ needs.build-rootfs-arm64.outputs.sha256 }}
+      - id: places
+        uses: ./.github/actions/fetch-basemap-inputs
+        if: matrix.board == 'rpi5'
+        with:
+          artifact-id: ${{ needs.basemap-inputs.outputs.artifact_id }}
       - name: Build rootfs
         if: matrix.board == 'rpi5'
+        env:
+          BASEMAP_INPUTS: ${{ steps.places.outputs.path }}
         run: |
           mkdir -p out
           sh os/rootfs/buildx-cache.sh rootfs-debian-${{ matrix.board }} -- docker buildx build -f os/rootfs/Containerfile --target rootfs --progress plain \
+            --build-context "basemap-inputs=$BASEMAP_INPUTS" --build-arg REQUIRE_BASEMAP_INPUTS=1 \
             --build-arg BOARD=${{ matrix.board }} $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
             --output type=tar,dest=out/rootfs-debian-${{ matrix.board }}.tar .
       - name: Build tools image

@@ -111,12 +111,18 @@ RUN fetch-machines /opt/machines
 
 # Built-in world map (zoom 0-6) and offline place index (os/rootfs/fetch-basemap.sh, versions.lock.yaml builtin_map):
 # the map is never blank and the onboarding finds a town with no network. Same bytes for every arch; sha256-checked.
+FROM scratch AS basemap-inputs
 FROM onemind-buildbase AS basemap-fetch
 ARG BUILDARCH
+ARG REQUIRE_BASEMAP_INPUTS=0
 RUN apt-get update && apt-get install -y python3 unzip && rm -rf /var/lib/apt/lists/*
 RUN fetch-onemind go "$BUILDARCH" /opt/go
 COPY --chmod=755 os/rootfs/fetch-basemap.sh os/rootfs/download-basemap-input.py os/rootfs/build-gazetteer.py /usr/local/lib/onemind-basemap/
-RUN GO=/opt/go/bin/go GOTOOLCHAIN=local GOCACHE=/tmp/go-build GOPATH=/tmp/gopath \
+RUN --mount=type=bind,from=basemap-inputs,target=/mnt/basemap-inputs \
+    if [ "$REQUIRE_BASEMAP_INPUTS" = 1 ]; then \
+      /usr/local/lib/onemind-basemap/fetch-basemap.sh --verify-places /mnt/basemap-inputs || exit 1; \
+    fi; \
+    BASEMAP_INPUTS_DIR=/mnt/basemap-inputs GO=/opt/go/bin/go GOTOOLCHAIN=local GOCACHE=/tmp/go-build GOPATH=/tmp/gopath \
     /usr/local/lib/onemind-basemap/fetch-basemap.sh /opt/maps \
  && test -s /opt/maps/world-overview/archive.pmtiles && test -s /opt/maps/places/cities.sqlite
 
