@@ -193,7 +193,15 @@ def test_nothing_connects_before_the_owner_approves_then_positions_go_out_and_ma
         (m,) = web.get("/v1/tak/markers", headers=OWNER).json()["markers"]
         assert (m["uid"], m["callsign"], m["asset"], m["group"]) == ("ANDROID-589520ccfcd20f01", "HAWK",
                                                                     "tak.ANDROID-589520ccfcd20f01", "Cyan")
-        v = web.get("/v1/tak/bridge", headers=OWNER).json()
+        # The marker arrives before the tasking and both rejected frames. Wait for the last rejection.
+        v = {}
+
+        def batch_processed():
+            nonlocal v
+            v = web.get("/v1/tak/bridge", headers=OWNER).json()
+            return v["counters"]["refused"] >= 2
+
+        assert wait_for(batch_processed), v
         assert v["enabled"] is True and v["state"] == "connected" and v["markers"] == 1
         assert v["counters"]["tasking_ignored"] == 1  # never acted on
         assert v["counters"]["refused"] == 2           # the echo of a OneMind uid and the broken event
