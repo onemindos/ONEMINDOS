@@ -10,6 +10,7 @@ from onemind_core.identity import screenlock
 from test_deadline_receipt_review import Look, OTHER_BOOT
 from test_lock_request_answer import ask
 from test_lock_request_exact import number, with_id
+from test_lock_request_setup_word import setup_asks, word
 from test_screen_sign_in import UNLOCK, box  # noqa: F401 - pytest fixture
 
 
@@ -208,3 +209,128 @@ def test_unrelated_session_completion_does_not_discharge_a_cached_obligation(box
     look.sample(151)
     assert look.clock.ends == [151]
     assert look.started == [104]
+
+
+def restart(look, monkeypatch, at=300):
+    """The box starts again: another boot, a new watcher, and the boot lock is up before its first look."""
+    monkeypatch.setattr(screenlock, "_lock_boot_id", lambda: OTHER_BOOT)
+    monkeypatch.setattr(look.clock.disp, "lock_boot_clock", lambda: (OTHER_BOOT, round(look.clock.now * 1e9)))
+    new_session(look, at)
+
+
+def new_session(look, at):
+    look.cover = look.clock.disp.RequestCover(covered=lambda _env: look.clock.locked)
+    look.clock.locked = True
+    look.at(at)
+    look.begin()
+    look.sample(at, "waiting")
+    assert look.clock.ends == []
+
+
+def opened_stays(look, at):
+    look.clock.locked = False
+    for later in (at + 1, at + 10, at + 60):
+        look.sample(later)
+    assert (look.clock.ends, look.started) == ([], [])
+
+
+@pytest.mark.parametrize("asks", [setup_asks, ask], ids=["setup", "owner"])
+def test_one_password_after_a_restart_answers_the_lock_from_before_it(box, tmp_path, monkeypatch, asks):
+    look = Look(box, tmp_path, monkeypatch)
+    look.at(101)
+    asks(box)
+    assert word(look.request) == ("setup" if asks is setup_asks else "owner")
+    restart(look, monkeypatch)
+    look.at(310)
+    look.accept()
+    assert not look.request.exists()
+    opened_stays(look, 310)
+    look.at(400)
+    ask(box)    # a later lock is a new one, with its own time
+    look.sample(401)
+    look.sample(449)
+    assert look.clock.ends == []
+    look.sample(450)
+    assert look.clock.ends == [450]
+
+
+@pytest.mark.parametrize("case", ["nobody", "wrong-password", "no-id", "wrong-id", "other-account", "newer", "before-restart"])
+def test_after_a_restart_nothing_else_answers_the_lock_from_before_it(box, tmp_path, monkeypatch, case):
+    look = Look(box, tmp_path, monkeypatch)
+    look.at(101)
+    ask(box)
+    body = with_id(look.request)
+    if case == "before-restart":
+        pending = look.request.read_bytes()
+        look.accept()
+        look.request.write_bytes(pending)    # its removal did not reach the disk
+    restart(look, monkeypatch)
+    look.at(310)
+    if case == "wrong-password":
+        assert box.screen.post(UNLOCK, json={**body, "password": "wrong"}).status_code == 401
+    elif case == "no-id":
+        assert box.screen.post(UNLOCK, json={k: v for k, v in body.items() if k != "lock_request"}).status_code == 200
+    elif case == "wrong-id":
+        assert box.screen.post(UNLOCK, json={**body, "lock_request": "2" * 32}).status_code == 200
+    elif case == "other-account":
+        box.uid["value"] = 1000
+        assert box.screen.post(UNLOCK, json=body).status_code == 200
+    elif case == "newer":
+        ask(box)
+        assert box.screen.post(UNLOCK, json=body).status_code == 200
+    look.clock.locked = False
+    look.sample(311)
+    assert look.clock.ends == [311]
+    assert look.request.exists()
+
+
+def test_the_first_password_after_the_update_answers_a_lock_that_the_older_version_left(box, tmp_path, monkeypatch):
+    """The older version wrote only the time, and never took the request away."""
+    look = Look(box, tmp_path, monkeypatch)
+    look.request.parent.mkdir(exist_ok=True)
+    look.request.write_text("2026-12-29T12:00:00Z\n")
+    restart(look, monkeypatch)
+    look.at(310)
+    body = {k: v for k, v in with_id(look.request).items() if k != "lock_request"}
+    assert box.screen.post(UNLOCK, json=body).status_code == 200
+    assert not look.request.exists()
+    opened_stays(look, 310)
+    look.at(400)
+    ask(box)
+    look.sample(401)
+    look.sample(449)
+    assert look.clock.ends == []
+    look.sample(450)
+    assert look.clock.ends == [450]
+
+
+@pytest.mark.parametrize("restarted", [False, True], ids=["same-boot", "restarted"])
+def test_an_answer_that_cannot_be_saved_does_not_end_the_next_session(box, tmp_path, monkeypatch, restarted):
+    look = Look(box, tmp_path, monkeypatch)
+    look.at(101)
+    ask(box)
+    look.begin()
+    look.clock.locked = True
+    look.sample(104)
+    real_open = Path.open
+
+    def no_new_file(path, mode="r", *args, **kwargs):
+        if "w" in mode and path.parent == look.request.parent:
+            raise OSError("synthetic full disk")
+        return real_open(path, mode, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", no_new_file)
+    look.at(160)
+    look.accept()
+    look.clock.locked = False
+    look.sample(161)
+    assert look.clock.ends == [161]    # this session has no proof of the password
+    look.clock.ends.clear()
+    if restarted:
+        restart(look, monkeypatch)
+    else:
+        new_session(look, 300)
+    look.at(310)
+    if look.request.exists():
+        look.accept()
+    opened_stays(look, 310)

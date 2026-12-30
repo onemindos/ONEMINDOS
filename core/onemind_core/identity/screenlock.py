@@ -780,17 +780,19 @@ class ScreenLock:
             return
         if latest:
             current_boot = _lock_boot_id()
-            boot = pending[1] if pending else current_boot
+            # The boot in which the password was accepted. For a request from before a restart, that is a later one.
+            boot = current_boot if not pending or current_boot != "-" else pending[1]
             revision = pending[4] or "0" if pending else "0"
             first = pending[3] if pending else latest
-            replaced = pending[5] if pending and boot == current_boot else None
+            replaced = pending[5] if pending and pending[1] == current_boot else None
             if not self._record_lock_answer(boot, revision, first, latest, replaced, current_boot):
-                if pending and boot == current_boot and boot != "-":
-                    # Keep the primary history and request intact. The watcher can use
-                    # this exact same-boot receipt without a second password.
-                    self._record_lock_answer(boot, revision, first, latest, replaced, current_boot,
-                                             name=LOCK_ANSWER_RECOVERY)
-                return
+                # Keep the primary history and request intact. The watcher can use
+                # this exact same-boot receipt without a second password.
+                if not pending or (boot != "-" and self._record_lock_answer(
+                        boot, revision, first, latest, replaced, current_boot, name=LOCK_ANSWER_RECOVERY)):
+                    return
+                # No receipt can be saved. The accepted password still takes this request away, so that it does not
+                # end every later session too. A watcher that already has it keeps its cutoff.
         try:
             (Path(self._display()[0]) / LOCK_REQUEST).unlink(missing_ok=True)
         except OSError:

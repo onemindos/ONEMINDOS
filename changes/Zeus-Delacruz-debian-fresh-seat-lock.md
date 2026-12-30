@@ -6,4 +6,4 @@ After the first owner saves the recovery kit, the box returns to the native sign
 
 If Flatpak documents could still open on the old desktop, completing sign-out requires the existing screen recovery to verify that the previous screen session has drained.
 
-When setup finishes after a restart, or an owner locks the screen, the desktop asks for its lock until the lock is up. The password typed at the lock answers that request. If no lock comes up in time, the desktop session ends and the safe sign-in screen shows.
+When setup finishes after a restart, or an owner locks the screen, the desktop asks for its lock until the lock is up. The password typed at the lock answers that request. After a restart or an update, one correct password at the lock also answers a request from before it. If no lock comes up in time, the desktop session ends and the safe sign-in screen shows.
