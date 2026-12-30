@@ -45,7 +45,13 @@ def test_the_inbox_line_leads_to_the_download_and_not_to_all_files(dc):
 
 @pytest.mark.parametrize("name, data, sentence", [
     ("setup.exe", b"MZ\x90\x00", "setup.exe is a program from the web. OneMind does not run it. It is held."),
-    ("photos.zip", _zip({"a.jpg": b"1"}), "photos.zip is a packed file. OneMind cannot see whether a program is in it. It is held."),
+    # The ZIP bytes include a timestamp, so they cannot supply the xdist case ID.
+    pytest.param(
+        "photos.zip",
+        _zip({"a.jpg": b"1"}),
+        "photos.zip is a packed file. OneMind cannot see whether a program is in it. It is held.",
+        id="photos-zip-held",
+    ),
     ("report.pdf", EICAR, "report.pdf carries a virus. It is held."),
     ("bad\x01name.txt", b"hello", "The name of this file is not allowed in Files. It is held."),
 ])
