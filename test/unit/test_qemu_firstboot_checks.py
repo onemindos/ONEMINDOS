@@ -40,14 +40,36 @@ class F11GatewayOrder(unittest.TestCase):
         self.assertEqual(self.verdict("Wants=onemind-starting.service"), "FAIL")
 
     def test_real_network_online_dependency_fails(self):
-        for order in ("After=onemind-starting.service network-online.target",
+        for order in ("After=onemind-starting.service network-online.target\nWants=",
                       "After=onemind-starting.service\nWants=network-online.target"):
             with self.subTest(order=order):
                 self.assertEqual(self.verdict(order), "FAIL")
+                self.assertEqual(self.verdict(order.replace("network-online.target", "")), "PASS")
+
+    def test_incomplete_or_ambiguous_order_is_not_evidence(self):
+        after, wants = "After=onemind-starting.service", "Wants=onemind-starting.service"
+        for name, order in (
+            ("no answer", ""),
+            ("Wants= missing", after + "\nRequires=system.slice"),
+            ("Wants without its equals sign", after + "\nWants onemind-starting.service"),
+            ("Wants= only inside another line", after + "\n# systemctl show " + wants),
+            ("missing service", "After=\nWants=\nRequires="),
+            ("a second After= hides the first", "After=network-online.target\n" + after + "\n" + wants),
+            ("a second Wants= hides the first", after + "\nWants=network-online.target\n" + wants),
+            ("answers for two units", "\n".join((after, wants, "Requires=", "", after, wants, "Requires="))),
+            ("Requires= twice", "\n".join((after, wants, "Requires=", "Requires=system.slice"))),
+        ):
+            with self.subTest(name):
+                self.assertEqual(self.verdict(order), "FAIL")
+
+    def test_empty_wants_and_requires_are_real_answers(self):
+        self.assertEqual(self.verdict("Requires=\r\nWants=\r\nAfter=onemind-starting.service\r"), "PASS")
 
     def test_over_budget_fails_and_keeps_phase_evidence(self):
+        order = "After=onemind-starting.service\nWants="
         with tempfile.TemporaryDirectory() as d:
-            self.assertEqual(self.verdict("After=onemind-starting.service", 105.6, d), "FAIL")
+            self.assertEqual(self.verdict(order, 40.8, d), "PASS")
+            self.assertEqual(self.verdict(order, 105.6, d), "FAIL")
             with open(os.path.join(d, "perf-dashboard.json")) as stream:
                 summary = json.load(stream)
             self.assertEqual(summary["time_to_dashboard_s"], 105.6)

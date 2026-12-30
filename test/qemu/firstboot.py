@@ -541,14 +541,18 @@ def f11(vm, results_dir):
                     "systemctl start --no-block onemind-starting.service; sleep 1; systemctl start --no-block onemind-gateway.service; "
                     f"{PY} -I /run/f10.py; rm -f /run/f10.py", 300)
     # Serial includes the typed command. Only complete systemctl property lines are evidence.
-    order = dict(re.findall(r"^(After|Wants|Requires)=([^\r\n]*)\r?$", out, re.M))
+    # --all prints a set-but-empty property as "Wants=", so no line means no answer, and a second line means
+    # the answer is not this one unit's. After= is never empty here: the gateway starts after the starting page.
+    order = {name: re.findall(rf"^{name}=([^\r\n]*)\r?$", out, re.M) for name in ("After", "Wants", "Requires")}
+    order_read = (len(order["After"]) == len(order["Wants"]) == 1 and len(order["Requires"]) <= 1
+                  and bool(order["After"][0].strip()))
     m = re.findall(r"^RESULT (\{.*\})\s*$", out, re.M)
     r = json.loads(m[-1]) if m else {}
     sec = r.get("seconds")
     budget = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "perf", "budget.json")))
     limit = budget.get("time_to_dashboard_s")
-    ok = (sec is not None and not r.get("bad") and bool(order.get("After", "").strip())
-          and all("network-online.target" not in value.split() for value in order.values())
+    ok = (sec is not None and not r.get("bad") and order_read
+          and all("network-online.target" not in value.split() for values in order.values() for value in values)
           and limit is not None and sec <= limit)
     phases = r.get("phases", {})
     if results_dir:
