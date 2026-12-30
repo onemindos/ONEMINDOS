@@ -44,8 +44,11 @@ done
 echo "$WORLD_SHA  $T/world.pmtiles" | sha256sum -c -
 [ "$(wc -c < "$T/world.pmtiles")" -eq "$WORLD_BYTES" ]
 
-curl -fsSL --retry 5 --proto '=https' -o "$T/cities1000.zip" "$CITIES_URL"
-curl -fsSL --retry 5 --proto '=https' -o "$T/admin1.txt" "$ADMIN1_URL"
+download() {
+  python3 -I "$HERE/download-basemap-input.py" "$1" "$2"
+}
+download "$CITIES_URL" "$T/cities1000.zip"
+download "$ADMIN1_URL" "$T/admin1.txt"
 printf '%s  %s\n%s  %s\n' "$CITIES_SHA" "$T/cities1000.zip" "$ADMIN1_SHA" "$T/admin1.txt" | sha256sum -c -
 unzip -q -o "$T/cities1000.zip" cities1000.txt -d "$T"
 
