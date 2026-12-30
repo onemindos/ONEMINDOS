@@ -430,7 +430,7 @@ it('clears Agenda rows and freshness together and isolates pending results acros
   const pending = new Map<string, (answer: Response) => void>();
   let agenda: hooks.Polled<unknown> | undefined;
   const usePoll = hooks.usePoll;
-  vi.spyOn(hooks, 'usePoll').mockImplementation(function observe<T>(...args: Parameters<typeof hooks.usePoll<T>>) {
+  vi.spyOn(hooks, 'usePoll').mockImplementation(function useObservedPoll<T>(...args: Parameters<typeof hooks.usePoll<T>>) {
     const polled = usePoll(...args);
     if (args[3]?.clearOnUnavailable) agenda = polled;
     return polled;
