@@ -101,14 +101,24 @@ class HeavyJobsStartWithTheSmoke(unittest.TestCase):
         self.assertIn("inputs.only != 'basemap-inputs'", jobs["scope"]["if"])
         producer = jobs["basemap-inputs"]
         self.assertEqual(producer["runs-on"], "ubuntu-24.04")
+        self.assertEqual(producer["permissions"], {"contents": "read", "actions": "read"})
         self.assertIn("github.event_name == 'workflow_dispatch' && inputs.only == 'basemap-inputs' "
                       "&& github.repository == 'onemindos/ONEMINDOS'", producer["if"])
+        restore = next(s for s in producer["steps"] if s.get("id") == "restore")
+        self.assertEqual(restore["if"], "inputs.only != 'basemap-inputs'")
+        recover = step(producer["steps"], "Recover the verified basemap artifact")
+        self.assertEqual(recover["if"], "steps.restore.outputs.cache-matched-key == ''")
+        unpack = step(producer["steps"], "Unpack the recovered place inputs")
+        self.assertEqual(unpack["if"], recover["if"])
+        self.assertNotIn("--prepare-places", json.dumps(producer["steps"]))
         upload = next(s for s in producer["steps"] if s.get("id") == "upload")
         self.assertEqual(upload["with"]["path"].splitlines(),
                          [".basemap-inputs/cities1000.zip", ".basemap-inputs/admin1.txt"])
         self.assertEqual(upload["with"]["retention-days"], "${{ inputs.only == 'basemap-inputs' && 90 || 3 }}")
         verify = step(producer["steps"], "Prepare and verify pinned place inputs")
         self.assertIn('--verify-places "$PWD/.basemap-inputs"', verify["run"])
+        self.assertLess(producer["steps"].index(recover), producer["steps"].index(unpack))
+        self.assertLess(producer["steps"].index(unpack), producer["steps"].index(verify))
         self.assertLess(producer["steps"].index(verify), producer["steps"].index(upload))
 
 
