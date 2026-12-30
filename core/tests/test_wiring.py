@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import ast
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 PKG = Path(__file__).resolve().parent.parent / "onemind_core"
@@ -90,6 +92,34 @@ def test_run_as_module_tools_are_real_entry_points():
     for name in RUN_AS_MODULE:
         assert name in mods, f"{name} is gone; delete it from RUN_AS_MODULE"
         assert re.search(r'^if __name__ == "__main__":', mods[name], re.M), f"{name} has no __main__ block"
+
+
+def test_gateway_recognizes_files_v5_in_a_fresh_process():
+    # Test collection imports the receipt module and can hide a missing startup import.
+    script = """
+import sys
+from datetime import UTC, datetime
+
+sys.path.insert(0, sys.argv[1])
+from sqlalchemy import create_engine, inspect
+from onemind_core import app
+from onemind_core.store import SchemaVersionRow
+
+engine = create_engine("sqlite://")
+versions = SchemaVersionRow.__table__
+with engine.begin() as conn:
+    versions.create(conn)
+    conn.execute(versions.insert().values(feature="files", version=5, updated_at=datetime.now(UTC)))
+
+# create_app calls this against the registry prepared by router discovery.
+assert app.migrate(engine)["files"] == 5
+assert inspect(engine).has_table("files_renames")
+"""
+    result = subprocess.run(
+        [sys.executable, "-IB", "-c", script, str(PKG.parent)],
+        capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_discovered_routers_are_real_modules():
