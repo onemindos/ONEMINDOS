@@ -45,9 +45,7 @@ echo "$WORLD_SHA  $T/world.pmtiles" | sha256sum -c -
 [ "$(wc -c < "$T/world.pmtiles")" -eq "$WORLD_BYTES" ]
 
 download() {
-  # Four retries after the first attempt, including refused or reset connections.
-  curl -fsSL --retry 4 --retry-all-errors --retry-delay 5 --retry-max-time 180 \
-    --proto '=https' -o "$2" "$1"
+  python3 -I "$HERE/download-basemap-input.py" "$1" "$2"
 }
 download "$CITIES_URL" "$T/cities1000.zip"
 download "$ADMIN1_URL" "$T/admin1.txt"
