@@ -161,14 +161,19 @@ realtime:
 
 # First boot into OneMind (test/qemu/firstboot.py). Copies the fixture disk, so run it before
 # `make battery` (which boots the fixture disk itself) or after a fresh `make fixtures`.
+# The runner creates work/ before Docker writes its disk. Unlink needs write access to work/.
 firstboot:
 	@$(call require-input,$(OUT)/fx-$(BOARD)/disk.img,$(MAKE) fixtures BOARD=$(BOARD))
-	mkdir -p $(OUT)/$(FIRSTBOOT_OUT)
+	mkdir -p "$(OUT)/$(FIRSTBOOT_OUT)/work"
+	@test ! -L "$(OUT)/$(FIRSTBOOT_OUT)/work" && test -O "$(OUT)/$(FIRSTBOOT_OUT)/work" && test -w "$(OUT)/$(FIRSTBOOT_OUT)/work" || \
+	  { printf 'firstboot needs a runner-owned, writable work directory\n' >&2; exit 1; }
 	$(DOCKER_RUN) $(KVM) $(TOOLS) python3 -I /src/test/qemu/firstboot.py --board $(BOARD) \
 	  --fixtures /out/fx-$(BOARD) --work /out/$(FIRSTBOOT_OUT)/work --upto $(FUPTO) \
 	  --log /out/$(FIRSTBOOT_OUT)/serial.log --results /out/$(FIRSTBOOT_OUT)/results.json \
 	  $(if $(filter 1,$(FDESKTOP)),--desktop); \
-	  rc=$$?; rm -f $(OUT)/$(FIRSTBOOT_OUT)/work/disk.img; exit $$rc
+	  rc=$$?; disk="$(OUT)/$(FIRSTBOOT_OUT)/work/disk.img"; \
+	  rm -f -- "$$disk" || printf 'firstboot cleanup failed for %s (firstboot exit %s)\n' "$$disk" "$$rc" >&2; \
+	  exit $$rc
 
 # Host firewall port scan from a second VM (test/qemu/firewall.py, CRITERIA-FIREWALL.md FW1-FW4).
 .PHONY: firewall

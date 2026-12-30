@@ -461,9 +461,51 @@ def f10(vm, token):
 
 # F11's probe, run in the guest (section 7): connect to :443 every 100 ms; the first answer from the gateway itself ends it.
 F11_PY = r'''
-import json, socket, ssl, sys, time
+import json, re, socket, ssl, subprocess, sys, time
 ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
 t0, ev, ok_once, bad = time.time(), [], False, []
+probe_start_us = time.monotonic_ns() // 1000
+first_response_ms = None
+lifespan_message = r"(?:INFO:[ \t]+)?(Waiting for application startup|Application startup complete)[.]"
+
+def report(seconds):
+    # Collect only timestamps, after measuring the first gateway 200 (or the probe deadline).
+    phases = {"first_response_ms": first_response_ms}
+    for unit, prop, phase in (
+        ("onemind-starting", "ActiveEnterTimestampMonotonic", "page_ready_ms"),
+        ("onemind-gateway", "ExecMainStartTimestampMonotonic", "gateway_exec_ms"),
+    ):
+        try:
+            value = int(subprocess.check_output(
+                ["systemctl", "show", "--value", "-p", prop, unit + ".service"],
+                stderr=subprocess.DEVNULL, timeout=5))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            continue
+        if value:
+            phases[phase] = round((value - probe_start_us) / 1000)
+    try:
+        journal = subprocess.check_output(
+            ["journalctl", "-b", "-u", "onemind-gateway.service", "-n", "4",
+             rf"--grep=\A{lifespan_message}\z",
+             "--output=json", "--output-fields=MESSAGE", "--no-pager"],
+            stderr=subprocess.DEVNULL, timeout=5)
+        for line in journal.splitlines():
+            entry = json.loads(line)
+            message = entry.get("MESSAGE")
+            match = re.fullmatch(lifespan_message, message) if isinstance(message, str) else None
+            if not match:
+                continue
+            stamp = int(entry["__MONOTONIC_TIMESTAMP"])
+            offset_ms = round((stamp - probe_start_us) / 1000)
+            if "gateway_exec_ms" in phases and offset_ms >= phases["gateway_exec_ms"]:
+                phase = ("lifespan_begin_ms" if match[1] == "Waiting for application startup"
+                         else "lifespan_end_ms")
+                phases[phase] = offset_ms
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        pass
+    print("RESULT " + json.dumps({"seconds": seconds, "page_seen": "page" in ev,
+                                  "first": ev[0] if ev else None, "bad": bad, "n": len(ev), "phases": phases}))
+
 while time.time() - t0 < 180:
     try:
         raw = socket.create_connection(("127.0.0.1", 443), 3)
@@ -478,37 +520,46 @@ while time.time() - t0 < 180:
         head = buf.split(b"\r\n\r\n")[0].decode("latin-1")
         code = head.split(" ")[1] if head.startswith("HTTP/") else "?"
         marker = "x-onemind-starting: 1" in head.lower()
+        if not ev:
+            first_response_ms = (time.monotonic_ns() // 1000 - probe_start_us) // 1000
         ev.append("page" if marker else "gw")
         if marker and code != "503": bad.append("marker-status-" + code)
         if not marker and code == "200":
-            print("RESULT " + json.dumps({"seconds": round(time.time() - t0, 1), "page_seen": "page" in ev, "first": ev[0],
-                                          "bad": bad, "n": len(ev)})); sys.exit(0)
+            report(round(time.time() - t0, 1)); sys.exit(0)
     except (ConnectionRefusedError, ConnectionResetError, socket.timeout, ssl.SSLError, OSError) as e:
         if ok_once: bad.append(type(e).__name__)
     time.sleep(0.1)
-print("RESULT " + json.dumps({"seconds": None, "page_seen": "page" in ev, "first": ev[0] if ev else None, "bad": bad, "n": len(ev)}))
+report(None)
 '''
 
 
 def f11(vm, results_dir):
     """The starting page holds :443 while the gateway starts, then hands over with no refused connection (section 7)."""
-    unit = "/usr/lib/systemd/system/onemind-gateway.service"
-    _, out = vm.run(f"grep -E '^(After|Wants|Requires)=' {unit}; echo ---; "
+    _, out = vm.run("systemctl show --all -p After -p Wants -p Requires onemind-gateway.service; "
                     "systemctl stop onemind-gateway.service onemind-starting.service; "
                     "cat > /run/f10.py <<'PYEOF'\n" + F11_PY + "\nPYEOF\n"
                     "systemctl start --no-block onemind-starting.service; sleep 1; systemctl start --no-block onemind-gateway.service; "
                     f"{PY} -I /run/f10.py; rm -f /run/f10.py", 300)
-    order = out.split("---")[0]
+    # Serial includes the typed command. Only complete systemctl property lines are evidence.
+    # --all prints a set-but-empty property as "Wants=", so no line means no answer, and a second line means
+    # the answer is not this one unit's. After= is never empty here: the gateway starts after the starting page.
+    order = {name: re.findall(rf"^{name}=([^\r\n]*)\r?$", out, re.M) for name in ("After", "Wants", "Requires")}
+    order_read = (len(order["After"]) == len(order["Wants"]) == 1 and len(order["Requires"]) <= 1
+                  and bool(order["After"][0].strip()))
     m = re.findall(r"^RESULT (\{.*\})\s*$", out, re.M)
     r = json.loads(m[-1]) if m else {}
     sec = r.get("seconds")
     budget = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "perf", "budget.json")))
     limit = budget.get("time_to_dashboard_s")
-    ok = (sec is not None and not r.get("bad") and "network-online" not in order and limit is not None and sec <= limit)
-    if ok and results_dir:
-        json.dump({"kind": "dashboard", "time_to_dashboard_s": sec}, open(os.path.join(results_dir, "perf-dashboard.json"), "w"))
+    ok = (sec is not None and not r.get("bad") and order_read
+          and all("network-online.target" not in value.split() for values in order.values() for value in values)
+          and limit is not None and sec <= limit)
+    phases = r.get("phases", {})
+    if results_dir:
+        with open(os.path.join(results_dir, "perf-dashboard.json"), "w") as f:
+            json.dump({"kind": "dashboard", "time_to_dashboard_s": sec, "phases": phases}, f)
     record("F11", ok, f"time_to_dashboard_s={sec} budget={limit} page_seen={r.get('page_seen')} first={r.get('first')} "
-                      f"probes={r.get('n')} bad={r.get('bad')} gateway_order={order.strip()!r}")
+                      f"probes={r.get('n')} bad={r.get('bad')} phases_ms={phases} gateway_order={order}")
 
 
 
@@ -2118,16 +2169,106 @@ def f23(vm, token):
 BOX_BINDS = {"/var/lib/fwupd": "var-lib-fwupd", "/var/cache/fwupd": "var-cache-fwupd",
              "/var/lib/rasdaemon": "var-lib-rasdaemon", "/var/lib/udisks2": "var-lib-udisks2"}
 
+# fwupd 2.0.20's client connects on the system bus before either action. Never emit
+# its raw output: device listings and even failures can include hardware identifiers.
+F24_FWUPD_PY = r'''
+import json, os, subprocess, sys, tempfile, time
+
+def classify(rc, output):
+    if rc == 0:
+        return "ok"
+    if rc == 124:
+        return "command-timeout"
+    if rc == 127:
+        return "command-not-found"
+    if rc == 126:
+        return "command-not-executable"
+    if rc == 2 and output.rstrip().endswith((
+        b"No detected devices", b"No hardware detected with firmware update capability",
+    )):
+        return "no-devices"
+    if b"Failed to activate service 'org.freedesktop.fwupd': timed out" in output:
+        return "activation-timeout"
+    for name, category in (
+        (b".ServiceUnknown", "unknown-bus-service"),
+        (b".AccessDenied", "bus-access-denied"),
+        (b".Spawn.", "bus-spawn-error"),
+        (b".NoReply", "bus-no-reply"),
+        (b".TimedOut", "bus-timeout"),
+    ):
+        if b"org.freedesktop.DBus.Error" + name in output:
+            return category
+    if b"Failed to connect to daemon:" in output:
+        return "daemon-connect-error"
+    return "other-error"
+
+def state():
+    try:
+        text = subprocess.check_output(
+            ["systemctl", "show", "-p", "ActiveState", "-p", "Result",
+             "-p", "ActiveEnterTimestampMonotonic", "fwupd.service"],
+            stderr=subprocess.DEVNULL, timeout=3, text=True)
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    fields = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+    evidence = {k: fields[k] for k, values in (
+        ("ActiveState", ("active", "reloading", "inactive", "failed", "activating", "deactivating")),
+        ("Result", ("success", "resources", "timeout", "exit-code", "signal", "core-dump", "watchdog",
+                    "start-limit-hit", "oom-kill", "protocol")),
+    ) if fields.get(k) in values}
+    stamp = fields.get("ActiveEnterTimestampMonotonic", "")
+    if stamp.isdigit():
+        evidence["active_us"] = int(stamp)
+    return evidence
+
+def main(action):
+    argv = (["fwupdmgr", "--version"] if action == "version" else
+            ["timeout", "90", "fwupdmgr", "get-devices", "--no-unreported-check"])
+    before = state()
+    started = time.monotonic_ns() // 1000
+    with tempfile.TemporaryFile(dir="/run") as output:
+        try:
+            rc = subprocess.call(argv, stdout=output, stderr=subprocess.STDOUT, env={**os.environ, "LC_ALL": "C"})
+        except FileNotFoundError:
+            rc = 127
+        except OSError:
+            rc = 126
+        elapsed_ms = (time.monotonic_ns() // 1000 - started) // 1000
+        output.seek(0)
+        category = classify(rc, output.read(16384))
+    print("F24_FWUPD_" + action + "=" + json.dumps({
+        "rc": rc, "error": category, "start_us": started, "elapsed_ms": elapsed_ms,
+        "before": before, "after": state(),
+    }))
+
+if __name__ == "__main__":
+    main(sys.argv[1])
+'''
+
+
+def f24_fwupd_evidence(out):
+    return {action: json.loads(value) for action, value in re.findall(
+        r"^F24_FWUPD_(version|discovery)=(\{[^\r\n]*\})\r?$", out, re.M)}
+
+
+def f24_fwupd_checks(evidence):
+    discovery = evidence.get("discovery", {})
+    return {"fwupdmgr": evidence.get("version", {}).get("rc") == 0,
+            "fwupd_get_devices_runs": (discovery.get("rc") == 0
+                                      or (discovery.get("rc") == 2 and discovery.get("error") == "no-devices"))}
+
 
 def f24(vm, board):
     """Step 2b: box care for a 24/7 machine (CRITERIA-FIRSTBOOT.md section 18). Returns the marker content."""
     marker = "f24-" + os.urandom(8).hex()
+    probe = f"{PY} -I /run/f24-fwupd.py"
     cmds = [
-        "fwupdmgr --version >/dev/null 2>&1; echo FWUPD_RC=$?",
+        "cat > /run/f24-fwupd.py <<'PYEOF'\n" + F24_FWUPD_PY + f"\nPYEOF\n{probe} version",
         "sensors -v >/dev/null 2>&1; echo SENSORS_RC=$?",
         "ras-mc-ctl --help >/dev/null 2>&1; echo RASCTL_RC=$?",
         "udisksctl help >/dev/null 2>&1; echo UDISKSCTL_RC=$?",
-        "timeout 90 fwupdmgr get-devices --no-unreported-check >/tmp/f24.fw 2>&1; echo FWDEV_RC=$?; echo FWDEV_HEAD=$(head -c 80 /tmp/f24.fw | tr -d '\\n' | tr ' ' '_')",
+        f"{probe} discovery",
+        "rm -f /run/f24-fwupd.py",
         "timeout 60 udisksctl status >/dev/null 2>&1; echo UDSTATUS_RC=$?",
         "for u in fwupd-refresh.timer fwupd-refresh.service; do echo STATE $u $(systemctl is-enabled $u 2>&1 | head -1); done",
         "echo STATE fwupd.service $(systemctl is-enabled fwupd.service 2>&1 | head -1)",
@@ -2152,9 +2293,10 @@ def f24(vm, board):
              ((p, re.search(rf"^BIND {re.escape(p)} (\S*) MARK=(\S*)\s*$", out, re.M)) for p in BOX_BINDS) if m}
     absent = dict(re.findall(r"^ABSENT (\S+) (\d+)\s*$", out, re.M))
     droot = get("DROOT").rstrip("/") if get("DROOT") != "?" else None
-    c = {"fwupdmgr": get("FWUPD_RC") == "0", "sensors": get("SENSORS_RC") == "0",
+    fwupd_evidence = f24_fwupd_evidence(out)
+    c = {**f24_fwupd_checks(fwupd_evidence), "sensors": get("SENSORS_RC") == "0",
          "ras_mc_ctl": get("RASCTL_RC") == "0", "udisksctl": get("UDISKSCTL_RC") == "0",
-         "fwupd_get_devices_runs": get("FWDEV_RC") in ("0", "2"), "udisks_status_runs": get("UDSTATUS_RC") == "0",
+         "udisks_status_runs": get("UDSTATUS_RC") == "0",
          "refresh_masked": state.get("fwupd-refresh.timer") == "masked" and state.get("fwupd-refresh.service") == "masked",
          "fwupd_not_enabled": state.get("fwupd.service") != "enabled",
          "fstrim_enabled": state.get("fstrim.timer") == "enabled",
@@ -2183,7 +2325,7 @@ def f24(vm, board):
               "udisks_info": g2("INFO_RC") == "0", "owner_mount_ro": g2("MOUNT_RC") == "0" and g2("RO") == "1",
               "owner_unmount": g2("UNMOUNT_RC") == "0"})
     record("F24", all(c.values()), " ".join(f"{k}={v}" for k, v in c.items())
-           + f" states={state} fwdev={get('FWDEV_RC')}/{get('FWDEV_HEAD')} binds={binds}"
+           + f" states={state} fwupd={fwupd_evidence} binds={binds}"
            + ("" if all(c.values()) else f" mount_out={out2[-700:]!r}"))
     return marker
 
