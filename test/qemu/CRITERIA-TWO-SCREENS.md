@@ -46,3 +46,14 @@ A picture of one colour stays a FAIL everywhere. Instead there is now something 
 - **F98 (a)** uses that same capture. The harness closes the window before it makes the lock fail.
 
 Nothing else of sections 1 to 4 changes.
+
+## 6. Amendment (2026-12-30): the window, the idle lock and the evidence of a failure
+
+**Why:** in the first run on a finished image, F97 (a), (b) and (c) held, and the right password ended the lock on both screens. The harness's window never came up: it was drawn with a Python binding (cairo) that the image does not have, which was confirmed by reading the image. The harness then looked for longer than the one-minute idle lock that F82 leaves on this disk, so its last picture was of a new, correct lock, and F98 started behind it.
+
+- **The window** of section 5 keeps its colours, its place and its limits. It is drawn by GTK alone. Nothing is added to the image. If it does not come up, F97 fails and names that, with the window's own output.
+- **The idle lock** of the box is set to 60 minutes for the boot of F97 and F98, in the screen settings on the test disk, before the first picture. The harness checks that the running idle timer has the new time, and otherwise fails. It puts the saved settings back, byte for byte, before that boot ends; when it cannot, F98 fails, or F97 when F98 has no verdict. F82 is over by then and does not change.
+- **A lock that comes up while the screens should be open** is reported as that: the capture does not count, and F97 (d), or F98, fails with "a lock came up during the look".
+- **Evidence:** when a displayed case fails, the journal of the boot it failed in is saved next to the pictures before the work disk goes away, and for F97 and F98 the window's output too. The guest takes the owner's password, the owner token and everything that has the form of a token or a code out of it first, and the harness writes no file in which it still finds one of the two. This is evidence only and changes no verdict.
+
+One colour is still a FAIL everywhere, and nothing else of sections 1 to 5 changes. F84, F92, F93 and F96 keep their checks.
