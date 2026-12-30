@@ -266,13 +266,27 @@ class MonitoringService:
     def installed_apps(self) -> list[str]:
         return sorted(a for a, st in self.gw.repo.list_app_states().items() if st.status == "installed")
 
-    def _tick_apps(self, now: datetime, open_keys: set[str], nodes: list[dict]) -> None:
+    @staticmethod
+    def _nodes_by_hostname(nodes: list[dict]) -> dict[str, str | None]:
         by_hostname: dict[str, str | None] = {}
         for node in nodes:
             host = node.get("hostname")
             if isinstance(host, str) and host:
                 host = host.lower()
                 by_hostname[host] = None if host in by_hostname else node["node_id"]
+        return by_hostname
+
+    @staticmethod
+    def _observed_node(pods: list[dict], by_hostname: dict[str, str | None]) -> str | None:
+        hosts = {(p.get("spec") or {}).get("nodeName") for p in pods}
+        if len(hosts) == 1:
+            host = next(iter(hosts))
+            if isinstance(host, str):
+                return by_hostname.get(host.lower())
+        return None
+
+    def _tick_apps(self, now: datetime, open_keys: set[str], nodes: list[dict]) -> None:
+        by_hostname = self._nodes_by_hostname(nodes)
         installed = self.installed_apps()
         for app_id in installed:
             self._scan(app_id, now, open_keys)
@@ -347,9 +361,8 @@ class MonitoringService:
         data = {"app_id": app_id, "reason": t.health.get("reason", "")}
         if unhealthy:
             # Actual pod placement is evidence; a deployment's desired placement is not.
-            hosts = {(p.get("spec") or {}).get("nodeName", "") for p in pods}
-            if len(hosts) == 1 and not any(cs["waiting"] in H.BAD_WAITING for p in pods for cs in H.containers(p)):
-                if node_id := by_hostname.get(next(iter(hosts))):
+            if not any(cs["waiting"] in H.BAD_WAITING for p in pods for cs in H.containers(p)):
+                if node_id := self._observed_node(pods, by_hostname):
                     data["node_id"] = node_id
         self._condition(f"app:{app_id}:health", unhealthy, open_keys, ("app", "unhealthy"), ("app", "healthy"), data)
 
@@ -368,7 +381,10 @@ class MonitoringService:
         if pods is not None and since is None and not all(H.pod_ready(p) for p in pods):
             since = H.earliest_start(pods)
         comps = [{k: v for k, v in c.items() if k != "pods"} for c in H.summarise(pods or [])]
-        return H.assess(pods, True, since, now, self.cfg.unhealthy_after_s), comps
+        health = H.assess(pods, True, since, now, self.cfg.unhealthy_after_s)
+        if pods and (node_id := self._observed_node(pods, self._nodes_by_hostname(self.gw.registry.list()))):
+            health["observed_node_id"] = node_id
+        return health, comps
 
     def not_ready_since(self, app_id: str) -> datetime | None:
         """Since when the last pass has seen the app not ready, or None (ready, or not watched).

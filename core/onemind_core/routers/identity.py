@@ -207,6 +207,8 @@ class ScreenUnlockBody(BaseModel):
     username: str | None = Field(default=None, min_length=1, max_length=64, description="a typed sign-in name: only this person's password is checked")
     completed_end: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$",
                                      description="the local native helper's verified desktop cleanup receipt")
+    lock_request: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$",
+                                     description="the box's own lock: the id of the lock request that this password answers; it gives no access")
 
     @model_validator(mode="after")
     def _one_person(self):
@@ -749,14 +751,16 @@ def register(app: FastAPI, gw: Gateway) -> None:
         alone. The tracked desktop opens only for its signed-in person. To change people, use the native sign-in screen.
         403 owner_only: the password is right, but this person may not open the screen now. One limit for the whole screen;
         audited."""
-        return svc.screen.unlock(request, body.password, body.person_id, body.username, completed_end=body.completed_end)
+        return svc.screen.unlock(request, body.password, body.person_id, body.username, completed_end=body.completed_end,
+                                 lock_request=body.lock_request)
 
     # Private native desktop/Chromium protocol. The shared SDK has no caller for these endpoints.
     @app.post("/v1/auth/screen/handoff/unlock", include_in_schema=False)
     def desktop_unlock(body: DesktopUnlockBody, request: Request) -> Response:
         result = svc.screen.unlock(request, body.password, body.person_id, body.username, handoff=True,
                                    resume_profile=body.resume_profile, next_profile=body.next_profile,
-                                   replace_person_id=body.replace_person_id, completed_end=body.completed_end)
+                                   replace_person_id=body.replace_person_id, completed_end=body.completed_end,
+                                   lock_request=body.lock_request)
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
     @app.post("/v1/auth/screen/handoff/restart", include_in_schema=False)
@@ -808,12 +812,14 @@ def register(app: FastAPI, gw: Gateway) -> None:
             raise ApiError(404, "not_found", "no such resource")
         principal(request)  # authenticates the cookie and CSRF without extending the session
         ctx = ctx_of(request)
-        remaining, covered, fresh = svc.screen.desktop_idle_preference(
+        remaining, covered, fresh, active_seconds = svc.screen.desktop_idle_preference(
             request, ctx.session if ctx else None, body.minutes, body.arrival,
         )
         state = {"lease_ms": remaining, "covered": covered}
         if body.arrival:
             state["fresh"] = fresh
+            if active_seconds:
+                state["idle_seconds"] = active_seconds
         return JSONResponse(state, headers={"Cache-Control": "no-store"})
 
     @app.post("/v1/auth/screen/handoff/idle-active", include_in_schema=False)

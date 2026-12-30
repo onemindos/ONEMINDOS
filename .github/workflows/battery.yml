@@ -312,6 +312,7 @@ jobs:
             out/battery-leg.txt
             out/battery-${{ inputs.board }}/
             out/firstboot-${{ inputs.board }}/results.json
+            out/firstboot-${{ inputs.board }}/perf-dashboard.json
             out/firstboot-${{ inputs.board }}/serial-trimmed.log
             out/secureboot-${{ inputs.board }}/results.json
             out/secureboot-${{ inputs.board }}/serial-trimmed.log

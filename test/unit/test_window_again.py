@@ -9,14 +9,17 @@ import runpy
 import subprocess
 import sys
 import tempfile
+from threading import Thread, get_ident
+import time
 import unittest
 from unittest.mock import Mock, patch
 
 LAYERS = Path(__file__).resolve().parents[2] / "os/rootfs/layers"
 LAUNCHER = LAYERS / "desktop-pc/usr/lib/onemind/onemind-desktop"
 GENERATION = "a" * 32
-PLAIN = "http://localhost:8080/?kiosk=1"
-SIGN_OUT = "http://localhost:8080/?kiosk=1&open=sign-out"
+KIOSK = "http://localhost:8080/?kiosk=1"
+PLAIN = KIOSK + "&waybar=1"
+SIGN_OUT = KIOSK + "&open=sign-out&waybar=1"
 
 
 class Handed(Exception):
@@ -55,8 +58,21 @@ class WindowAgain(unittest.TestCase):
                     "ONEMIND_DESKTOP_PROFILE": str(self.dir / "browser")}
         self.enterContext(patch.object(sys, "path", [str(LAYERS / "onemind/usr/lib/onemind"), str(LAUNCHER.parent), *sys.path]))
         display = importlib.import_module("onemind_display")
+        test_thread = get_ident()
+        real_sleep, real_monotonic = time.sleep, time.monotonic
+
+        # Other threads in the unit runner must not advance the desktop story or read its fake clock.
+        def sleep(seconds):
+            if get_ident() == test_thread:
+                self.sleep(seconds)
+            else:
+                real_sleep(seconds)
+
+        def monotonic():
+            return self.clock if get_ident() == test_thread else real_monotonic()
+
         for fake in (patch("subprocess.Popen", self.start), patch("subprocess.run", self.run_command),
-                     patch("time.sleep", self.sleep), patch("time.monotonic", lambda: self.clock),
+                     patch.object(time, "sleep", sleep), patch.object(time, "monotonic", monotonic),
                      patch("os.geteuid", return_value=os.geteuid() or 965), patch("os.execv", self.execv),
                      patch.object(display, "desktop_idle_covered", lambda env: self.locked)):
             self.enterContext(fake)
@@ -66,7 +82,7 @@ class WindowAgain(unittest.TestCase):
         self.enterContext(patch.multiple(handoff, FORM=self.dir / "no-form", expire_abandoned=Mock(),
                                          ask=lambda path: (200, {**self.seat(), "pending": False})))
         self.enterContext(patch.dict(self.main.__globals__, launch_seat=lambda env: self.seat(), wait_for_gateway=Mock(),
-                                     start_url=lambda up: PLAIN, profile_browsers=lambda profile: self.running(),
+                                     start_url=lambda up: KIOSK, profile_browsers=lambda profile: self.running(),
                                      stop_browsers=self.stop))
 
     # ---- the desktop around it ----------------------------------------------------------------------------------
@@ -113,6 +129,9 @@ class WindowAgain(unittest.TestCase):
             if found and command[2] == "focus":
                 self.events.append(("front", found[0]))
             return Mock(returncode=0 if found else 1)
+        if command[0] == "/usr/bin/chromium":
+            child = self.start(command)
+            return Mock(returncode=child.returncode)
         self.assertEqual(command, ["/usr/lib/onemind/onemind-display", "lock"])
         self.events.append("lock")
         if self.answer == "silent":
@@ -211,7 +230,8 @@ class WindowAgain(unittest.TestCase):
                 self.press("open", "sign-out")
 
         got = self.story(too_late, self.wait, self.wait)
-        self.assertEqual(got, [("in the open", SIGN_OUT), "stopped", "lock", ("behind the lock", PLAIN)])
+        # The authoritative handle has already exited. Recover behind the lock without opening sign-out.
+        self.assertEqual(got, ["lock", ("behind the lock", PLAIN)])
 
     # ---- an installed app's window beside it: the same browser and the same name, another title ---------------------
     def only_the_app(self):
@@ -255,11 +275,18 @@ class WindowAgain(unittest.TestCase):
             self.title = "localhost:8080/?kiosk=1"
             self.only_the_app()
 
+        def background_yields():
+            before = self.clock
+            worker = Thread(target=time.sleep, args=(0,))
+            worker.start()
+            worker.join()
+            self.assertEqual(self.clock, before)
+
         def loaded():
             self.browsers[0].windows[-1] = "OneMind"
 
-        got = self.story(loads, lambda: self.press("dashboard"), self.wait, lambda: self.press("dashboard"), self.wait, loaded,
-                         self.wait, self.wait)
+        got = self.story(loads, lambda: self.press("dashboard"), background_yields, lambda: self.press("dashboard"),
+                         self.wait, loaded, self.wait, self.wait)
         self.assertEqual(got, [("in the open", PLAIN), ("front", "OneMind")])
 
     def test_the_launcher_and_the_panel_know_the_same_titles(self):

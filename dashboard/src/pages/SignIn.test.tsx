@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // The sign-in page (WO-77): a name and a password. The second step opens on the hub's own word only; everything else a
 // person needs now and then is under "Need help?". The page is the real App over a small hub that answers by path.
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import axe from 'axe-core';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, useNavigate } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../App';
 import * as webauthn from '../lib/webauthn';
 import { takeInvite } from '../lib/invite';
-import { readRecord, writeLastUse, writeRecord } from '../lib/browserSession';
+import { readLastUse, readRecord, writeLastUse, writeRecord } from '../lib/browserSession';
 import { SessionProvider } from '../session';
+import { saveIdleLock, type IdleMinutes } from '../shell/lock/state';
 
 interface Sent { method: string; path: string; body: Record<string, unknown> }
-type Answer = Response | (() => Response) | 'down';
+type Answer = Response | (() => Response | Promise<Response>) | 'down';
 const no = (status: number, error: string, reason?: string, message = 'the hub said no', headers?: Record<string, string>) =>
   Response.json({ error, message, ...(reason ? { reason } : {}) }, { status, headers });
 
@@ -85,6 +86,253 @@ it('counts a fresh authenticated desktop arrival without a stored last-use time'
   expect(of('/v1/auth/session/lock')).toHaveLength(0);
 });
 
+function openPanel(path: string, probe?: React.ReactNode, limit: IdleMinutes | null = 15, minutesAgo = 16) {
+  window.history.replaceState(null, '', path);
+  comeIn();
+  if (limit !== null) saveIdleLock('u-bea', limit);
+  const last = Date.now() - minutesAgo * 60_000;
+  writeLastUse(last);
+  render(<MemoryRouter initialEntries={[path]}>{probe}<SessionProvider deps={{ mock: false }}><App mock={false} /></SessionProvider></MemoryRouter>);
+  return last;
+}
+
+const nativeIdlePath = '/v1/auth/screen/handoff/idle';
+const activeSeat = () => Response.json({ fresh: false, lease_ms: 7000, covered: false, idle_seconds: 300 });
+
+const waybarSignOut = '/?kiosk=1&open=sign-out&waybar=1';
+const screenPath = '/v1/instance/screen';
+
+function openWaybarSignOut(count?: number) {
+  hub.answers[screenPath] = [
+    Response.json({ programs: ['files'], battery: null, network: null }),
+    count === undefined ? no(503, 'unavailable') : Response.json({ open_program_count: count }),
+  ];
+  return openPanel(waybarSignOut);
+}
+
+it.each([1, 0, undefined])('confirms Waybar sign-out on a watched native seat after stale web input (count %s)', async count => {
+  hub.answers[nativeIdlePath] = Array.from({ length: 6 }, activeSeat);
+  const last = openWaybarSignOut(count);
+  const dialog = await screen.findByRole('dialog', { name: 'Sign out of this screen?' });
+  expect(dialog).toBeVisible();
+  expect(of(nativeIdlePath).length).toBeGreaterThan(0);
+  expect(of(nativeIdlePath).every(request => request.body.arrival === true && request.body.minutes === 0)).toBe(true);
+  expect(of('/v1/auth/session/lock')).toHaveLength(0);
+  expect(of('/v1/auth/logout')).toHaveLength(0);
+  expect(readLastUse()).toBe(last);
+  fireEvent.keyDown(dialog, { key: 'Escape' });
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  expect(of('/v1/auth/logout')).toHaveLength(0);
+});
+
+it.each([
+  ['expired', () => Response.json({ lease_ms: 0, covered: false, idle_seconds: 300 })],
+  ['wrong user', () => no(404, 'not_found')],
+  ['covered', () => Response.json({ lease_ms: 7000, covered: true })],
+  ['switching', () => no(404, 'not_found')],
+  ['ended', () => no(401, 'unauthenticated')],
+  ['unacknowledged', () => Response.json({ lease_ms: 0, covered: false })],
+  ['ordinary web peer', () => no(404, 'not_found')],
+  ['looser policy', () => Response.json({ lease_ms: 7000, covered: false, idle_seconds: 3600 })],
+] as const)('keeps stale Waybar sign-out closed when native verification is %s', async (_, verify) => {
+  hub.answers[nativeIdlePath] = [verify];
+  openWaybarSignOut(1);
+  await waitFor(() => expect(of('/v1/auth/session/lock')).toHaveLength(1));
+  expect(screen.queryByRole('dialog', { name: 'Sign out of this screen?' })).toBeNull();
+  expect(of('/v1/auth/logout')).toHaveLength(0);
+  expect(of(screenPath)).toHaveLength(0);
+});
+
+it.each(['/?kiosk=1&waybar=1', '/?kiosk=1&open=launchpad&waybar=1', '/settings?kiosk=1&open=sign-out&waybar=1'])(
+  'does not seek a native lease for another dashboard address (%s)', async address => {
+    hub.answers[nativeIdlePath] = [activeSeat];
+    openPanel(address);
+    await waitFor(() => expect(of('/v1/auth/session/lock')).toHaveLength(1));
+    expect(of(nativeIdlePath)).toHaveLength(0);
+  },
+);
+
+it('ends the Waybar session only after explicit confirmation', async () => {
+  hub.answers[nativeIdlePath] = Array.from({ length: 6 }, activeSeat);
+  openWaybarSignOut(1);
+  const dialog = await screen.findByRole('dialog', { name: 'Sign out of this screen?' });
+  expect(of('/v1/auth/logout')).toHaveLength(0);
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Sign out' }));
+  await waitFor(() => expect(of('/v1/auth/logout')).toHaveLength(1));
+  expect(hub.signedIn).toBe(false);
+});
+
+it.each(['before confirmation', 'during the final seat check'])(
+  'does not sign out the replacement browser session when the cookie changes %s', async when => {
+    let finish!: (answer: Response) => void;
+    const delayed = new Promise<Response>(resolve => { finish = resolve; });
+    hub.answers[nativeIdlePath] = [activeSeat, activeSeat, () => delayed];
+    openWaybarSignOut(1);
+    const dialog = await screen.findByRole('dialog', { name: 'Sign out of this screen?' });
+    const confirm = () => fireEvent.click(within(dialog).getByRole('button', { name: 'Sign out' }));
+    if (when === 'during the final seat check') {
+      await waitFor(() => expect(of(nativeIdlePath)).toHaveLength(2));
+      confirm();
+      await waitFor(() => expect(of(nativeIdlePath)).toHaveLength(3));
+    }
+    document.cookie = 'onemind_csrf=new-synthetic-session; path=/';
+    if (when === 'before confirmation') confirm();
+    await act(async () => finish(activeSeat()));
+    expect(screen.queryByRole('dialog', { name: 'Sign out of this screen?' })).toBeNull();
+    expect(of('/v1/auth/logout')).toHaveLength(0);
+    expect(hub.signedIn).toBe(true);
+  },
+);
+
+describe('Waybar sign-out for a person without a saved idle limit', () => {
+  const seat = (seconds: number) => () => Response.json({ fresh: false, lease_ms: 7000, covered: false, idle_seconds: seconds });
+  const household = seat(600);
+  const question = { name: 'Sign out of this screen?' };
+  function openQuestion(answers: Answer[], limit: IdleMinutes | null = null) {
+    hub.answers[nativeIdlePath] = answers;
+    hub.answers[screenPath] = [Response.json({ programs: ['files'], battery: null, network: null }), Response.json({ open_program_count: 1 })];
+    return openPanel(waybarSignOut, undefined, limit);
+  }
+
+  it('keeps the question usable through renewals of the household lease', async () => {
+    const last = openQuestion(Array.from({ length: 12 }, () => household));
+    const dialog = await screen.findByRole('dialog', question);
+    await waitFor(() => expect(of(nativeIdlePath).length).toBeGreaterThanOrEqual(3), { timeout: 4_000 });
+    expect(dialog).toBeVisible();
+    expect(of(nativeIdlePath).every(request => request.body.arrival === true && request.body.minutes === 0)).toBe(true);
+    expect(readLastUse()).toBe(last);
+    expect(of('/v1/auth/session/lock')).toHaveLength(0);
+    expect(of('/v1/auth/logout')).toHaveLength(0);
+    const confirm = within(dialog).getByRole('button', { name: 'Sign out' });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    await waitFor(() => expect(of('/v1/auth/logout')).toHaveLength(1));
+    await act(async () => { await Promise.resolve(); });
+    expect(of('/v1/auth/logout')).toHaveLength(1);
+  });
+
+  it.each([
+    ['a stricter saved limit', 5, seat(300), household],
+    ['an expired lease', null, household, () => Response.json({ lease_ms: 0, covered: false, idle_seconds: 600 })],
+    ['another person on the seat', null, household, () => no(404, 'not_found')],
+  ] as const)('locks without a logout on arrival and on renewal with %s', async (_, limit, good, refused) => {
+    openQuestion([refused], limit);
+    await waitFor(() => expect(of('/v1/auth/session/lock')).toHaveLength(1));
+    expect(of(screenPath)).toHaveLength(0);
+    cleanup();
+    localStorage.clear();
+    sessionStorage.clear();
+    sent = [];
+
+    openQuestion([good, good, refused], limit);
+    await screen.findByRole('dialog', question);
+    expect(of('/v1/auth/session/lock')).toHaveLength(0);
+    await waitFor(() => expect(of('/v1/auth/session/lock')).toHaveLength(1), { timeout: 4_000 });
+    expect(of(nativeIdlePath)).toHaveLength(3);
+    expect(screen.queryByRole('dialog', question)).toBeNull();
+    expect(of('/v1/auth/logout')).toHaveLength(0);
+  });
+
+  it.each(['the page goes away', 'the cookie changes'])('does not sign out when %s before confirmation', async change => {
+    openQuestion(Array.from({ length: 6 }, () => household));
+    const dialog = await screen.findByRole('dialog', question);
+    const confirm = within(dialog).getByRole('button', { name: 'Sign out' });
+    if (change === 'the page goes away') cleanup();
+    else document.cookie = 'onemind_csrf=new-synthetic-session; path=/';
+    fireEvent.click(confirm);
+    await act(async () => { await Promise.resolve(); });
+    expect(of('/v1/auth/logout')).toHaveLength(0);
+    expect(hub.signedIn).toBe(true);
+  });
+
+  it.each([['/?kiosk=1', 0], [waybarSignOut, 1]])('keeps the 5 minute stale-web rule for %s', async (address, asked) => {
+    hub.answers[nativeIdlePath] = [() => no(404, 'not_found')];
+    openPanel(address, undefined, null, 6);
+    await waitFor(() => expect(of('/v1/auth/session/lock')).toHaveLength(1));
+    expect(of(nativeIdlePath)).toHaveLength(asked);
+  });
+});
+
+it.each([['/desktop-panel', 'Control centre'], ['/desktop-stop', 'Stop']])(
+  'opens %s after 16 minutes of web inactivity when the local seat still owns the idle policy', async (path, heading) => {
+    hub.answers[nativeIdlePath] = [activeSeat, activeSeat];
+    const last = openPanel(path);
+    await title(heading);
+    expect(of(nativeIdlePath)[0]?.body).toEqual({ minutes: 0, arrival: true });
+    expect(of('/v1/auth/session/lock')).toHaveLength(0);
+    expect(readLastUse()).toBe(last);
+    expect(document.querySelector('.dsk-bar')).toBeNull();
+  },
+);
+
+it.each([
+  ['an expired lease', () => Response.json({ lease_ms: 0, idle_seconds: 300 })],
+  ['a looser policy', () => Response.json({ lease_ms: 7000, idle_seconds: 3600 })],
+  ['a non-seat cookie', () => no(404, 'not_found')],
+] as const)('still locks a stale detached tab with %s', async (_, answer) => {
+  hub.answers[nativeIdlePath] = [answer];
+  openPanel('/desktop-panel');
+  await screen.findByText('Sign in on this screen to open this panel.');
+  await waitFor(() => expect(of('/v1/auth/session/lock')).toHaveLength(1));
+  expect(screen.queryByRole('heading', { name: 'Control centre' })).toBeNull();
+});
+
+it('keeps a detached window out of the dashboard after a child changes the route', async () => {
+  function Result() {
+    const go = useNavigate();
+    return <button onClick={() => go('/settings')}>Choose result</button>;
+  }
+  const close = vi.spyOn(window, 'close').mockImplementation(() => undefined);
+  hub.answers[nativeIdlePath] = [activeSeat, activeSeat];
+  openPanel('/desktop-panel', <Result />);
+  await title('Control centre');
+  press('Choose result');
+  await screen.findByText(/This result opens in the OneMind desktop/);
+  expect(document.querySelector('.dsk-bar')).toBeNull();
+  press('Close');
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it('offers a safe return after choosing an Ask result from the detached panel', async () => {
+  hub.answers[nativeIdlePath] = [activeSeat, activeSeat];
+  const close = vi.spyOn(window, 'close').mockImplementation(() => undefined);
+  openPanel('/desktop-panel');
+  await title('Control centre');
+  press('Ask');
+  type('Ask Legacy or open anything', 'settings');
+  const results = await screen.findByRole('list', { name: 'Ask results' });
+  fireEvent.click(within(results).getByRole('button', { name: /Settings/ }));
+  expect(await screen.findByText(/This result opens in the OneMind desktop/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Close' })).toHaveFocus();
+  expect(document.querySelector('.dsk-bar')).toBeNull();
+  press('Close');
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it.each(['keyboard', 'touch'])('preserves the browser Lock action on the managed desktop with %s', async kind => {
+  window.history.replaceState(null, '', '/?kiosk=1&waybar=1');
+  comeIn();
+  writeLastUse(Date.now());
+  hub.answers['/v1/auth/session/lock'] = [new Response(null, { status: 204 })];
+  open();
+  const user = userEvent.setup();
+  const menu = await screen.findByRole('button', { name: 'Desktop menu' });
+  if (kind === 'keyboard') {
+    menu.focus();
+    await user.keyboard('{Enter}');
+  } else await user.pointer({ target: menu, keys: '[TouchA]' });
+  expect(menu).toHaveAttribute('aria-expanded', 'true');
+  const oneMind = screen.queryByRole('button', { name: 'OneMind menu' });
+  if (oneMind) await user.click(oneMind);
+  const lock = screen.getByRole('button', { name: 'Lock screen' });
+  if (kind === 'keyboard') {
+    lock.focus();
+    await user.keyboard('{Enter}');
+  } else await user.pointer({ target: lock, keys: '[TouchA]' });
+  await waitFor(() => expect(of('/v1/auth/session/lock')).toHaveLength(1));
+  expect(of('/v1/auth/screen/lock')).toHaveLength(0);
+});
+
 describe('after a sign-out', () => {
   const idle = '/v1/auth/screen/handoff/idle';
   /** The box's own sign-in screen opened this session and watches it; `lease_ms` is 0 for a person who chose never to lock. */
@@ -98,7 +346,10 @@ describe('after a sign-out', () => {
     hub.answers[idle] = Array.from({ length: 20 }, () => answer);
     open();
     await desktop();
-    if (address === box) await waitFor(() => expect(of(idle)).not.toHaveLength(0));
+    if (address === box) {
+      await waitFor(() => expect(of(idle)).not.toHaveLength(0));
+      press('Desktop menu');
+    }
     fireEvent.click(screen.getAllByRole('button', { name: /^(Account|OneMind menu)/ })[0]!);
     const leave = await screen.findByRole('button', { name: /^Sign out/ });
     const seen = { fields: 0, titles: new Set<string>() };
@@ -168,6 +419,7 @@ describe('after a sign-out', () => {
     } };
   }
   const leaveHere = async () => {
+    press('Desktop menu');
     fireEvent.click(screen.getAllByRole('button', { name: /^(Account|OneMind menu)/ })[0]!);
     fireEvent.click(await screen.findByRole('button', { name: /^Sign out/ }));
   };

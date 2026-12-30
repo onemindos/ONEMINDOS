@@ -3180,6 +3180,13 @@
             "title": "Nodes",
             "type": "array"
           },
+          "targeted_lifecycle": {
+            "const": "unsupported",
+            "default": "unsupported",
+            "description": "Placement is an install recommendation. The lifecycle provider cannot bind start or stop to a single machine.",
+            "title": "Targeted Lifecycle",
+            "type": "string"
+          },
           "verdict": {
             "description": "here | elsewhere | nowhere | unknown (no node has reported)",
             "title": "Verdict",
@@ -6682,6 +6689,28 @@
           }
         },
         "title": "CancelClaimBody",
+        "type": "object"
+      },
+      "CancelSmallerCopiesOp": {
+        "additionalProperties": false,
+        "properties": {
+          "op": {
+            "const": "cancel_smaller_copies",
+            "title": "Op",
+            "type": "string"
+          },
+          "plan_id": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Plan Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "plan_id"
+        ],
+        "title": "CancelSmallerCopiesOp",
         "type": "object"
       },
       "CaptureBody": {
@@ -28052,6 +28081,45 @@
         "title": "PolicyStop",
         "type": "object"
       },
+      "PrepareSmallerCopiesOp": {
+        "additionalProperties": false,
+        "properties": {
+          "folder": {
+            "description": "The folder containing the selected images and receiving the JPEG copies.",
+            "maxLength": 4096,
+            "title": "Folder",
+            "type": "string"
+          },
+          "op": {
+            "const": "prepare_smaller_copies",
+            "title": "Op",
+            "type": "string"
+          },
+          "root": {
+            "maxLength": 205,
+            "pattern": "^(?:shared|home:[ -~]{1,200})$",
+            "title": "Root",
+            "type": "string"
+          },
+          "selection": {
+            "items": {
+              "$ref": "#/components/schemas/SmallerCopyInput"
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "title": "Selection",
+            "type": "array"
+          }
+        },
+        "required": [
+          "op",
+          "root",
+          "folder",
+          "selection"
+        ],
+        "title": "PrepareSmallerCopiesOp",
+        "type": "object"
+      },
       "Preview": {
         "properties": {
           "image": {
@@ -31567,6 +31635,36 @@
         "title": "RunBody",
         "type": "object"
       },
+      "RunSmallerCopyOp": {
+        "additionalProperties": false,
+        "properties": {
+          "index": {
+            "description": "Zero-based index in the confirmed copy plan.",
+            "exclusiveMaximum": 4.0,
+            "minimum": 0.0,
+            "title": "Index",
+            "type": "integer"
+          },
+          "op": {
+            "const": "run_smaller_copy",
+            "title": "Op",
+            "type": "string"
+          },
+          "plan_id": {
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Plan Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "op",
+          "plan_id",
+          "index"
+        ],
+        "title": "RunSmallerCopyOp",
+        "type": "object"
+      },
       "SaveRecording": {
         "properties": {
           "filename": {
@@ -32118,6 +32216,19 @@
             ],
             "description": "the local native helper's verified desktop cleanup receipt",
             "title": "Completed End"
+          },
+          "lock_request": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{32}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the box's own lock: the id of the lock request that this password answers; it gives no access",
+            "title": "Lock Request"
           },
           "password": {
             "description": "the password of an owner, or of the person whose box screen session is locked",
@@ -34185,6 +34296,28 @@
         "title": "SkippedUpdate",
         "type": "object"
       },
+      "SmallerCopyInput": {
+        "additionalProperties": false,
+        "properties": {
+          "changed_at": {
+            "description": "The selected file's changed_at from the Files listing.",
+            "maxLength": 40,
+            "title": "Changed At",
+            "type": "string"
+          },
+          "path": {
+            "maxLength": 4096,
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "changed_at"
+        ],
+        "title": "SmallerCopyInput",
+        "type": "object"
+      },
       "Smart": {
         "properties": {
           "alerts": {
@@ -34241,6 +34374,91 @@
           "message"
         ],
         "title": "SmartAlert",
+        "type": "object"
+      },
+      "SoundOutput": {
+        "properties": {
+          "available": {
+            "description": "true when the box's own screen has just reported a real output; false: `reason` says why not",
+            "title": "Available",
+            "type": "boolean"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "speakers",
+                  "headphones",
+                  "monitor",
+                  "bluetooth",
+                  "other"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "what Debian calls the chosen output, from a closed list; never its name",
+            "title": "Kind"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the volume in percent, above 100 when amplified; null also when left and right differ",
+            "title": "Level"
+          },
+          "muted": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "true while the sound is off",
+            "title": "Muted"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "other_machine",
+                  "no_session",
+                  "no_report",
+                  "report_refused",
+                  "stale",
+                  "out_of_order",
+                  "no_output",
+                  "unconfirmed",
+                  "no_server",
+                  "unreadable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "other_machine: only the hub's own computer can answer; no_session: nobody is signed in on its screen, or it is locked; no_report, report_refused, stale, out_of_order: nothing the hub may believe; no_output: no loudspeaker or headphones chosen; unconfirmed: Debian does not say that the chosen output is hardware; no_server, unreadable: the sound cannot be read now",
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "available",
+          "reason",
+          "kind",
+          "level",
+          "muted"
+        ],
+        "title": "SoundOutput",
         "type": "object"
       },
       "SourceIn": {
@@ -41471,6 +41689,286 @@
           "forecast"
         ],
         "title": "WeatherView",
+        "type": "object"
+      },
+      "WiFiChange": {
+        "properties": {
+          "action_id": {
+            "title": "Action Id",
+            "type": "string"
+          },
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "can_keep": {
+            "default": false,
+            "title": "Can Keep",
+            "type": "boolean"
+          },
+          "deadline": {
+            "format": "date-time",
+            "title": "Deadline",
+            "type": "string"
+          },
+          "interface": {
+            "title": "Interface",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "result": {
+            "enum": [
+              "pending_confirmation",
+              "connected",
+              "connected_unsaved",
+              "recovering",
+              "rolled_back",
+              "recovery_unverified",
+              "connection_lost",
+              "connection_unverified",
+              "observing",
+              "previous_verified"
+            ],
+            "title": "Result",
+            "type": "string"
+          },
+          "zone": {
+            "enum": [
+              "home",
+              "away"
+            ],
+            "title": "Zone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action_id",
+          "interface",
+          "name",
+          "deadline",
+          "zone",
+          "result"
+        ],
+        "title": "WiFiChange",
+        "type": "object"
+      },
+      "WiFiJoin": {
+        "additionalProperties": false,
+        "properties": {
+          "ap": {
+            "pattern": "^/org/freedesktop/NetworkManager/AccessPoint/[0-9]{1,12}$",
+            "title": "Ap",
+            "type": "string"
+          },
+          "idempotency_key": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "interface": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:@-]{0,14}$",
+            "title": "Interface",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 32,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "password": {
+            "anyOf": [
+              {
+                "format": "password",
+                "maxLength": 64,
+                "type": "string",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Password"
+          },
+          "profile": {
+            "default": "",
+            "pattern": "^(|/org/freedesktop/NetworkManager/Settings/[0-9]{1,12})$",
+            "title": "Profile",
+            "type": "string"
+          },
+          "security": {
+            "enum": [
+              "open",
+              "wpa-psk",
+              "sae"
+            ],
+            "title": "Security",
+            "type": "string"
+          },
+          "zone": {
+            "enum": [
+              "home",
+              "away"
+            ],
+            "title": "Zone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "interface",
+          "ap",
+          "name",
+          "security",
+          "zone",
+          "idempotency_key"
+        ],
+        "title": "WiFiJoin",
+        "type": "object"
+      },
+      "WiFiNetwork": {
+        "properties": {
+          "ap": {
+            "title": "Ap",
+            "type": "string"
+          },
+          "connected": {
+            "title": "Connected",
+            "type": "boolean"
+          },
+          "interface": {
+            "title": "Interface",
+            "type": "string"
+          },
+          "join_zones": {
+            "items": {
+              "enum": [
+                "home",
+                "away"
+              ],
+              "type": "string"
+            },
+            "title": "Join Zones",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "profile": {
+            "default": "",
+            "title": "Profile",
+            "type": "string"
+          },
+          "security": {
+            "enum": [
+              "open",
+              "wpa-psk",
+              "sae",
+              "unsupported"
+            ],
+            "title": "Security",
+            "type": "string"
+          },
+          "strength": {
+            "title": "Strength",
+            "type": "integer"
+          },
+          "zone": {
+            "anyOf": [
+              {
+                "enum": [
+                  "home",
+                  "away"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Zone"
+          }
+        },
+        "required": [
+          "interface",
+          "ap",
+          "name",
+          "strength",
+          "security",
+          "connected"
+        ],
+        "title": "WiFiNetwork",
+        "type": "object"
+      },
+      "WiFiView": {
+        "properties": {
+          "available": {
+            "default": false,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "can_join": {
+            "default": false,
+            "title": "Can Join",
+            "type": "boolean"
+          },
+          "change": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WiFiChange"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "networks": {
+            "items": {
+              "$ref": "#/components/schemas/WiFiNetwork"
+            },
+            "title": "Networks",
+            "type": "array"
+          },
+          "recovery_pending": {
+            "default": false,
+            "title": "Recovery Pending",
+            "type": "boolean"
+          },
+          "scan_fresh": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Fresh"
+          }
+        },
+        "title": "WiFiView",
         "type": "object"
       },
       "Widget": {
@@ -66173,11 +66671,14 @@
               "schema": {
                 "discriminator": {
                   "mapping": {
+                    "cancel_smaller_copies": "#/components/schemas/CancelSmallerCopiesOp",
                     "mkdir": "#/components/schemas/MkdirOp",
                     "move": "#/components/schemas/MoveOp",
+                    "prepare_smaller_copies": "#/components/schemas/PrepareSmallerCopiesOp",
                     "rename": "#/components/schemas/RenameOp",
                     "restore_trash": "#/components/schemas/RestoreTrashOp",
                     "restore_version": "#/components/schemas/RestoreVersionOp",
+                    "run_smaller_copy": "#/components/schemas/RunSmallerCopyOp",
                     "trash": "#/components/schemas/TrashOp"
                   },
                   "propertyName": "op"
@@ -66200,6 +66701,15 @@
                   },
                   {
                     "$ref": "#/components/schemas/RestoreVersionOp"
+                  },
+                  {
+                    "$ref": "#/components/schemas/PrepareSmallerCopiesOp"
+                  },
+                  {
+                    "$ref": "#/components/schemas/RunSmallerCopyOp"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CancelSmallerCopiesOp"
                   }
                 ],
                 "title": "Body"
@@ -79969,6 +80479,295 @@
         ]
       }
     },
+    "/v1/network/wifi": {
+      "get": {
+        "description": "Read nearby networks and the current Wi-Fi trial. An explicit scan refreshes NetworkManager's list.",
+        "operationId": "network.wifi.view",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "scan",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Scan",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WiFiView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Wifi View",
+        "tags": [
+          "net"
+        ]
+      }
+    },
+    "/v1/network/wifi/join": {
+      "post": {
+        "description": "Request one selected Wi-Fi connection. The requesting owner must approve with their passkey.",
+        "operationId": "network.wifi.join",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WiFiJoin"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "Idempotent replay"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Too many requests, attempts or open streams, or the pending-action cap (rate_limited); see Retry-After"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Wifi Join",
+        "tags": [
+          "net"
+        ]
+      }
+    },
+    "/v1/network/wifi/keep": {
+      "post": {
+        "description": "Attest reachability and keep the trial only when the host has independently verified the new path.",
+        "operationId": "network.wifi.keep",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NetworkConfirmBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WiFiChange"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "No such resource (not_found)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "stale_precondition, expired, conflict or policy_refused"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request body over its limit (payload_too_large)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "unavailable: a feature is switched off or the service behind it cannot be used right now (see `reason` and Retry-After)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "*"
+            ]
+          }
+        ],
+        "summary": "Wifi Keep",
+        "tags": [
+          "net"
+        ]
+      }
+    },
     "/v1/network/{iface}": {
       "put": {
         "description": "Ask to give a wired interface a fixed IPv4 address and DNS, or to go back to DHCP. Nothing changes yet.\n\nThe request waits for an owner, who approves it with a passkey. After approval the box applies it\nand the owner has `rollback_seconds` (default 120) to open the box at the new address and confirm\n(`POST /v1/network/{iface}/confirm`); without that the old settings come back by themselves.\n\n409 `host_unavailable` while the box cannot change its network, `unknown_interface` / `not_wired` for an\ninterface that is not a cable, `change_pending` while an earlier change waits for confirmation (nothing\nis filed in these cases); 422 for an address, gateway or DNS no network can use. The `Idempotency-Key` header\n(or the body's `idempotency_key`) makes a retry replay the same request.",
@@ -92374,6 +93173,86 @@
           }
         },
         "summary": "System Service Restart",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/v1/system/sound": {
+      "get": {
+        "description": "The output the box's own screen plays through now: its kind, level and whether it is off. Owner only.",
+        "operationId": "system.sound.get",
+        "parameters": [
+          {
+            "description": "the machine meant; left out: the hub itself",
+            "in": "query",
+            "name": "node",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the machine meant; left out: the hub itself",
+              "title": "Node"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SoundOutput"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Missing or unknown bearer token (unauthenticated)"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "The principal may not do this (permission_denied)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Request failed validation (conflict, with the bad fields in message)"
+          }
+        },
+        "security": [
+          {
+            "bearer": [
+              "instance:read"
+            ]
+          }
+        ],
+        "summary": "Get Sound",
         "tags": [
           "system"
         ]

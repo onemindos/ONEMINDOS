@@ -24,6 +24,10 @@ import {
 } from '@onemind/ui';
 import { ALERT_PREFIX, answered, isServerId, mergeNotifications, SERVER_PREFIX } from '../data/notificationFeed';
 import { useNotificationFeed } from '../data/useNotificationFeed';
+import { notificationHubAvailable, useNotificationLockRequest } from '../data/notificationPrivacy';
+import { steadyNow } from '../lib/steadyClock';
+import { csrfToken, heardScreenLocked } from '../lib/browserSession';
+import { NotificationRecovery } from './bar/NotificationRecovery';
 import { useDownloadToasts } from '../data/useDownloadToasts';
 import { FilesApi } from '../files/api';
 import { useTipSearch } from '../data/useTipSearch';
@@ -53,6 +57,12 @@ import { usePoll } from '../lib/hooks';
 import { useDisplayName } from '../data/homeMe';
 import { inKiosk, KIOSK_IDLE_MINUTES, requestNativeScreenLock, useIdleLock, useIdleLockPreference, useNativeIdle, onBoxScreen } from './lock/state';
 import { routeFor, StandaloneScreen } from './wm/ScreenRoutes';
+import { DetachedControlCentre } from './bar/ControlCentre';
+import { useNetwork } from './bar/StatusItems';
+import { BoxScreenProvider } from './boxScreen';
+import { nativePanel, NativePanelFrame } from './nativePanel';
+import { AskBar } from './ask/AskBar';
+import stopScreen from '../screens/stop/screen';
 
 interface ShellApi {
   nav: NavItem[];
@@ -77,17 +87,21 @@ export function useShell(): ShellApi {
 /** The contract's action types; anything else is shown as "coming", never sent. */
 const CONTRACT_TYPES = new Set(['app.install', 'app.remove', 'app.start', 'app.stop', 'app.restart', 'app.update', 'app.rollback']);
 
-export function Shell({ children }: { children: ReactNode }) {
+export function Shell({ children, detached }: { children: ReactNode; detached?: ReturnType<typeof nativePanel> }) {
   const { person } = useSignedIn();
-  return <SpacesDesktopProvider key={person} person={person}><HubModeProvider><ShellContent>{children}</ShellContent></HubModeProvider></SpacesDesktopProvider>;
+  return <SpacesDesktopProvider key={person} person={person}><HubModeProvider><ShellContent detached={detached}>{children}</ShellContent></HubModeProvider></SpacesDesktopProvider>;
 }
 
-function ShellContent({ children }: { children: ReactNode }) {
+function ShellContent({ children, detached }: { children: ReactNode; detached?: ReturnType<typeof nativePanel> }) {
   const hub = useHub();
-  const { principal, account: signedInAccount, person, token, leave, lock, waiting: waitingFor, mock, api: client } = useSignedIn();
+  const { principal, account: signedInAccount, person, token, leave, lock, waiting: waitingFor, mock, api: client, nativeIdleUntil } = useSignedIn();
   const navigate = useNavigate();
   const location = useLocation();
   const route = routeFor(location.pathname);
+  // A panel is a separate Chromium window for its entire life, even if a child changes the router location.
+  const [panelRecovery, setPanelRecovery] = useState(false);
+  const panelMoved = detached && nativePanel(location.pathname) !== detached;
+  const panelNeedsDesktop = panelRecovery || panelMoved;
   const display = route?.screen.id === 'display' ? route.screen : undefined;
   const { requestApp, reviewDialog } = useAppRequest();
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -144,9 +158,18 @@ function ShellContent({ children }: { children: ReactNode }) {
     return () => window.clearTimeout(id);
   }, [meError, meReload]);
 
+  const openInDesktop = () => {
+    setPanelRecovery(true);
+    setPaletteOpen(false);
+    setAskOpen(false);
+  };
   const go = (link: string) => {
     const to = toRoute(link);
     if (!to) return false;
+    if (detached) {
+      openInDesktop();
+      return true;
+    }
     if (to === '/ask' && spacesOn) {
       setAskOpen(true);
       return true;
@@ -160,7 +183,9 @@ function ShellContent({ children }: { children: ReactNode }) {
   const nodes = hub.nodes.data ?? [];
   const apps = hub.apps.data ?? [];
   const pending = hub.actionList.filter((a) => a.state === 'awaiting_approval');
-  const feed = useNotificationFeed();
+  const feed = useNotificationFeed(notificationHubAvailable(hub));
+  const grantReadback = useMemo(() => feed.scope ? steadyNow() : Infinity, [feed.scope]);
+  const setNotificationLockPending = useNotificationLockRequest();
   const toast = useToast();
   // #693, WO-98: a download that reached Files, is held or waits for room shows once as a message with its buttons.
   const filesApi = useMemo(() => new FilesApi(token), [token]);
@@ -168,11 +193,18 @@ function ShellContent({ children }: { children: ReactNode }) {
     me: signedInAccount?.id ?? principal?.id, place: (id) => filesApi.downloadPlace(id), show: toast.show, dismiss: toast.dismiss,
     // The same address again (a second "Show" while somebody browsed on) has to start again, so it is made different.
     go: (to) => navigate(to === location.pathname + location.search ? `${to}&again=${Date.now()}` : to),
-  });
+  }, feed.notifications === undefined ? null : feed.scope);
+  const recentActions = !hub.actions.error && (hub.actions.asked.fetchedAt ?? 0) >= grantReadback;
+  const recentNodes = !hub.nodes.error && (hub.nodes.asked.fetchedAt ?? 0) >= grantReadback;
   const notifications = useMemo(
-    () => answered(mergeNotifications(feed.notifications, feed.alerts, notificationsFrom(hub.actionList, nodes.map((n) => ({ ...n, status: hub.nodeStatus(n) })), hub.appName, read), read), hub.actions.data, hub.actions.fetchedAt),
+    () => {
+      const actions = mock ? hub.actionList : recentActions ? hub.actions.data ?? [] : [];
+      const machines = mock || recentNodes ? nodes.map((n) => ({ ...n, status: hub.nodeStatus(n) })) : [];
+      const derived = notificationsFrom(actions, machines, hub.appName, read);
+      return answered(mergeNotifications(feed.notifications, feed.alerts, derived, read), hub.actions.data, hub.actions.fetchedAt);
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [feed.notifications, feed.alerts, hub.actionList, hub.nodes.data, hub.appName, read, hub.now - (hub.now % 10_000)],
+    [feed.notifications, feed.alerts, mock, recentActions, recentNodes, hub.actionList, hub.nodes.data, hub.appName, read, hub.now - (hub.now % 10_000)],
   );
   // Read state: a hub notification is also marked read on the hub (it follows the person to every
   // device; the hub has no "unread", so un-reading is this browser only). Alerts and derived facts
@@ -233,7 +265,10 @@ function ShellContent({ children }: { children: ReactNode }) {
     if (!a || a.target || a.hasAttribute('download')) return;
     const raw = a.getAttribute('href') ?? '';
     if (raw === '#om-main' || raw.startsWith('#om')) return;
-    if (go(raw)) e.preventDefault();
+    if (detached) {
+      e.preventDefault();
+      openInDesktop();
+    } else if (go(raw)) e.preventDefault();
   };
 
   const status =
@@ -250,10 +285,26 @@ function ShellContent({ children }: { children: ReactNode }) {
   const switchPerson = () => lock({ boxName, waiting, ...(displayName ? { person: displayName } : {}), switching: true });
   const preference = useIdleLockPreference(knownPerson?.kind === 'person' ? knownPerson.id : undefined, role === 'owner', true);
   const idle = !preference && inKiosk() ? KIOSK_IDLE_MINUTES : preference;
-  const nativeIdle = useNativeIdle(preference, !!knownPerson && canLock && !mock && !token && (!waitingFor || waitingFor === 'screen_locked'));
+  const readOnlyIdle = Boolean(detached || nativeIdleUntil);
+  const nativeIdle = useNativeIdle(detached ? idle : preference, // the Waybar sign-out renews against the limit it arrived with (session.tsx)
+    !!knownPerson && canLock && !mock && !token && (!waitingFor || waitingFor === 'screen_locked'),
+    readOnlyIdle ? { until: nativeIdleUntil ?? 0 } : undefined);
+  const requestingLock = useRef(false);
   const lockNow = () => {
     if (!nativeIdle) return lockPage();
-    void requestNativeScreenLock().then((locked) => { if (!locked) lockPage(); }, lockPage);
+    if (requestingLock.current) return;
+    requestingLock.current = true;
+    setNotificationLockPending(true);
+    const cookie = csrfToken();
+    const fallback = () => { if (cookie === csrfToken()) lockPage(); };
+    void requestNativeScreenLock().then((locked) => {
+      if (cookie !== csrfToken()) return;
+      if (locked) heardScreenLocked();
+      else fallback();
+    }, fallback).finally(() => {
+      requestingLock.current = false;
+      setNotificationLockPending(false);
+    });
   };
   useIdleLock(canLock && knownPerson && !waitingFor && !nativeIdle ? idle : 0, lockPage, !mock && !token && !waitingFor);
   const previewMenu = layout === 'desktop' && spacesOn;
@@ -262,7 +313,9 @@ function ShellContent({ children }: { children: ReactNode }) {
   const saidTwice = new Set(feed.notifications?.filter(item => item.alert_id && openIds.has(item.alert_id)).map(item => SERVER_PREFIX + item.id));
   const pendingIds = new Set(pending.map(action => action.id));
   const covered = new Set(notifications.filter(item => item.id.startsWith(ALERT_PREFIX) || saidTwice.has(item.id) || (item.actionId && pendingIds.has(item.actionId))).map(item => item.id));
-  const reportState = hub.freshness === 'stale' || hub.freshness === 'offline' ? hub.freshness : 'ready';
+  const privateHidden = !feed.scope || feed.unreachable;
+  const alertAge = feed.alertsFetchedAt === undefined ? undefined : Math.floor((steadyNow() - feed.alertsFetchedAt) / 1000);
+  const retryNotices = () => { hub.reloadAll(); feed.reload(); };
   const openNotice = (n: ShellNotification) => {
     markRead([n.id], true);
     go(n.href);
@@ -270,16 +323,15 @@ function ShellContent({ children }: { children: ReactNode }) {
   const alertsHref = showsNav('alerts', view, role) ? href.alerts : undefined;
   const menuBar: BarFacts | undefined = previewMenu ? {
     viewChoice, onViewChoice: setViewChoice,
-    notices: { items: notifications, covered: mock ? new Set() : covered, state: reportState, ageSeconds: hub.ageS, alertsHref, onRetry: hub.reloadAll, onOpen: openNotice, onSetRead: markRead },
+    notices: { items: notifications, privateHidden, covered: mock ? new Set() : covered, state: 'ready', ageSeconds: alertAge, alertsHref, onRetry: retryNotices, onOpen: openNotice, onSetRead: markRead },
   } : undefined;
   const controlCentre = <QuickSettings role={role} view={view} viewChoice={viewChoice} onViewChoice={setViewChoice} />;
   const bell = (
     <NotificationBell
       items={notifications}
       now={hub.now}
-      state={reportState}
-      ageSeconds={hub.ageS}
-      onRetry={hub.reloadAll}
+      unavailable={privateHidden ? <NotificationRecovery onRetry={retryNotices} alertsHref={alertsHref} ageSeconds={alertAge} /> : undefined}
+      onRetry={retryNotices}
       onOpen={openNotice}
       onSetRead={markRead}
       onReadAll={readAll}
@@ -312,7 +364,7 @@ function ShellContent({ children }: { children: ReactNode }) {
   );
   const api: ShellApi = { openPalette, requestApp, view, role, layout, nav, go };
 
-  if (display) return <ShellCtx.Provider value={api}>
+  if (display && !detached) return <ShellCtx.Provider value={api}>
     <main id="om-main"><StandaloneScreen load={display.load} /></main>
   </ShellCtx.Provider>;
 
@@ -331,9 +383,21 @@ function ShellContent({ children }: { children: ReactNode }) {
   const waitingRequests = pending.map((a) => ({ id: a.id, type: a.type, appId: appIdOf(a.params) }));
   return (
     <ShellCtx.Provider value={api}>
-      <StopProvider active={spacesOn && !mock} owner={role === 'owner'} showing={location.pathname === '/stop'}>
-      <div onClickCapture={onClickCapture} className={layout === 'desktop' ? 'dash-root dash-desktop' : 'dash-root'} data-jobs={jobsShown ? '' : undefined} style={jobsStackStyle(jobsShown)}>
-        {layout === 'desktop' ? (
+      <StopProvider active={(spacesOn || detached === 'stop') && !mock} owner={role === 'owner'} showing={location.pathname === '/stop' || detached === 'stop'}>
+      <div onClickCapture={onClickCapture} className={layout === 'desktop' && !detached ? 'dash-root dash-desktop' : 'dash-root'} data-jobs={jobsShown ? '' : undefined} style={jobsStackStyle(jobsShown)}>
+        {detached && panelNeedsDesktop ? (
+          <NativePanelFrame title={detached === 'controls' ? 'Control centre' : 'Stop'} focusClose>
+            <p role="status">This result opens in the OneMind desktop. Close this panel, then use Search or Ask in the desktop to open it.</p>
+          </NativePanelFrame>
+        ) : detached === 'controls' ? (
+          <NativePanelFrame title="Control centre"><BoxScreenProvider>
+            <NativeControls boxName={boxName} viewChoice={viewChoice} onViewChoice={setViewChoice}
+              onSearch={openPalette} onAsk={() => setAskOpen(true)} />
+            {askOpen && <AskBar onClose={() => setAskOpen(false)} onOpenInDesktop={openInDesktop} />}
+          </BoxScreenProvider></NativePanelFrame>
+        ) : detached === 'stop' ? (
+          <NativePanelFrame title="Stop"><StandaloneScreen load={stopScreen.load} /></NativePanelFrame>
+        ) : layout === 'desktop' ? (
           <DesktopShell
             boxName={boxName}
             nav={nav}
@@ -376,7 +440,7 @@ function ShellContent({ children }: { children: ReactNode }) {
           </AppShell>
         )}
         <CommandPalette
-          open={paletteOpen}
+          open={paletteOpen && !panelNeedsDesktop}
           onClose={() => setPaletteOpen(false)}
           commands={commands}
           onSearch={setTipQuery}
@@ -393,6 +457,10 @@ function ShellContent({ children }: { children: ReactNode }) {
       </StopProvider>
     </ShellCtx.Provider>
   );
+}
+
+function NativeControls(props: Omit<Parameters<typeof DetachedControlCentre>[0], 'network'>) {
+  return <DetachedControlCentre {...props} network={useNetwork()} />;
 }
 
 /** The app a request is about, when it is an app request. */

@@ -85,13 +85,16 @@ def test_role_scopes_reach_the_monitoring_routes(hc):
     owner_with_passkey(hc)
     adult, guest = enrol(hc, "adult", "ana"), enrol(hc, "guest", "gus")
     assert adult.get("/v1/monitoring/summary").status_code == 200
+    assert adult.get("/v1/usage").status_code == 200
     assert adult.get("/v1/apps/whoami/metrics").status_code == 200
     assert adult.get("/v1/nodes/n1/metrics").status_code == 404  # allowed, no such node
     # monitoring:read is not a guest scope (§12.6), though nodes:read and apps:read are.
     assert guest.get("/v1/monitoring/summary").status_code == 403
+    assert guest.get("/v1/usage").status_code == 403
     assert guest.get("/v1/nodes/n1/metrics").status_code == 403
     assert guest.get("/v1/apps/whoami/logs").status_code == 403
     assert hc.get("/v1/monitoring/summary").status_code == 200  # owner: `*`
+    assert hc.get("/v1/usage").status_code == 200
 
 
 def test_sharing_gates_the_per_app_routes(hc):

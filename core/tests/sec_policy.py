@@ -1523,6 +1523,16 @@ POLICY |= {
 POLICY |= {
     ("GET", "/v1/network"): Row(grid(200, 403, 403, 403, 403), w.p_static("/v1/network"),
                                 "core/onemind_core/routers/network.py: every address, MAC and open port of the box; owner only"),
+    ("GET", "/v1/network/wifi"): Row(grid(200, 403, 403, 403, 403), w.p_static("/v1/network/wifi"),
+                                     "network.py: nearby networks and the current trial are private to owners"),
+    ("POST", "/v1/network/wifi/join"): Row(
+        grid(409, 403, 403, 403, 403), w.p_missing("/v1/network/wifi/join", json={
+            "interface": "wlan0", "ap": "/org/freedesktop/NetworkManager/AccessPoint/1",
+            "name": "Fixture Network", "security": "open", "zone": "away", "idempotency_key": "matrix-wifi"}),
+        "network.py: only an owner may request a Wi-Fi trial; no host means no request is filed"),
+    ("POST", "/v1/network/wifi/keep"): Row(
+        grid(404, 403, 403, 403, 403), w.p_missing("/v1/network/wifi/keep", json={"action_id": "act-1", "verified_reachable": True}),
+        "network.py: only the requesting owner can confirm a matching approved trial"),
     ("GET", "/v1/network/firewall"): Row(grid(200, 403, 403, 403, 403), w.p_static("/v1/network/firewall"),
                                          "core/onemind_core/routers/network.py: every rule of the box's firewall (P-09 part 1); owner only, read only"),
     # P-09 part 2: the matrix world has no host socket, so an owner (or an agent, for the request) passes authorization
@@ -1687,6 +1697,12 @@ POLICY |= {
     # WO-71: a brightness key asks from the box's own screen (screenpeer.py), where nobody has to be signed in.
     ("POST", "/v1/system/screen-keys"): Row(cells(404), lambda _: w.Req("/v1/system/screen-keys", json={"key": "brighter", "level": 50}),
                                             f"{_DISPLAY}: the box's own screen only; 404 to every caller elsewhere"),
+}
+
+# ---- the box's own sound, read only (WO-91: core/onemind_core/routers/sound.py) -------------------------------
+POLICY |= {
+    ("GET", "/v1/system/sound"): Row(ONLY_OWNER, w.p_static("/v1/system/sound"),
+                                     "core/onemind_core/routers/sound.py: owner only; refusals audited; nothing sets it"),
 }
 
 # ---- hub-wide desktop mode (Spaces preview) ---------------------------------------------------------------

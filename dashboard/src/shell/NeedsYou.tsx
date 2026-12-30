@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createContext, useContext, type ReactNode } from 'react';
+import { createContext, useContext, useMemo, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { actionTitle, Button, StatusPill } from '@onemind/ui';
 import type { AlertInfo } from '../api/wiring';
 import { toActionSummary } from '../data/adapters';
 import { useHub } from '../data/hub';
+import { notificationHubAvailable, useNotificationScope } from '../data/notificationPrivacy';
 import { usePoll, type Polled } from '../lib/hooks';
+import { steadyNow } from '../lib/steadyClock';
 import { useSignedIn } from '../session';
 import { useBar } from './bar/barItem';
 import { href } from './routes';
@@ -61,15 +63,18 @@ export function useHasNeedsYou() {
 export function NeedsYouProvider({ children }: { children: ReactNode }) {
   const { api } = useSignedIn();
   const hub = useHub();
-  const alerts = usePoll(() => api.alerts('open'), 15_000);
+  const scope = useNotificationScope(notificationHubAvailable(hub));
+  const grantReadback = useMemo(() => scope ? steadyNow() : Infinity, [scope]);
+  const alerts = usePoll(() => api.alerts('open', scope ?? undefined), 15_000, scope);
   const bar = useBar();
-  const approvalsState = sourceState(hub.actions, 30_000);
+  const refreshed = !hub.actions.error && (hub.actions.asked.fetchedAt ?? 0) >= grantReadback;
+  const approvalsState = refreshed ? sourceState(hub.actions, 30_000) : hub.actions.error ? 'unavailable' : 'loading';
   const alertsState = sourceState(alerts, 45_000);
-  const pending = hub.actionList.filter(action => action.state === 'awaiting_approval');
+  const pending = refreshed ? (hub.actions.data ?? []).filter(action => action.state === 'awaiting_approval') : [];
   const openAlerts = (alerts.data ?? []).filter(alert => alert.state === 'open' && alert.type !== 'approval.requested');
   const value = {
     alerts,
-    waiting: hub.actions.data === undefined ? undefined : pending.length,
+    waiting: refreshed ? pending.length : undefined,
     alertCount: alerts.data === undefined ? undefined : openAlerts.length,
     loading: approvalsState === 'loading' || alertsState === 'loading',
     stale: approvalsState === 'stale' || alertsState === 'stale',

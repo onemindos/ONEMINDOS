@@ -42,6 +42,27 @@ beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
 
 describe('Download messages (#693, WO-98)', () => {
+  it('removes an open toast and ignores a late download reply when previews close', async () => {
+    const show = vi.fn(() => 7);
+    const dismiss = vi.fn();
+    let reply!: (value: DownloadPlace) => void;
+    const lookup = (download: string) => download === id(1) ? Promise.resolve(place(1))
+      : new Promise<DownloadPlace>((resolve) => { reply = resolve; });
+    const deps = { me: 'me', place: lookup, show, dismiss, go: vi.fn() };
+    const signal = new AbortController().signal;
+    const hook = renderHook(({ items, scope }) => useDownloadToasts(items, deps, scope), {
+      initialProps: { items: [note(0)] as NotificationItem[] | undefined, scope: signal as AbortSignal | null },
+    });
+    hook.rerender({ items: [note(1), note(0)], scope: signal });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(show).toHaveBeenCalledOnce();
+    hook.rerender({ items: [note(2), note(1), note(0)], scope: signal });
+    hook.rerender({ items: undefined, scope: null });
+    expect(dismiss).toHaveBeenCalledWith(7);
+    await act(async () => reply(place(2)));
+    expect(show).toHaveBeenCalledOnce();
+  });
+
   it('shows each new delivered download once, and both buttons take the place from the hub', async () => {
     const s = setup();
     expect(s.show).not.toHaveBeenCalled(); // there before the page loaded

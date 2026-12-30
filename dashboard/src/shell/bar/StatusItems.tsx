@@ -96,18 +96,23 @@ function SettingsRow({ id, children }: { id: ControlId; children: string }) {
   return <Group label="Settings"><Row icon="settings" href={to} off={to ? undefined : NOT_CONNECTED}>{children}</Row></Group>;
 }
 
-export function NetworkItem({ boxName, network: { link, ports } }: { boxName: string; network: ReturnType<typeof useNetwork> }) {
+export function NetworkItem({ boxName, network }: { boxName: string; network: ReturnType<typeof useNetwork> }) {
+  const { link } = network;
   const { icon, word } = NETWORK[link];
   return <BarItem id="network" title="Network" label={`Network: ${word}`} icon={icon} width="panel" phone="hide">
-    {() => <><h3 className="bar-heading">Network<span className="bar-hint">of {boxName}</span></h3>
+    {() => <NetworkPanel boxName={boxName} network={network} />}
+  </BarItem>;
+}
+
+export function NetworkPanel({ boxName, network: { link, ports } }: { boxName: string; network: ReturnType<typeof useNetwork> }) {
+  return <><h3 className="bar-heading">Network<span className="bar-hint">of {boxName}</span></h3>
       <Group label="Connection">
         <p className="bar-text"><strong>{link === 'unknown' ? 'What it is connected to is not known here' : link === 'offline' ? 'Not connected' : `Connected with ${link === 'wired' ? 'a cable' : 'Wi-Fi'}`}</strong></p>
         {ports.map(port => <p className="bar-text" key={port.name}>{port.kind} · {port.name}</p>)}
       </Group>
       <Group label="Wi-Fi"><WifiSwitch /></Group>
       <SettingsRow id="wifi">Network settings</SettingsRow>
-    </>}
-  </BarItem>;
+  </>;
 }
 function WifiSwitch() {
   const wifi = useControl('wifi');

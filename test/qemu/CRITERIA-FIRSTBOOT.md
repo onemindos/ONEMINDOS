@@ -1056,6 +1056,18 @@ A browser that stays on the starting page is a FAIL in both. No time limit, no o
 
 **What this does not show:** a hub that is slow on a real machine that is short of processor time, the kiosk's window (cage; it opens the same page), and a real monitor.
 
+## 75. Amendment (2026-12-29): F68 checks the permanent desktop bar (W10)
+
+The separate browser strip still serves web clients. On the box's managed desktop the Debian strip now provides direct access to Control Centre and STOP. F68 (a) requires the existing order with `custom/controls` and `custom/stop` immediately after `image#alerts`, a top layer, and an exclusive work-area reservation. F68 (c) also checks that both custom click commands run the existing desktop launcher, with exactly `panel controls` and `panel stop` respectively. The previous executable, icon, running-process and package checks still apply. This probe reads configuration and the process table without opening the panels or issuing STOP.
+
+## 76. Amendment (2026-12-29): F68 includes the native Lock entry (W10)
+
+F68 (a) also requires `custom/lock` directly after `custom/stop`. F68 (c) requires `onemind-desktop lock` for that entry and the existing `onemind-desktop open sign-out` for the session entry. The probe only reads both commands. It keeps every check in section 75.
+
+## 77. Amendment (2026-12-29): F81 establishes the first owner's native desktop session
+
+The recovery kit confirmation must return the fresh desktop to the native lock before the first owner's normal desktop work is available. F81 still creates its synthetic owner and confirms the kit. Before starting the terminal for (b), it now requires the lock defined in section 72. It types the owner's password into that lock with the existing virtual keyboard and reads back a live owner seat with a launch generation from the gateway's local handoff state. The setup credential used to create the owner is a browser or API credential and cannot meet that readback. A missing native lock, a password refusal or missing native seat fails F81. All existing F81 assertions, including the subsequent lock with the terminal open, still apply. F84 still checks the already-enrolled boot.
+
 ## 78. Amendment to section 74 (2026-12-30): the desktop's starting-page address
 
 **Status:** registered in its own commit, before the harness change and before the run it is for. Sections 75 to 77 belong to #2595 and #2596; when the two sides are joined, all of them stay.

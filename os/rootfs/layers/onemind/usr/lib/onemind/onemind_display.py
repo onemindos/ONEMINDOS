@@ -105,6 +105,8 @@ support for output power management, a real backlight and kanshi matching a real
 """
 import glob, http.client, json, os, re, select, signal, socket, socketserver, stat, subprocess, sys, syslog, threading, time
 import urllib.error, urllib.request
+from datetime import datetime
+from pathlib import Path
 
 CONF = "/data/onemind/display"
 STATE = "/run/onemind-display"
@@ -114,7 +116,24 @@ BIN = {"swayidle": "/usr/bin/swayidle", "kanshi": "/usr/bin/kanshi", "wlr-randr"
        "brightnessctl": "/usr/bin/brightnessctl", "grim": "/usr/bin/grim", "swaylock": "/usr/bin/swaylock",
        "busctl": "/usr/bin/busctl", "wlopm": "/usr/bin/wlopm"}
 GATEWAY = "http://127.0.0.1:8080"
-LOCK_REQUEST = "lock-request"   # written by the gateway when an owner locks the screen from anywhere
+LOCK_REQUEST = "lock-request"   # written by the gateway to ask for the lock, removed by it when a password opens the screen
+LOCK_ANSWER = "lock-request-answer"
+LOCK_ANSWER_RECOVERY = "lock-request-answer-recovery"
+BOOT_WORD = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+LOCK_TIME = r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?Z"
+RETAINED_ANSWERS = 8
+REPLACED_IDS = r"(?: via ([0-9a-f]{32}(?:,[0-9a-f]{32}){0,7}))?"
+LEGACY_REQUEST = re.compile(rf"{LOCK_TIME}\n(?:(setup|owner) ([0-9a-f]{{32}})\n)?")
+DURABLE_REQUEST = re.compile(
+    rf"pending ({BOOT_WORD}|-) ([0-9]{{1,20}}) ([0-9a-f]{{32}})(?: ([1-9][0-9]{{0,18}}){REPLACED_IDS})?\n"
+    r"(setup|owner) ([0-9a-f]{32})\n"
+)
+DURABLE_ANSWER = re.compile(
+    rf"answered ({BOOT_WORD}) (0|[1-9][0-9]{{0,18}}){REPLACED_IDS}\n([0-9a-f]{{32}}) ([0-9a-f]{{32}})\n"
+)
+LEGACY_ANSWER = re.compile(rf"{LOCK_TIME}\n([0-9a-f]{{32}}) ([0-9a-f]{{32}})\n")
+REQUEST_UNAVAILABLE = object()
+REQUEST_CORRUPT = (0, 0, ("-", 0, "", 0), None)
 SEAT_ENDED = "seat-ended"         # written by the gateway when the person at the screen is signed out
 # Seconds after the end of a seat until its session ends too if no lock is up. F100 allows 10; the rest is for labwc's exit.
 SEAT_SHUT, SEAT_LOOK = 9.0, 0.2   # and the pause between two looks at the lock that is coming up
@@ -499,16 +518,27 @@ def catches(pid, sig, proc="/proc"):
         return False
 
 
+def this_compositor(env, proc="/proc"):
+    """Which labwc this session's screen belongs to: [socket, process number, start time]; None outside labwc (the kiosk).
+    A new session has the same runtime folder and the same socket name, but not the same labwc."""
+    pid = env.get("LABWC_PID")
+    found = process(pid, proc) if pid else None
+    return [env.get("WAYLAND_DISPLAY"), pid, found[1] if found else None] if pid else None
+
+
 def note_lock(pid, env, proc="/proc"):
-    """Write down the window that locks this session's screen, and this keeper."""
+    """Write down the window that locks this session's screen, this keeper, and the desktop's compositor."""
     window, keeper = process(pid, proc), process(os.getpid(), proc)
     if window is None or keeper is None:
         return
+    note = {"window": [pid, window[1]], "keeper": [os.getpid(), keeper[1]]}
+    if compositor := this_compositor(env, proc):
+        note["compositor"] = compositor
     try:
         path = os.path.join(env["XDG_RUNTIME_DIR"], LOCK_NOTE)
         fd = os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "w") as f:
-            json.dump({"window": [pid, window[1]], "keeper": [os.getpid(), keeper[1]]}, f)
+            json.dump(note, f)
         os.replace(path + ".new", path)
     except (OSError, KeyError) as exc:
         log(f"the lock's window was not written down ({exc}); only a password opens it")
@@ -958,6 +988,7 @@ def boot_lock(env, run=start_lock, is_configured=configured):
     if not ready or not env.get("WAYLAND_DISPLAY"):
         print("display: no ONEMIND_SCREEN_READY or WAYLAND_DISPLAY: not a OneMind desktop session", file=sys.stderr)
         return 1
+    setup_marker(env).unlink(missing_ok=True)
     locks = is_configured()  # no role yet: the setup wizard runs on this screen, and nobody could unlock it
     if locks:
         try:
@@ -970,6 +1001,8 @@ def boot_lock(env, run=start_lock, is_configured=configured):
             return code
     with open(ready, "w") as f:
         f.write("locked\n" if locks else "open: the box has no role yet\n")
+    if not locks:
+        open_setup(env)
     return 0
 
 
@@ -997,7 +1030,17 @@ def own_swaylocks(proc="/proc", uid=None, name=None):
     return pids
 
 
-def boot_open(post=post, sleep=time.sleep, is_configured=configured, find=lock_window, kill=signal_window, tries=None):
+def setup_marker(env):
+    return Path(env["ONEMIND_SCREEN_READY"]).with_name("desktop-setup-open")
+
+
+def open_setup(env):
+    if env.get("ONEMIND_DESKTOP_MODE") == "desktop" and env.get("ONEMIND_SCREEN_READY"):
+        setup_marker(env).touch(mode=0o600)
+
+
+def boot_open(post=post, sleep=time.sleep, is_configured=configured, find=lock_window, kill=signal_window, tries=None,
+              env=None):
     """Run in the background after boot-lock. The one case the start-up lock is lifted: the box has a role but no
     account has a password yet (the first owner is made on this screen), on the gateway's own word. It asks until the
     gateway answers, however long its first start takes, or until no lock of ours runs any more. Anything else (no
@@ -1007,6 +1050,8 @@ def boot_open(post=post, sleep=time.sleep, is_configured=configured, find=lock_w
     _, word, windows = hub_says(post, sleep, find, tries=tries, windows=find())
     if word is not False or not lift_lock(find, post, windows, kill, sleep):
         return False
+    # Publish after the lift so the watcher cannot mistake the outgoing boot lock for the new one.
+    open_setup(os.environ if env is None else env)
     print("display: nobody has a password yet: the start-up lock is lifted for the first owner's setup", file=sys.stderr)
     return True
 
@@ -1049,7 +1094,35 @@ def pam_end_receipt(runtime=None, uid=None):
     return None
 
 
-def unlock(stdin=None, post=post, receipt=pam_end_receipt):
+def started_by(pid, window, proc="/proc"):
+    """True when `window` is among the processes that started `pid` (proc_pid_stat(5) field 4)."""
+    for _ in range(8):    # swaylock's window, its password process, pam_exec's program
+        try:
+            with open(os.path.join(proc, str(pid), "stat")) as f:
+                pid = int(f.read().rpartition(")")[2].split()[1])
+        except (OSError, ValueError, IndexError):
+            return False
+        if pid == window or pid <= 1:
+            return pid == window
+    return False
+
+
+def native_request(runtimes=None, conf=CONF, proc="/proc", pid=None):
+    """For swaylock's PAM helper, which gets no environment: the id of the lock request that is there now. Only when the
+    window that started it is the one that its compositor confirmed (note_lock); any other caller gets None."""
+    for runtime in runtimes or ("/run/onemind-kiosk", f"/run/user/{os.getuid()}"):
+        try:
+            note = read_note({"XDG_RUNTIME_DIR": runtime})
+            window, compositor = note["window"], note.get("compositor")
+            if (still_runs(window, proc, ("swaylock",)) and (compositor is None or still_runs(compositor[1:], proc))
+                    and started_by(os.getpid() if pid is None else pid, window[0], proc)):
+                return (request_word(conf) or (None, None))[1]
+        except (*NO_NOTE, AttributeError):
+            continue
+    return None
+
+
+def unlock(stdin=None, post=post, receipt=pam_end_receipt, request=native_request):
     """swaylock's PAM helper: pam_exec's expose_authtok writes the password, NUL-terminated, to stdin. 0 = accepted."""
     raw = (stdin or sys.stdin.buffer).read(MAX_PASSWORD + 2)
     password = raw.split(b"\0", 1)[0].rstrip(b"\n").decode("utf-8", "replace")
@@ -1058,17 +1131,118 @@ def unlock(stdin=None, post=post, receipt=pam_end_receipt):
     body = {"password": password}
     if completed_end := receipt():
         body["completed_end"] = completed_end
+    if asked := request():
+        body["lock_request"] = asked    # the one this password answers; it opens nothing by itself
     status, _ = post("/v1/auth/screen/unlock", body)
     return 0 if status == 200 else 1
 
 
-def lock_requested(conf=CONF, stat=os.stat):
-    """Changes whenever the gateway asks the screen to lock (an owner locked it from anywhere)."""
+def legacy_lock_record(pattern, text):
+    match = pattern.fullmatch(text)
+    if match:
+        try:
+            datetime.fromisoformat(text.partition("\n")[0])
+        except ValueError:
+            return None
+    return match
+
+
+def lock_requested(conf=CONF):
+    """Changes whenever the gateway asks the screen to lock (an owner locked it from anywhere, or setup finished). None
+    when nothing is asked: the gateway takes the request away when a password opens the screen (RequestCover)."""
     try:
-        s = stat(f"{conf}/{LOCK_REQUEST}")
-        return (s.st_mtime_ns, s.st_size)
-    except OSError:
+        with open(f"{conf}/{LOCK_REQUEST}", "rb") as stream:
+            s = os.fstat(stream.fileno())
+            text = stream.read(512).decode("ascii", errors="replace")
+    except FileNotFoundError:
         return None
+    except OSError:
+        return REQUEST_UNAVAILABLE
+    stamp = (s.st_mtime_ns, s.st_size)
+    if durable := DURABLE_REQUEST.fullmatch(text):
+        return (*stamp, (durable[1], int(durable[2]), durable[3], int(durable[4] or 0)), durable[7])
+    if legacy := legacy_lock_record(LEGACY_REQUEST, text):
+        return (*stamp, legacy.groups())
+    return (*stamp, ("-", 0, "", 0), None)
+
+
+def request_word(conf=CONF):
+    """(kind, id) that the gateway wrote in the lock request (screenlock.py): "setup" when setup finished, "owner" when an
+    owner locked the screen. None when there is no request, or none with an id."""
+    try:
+        with open(f"{conf}/{LOCK_REQUEST}", encoding="ascii", newline="") as f:
+            text = f.read(512)
+    except (OSError, ValueError):
+        return None
+    if durable := DURABLE_REQUEST.fullmatch(text):
+        return durable[6], durable[7]
+    if (legacy := legacy_lock_record(LEGACY_REQUEST, text)) and legacy[2]:
+        return legacy.groups()
+    return None
+
+
+def lock_answer(conf):
+    return read_lock_answers(conf, LOCK_ANSWER) + read_lock_answers(conf, LOCK_ANSWER_RECOVERY)
+
+
+def read_lock_answers(conf, name):
+    try:
+        with open(f"{conf}/{name}", encoding="ascii", newline="") as stream:
+            text = stream.read(4096)
+    except (OSError, ValueError):
+        return ()
+    records = tuple(DURABLE_ANSWER.finditer(text))
+    if len(records) <= RETAINED_ANSWERS and "".join(record[0] for record in records) == text:
+        return tuple((record[1], int(record[2]), record[4], record[5],
+                      (record[3] or "").split(",") if record[3] else ()) for record in records)
+    if name == LOCK_ANSWER:
+        if answer := legacy_lock_record(LEGACY_ANSWER, text):
+            return ((None, 0, answer[1], answer[2], ()),)
+    return ()
+
+
+def request_answered(answers, request, boot, *, missing=False):
+    record_boot, _, first, revision = request[2]
+    number = request[3]
+    if boot == "-" or not number:
+        return False
+    if record_boot != boot:
+        # From before a restart: only its own password, accepted and recorded after that restart, answers it.
+        answers, missing = [answer for answer in answers if answer[0] == boot], False
+    for answer_boot, answer_revision, answer_first, answer_number, replaced in answers:
+        if answer_first != first or answer_boot not in (None, boot):
+            continue
+        if answer_revision == revision and answer_number == number:
+            return True
+        if missing and answer_boot == boot and answer_revision > revision and number in replaced:
+            return True
+    return False
+
+
+def lock_evidence(conf, request):
+    """Retry once if the writer moved between the first request read and receipt read."""
+    pending = [request] if isinstance(request, tuple) and len(request) == 4 else []
+    observed_answers = []
+    for _ in range(2):
+        answers = lock_answer(conf)
+        current = lock_requested(conf)
+        if current == request:
+            return request, answers, True
+        observed_answers.extend(answers)
+        if isinstance(current, tuple) and len(current) == 4:
+            pending.append(current)
+        request = current
+    return pending, observed_answers, False
+
+
+def lock_boot_clock():
+    """Use the gateway's boot clock, including suspend, in the same kernel boot."""
+    try:
+        with open("/proc/sys/kernel/random/boot_id", encoding="ascii") as stream:
+            boot = stream.read(64).strip()
+        return boot, time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+    except (OSError, AttributeError, ValueError):
+        return "-", 0
 
 
 def seat_ended_ago(conf=CONF, stat=os.stat, clock=time.time):
@@ -1499,22 +1673,25 @@ def arrange(find=wayland, run=subprocess.run, sleep=time.sleep, tries=20, pause=
 
 def serve(conf=CONF, sleep=time.sleep, spawn=start_program, run=captured, find=wayland, rounds=None,
           screens=None, idle_default=None, until_gone=False, running=lambda: own_swaylocks(), set_with=None,
-          watch_seat=None, desktop_ready=None, read_seat=desktop_seat, acknowledge=post, desktop_lid=None):
+          watch_seat=None, desktop_ready=None, read_seat=desktop_seat, acknowledge=post, desktop_lid=None,
+          cover_request=None):
     """Follow the settings and the screens until stopped. rounds limits the loop for tests; screens replaces
     follow_screens in them. until_gone (the desktop session's own loop, issue #2384): return once the compositor
-    it served is gone instead of waiting for the next one. set_with (WO-70): how the brightness is set, when not
-    with brightnessctl."""
+    is gone instead of waiting for the next one. set_with (WO-70): how the brightness is set, when not
+    with brightnessctl. cover_request: session's own RequestCover, which outlives this call."""
     options = {k: v for k, v in (("idle_default", idle_default), ("set_with", set_with)) if v is not None}
     children, last, seen, n, main = [], object(), None, 0, object()
     idle_child, idle_key, verified_idle = None, None, False
     screens = screens or (lambda env: follow_screens(env, conf, kiosk=is_kiosk(env), desktop_lid=desktop_lid))
     wait = desktop_lid.events.wait if desktop_lid is not None and desktop_lid.events is not None else sleep
-    asked = lock_requested(conf)  # a request from before this service started is not a new one
+    cover_request = cover_request or RequestCover()
+    cover_request.follow(spawn, running, conf)
+    reads_seat = bool(desktop_ready) or watch_seat is not None
     try:
         while rounds is None or n < rounds:
             n += 1
             sock = find()
-            if sock is None and until_gone and seen is not None:
+            if sock is None and until_gone:
                 return
             if sock is None:
                 stop(children), children.clear()
@@ -1524,7 +1701,7 @@ def serve(conf=CONF, sleep=time.sleep, spawn=start_program, run=captured, find=w
                 last = main = object()  # the compositor went away: start over when it comes back
             else:
                 env = dict(os.environ, XDG_RUNTIME_DIR=sock[0], WAYLAND_DISPLAY=sock[1])
-                seat = read_seat() if desktop_ready or watch_seat is not None else None
+                seat = cover_request.seat = read_seat() if reads_seat else None
                 if watch_seat is not None:
                     watch_seat(seat)
                 # A failed gateway read cannot reset an already-running native idle clock. It also never renews
@@ -1573,12 +1750,9 @@ def serve(conf=CONF, sleep=time.sleep, spawn=start_program, run=captured, find=w
                 if now_main != main:
                     main = now_main
                     publish(env)          # the gateway's monitor list follows a plug, an unplug or a new main screen
-                now = lock_requested(conf)
-                if now != asked:
-                    asked = now
-                    if now is not None and not running():
-                        spawn(SWAYLOCK, env=env)  # the gateway already locked the sessions; swaylock exits once unlocked
-            wait(POLL)
+                # The gateway already locked the sessions. The request is read last: an unlock during this look took it away.
+                cover_request(env, lock_requested(conf), seat, reads_seat)
+            wait(cover_request.pause())
     finally:
         stop(children)
         if idle_child is not None:
@@ -1649,6 +1823,271 @@ class EndedSeatCover:
         return True
 
 
+def confirmed_lock(env):
+    """True while a window runs that this session's own compositor said has locked the screen (note_lock). The name of a
+    process, or the note of another session, is not that word."""
+    here = this_compositor(env)
+    try:
+        ours = (here is None or here[2] is not None) and read_note(env).get("compositor") == here
+        return ours and desktop_idle_covered(env)
+    except (*NO_NOTE, AttributeError):
+        return False
+
+
+def keeper_there(env):
+    """True while the keeper that this session's lock was written down with still runs. When its window died, it puts up a
+    new one. After a window that opened the screen it ends."""
+    here = this_compositor(env)
+    try:
+        note = read_note(env)
+        return (here is None or here[2] is not None) and note.get("compositor") == here and still_runs(note["keeper"])
+    except (*NO_NOTE, AttributeError):
+        return False
+
+
+class RequestCover:
+    """Follow the gateway's lock request until it is met; one call for each look of serve().
+
+    Only a lock that the compositor of this session confirmed meets a request (confirmed_lock). A desktop that has none in
+    time ends its session. After setup that time is SEAT_SHUT, as in EndedSeatCover: nobody works there yet. An owner's
+    lock may find somebody's open work, so it gets the keeper's own time (WINDOW_WAIT): the sign-in screen's turn, then
+    swaylock's. A lock that was started, its exit code LOCK_HELD, a process with a lock's name, or a newer request does
+    not stop the clock, nor does a new start of serve(): session keeps this object.
+
+    The gateway removes a request when the box's own lock sent its id with an accepted password. A request that goes away
+    before any lock met it was not answered at a lock, so it still counts. The lock that was started here for it, when it
+    came up and was opened, is an answer too. A live desktop is none: another password can make it live. It only shows
+    that a request from before this loop is an old one. A lock that cannot start is tried again at the next look; after
+    RELOCKS times in a row the session ends. The kiosk has no session to end: it only gets its lock.
+
+    A confirmed lock can lose its window, for example when the sign-in program dies. Its keeper then gets WINDOW_WAIT for a
+    new one, counted from the last look that saw the lock; nothing is started beside it. After RELOCKS windows in a row
+    that did not last (STEADY), as the keeper counts them, the session ends."""
+
+    def __init__(self, covered=confirmed_lock, relocks=keeper_there):
+        self.covered, self.relocks = covered, relocks
+        self.shown = None    # the request that a confirmed lock met, the first and the last look at that lock
+        self.lost, self.relock_by = 0, None    # its windows that went away in a row; until when its keeper has for a new one
+        self.keepers = []    # the locks started here that still run, each with the request it was started for
+        self.before = self.answered = self.unmet = None    # unmet: the request that waits for its lock
+        self.failed = 0
+        self.looked = time.monotonic()    # the last look
+        self.since = self.deadline = None    # of the unmet request: the first look at it, and when the session ends
+        self.started = False
+        self.seat = None    # what the gateway said in this look; again() needs it when the look fails after that
+        self.obligation = None  # latest pending gateway record, kept through incomplete reads
+        self.legacy_pending = None  # an observed exact id (if available) and its cutoff during migration
+        self.refresh_request = False
+
+    def follow(self, start, running, conf):
+        self.start, self.running, self.conf = start, running, conf
+        if not self.started:
+            self.started, self.before = True, lock_requested(conf)
+            if self.before is REQUEST_UNAVAILABLE:
+                self.before = REQUEST_CORRUPT
+
+    def pause(self):
+        """Seconds until the next look: sooner when the time of an unmet request is up before that."""
+        until = self.deadline if self.relock_by is None else self.relock_by
+        left = until - time.monotonic() if until is not None else POLL
+        interval = SEAT_LOOK if self.refresh_request else POLL
+        return min(interval, left) if left > 0 else interval
+
+    def wanted(self, request, seat, reads_seat):
+        if request is None or request == self.answered:
+            return False
+        if not reads_seat:
+            return request != self.before    # the kiosk follows the requests that come after this start
+        if request != self.before or request == self.unmet:
+            return True
+        # From before this start: only on the gateway's word that nobody has the desktop and somebody can open the lock.
+        state = seat.get("state") if seat else None
+        return bool(seat) and state != "live" and (state != "waiting" or seat.get("enrolled") is True)
+
+    def met(self):
+        self.unmet = self.since = self.deadline = self.shown = self.relock_by = None
+        self.failed, self.lost, self.looked = 0, 0, time.monotonic()
+
+    def time_for(self, request, seat, now):
+        """When the session ends for want of this request's lock. Without the gateway's word what kind it is, only a desktop
+        that somebody has gets the longer time."""
+        word = request[2] if isinstance(request, tuple) and len(request) == 3 else request_word(self.conf)
+        owners = word[0] == "owner" if word and word[0] else bool(seat) and seat.get("state") in ("live", "locked")
+        # The request's own time counts when it can be right; else take the longest that it can have been there.
+        longest, ago = now - self.looked, time.time() - request[0] / 1e9
+        return now - (ago if 0 <= ago <= longest else longest) + (WINDOW_WAIT if owners else SEAT_SHUT)
+
+    def remember_legacy(self, request, limit):
+        number = request[2][1] if isinstance(request, tuple) and len(request) == 3 else None
+        if self.legacy_pending:
+            limit = min(limit, self.legacy_pending[1])
+        self.legacy_pending = (number, limit)
+
+    def again(self, env, reads_seat):
+        """The look at the request that a system error in serve took away: an open request and its clock need no other
+        part of the look. An error here too leaves it to the next one."""
+        try:
+            self(env, lock_requested(self.conf), self.seat, reads_seat)
+        except OSError:
+            pass
+
+    def read_obligation(self, request):
+        if self.obligation or request is REQUEST_UNAVAILABLE or isinstance(request, tuple) and len(request) == 4:
+            request, answers, stable = lock_evidence(self.conf, request)
+            if not stable:
+                self.refresh_request = True
+                # A changing file cannot release or postpone a known cutoff. Only an
+                # authenticated receipt naming its exact id can settle it in this look.
+                boot, _ = lock_boot_clock()
+                if self.obligation and request_answered(answers, self.obligation, boot, missing=True):
+                    self.obligation = self.legacy_pending = None
+                    self.met()
+                known = self.obligation
+                if known is None:
+                    known = next((pending for pending in request
+                                  if not request_answered(answers, pending, boot, missing=True)), None)
+                if known is not None and known[3] is not None:
+                    self.obligation = known
+                return known
+        elif self.legacy_pending or isinstance(request, tuple) and len(request) == 3:
+            answers = lock_answer(self.conf)
+        else:
+            return request
+        incoming = isinstance(request, tuple) and len(request) == 4
+        legacy_number = request[2][1] if isinstance(request, tuple) and len(request) == 3 else None
+        boot, _ = lock_boot_clock()
+        latest_answered = incoming and request_answered(answers, request, boot)
+        if self.legacy_pending and boot != "-":
+            number, _ = self.legacy_pending
+            if number and (boot, 0, number, number, ()) in answers:
+                self.legacy_pending = None
+                self.met()
+            elif not number and request is None and self.unmet is None:
+                # An old request without an id has no receipt. A confirmed lock met it, and then the gateway took it
+                # away for an accepted password. Its time does not count for a later request.
+                self.legacy_pending = None
+        if self.obligation and request_answered(answers, self.obligation, boot,
+                                                missing=request is None or latest_answered):
+            self.obligation = None
+            self.legacy_pending = None  # the authenticated durable answer settles the carried cutoff as well
+            self.met()
+        if incoming:
+            if latest_answered:
+                request = None
+            elif request[3] is not None:
+                self.obligation = request
+            else:
+                return request  # malformed evidence may tighten the cutoff, but cannot replace the known id
+        elif legacy_number and boot != "-" and (boot, 0, legacy_number, legacy_number, ()) in answers:
+            request = None
+        elif request is REQUEST_UNAVAILABLE:
+            if self.obligation is None and self.unmet is None:
+                return REQUEST_CORRUPT
+            request = self.unmet
+        return self.obligation if self.obligation is not None else request
+
+    def saw_lock(self, request, now):
+        first = self.shown[1] if self.shown and self.relock_by is None else now
+        self.shown, self.relock_by, self.failed = (request[2:], first, now), None, 0
+
+    def comes_back(self, env, request, now):
+        """The confirmed lock of this request lost its window, and its keeper still has time to put up a new one."""
+        if self.shown is None or self.shown[0] != request[2:] or not self.relocks(env):
+            return False
+        if self.relock_by is None:
+            _, first, last = self.shown
+            self.lost = 1 if last - first >= STEADY else self.lost + 1
+            self.relock_by = last + WINDOW_WAIT
+        if now < self.relock_by and self.lost <= RELOCKS:
+            return True
+        self.deadline = min(self.deadline, now)
+        return False
+
+    def answered_since(self, request):
+        """The last read before the session ends: a password accepted during this look is recognized. The gateway records it
+        before the lock opens. Only the exact answer of this boot counts, and only while no other request came."""
+        answers, current = lock_answer(self.conf), lock_requested(self.conf)
+        return current in (None, request) and request_answered(answers, request, lock_boot_clock()[0])
+
+    def __call__(self, env, request, seat, reads_seat):
+        self.seat = None
+        self.refresh_request = False
+        if reads_seat:
+            request = self.read_obligation(request)
+        elif request is REQUEST_UNAVAILABLE:
+            request = REQUEST_CORRUPT
+        durable = reads_seat and isinstance(request, tuple) and len(request) == 4
+        still, opened = [], False
+        for keeper, shown in self.keepers:
+            status = keeper.poll()
+            if status is None:
+                still.append((keeper, shown))
+                continue
+            if status == 0 and not durable:
+                opened = True
+                if shown == request:
+                    self.answered = request
+            # LOCK_HELD is no failed start, and no cover either: swaylock 1.8.2 also ends with 2 when its connection fails.
+            self.failed = self.failed + 1 if status not in (0, LOCK_HELD) else 0
+        self.keepers = still
+        if request is None and reads_seat and not opened:
+            request = self.unmet
+        if not durable and not self.wanted(request, seat, reads_seat):
+            self.met()
+            return
+        now = time.monotonic()
+        covered = self.covered(env)
+        if covered and not durable:
+            if reads_seat and request != self.unmet:
+                self.remember_legacy(request, self.time_for(request, seat, now))
+            self.met()
+            return
+        self.since = now if self.since is None else self.since
+        if durable:
+            boot, tick = lock_boot_clock()
+            recorded_boot, deadline, _, _ = request[2]
+            left = (deadline - tick) / 1e9
+            limit = now + left if boot == recorded_boot and boot != "-" and left <= WINDOW_WAIT else now
+            if self.legacy_pending:
+                limit = min(limit, self.legacy_pending[1])
+            self.deadline = limit if self.deadline is None else min(self.deadline, limit)
+        elif reads_seat and request != self.unmet:
+            limit = self.time_for(request, seat, now)
+            self.deadline = limit if self.deadline is None else min(limit, self.deadline)    # never later for a newer one
+            self.remember_legacy(request, self.deadline)
+        self.unmet, self.looked = request, now
+        if covered:
+            self.saw_lock(request, now)
+            return
+        if durable and self.comes_back(env, request, now):
+            return
+        if self.deadline is not None and now >= self.deadline:
+            if durable and not self.refresh_request and self.answered_since(request):
+                self.obligation = self.legacy_pending = None
+                self.met()
+                return
+            log("no lock came up in time after it was asked for; the session ends")
+            end_session(env)
+            return
+        if self.refresh_request:
+            return
+        if any(shown == request for _, shown in still):
+            return    # it is starting; it ends the session itself when it cannot lock
+        # A process with a lock's name may be a window that is closing. That takes one look; then it is not waited for.
+        if self.failed < RELOCKS and (now - self.since >= POLL or not self.running()):
+            try:
+                keeper = self.start(SWAYLOCK, env=env)
+                if keeper is not None:
+                    self.keepers.append((keeper, request))
+            except OSError as exc:
+                self.failed += 1
+                log(f"the lock that was asked for did not start: {exc}")
+        if self.failed >= RELOCKS:
+            self.failed = 0
+            log("the lock that was asked for cannot be shown; the session ends")
+            end_session(env)
+
+
 class AgedSeatCover:
     """An age lock lets the supervised keeper finish starting without tearing down work."""
 
@@ -1672,6 +2111,16 @@ class AgedSeatCover:
         except OSError:
             pass  # The next observation can retry. Only the keeper ends a desktop it cannot lock.
         return False
+
+
+def finish_setup_cover(env, seat, cover):
+    """Close the one compositor that opened for setup. A gateway reply cannot unlock it or grant native rights."""
+    if not seat or seat.get("state") != "waiting" or seat.get("enrolled") is not True or seat.get("pending"):
+        return
+    marker = setup_marker(env)
+    if marker.exists() and cover(env):
+        marker.unlink(missing_ok=True)
+        log("first-owner setup finished; the desktop is covered for native sign-in")
 
 
 def cover_lid(env, request=lock, covered=desktop_idle_covered, end=end_session):
@@ -1716,14 +2165,30 @@ def session(env, serve=serve):
         return 1
     desktop_ready = env.get("ONEMIND_SCREEN_READY") if env.get("ONEMIND_DESKTOP_MODE") == "desktop" else None
     desktop_lid = DesktopLid(desktop_ready, native_lid_events()) if desktop_ready else None
+    cover_request = RequestCover()    # one for every start of serve below: an open request and its clock go on
 
     def follow(watch_seat=None):
-        options = {"desktop_ready": desktop_ready} if desktop_ready else {}
+        options = {"cover_request": cover_request, **({"desktop_ready": desktop_ready} if desktop_ready else {})}
         if desktop_lid is not None:
             options["desktop_lid"] = desktop_lid
         if watch_seat is not None:
             options["watch_seat"] = watch_seat
-        serve(find=lambda: own_session(env), idle_default=DEFAULT_IDLE, until_gone=True, set_with=logind_level, **options)
+        # A system error does not end the watch over a desktop that is still there. The request is looked at
+        # after every error; the first one starts serve again at once, every later one after a pause.
+        told = None
+        while own_session(env) is not None:
+            try:
+                return serve(find=lambda: own_session(env), idle_default=DEFAULT_IDLE, until_gone=True,
+                             set_with=logind_level, **options)
+            except OSError as exc:
+                first, line = told is None, f"the screen's loop failed and starts again: {exc}"
+            if line != told:
+                log(line)
+            told = line
+            if own_session(env) is not None:
+                cover_request.again(env, bool(desktop_ready) or watch_seat is not None)
+                if not first:
+                    time.sleep(cover_request.pause())
 
     address = seat_socket(env) if desktop_ready else None
     if address is None:
@@ -1732,14 +2197,19 @@ def session(env, serve=serve):
     # The installed display script runs with Python's isolated mode.
     sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
     from onemind_desktop_lifecycle import SeatEnd, seat_operation
+    from onemind_sound import SoundReport
 
     lifecycle = SeatEnd(env, restart=lambda _state, nonce: request_desktop_restart(env, nonce))
     cover_age = AgedSeatCover()
     events = desktop_lid.events
     cover_end = EndedSeatCover(pause=events.wait if events is not None else time.sleep)
 
+    sound = SoundReport(env)   # WO-91: in a thread of its own, so nothing here waits for it
+
     def observe(seat):
+        sound.observe(seat)
         cover_end.look(seat)
+        finish_setup_cover(env, seat, cover_end)
         lifecycle.observe(seat, cover_end, cover_age=cover_age)
 
     try:
@@ -1752,9 +2222,11 @@ def session(env, serve=serve):
                 server.seat_env = env
                 worker = threading.Thread(target=server.serve_forever, daemon=True)
                 worker.start()
+                sound.start()
                 try:
                     follow(observe)
                 finally:
+                    sound.stop()
                     server.shutdown()
     except BlockingIOError:
         return 1  # Another keeper already serves this compositor.

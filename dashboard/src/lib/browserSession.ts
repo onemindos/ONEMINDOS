@@ -58,7 +58,9 @@ function sameOrigin(input: string): boolean {
 
 /** Every request of the page leaves through this: a change in a browser sign-in carries the CSRF header, to this hub
  *  only, and an answer that says "locked" reaches the session. */
-export function withBrowserSession<F extends FetchFn>(fetchFn: F): F {
+export function withBrowserSession<F extends FetchFn>(
+  fetchFn: F, checkResponse?: (signal: RequestInit['signal']) => void,
+): F {
   return (async (input: string, init?: RequestInit) => {
     const headers = new Headers(init?.headers);
     if (!sameOrigin(input)) return fetchFn(input, init);
@@ -72,8 +74,11 @@ export function withBrowserSession<F extends FetchFn>(fetchFn: F): F {
     if (csrf && given instanceof Headers) headers.set(CSRF_HEADER, csrf);
     const res = await fetchFn(input, !csrf ? init
       : { ...init, headers: given instanceof Headers ? headers : { ...(given as Record<string, string> | undefined), [CSRF_HEADER]: csrf } });
+    checkResponse?.(init?.signal);
     if (res.status === 401 && typeof res.clone === 'function') {
       const body: unknown = await res.clone().json().catch(() => undefined);
+      // The owner may have discarded this response while its body was pending.
+      checkResponse?.(init?.signal);
       const reason = (body as { reason?: unknown } | undefined)?.reason;
       lockedNow = LOCK_REASONS.has(reason);
       if (lockedNow) listeners.forEach((l) => l(reason as LockReason));

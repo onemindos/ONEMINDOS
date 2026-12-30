@@ -78,8 +78,8 @@ func runHost(args []string) int {
 	log := newLogger()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	nm := &netset.Manager{Run: netset.ExecRunner{}, BootID: host.BootID(), Log: log} // wired address changes with rollback (P-08)
-	units := &svcregistry.Reader{Version: version.Version}                           // service cards, logs and approved restarts (#623, #636)
+	nm := &netset.Manager{Run: netset.ExecRunner{}, BootID: host.BootID(), Log: log, WiFiProtected: wifiProtected, WiFiPolicy: wifiPolicy} // wired address changes with rollback (P-08)
+	units := &svcregistry.Reader{Version: version.Version}                                                                                 // service cards, logs and approved restarts (#623, #636)
 	engine := &host.UpdateEngine{ConfigPath: *conf, Log: log}
 	svc := &host.Service{Power: host.Systemd{}, OS: engine, Update: engine,
 		Roll:   &host.SlotRollback{ConfigPath: *conf},
@@ -93,6 +93,7 @@ func runHost(args []string) int {
 		SMB:     &smb.Manager{P: smb.DefaultPaths(), Run: smb.ExecRunner{}},
 		SSH:     &ownerssh.Manager{Run: ownerssh.ExecRunner{}},
 		Flatpak: flatpak.NewDefault(),
+		WiFi:    nm,
 		Net:     nm}
 	if st, err := host.OpenStore(*journal); err != nil {
 		log.Error("host journal unavailable: status only, every action refused", "dir", *journal, "err", err)
@@ -309,4 +310,60 @@ func reloadOwnerFirewall(ctx context.Context) error {
 		return fmt.Errorf("systemctl restart onemind-firewall-owner.service: %w: %s", err, out)
 	}
 	return nil
+}
+
+// wifiHomeCards reads the live WO-122 rules via the existing read-only socket.
+func wifiHomeCards(ctx context.Context) ([]string, bool) {
+	collector := firewall.Collector{Run: firewall.SocketReader(firewallReadSocket)}
+	view, err := collector.Collect(ctx)
+	if err != nil || view.Host == nil {
+		return nil, false
+	}
+	if _, err := os.Stat("/usr/lib/NetworkManager/dispatcher.d/pre-up.d/10-onemind-away"); err != nil {
+		return nil, false
+	}
+	return wifiHomeMembership(view)
+}
+
+func wifiHomeMembership(view *firewall.View) ([]string, bool) {
+	if view.Truncated != 0 || view.Host == nil {
+		return nil, false
+	}
+	for _, chain := range view.Host.Chains {
+		if chain.Name != "away" || chain.Hook != "prerouting" || len(chain.Rules) == 0 {
+			continue
+		}
+		accept := false
+		for _, rule := range chain.Rules {
+			accept = accept || (rule.Verdict == "accept" && rule.Iif == "@home_cards" && rule.Understood)
+		}
+		last := chain.Rules[len(chain.Rules)-1]
+		if accept && last.Verdict == "drop" && last.Understood && last.Iif == "" &&
+			last.Proto == "" && len(last.Sport) == 0 && len(last.Dport) == 0 && last.Saddr == "" && len(last.Ct) == 0 {
+			for _, set := range view.Host.Sets {
+				if set.Name == "home_cards" {
+					return set.Elements, true
+				}
+			}
+		}
+	}
+	return nil, false
+}
+
+func wifiProtected(ctx context.Context) bool {
+	_, ok := wifiHomeCards(ctx)
+	return ok
+}
+
+func wifiPolicy(ctx context.Context, iface, zone string) (bool, bool) {
+	cards, ok := wifiHomeCards(ctx)
+	if !ok {
+		return false, false
+	}
+	for _, card := range cards {
+		if card == iface {
+			return zone == "home", true
+		}
+	}
+	return zone == "away", true
 }

@@ -549,3 +549,7 @@ class AppPlacement(BaseModel):
     message: str
     nodes: list[NodePlacement]
     fit: MachineFitReport | None = None
+    targeted_lifecycle: Literal["unsupported"] = Field(
+        default="unsupported",
+        description="Placement is an install recommendation. The lifecycle provider cannot bind start or stop to a single machine.",
+    )

@@ -4,7 +4,7 @@
 // the reader's own rights) and shows what the hub answers: name, place and words all come from there, never from the
 // line's text. Lines that are there when the page loads are not shown again. An owner also gets lines about other
 // people's held files; those stay in the Inbox and are not this person's message.
-import { useEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import type { NotificationItem } from '../api/wiring';
 import type { DownloadPlace } from '../files/api';
 import { downloadCardPath, fileLocationPath } from '../files/location';
@@ -28,14 +28,29 @@ export interface DownloadToastDeps {
   go: (path: string) => void;
 }
 
-export function useDownloadToasts(items: readonly NotificationItem[] | undefined, deps: DownloadToastDeps) {
+export function useDownloadToasts(items: readonly NotificationItem[] | undefined, deps: DownloadToastDeps, scope?: AbortSignal | null) {
   const seen = useRef<Set<string> | null>(null);
   const told = useRef(new Set<string>()); // download id and state: a reminder about the same file says nothing new
   const recent = useRef<{ at: number; toast: number }[]>([]); // files that arrived in the last GROUP_MS, each once
+  const shown = useRef<number[]>([]);
+  const active = useRef(scope);
+  active.current = scope;
   const latest = useRef(deps);
   latest.current = deps;
+  useLayoutEffect(() => {
+    active.current = scope;
+    const dismiss = latest.current.dismiss;
+    return () => {
+      active.current = null;
+      for (const id of shown.current) dismiss(id);
+      shown.current = [];
+      seen.current = null;
+      told.current = new Set();
+      recent.current = [];
+    };
+  }, [scope]);
   useEffect(() => {
-    if (!items) return;
+    if (!items || scope === null) return;
     if (seen.current === null) {
       seen.current = new Set(items.map((n) => n.id));
       return;
@@ -49,7 +64,14 @@ export function useDownloadToasts(items: readonly NotificationItem[] | undefined
     }
     if (!ids.size) return;
     void Promise.all([...ids].map((id) => latest.current.place(id).catch(() => undefined))).then((places) => {
-      const { me, show, dismiss, go } = latest.current;
+      if (active.current !== scope || scope?.aborted) return;
+      const { me, dismiss, go } = latest.current;
+      const show = (toast: DownloadToast) => {
+        const id = latest.current.show(toast);
+        // The toast provider keeps at most four toasts, including hovered ones.
+        shown.current = [...shown.current.slice(-3), id];
+        return id;
+      };
       const fresh = places.filter((p): p is DownloadPlace => {
         if (!p || p.state === 'gone' || (p.person_id && p.person_id !== me) || told.current.has(`${p.id}:${p.state}`)) return false;
         told.current.add(`${p.id}:${p.state}`);
@@ -81,5 +103,5 @@ export function useDownloadToasts(items: readonly NotificationItem[] | undefined
         recent.current.push({ at: now, toast });
       }
     });
-  }, [items]);
+  }, [items, scope]);
 }

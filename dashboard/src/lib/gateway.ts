@@ -14,11 +14,26 @@ import { csrfToken, isLocked, withBrowserSession } from './browserSession';
 
 // One wrapped transport for every screen: it declares this build's protocol (so a 'protocol too old' answer reaches
 // useUpdateNeeded) and resends a read refused only for pace. fetch is looked up per call so tests can replace it.
-const transport = withProtocol(withReadCoalescing(withRateLimitRetry(withBrowserSession((input: string, init?: RequestInit) => fetch(input, init)))));
+const boundedReads = new WeakSet<AbortSignal>();
+function checkLifetime(signal: RequestInit['signal']) {
+  // Only caller-bounded requests opt into response-side lifetime checks.
+  if (signal && boundedReads.has(signal)) signal.throwIfAborted();
+}
+const browserFetch = withBrowserSession((input: string, init?: RequestInit) => fetch(input, init), checkLifetime);
+const transport = withProtocol(withReadCoalescing(withRateLimitRetry((input, init) => {
+  checkLifetime(init?.signal);
+  return browserFetch(input, init);
+})), undefined, checkLifetime);
 
 /** The same shared transport for a client that also sends raw requests (files/api.ts: uploads, thumbnails,
  *  downloads), so its reads wait out a short 429 like every other screen's instead of showing the error at once. */
 export const gatewayFetch: typeof fetch = (input, init) => transport(input instanceof Request ? input.url : String(input), init);
+
+/** A caller-owned deadline spans headers, body and identity continuation through the shared client. */
+export function boundedGatewayRead<T>(client: OneMind, path: string, signal: AbortSignal): Promise<T> {
+  boundedReads.add(signal);
+  return viaSdk(() => client.call<T>({ method: 'GET', path, retry: false, signal }));
+}
 
 /** Confirm a change in place with the proof required by the hub (D-034). '' is a browser sign-in: the cookie goes along
  *  by itself, and the tabs of one sign-in share one live feed, named by its CSRF value (never sent or shown). */

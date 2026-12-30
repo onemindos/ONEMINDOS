@@ -345,7 +345,8 @@ class AppStore:
         """CORE-FABRIC-4 (#171): the Market verdict, from `spec.requires` and every node's capabilities."""
         manifest = self._app(app_id).manifest
         nodes = self.gw.registry.list()
-        return {"app_id": app_id, **placement.place(manifest, nodes), "fit": fit(manifest, nodes)}
+        return {"app_id": app_id, **placement.place(manifest, nodes), "fit": fit(manifest, nodes),
+                "targeted_lifecycle": "unsupported"}
 
     def _port_conflicts(self, entry: AppEntry) -> list[dict]:
         # v0 runs every app on the hub node; per-node placement (CORE-FABRIC-4) narrows `others`.

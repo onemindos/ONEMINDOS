@@ -2,6 +2,7 @@
 // Browser side of WebAuthn: turns the gateway's JSON options (base64url strings) into the
 // binary form the browser wants, and the browser's answer back into the JSON the gateway reads
 // (same shape as core/onemind_core/identity/signin.html). The private key never leaves the device.
+import { claimIdentityPrompt } from './identityPrompt';
 
 export const b64u = (buf: ArrayBuffer): string => {
   let s = '';
@@ -45,15 +46,29 @@ export function credentialJson(c: PublicKeyCredential): Json {
 }
 
 /** Ask the authenticator to sign in. Rejects when the person cancels. */
-export async function getPasskey(publicKey: Json): Promise<Json> {
-  const c = (await navigator.credentials.get({ publicKey: decodeOptions(publicKey) as unknown as PublicKeyCredentialRequestOptions })) as PublicKeyCredential | null;
-  if (!c) throw new DOMException('No passkey was chosen.', 'NotAllowedError');
-  return credentialJson(c);
+export async function getPasskey(publicKey: Json, signal?: AbortSignal): Promise<Json> {
+  const release = claimIdentityPrompt(signal);
+  try {
+    const c = (await navigator.credentials.get({
+      publicKey: decodeOptions(publicKey) as unknown as PublicKeyCredentialRequestOptions,
+      ...(signal && { signal }),
+    })) as PublicKeyCredential | null;
+    signal?.throwIfAborted();
+    if (!c) throw new DOMException('No passkey was chosen.', 'NotAllowedError');
+    return credentialJson(c);
+  } finally {
+    release();
+  }
 }
 
 /** Ask the authenticator to create a passkey. */
 export async function createPasskey(publicKey: Json): Promise<Json> {
-  const c = (await navigator.credentials.create({ publicKey: decodeOptions(publicKey) as unknown as PublicKeyCredentialCreationOptions })) as PublicKeyCredential | null;
-  if (!c) throw new Error('No passkey was created.');
-  return credentialJson(c);
+  const release = claimIdentityPrompt();
+  try {
+    const c = (await navigator.credentials.create({ publicKey: decodeOptions(publicKey) as unknown as PublicKeyCredentialCreationOptions })) as PublicKeyCredential | null;
+    if (!c) throw new Error('No passkey was created.');
+    return credentialJson(c);
+  } finally {
+    release();
+  }
 }

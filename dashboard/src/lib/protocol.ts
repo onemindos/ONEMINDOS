@@ -19,13 +19,16 @@ export function noteProtocol(headers: Headers, version: number = PROTOCOL_VERSIO
 }
 
 /** Wraps a fetch: declares this build's generation and watches every answer's range. */
-export function withProtocol<F extends (input: string, init?: RequestInit) => Promise<Response>>(fetchFn: F, version: number = PROTOCOL_VERSION) {
+export function withProtocol<F extends (input: string, init?: RequestInit) => Promise<Response>>(
+  fetchFn: F, version: number = PROTOCOL_VERSION, checkResponse?: (signal: RequestInit['signal']) => void,
+) {
   return (async (input: string, init?: RequestInit) => {
     // Keep a plain object when given one: callers and tests read init.headers as a record.
     const given = init?.headers;
     const headers = given instanceof Headers ? new Headers(given) : { [PROTOCOL_HEADER]: String(version), ...(given as Record<string, string> | undefined) };
     if (headers instanceof Headers && !headers.has(PROTOCOL_HEADER)) headers.set(PROTOCOL_HEADER, String(version));
     const res = await fetchFn(input, { ...init, headers });
+    checkResponse?.(init?.signal);
     noteProtocol(res.headers, version);
     return res;
   }) as F;
