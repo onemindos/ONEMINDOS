@@ -56,7 +56,8 @@ class HeavyJobsStartWithTheSmoke(unittest.TestCase):
             needs = jobs[name]["needs"]
             needs = [needs] if isinstance(needs, str) else needs
             self.assertEqual(sorted(needs), ["build-rootfs", "scope"], name)
-        self.assertEqual(jobs["build-rootfs"]["needs"], "scope")
+        # The rootfs builders need the same verified input pair before they can build.
+        self.assertEqual(jobs["build-rootfs"]["needs"], ["scope", "basemap-inputs"])
         # Nothing may wait for the smoke: it would put the 95-minute serial step back. The one exception is the
         # smoke's own aggregate check (smoke-gate, check name `smoke`, test/unit/test_smoke_legs.py): it waits for
         # the smoke legs by design and nothing waits for it.
@@ -68,6 +69,57 @@ class HeavyJobsStartWithTheSmoke(unittest.TestCase):
                 continue
             self.assertNotIn("smoke", needs, name)
             self.assertNotIn("smoke-gate", needs, name)
+
+    def test_only_jobs_building_a_rootfs_consume_the_shared_basemap_inputs(self):
+        jobs = load("image.yml")["jobs"]
+        self.assertEqual(jobs["basemap-inputs"]["needs"], "scope")
+        self.assertEqual(jobs["build-rootfs-arm64"]["needs"], ["scope", "basemap-inputs"])
+        self.assertEqual(jobs["image"]["needs"],
+                         ["scope", "build-rootfs", "build-rootfs-arm64", "installer", "basemap-inputs"])
+        consumers = {name for name, job in jobs.items() if "basemap-inputs" in job.get("needs", [])}
+        self.assertEqual(consumers, {"build-rootfs", "build-rootfs-arm64", "image"})
+
+        for name in sorted(consumers):
+            with self.subTest(job=name):
+                steps = jobs[name]["steps"]
+                handoffs = [s for s in steps if s.get("uses") == "./.github/actions/fetch-basemap-inputs"]
+                self.assertEqual(len(handoffs), 1)
+                handoff = handoffs[0]
+                self.assertEqual(handoff["with"]["artifact-id"], "${{ needs.basemap-inputs.outputs.artifact_id }}")
+                self.assertFalse(handoff.get("continue-on-error", False))
+                build = step(steps, "Build rootfs")
+                self.assertLess(steps.index(handoff), steps.index(build))
+                self.assertEqual(handoff.get("if"), "matrix.board == 'rpi5'" if name == "image" else None)
+                self.assertEqual(build.get("if"), handoff.get("if"))
+                self.assertIn("--build-arg REQUIRE_BASEMAP_INPUTS=1", build["run"])
+
+    def test_basemap_dispatch_retains_only_the_verified_pair(self):
+        workflow = load("image.yml")
+        dispatch = (workflow.get(True) or workflow["on"])["workflow_dispatch"]
+        self.assertIn("basemap-inputs", dispatch["inputs"]["only"]["options"])
+        jobs = workflow["jobs"]
+        self.assertIn("inputs.only != 'basemap-inputs'", jobs["scope"]["if"])
+        producer = jobs["basemap-inputs"]
+        self.assertEqual(producer["runs-on"], "ubuntu-24.04")
+        self.assertEqual(producer["permissions"], {"contents": "read", "actions": "read"})
+        self.assertIn("github.event_name == 'workflow_dispatch' && inputs.only == 'basemap-inputs' "
+                      "&& github.repository == 'onemindos/ONEMINDOS'", producer["if"])
+        restore = next(s for s in producer["steps"] if s.get("id") == "restore")
+        self.assertEqual(restore["if"], "inputs.only != 'basemap-inputs'")
+        recover = step(producer["steps"], "Recover the verified basemap artifact")
+        self.assertEqual(recover["if"], "steps.restore.outputs.cache-matched-key == ''")
+        unpack = step(producer["steps"], "Unpack the recovered place inputs")
+        self.assertEqual(unpack["if"], recover["if"])
+        self.assertNotIn("--prepare-places", json.dumps(producer["steps"]))
+        upload = next(s for s in producer["steps"] if s.get("id") == "upload")
+        self.assertEqual(upload["with"]["path"].splitlines(),
+                         [".basemap-inputs/cities1000.zip", ".basemap-inputs/admin1.txt"])
+        self.assertEqual(upload["with"]["retention-days"], "${{ inputs.only == 'basemap-inputs' && 90 || 3 }}")
+        verify = step(producer["steps"], "Prepare and verify pinned place inputs")
+        self.assertIn('--verify-places "$PWD/.basemap-inputs"', verify["run"])
+        self.assertLess(producer["steps"].index(recover), producer["steps"].index(unpack))
+        self.assertLess(producer["steps"].index(unpack), producer["steps"].index(verify))
+        self.assertLess(producer["steps"].index(verify), producer["steps"].index(upload))
 
 
 class BatteryLegs(unittest.TestCase):
