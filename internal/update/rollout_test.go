@@ -380,3 +380,19 @@ func TestRolloutInWaveReportsButInstalls(t *testing.T) {
 		t.Fatalf("staged rollout %+v", sr)
 	}
 }
+
+func TestRolloutNullFieldsHoldScheduledInstall(t *testing.T) {
+	for _, field := range []string{"percent", "paused", "start"} {
+		t.Run(field, func(t *testing.T) {
+			f := newRolloutFixture(t, "security", "")
+			f.addRollout("0.1.1", fmt.Sprintf(`{"%s": null}`, field))
+			f.publish(0)
+
+			res, err := f.run(ModeScheduled)
+			if err != nil || res.Decision != DecideRolloutWait || !strings.Contains(res.Reason, field) {
+				t.Fatalf("scheduled update: %v %q %v", res.Decision, res.Reason, err)
+			}
+			wantCalls(t, f.calls)
+		})
+	}
+}
