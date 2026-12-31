@@ -19,6 +19,7 @@ Phones, tablets, other computers and boxes that show only OneMind have no part i
 
 - The page says what each item shows: short plain text, a number, a colour name and a picture name from a fixed list.
 - The bar can say one thing: which of eleven items was pressed. It cannot stop, approve, sign in or carry a password. STOP in the bar opens the STOP panel; the button in that panel is pressed in the page.
+- After a choice in a panel that leads to OneMind (Settings, "Sign out…"), the page says "front" and `onemind-bar` brings OneMind's window before the program. The browser cannot do that itself here. The page can name no other window.
 - Only OneMind's own page, with the session of the person at the screen, may be the page's end. Only a program of the screen's account that is not a web page may be the bar's end.
 - Nothing is written to a log or kept. At a lock, a sign-out, another person or the end of the session the words are gone and the open panel closes.
 - **The limit:** programs of one Linux account cannot be kept apart. Another program that runs on this desktop can read what the bar shows and open a panel, as it can with the mouse.

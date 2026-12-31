@@ -51,18 +51,22 @@ function start() {
     <StripBridge />
     <BarItem id="health" title="Health" label="Box health" tone="warn">{() => <button>health inside</button>}</BarItem>
     <BarItem id="stop" title="STOP" label="STOP" content={<>STOP</>}>{() => <button>stop inside</button>}</BarItem>
+    <BarItem id="space" title="Space" label="Space">{({ run }) => <>
+      <button onClick={() => run(() => did('shown'))}>shows something</button><button onClick={() => run(() => did('quiet'), true)}>shows nothing</button>
+      <a href="#there">leads there</a></>}</BarItem>
     <BarItem id="secret" title="Secret" label="Secret" content={<>not for the strip</>}>{() => <button>secret inside</button>}</BarItem>
   </header></BarProvider>);
   const line = Line.all[0]!;
   line.start();
   return { ...view, line };
 }
+const did = vi.fn();
 const windows = () => document.querySelectorAll('iframe').length;
 
 it('says what the items of the bar say, and only those of the fixed list', () => {
   const { line } = start();
   expect(line.address).toBe('ws://localhost:3000/v1/instance/screen/bar');
-  expect(line.sent).toEqual([{ words: { look: expect.stringMatching(/^(light|dark)$/), items: { health: { tone: 'warn' }, stop: { text: 'STOP' } } } }]);
+  expect(line.sent).toEqual([{ words: { look: expect.stringMatching(/^(light|dark)$/), items: { health: { tone: 'warn' }, stop: { text: 'STOP' }, space: {} } } }]);
   expect(JSON.stringify(line.sent)).not.toContain('not for the strip');
 });
 
@@ -178,6 +182,20 @@ it('goes with the page: no window and no new line stay behind', async () => {
   expect(Line.all).toHaveLength(1);
 });
 
+it.each([
+  ['shows something', 1, 'shown'], ['leads there', 1, undefined], ['shows nothing', 0, 'quiet'],
+])('after a choice in a panel over a program that %s, asks the strip for the front %i times and leaves no window', (name, times, done) => {
+  front = false; did.mockClear();
+  const { line } = start();
+  line.press('space');
+  const child = opened[0]!.child;
+  fireEvent.click([...child.document.querySelectorAll('button, a')].find(one => one.textContent === name)!);
+  expect(line.sent.filter(one => one.front === true)).toHaveLength(times);
+  expect(did.mock.calls).toEqual(done ? [[done]] : []);
+  expect(windows()).toBe(0);
+  expect(window.focus).not.toHaveBeenCalled(); // over a program the browser ignores it (seen on the box, 2026-12-31)
+});
+
 it('leaves an open question alone and brings the page to the front for it', () => {
   front = false;
   const { line } = start();
@@ -185,7 +203,7 @@ it('leaves an open question alone and brings the page to the front for it', () =
   question.setAttribute('aria-modal', 'true');
   line.press('stop', 4);
   expect(windows()).toBe(0);
-  expect(window.focus).toHaveBeenCalledOnce();
+  expect(line.sent.filter(one => 'front' in one)).toEqual([{ front: true }]);
   expect(line.done).toEqual([4]);
   question.remove();
 });

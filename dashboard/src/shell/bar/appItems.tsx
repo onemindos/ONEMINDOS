@@ -46,7 +46,7 @@ export function AppItems({ barApps }: { barApps: BarApps }) {
     const app = getAppIdentity(id);
     return app ? [<BarItem key={id} id={`app-${id}`} title={app.name} label={app.name} phone="hide"
       content={<AppIcon app={app} source="onemind" size={18} />}>
-      {({ run }) => <Panel hide={() => run(() => barApps.set(id, false))} />}
+      {({ run }) => <Panel hide={() => run(() => barApps.set(id, false), true)} />}
     </BarItem>] : [];
   });
 }

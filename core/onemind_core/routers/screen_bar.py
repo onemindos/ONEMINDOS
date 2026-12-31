@@ -14,6 +14,9 @@ box's screen now. The bar's end is a program of the screen's account that is not
 of eleven panels, and the only thing it is told is what the bar shows. Nothing here can stop, approve, sign in or carry
 a password: STOP in the bar opens the panel, and the button in the panel is pressed in the page.
 
+After a choice in a panel over a program the page can say "front": the bar's end then brings OneMind's own window to the
+front, as a press in the bar does when no page answers. It names no other window.
+
 The words are kept in memory while the page's end is there, never written and never logged. The seat is asked again
 every half second and before each thing that passes: after a lock, a sign-out, another person or the end of the session
 the words are gone and the page's end is closed. A page that hangs keeps its connection but says nothing: it is asked for
@@ -91,6 +94,7 @@ class FromPage(BaseModel):
     words: Words | None = None
     done: Annotated[int, Field(ge=1, le=2**53)] | None = None
     here: Literal[True] | None = None
+    front: Literal[True] | None = None
 
 
 class FromBar(BaseModel):
@@ -194,6 +198,8 @@ class BarLine:
                     await self.tell_bars(self.now())
                 if said.done is not None:
                     await self.tell_bars({"done": said.done})
+                if said.front:
+                    await self.tell_bars({"front": True})
         finally:
             watch.cancel()
             await self.leave(end)

@@ -95,6 +95,8 @@ def test_the_bar_shows_what_the_page_says_and_a_press_opens_a_panel(box):  # noq
             assert set(asked) == {"press", "number", "at"}
             shown.send_json({"done": 7})
             assert strip.receive_json() == {"done": 7}
+            shown.send_json({"front": True})              # a choice in the panel: OneMind comes to the front
+            assert strip.receive_json() == {"front": True}
             shown.close()
             assert strip.receive_json() == EMPTY          # the page went: its words went with it
 
@@ -185,7 +187,7 @@ def test_refusals_are_in_the_log_once_a_minute_and_without_words(box):  # noqa: 
 NOT_A_PANEL = [
     {"press": "lock", "number": 1}, {"press": "sign-out", "number": 1}, {"press": "../stop", "number": 1}, {"press": "stop"},
     {"press": "stop", "number": 0}, {"press": "stop", "number": 1, "confirm": True}, {"press": ["stop"], "number": 1},
-    {"stop": ["agents"]}, {"approve": "a1"}, {"password": "x"}, {"words": WORDS}, {"done": 1}, [], "stop"]
+    {"stop": ["agents"]}, {"approve": "a1"}, {"password": "x"}, {"words": WORDS}, {"done": 1}, {"front": True}, [], "stop"]
 
 
 def test_the_bar_can_only_name_a_panel(box):  # noqa: F811

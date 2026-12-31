@@ -2,6 +2,7 @@
 // On the box's own screen Debian's Waybar draws the bar. This is the page's end of the private line between the two
 // (core: routers/screen_bar.py). Out: what the bar's items say now, read from the bar's own buttons, so the strip can only
 // say what the bar says. In: the name of the item that was pressed there; its panel opens or closes here.
+// And out, after a choice in a panel over a program: bring OneMind to the front, which the browser does not do itself.
 import { useEffect, useRef } from 'react';
 import { useBar } from './barItem';
 import { usePanelWindow } from './panelWindow';
@@ -39,7 +40,7 @@ export function barWords(root: Element): { look: 'light' | 'dark'; items: Record
 }
 
 export function StripBridge() {
-  const { open, host, show } = useBar();
+  const { open, host, show, front } = useBar();
   const { press, away } = usePanelWindow();
   const mark = useRef<HTMLSpanElement>(null);
 
@@ -72,6 +73,7 @@ export function StripBridge() {
         again = window.setTimeout(connect, AGAIN_MS[Math.min(tries++, AGAIN_MS.length - 1)]);
       };
     };
+    front.current = () => { if (line?.readyState === WebSocket.OPEN) line.send(JSON.stringify({ front: true })); else window.focus(); };
     const items = new MutationObserver(soon), look = new MutationObserver(soon);
     items.observe(bar, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['aria-expanded', 'data-tone', 'data-unsaved'] });
     look.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
@@ -84,8 +86,9 @@ export function StripBridge() {
       window.clearTimeout(again);
       items.disconnect(); look.disconnect(); system?.removeEventListener('change', soon);
       line?.close();
+      front.current = () => window.focus();
     };
-  }, [press, away]);
+  }, [press, away, front]);
 
   // Another program came to the front: a panel left open in the page behind it would be a surprise later.
   useEffect(() => {

@@ -17,6 +17,8 @@ interface Bar {
   /** The body of the window of its own in which the open panel stands (over a Debian program), else it stands in the page. */
   host: HTMLElement | null;
   setHost: (host: HTMLElement | null) => void;
+  /** Brings OneMind before the program in front. Over a program the browser does not do it by itself, so the strip does (StripBridge). */
+  front: RefObject<() => void>;
 }
 const BarContext = createContext<Bar | null>(null);
 
@@ -34,6 +36,7 @@ const shown = (node: Element) => getComputedStyle(node).display !== 'none';
 
 function useBarState(): Bar {
   const [host, setHost] = useState<HTMLElement | null>(null);
+  const front = useRef(() => window.focus());
   const [{ open, how }, setState] = useState<{ open: string | null; how: How }>({ open: null, how: 'press' });
   /** What had the focus when a panel was opened from outside the bar: it gets the focus back. */
   const from = useRef<HTMLElement | null>(null);
@@ -83,7 +86,7 @@ function useBarState(): Bar {
       document.removeEventListener('focusin', outside);
     };
   }, [open, show]);
-  return useMemo(() => ({ open, how, show, host, setHost }), [open, how, show, host]);
+  return useMemo(() => ({ open, how, show, host, setHost, front }), [open, how, show, host]);
 }
 
 /** Holds which panel is open for the whole bar, and for a page that wants to open one of them. */
@@ -108,7 +111,7 @@ export function useBarItem(id: string, given?: RefObject<HTMLButtonElement | nul
   const panelId = useId();
   const moved = useRef(0);
   const open = bar.open === id;
-  const { show, how, host } = bar;
+  const { show, how, host, front } = bar;
   const before = useRef(host);
 
   useLayoutEffect(() => {
@@ -124,8 +127,9 @@ export function useBarItem(id: string, given?: RefObject<HTMLButtonElement | nul
   }, [open, how, trigger, host]);
 
   const close = useCallback(() => { show(null); trigger.current?.focus(); }, [show, trigger]);
-  /** Closes, gives the focus back, then acts: a dialog opened here returns there too. */
-  const run = useCallback((action: () => void) => { if (bar.host) window.focus(); close(); action(); }, [bar.host, close]);
+  /** Closes, gives the focus back, then acts: a dialog opened here returns there too. What it opens stands in OneMind, so
+   *  OneMind comes to the front; `stays`: there is nothing to see there, and the program in front stays. */
+  const run = useCallback((action: () => void, stays = false) => { if (host && !stays) front.current(); close(); action(); }, [host, front, close]);
 
   return {
     open, close, run, show,
@@ -190,7 +194,7 @@ export function BarItem({ id, label, title, icon, content, side = 'right', width
   /** 'hide': on a phone the button is left out; the panel still opens from the control centre. */
   phone?: 'hide';
   className?: string;
-  children: (tools: { close: () => void; run: (action: () => void) => void }) => ReactNode;
+  children: (tools: { close: () => void; run: (action: () => void, stays?: boolean) => void }) => ReactNode;
 }) {
   const item = useBarItem(id);
   return <div className="bar-item" data-side={side} data-phone={phone} {...item.root}>

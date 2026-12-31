@@ -25,7 +25,7 @@ export function pageStyles(sheets: Iterable<CSSStyleSheet>, matches: (query: str
 
 /** Opens and closes the panel of an item in a window of its own. */
 export function usePanelWindow() {
-  const { open, show, setHost } = useBar();
+  const { open, show, setHost, front } = useBar();
   const now = useRef(open);
   now.current = open;
   const own = useRef<Window | null>(null);
@@ -46,7 +46,7 @@ export function usePanelWindow() {
       away();
       if (same) return true;
     }
-    if (document.querySelector('[aria-modal="true"]')) { window.focus(); return true; }   // a question waits for its answer
+    if (document.querySelector('[aria-modal="true"]')) { front.current(); return true; }   // a question waits for its answer
     if (document.hasFocus()) {                 // OneMind is in front: the panel stands in the page
       show(now.current === id ? null : id);
       return !!document.querySelector(`[data-bar-item="${CSS.escape(id)}"]`);
@@ -76,7 +76,7 @@ export function usePanelWindow() {
     child.addEventListener('blur', gone);      // a click outside, or another program
     child.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); gone(); } });
     // A link leads to a screen of OneMind: the page comes to the front.
-    child.addEventListener('click', event => { if ((event.target as Element).closest?.('a[href]')) window.focus(); }, true);
+    child.addEventListener('click', event => { if ((event.target as Element).closest?.('a[href]')) front.current(); }, true);
     flushSync(() => setHost(doc.body));
     // The panel can grow (names to choose from, an answer of the hub): its window goes with it, as far as the screen allows.
     const most = window.innerHeight - box.top - 24, wide = Math.round(box.width);
@@ -85,17 +85,19 @@ export function usePanelWindow() {
       if (high !== child.innerHeight) child.resizeTo(wide, high);
     }).observe(doc.body.firstElementChild!);
     return true;
-  }, [away, setHost, show]);
+  }, [away, front, setHost, show]);
 
+  // Its work is done (a link, a choice): no empty window stays while OneMind comes to the front.
+  useEffect(() => { if (!open) away(); }, [open, away]);
   useEffect(() => {
     // A question that a panel asks ("Resume?", "Show that it is you") stands in the page, so the page comes to the front.
     const asks = new MutationObserver(() => {
-      if (own.current && document.querySelector('[aria-modal="true"]')) { window.focus(); away(true); }
+      if (own.current && document.querySelector('[aria-modal="true"]')) { front.current(); away(true); }
     });
     asks.observe(document.body, { childList: true, subtree: true });
     const leave = () => own.current?.close();
     window.addEventListener('pagehide', leave);
     return () => { asks.disconnect(); window.removeEventListener('pagehide', leave); away(); };
-  }, [away]);
+  }, [away, front]);
   return useMemo(() => ({ press, away }), [press, away]);
 }

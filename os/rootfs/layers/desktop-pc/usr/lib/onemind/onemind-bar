@@ -194,6 +194,8 @@ class Bar:
                 for number in list(self.waits):
                     self.without_page(self.waits.pop(number)[0])
         self.waits.pop(what.get("done"), None)
+        if what.get("front"):                    # a choice in a panel leads to OneMind, and the browser cannot raise itself
+            self.without_page("onemind")
 
     def see(self, windows):
         """Which program is in use. A panel in a window of its own is over it, and it is still the one in use."""

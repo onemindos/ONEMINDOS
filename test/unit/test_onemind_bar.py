@@ -168,6 +168,11 @@ class Presses(Case):
             self.assertEqual(self.out, [["panel", item]] if item in ("stop", "controls") else [["dashboard"]], item)
         self.assertEqual(self.line.asked, [])
 
+    def test_a_choice_in_a_panel_brings_onemind_to_the_front(self):
+        self.page()
+        self.bar.hear({"front": True})
+        self.assertEqual((self.out, self.line.asked, self.bar.page), ([["dashboard"]], [], True))
+
     def test_a_page_that_goes_or_hangs_with_a_press_on_its_way_gives_one_way_out(self):
         self.page()
         self.bar.press("stop")
