@@ -1103,3 +1103,13 @@ The recovery kit confirmation must return the fresh desktop to the native lock b
 **It must be able to fail:** before the pull request is ready, the same F99 is run once on an image of `main` without this change, and must fail there; its result is given in the pull request.
 
 **What this does not show:** a pointer on the items (a click writes the same word; the pictures of the lab run show clicks), how the panels look, a battery or Wi-Fi reading (the VM has neither), two screens, and a page that hangs (unit tests and the lab run).
+
+## 79. Amendment to section 78 (2026-12-31): the item of the program in front acts when the button is let go
+
+**Status:** PRE-REGISTERED in its own commit, before the change of the harness and before any run of F68 with it.
+
+**Why:** a press on `custom/app` opens the window manager's own menu. While that menu is open the window manager keeps the pointer to itself. Opened at the press, it also kept the release, so Waybar took the button for held and gave every later click, wherever it was, to `custom/app`. Seen by hand on 2026-12-31 on the image of commit 5d11edbff.
+
+**F68 (c), one item:** `custom/app` has its command, word for word the one of section 78, in `on-click-release`, and has no `on-click`. Every other item has it in `on-click`, as before. An image with `custom/app` in `on-click` now fails F68 (c). Nothing else of F68 or F99 changes.
+
+**What F99 still does not show:** a pointer on the items. The unit tests hold the setting, and the lab run shows real clicks on the other items after the menu.
