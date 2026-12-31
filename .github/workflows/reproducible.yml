@@ -6,10 +6,10 @@ name: reproducible
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths: ['os/rootfs/**', 'os/assemble/**', 'os/boards/x86_64-efi/**', 'os/versions.lock.yaml', 'Makefile', '.github/workflows/reproducible.yml']
+    paths: ['os/rootfs/**', 'os/assemble/**', 'os/boards/x86_64-efi/**', 'os/versions.lock.yaml', 'Makefile', '.github/workflows/reproducible.yml', '.github/actions/*basemap-inputs/**']
   push:
     branches: [main]
-    paths: ['os/rootfs/**', 'os/assemble/**', 'os/boards/x86_64-efi/**', 'os/versions.lock.yaml', 'Makefile', '.github/workflows/reproducible.yml']
+    paths: ['os/rootfs/**', 'os/assemble/**', 'os/boards/x86_64-efi/**', 'os/versions.lock.yaml', 'Makefile', '.github/workflows/reproducible.yml', '.github/actions/*basemap-inputs/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -25,8 +25,14 @@ jobs:
     if: ${{ !github.event.pull_request.draft }}
     runs-on: ${{ (vars.R530_RUNNER == 'on' && (contains(fromJSON('["push","schedule","workflow_dispatch","merge_group"]'), github.event_name) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)) && (github.ref == 'refs/heads/main' || contains(fromJSON(vars.R530_TRAIN_SHAS || '[]'), github.sha))) && fromJSON('["self-hosted","onemind-r530"]') || 'ubuntu-24.04' }}
     timeout-minutes: 90
+    # actions: read is for the kept place inputs only (below). The token is not left in the checkout.
+    permissions:
+      contents: read
+      actions: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
@@ -37,7 +43,12 @@ jobs:
           sh os/rootfs/buildx-cache.sh tools-ubuntu-24.04 -- docker buildx build -f os/rootfs/Containerfile --target tools --progress plain \
             $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
             --load -t onemind-tools:ci .
+      - id: places
+        uses: ./.github/actions/verified-basemap-inputs
       - name: Build the rootfs twice and compare (x86_64-efi)
+        env:
+          BASEMAP_INPUTS: ${{ steps.places.outputs.path }}
+          REQUIRE_BASEMAP_INPUTS: '1'
         run: make repro-check BOARD=x86_64-efi TOOLS=onemind-tools:ci
       - name: Keep the evidence on a failure
         if: ${{ failure() }}
