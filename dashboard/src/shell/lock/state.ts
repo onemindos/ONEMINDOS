@@ -115,10 +115,12 @@ const SHOWN_TRIES = 5;
 
 /** The box's own lock stays in front of this page until the page says that it can be seen: the person's OneMind, their
  *  setup, or the question for the code from their phone. The gateway counts it only for the password that was just
- *  accepted there, and gives nothing for it. A window behind the lock may get no frames, so a short wait counts as drawn. */
+ *  accepted there, and gives nothing for it. A window behind the lock may get no frames, so a short wait counts as drawn.
+ *  Only a window of the box's own screen says it. Its launcher and the way in from the lock mark each one (?kiosk=1, kept
+ *  for the window when the address changes); any other page on this address sends nothing. */
 export function useTellLockShown(shown: boolean) {
   useEffect(() => {
-    if (!shown || !localScreenHost()) return;
+    if (!shown || !localScreenHost() || !inKiosk()) return;
     let timer = 0;
     let frame = 0;
     let live = true;
