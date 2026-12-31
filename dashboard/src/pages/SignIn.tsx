@@ -15,7 +15,7 @@ import { hubWords, toWait, unanswered } from '../lib/refusal';
 import { ownerUsername, signInUsername } from '../lib/username';
 import { getPasskey, webauthnSupported } from '../lib/webauthn';
 import { useSession } from '../session';
-import { requestNativeScreenLock } from '../shell/lock/state';
+import { requestNativeScreenLock, useTellLockShown } from '../shell/lock/state';
 import { PasswordRecovery } from './PasswordRecovery';
 import { RecoverLockedOut, hasOpenRecovery } from './RecoverLockedOut';
 import { SignInHelp, type HelpView } from './SignInHelp';
@@ -94,6 +94,7 @@ export function SignIn({ mock, lockedBox, onReturnToLock, switchPerson, onlyFor,
       && new URLSearchParams(window.location.search).get('screen-factor') === '1') return 'screen-code';
     return lockedBox ? 'signin' : invite ? 'enrol' : hasOpenRecovery() ? 'recover' : 'signin';
   });
+  useTellLockShown(view === 'screen-code');
   const [fallbackError, setFallbackError] = useState(false);
   const [error, setError] = useState<string>();
   const [errorFor, setErrorFor] = useState<string>();

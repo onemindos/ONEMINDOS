@@ -238,9 +238,10 @@ def publish_handoff(code, deadline, profile, path, request, now, seat):
     if status != 204 or deadline <= now():
         return False
     csp = "default-src 'none'; form-action http://localhost:8080; script-src 'unsafe-inline'"
-    html = ("<!doctype html><meta charset=utf-8><meta name=referrer content=no-referrer>"
+    # Dark, as the lock in front of it and the page after it: a covered window keeps its first drawing until it is seen.
+    html = ("<!doctype html><meta charset=utf-8><meta name=referrer content=no-referrer><meta name=color-scheme content=dark>"
             f'<meta http-equiv="Content-Security-Policy" content="{csp}">'
-            "<title>Opening OneMind</title>"
+            "<title>Opening OneMind</title><body bgcolor=#0d0e10>"
             f'<form action="http://localhost:8080{REDEEM}" method="post">'
             f'<input type=hidden name=grant value="{code[:22]}"></form>'
             "<script>"

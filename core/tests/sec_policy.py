@@ -190,6 +190,8 @@ POLICY |= {
         w.p_static("/v1/auth/screen/handoff/fallback-lock"), "WO-73: assess a failed handoff for this local screen only", ID),
     ("POST", "/v1/auth/screen/handoff/fallback-lock"): Row(cells(404),
         w.p_static("/v1/auth/screen/handoff/fallback-lock"), "WO-73: same-origin local box screen only", ID),
+    ("POST", "/v1/auth/screen/handoff/shown"): Row(cells(404),
+        w.p_static("/v1/auth/screen/handoff/shown"), "the page behind the box's own lock only: it can be seen now", ID),
     ("POST", "/v1/auth/screen/handoff/restart"): Row(cells(404),
         lambda world: w.Req("/v1/auth/screen/handoff/restart", json={"nonce": "a" * 32}),
         "WO-84: native-only restart of the exact pending closed seat", ID),

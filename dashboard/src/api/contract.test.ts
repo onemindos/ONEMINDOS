@@ -49,6 +49,7 @@ const BOX_SCREEN_ONLY = [
   '/v1/auth/screen/handoff/factor',
   '/v1/auth/screen/handoff/fallback-lock',
   '/v1/auth/screen/handoff/idle',
+  '/v1/auth/screen/handoff/shown',
 ];
 
 describe('one API client (CI-08)', () => {

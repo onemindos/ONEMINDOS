@@ -10,6 +10,10 @@ here, and SIGUSR1 from onemind-display, as swaylock has it: the hub said that no
 the screen is locked does nothing. Ending with UNLOCKED is the only end that means "open"; any other exit code means
 "it died".
 
+After a right password the lock stays up until the page behind it says to the hub that it shows something (behind), or
+until READY_WAIT is over. A lock that is asked for in that time wins: the hub then no longer knows this opening, and
+onemind-display has written a new word into LOCK_ASKED, which is compared at the last moment (unlock).
+
 It talks to the hub on loopback only, straight: no proxy is read and no redirect is followed. It starts no program and
 writes no file. The password goes from the field into one request. The field is emptied before the request is sent, and a
 request that gets no answer is not sent again: the person types the password once more. A password that is typed and left
@@ -19,7 +23,7 @@ program of this account can read this one's memory, and a crash leaves no pictur
 
 Debian's own binding draws it: python3-gi, GTK 3 and gir1.2-gtksessionlock-0.1. Everything above `run` needs none of them:
 `Door` decides what the screen says and sends, and test/unit/test_sign_in.py checks that anywhere."""
-import glob, http.client, json, os, secrets, signal, socket, sys, threading, time
+import fcntl, glob, http.client, json, os, secrets, signal, socket, sys, threading, time
 from pathlib import Path
 
 HUB = ("127.0.0.1", 8080)
@@ -28,6 +32,9 @@ HANDOFF = "/v1/auth/screen/handoff"
 LOCK_REQUEST = "/data/onemind/display/lock-request"    # the hub's request for this lock; its id goes back with the password
 NAME = "onemind-sign-in"        # this process's name (15 characters, the kernel's limit); onemind_display.py looks for it
 UNLOCKED, DENIED, NO_DISPLAY, BROKEN = 10, 3, 4, 5   # exit codes
+READY_WAIT, READY_LOOK = 10.0, 0.15    # seconds for the page behind the lock to be ready; between two looks
+LOCK_ASKED = "onemind-lock-asked"      # in XDG_RUNTIME_DIR; onemind_display.py writes a new word there for each lock
+OPENING_NAME = "onemind-opens"         # this process's name from the moment it opens: no longer a lock
 MARK = "/usr/share/onemind/sign-in/mark.svg"
 POWER = "/sys/class/power_supply"
 ASK_EVERY, ASK_AGAIN = 2, 30    # seconds between two questions for the names: while the hub does not answer, and later
@@ -45,6 +52,8 @@ OWNER_ONLY = "Only an owner can open this screen after a restart."
 BUSY = "OneMind is busy. Try again in a moment."
 CAPS = "Caps Lock is on."
 CHECKING = "Checking\u2026"
+OPENING = "Opening OneMind\u2026"
+AGAIN = "The screen stayed locked. Type your password once more."
 ELSE = "Someone else"
 
 # The design system's dark values (ui/src/tokens/tokens.css; test_sign_in.py compares them).
@@ -176,8 +185,41 @@ def closing_locally(directory):
     return False
 
 
-def desktop_sign_in(password, person, name, channel, confirmed, ask=ask):
-    """Password once, with the lock still up while the keeper accepts the transition."""
+def behind(number, ask, pause=time.sleep, now=None):
+    """Wait, with the lock up, for the page behind it: "open" when the hub says that it shows something, or at the time
+    limit while the hub still stands by this password. "again" when it does not: the screen was locked again, or the
+    sign-in ended. "starting" when the hub does not answer at the limit: nothing opens on an old word."""
+    if number is None:
+        return "open"
+    now = now or seconds_now
+    end = now() + READY_WAIT
+    while True:
+        status, state, _ = ask("GET", f"{HANDOFF}/state?opening=1", timeout=2)
+        opening = state.get("opening") if status == 200 else None
+        if status == 200:
+            if not isinstance(opening, dict) or opening.get("number") != number:
+                return "again"
+            if opening.get("shown") is True:
+                return "open"
+        if now() >= end:
+            return "open" if opening else "starting"
+        pause(READY_LOOK)
+
+
+def former_closed(directory, end, profile):
+    """The desktop before this one is surely closed: its receipt is there, or the new page has already taken the receipt
+    and written its own tag (onemind-desktop writes the tag first, so the order here leaves no gap)."""
+    for name, word in (("desktop-end-complete", end), ("dashboard-profile-tag", profile)):
+        try:
+            if (directory / name).read_text(encoding="ascii") == word:
+                return True
+        except (OSError, ValueError):
+            pass
+    return False
+
+
+def desktop_sign_in(password, person, name, channel, confirmed, accepted=lambda: None, ask=ask):
+    """Password once, with the lock still up while the keeper accepts the transition and the page behind it gets ready."""
     who = {"person_id": person} if person is not None else {"username": name}
     profile = secrets.token_hex(16)
     ready = Path(os.environ["ONEMIND_SCREEN_READY"]).parent / "dashboard-profile-tag"
@@ -200,14 +242,16 @@ def desktop_sign_in(password, person, name, channel, confirmed, ask=ask):
         _, prior, _ = ask("GET", f"{HANDOFF}/state")
         return "switch", (prior.get("person_id"), prior.get("person"))
     if status == 200 and doc.get("resumed") is True:
-        return "open", None
+        accepted()
+        return behind(doc.get("opening"), ask), None
     if status == 200 and isinstance(doc.get("handoff"), str):
         try:
             channel.sendall(json.dumps({"grant": doc["handoff"], "profile": profile,
                                         "switch": doc.get("switch"), "prior_end": doc.get("prior_end"),
                                         "deadline": started + 30}).encode("ascii"))
             if channel.recv(16) == b"ok":
-                return "open", doc.get("prior_end")
+                accepted()
+                return behind(doc.get("opening"), ask), doc.get("prior_end") and (doc["prior_end"], profile)
         except OSError:
             pass
         return closing_answer(ready, ask)
@@ -317,7 +361,8 @@ class Door:
         if kind == "wait":
             self.wait(value)
         else:
-            self.say(*{"wrong": (NO_MATCH, "bad"), "owner": (OWNER_ONLY, "bad"), "busy": (BUSY, "wait")}.get(
+            self.say(*{"wrong": (NO_MATCH, "bad"), "owner": (OWNER_ONLY, "bad"), "busy": (BUSY, "wait"),
+                        "again": (AGAIN, "wait")}.get(
                 kind, (STARTING, "wait")))
         if kind == "starting":
             self.ask_at = 0.0        # ask for the names until the hub is there, and then take the message away
@@ -352,6 +397,27 @@ def battery(folder=POWER):
         if level.isdigit() and int(level) <= 100:
             return f"Battery {level}%" + (", charging" if _word(f"{d}/status") == "Charging" else "")
     return ""
+
+
+def lock_asked():
+    """The word of the last lock that was asked for."""
+    return _word(os.path.join(os.environ.get("XDG_RUNTIME_DIR", ""), LOCK_ASKED))
+
+
+def hold_asked():
+    """Hold the file of that word, so that no lock is asked for while the screen opens: what to close when it stays shut,
+    or None when one is being asked for now. Without the file there is nothing to hold (-1)."""
+    path = os.path.join(os.environ.get("XDG_RUNTIME_DIR", ""), LOCK_ASKED)
+    try:
+        held = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return -1
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(held)
+        return None
+    return held
 
 
 def main_monitor(places):
@@ -576,10 +642,17 @@ def run(ready):
                 return
             self.password.set_text("")
             self.show_message()
+            state["asked"] = lock_asked()
             confirmed = getattr(self, "confirmed_person", None)
             work = (lambda: sign_in(password, *who)) if channel is None else (
-                lambda: desktop_sign_in(password, *who, channel, confirmed))
+                lambda: desktop_sign_in(password, *who, channel, confirmed, lambda: GLib.idle_add(self.accepted)))
             off_the_ui(work, or_answer(self.answered))
+
+        def accepted(self):
+            """The password was right. The screen stays shut until the page behind it is ready."""
+            if self.door.checking:
+                self.door.say(OPENING)
+                self.show_message()
 
         def answered(self, answer):
             kind, value = answer
@@ -600,6 +673,7 @@ def run(ready):
             elif self.door.answered(answer):
                 state["prior_end"] = value
                 unlock()
+                self.door.say(AGAIN, "wait")      # it did not open: a new lock, or the desktop is closing
             self.show_message()
             self.focus(self.password)
 
@@ -674,17 +748,19 @@ def run(ready):
 
     def unlock(*_):
         if state["locked"]:
-            if channel is not None:
+            asked, held = state.pop("asked", None), hold_asked()
+            if held is None:
+                return True
+            shut = asked not in (None, lock_asked())      # a lock from after the password
+            if channel is not None and not shut:
                 directory = Path(os.environ["ONEMIND_SCREEN_READY"]).parent
-                if closing_locally(directory):
-                    return True
-                prior_end = state.get("prior_end")
-                if prior_end:
-                    try:
-                        if (directory / "desktop-end-complete").read_text(encoding="ascii") != prior_end:
-                            return True
-                    except (OSError, ValueError):
-                        return True
+                shut = closing_locally(directory) or bool(
+                    state.get("prior_end") and not former_closed(directory, *state["prior_end"]))
+            if shut:
+                if held >= 0:
+                    os.close(held)
+                return True
+            process_name(OPENING_NAME)
             # Should the compositor not answer, this program ends as "it died" and the keeper locks again.
             late = threading.Timer(UNLOCK_WAIT, os._exit, (BROKEN,))
             late.daemon = True

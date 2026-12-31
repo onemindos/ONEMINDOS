@@ -459,6 +459,123 @@ describe('the real page while the hub says the screen is locked', () => {
     expect(screen.getByLabelText('Name')).toBeVisible();
     expect(hub.session).toBeNull();
   });
+
+  /** Time in small steps: an effect of the page runs at the end of each one, and its own wait begins only then. */
+  const steps = async (ms: number) => { for (let done = 0; done < ms; done += 100) await settle(100); };
+  /** The address the box's own window opens with; the window keeps its mark when the page changes the address. */
+  const boxWindow = (address = '/?kiosk=1&desktop=1') => {
+    window.history.replaceState(null, '', address);
+    onTestFinished(() => window.history.replaceState(null, '', '/'));
+  };
+  it('tells the box\'s lock that it can be seen: when the desktop is there, and within about a second of each unlock', async () => {
+    const told = () => hub.of('/v1/auth/screen/handoff/shown');
+    boxWindow();
+    hub.desktop = true;
+    hub.signIn();
+    writeLastUse(Date.now());
+    let answer!: () => void;
+    hub.hold = { path: '/v1/onboarding/state', until: new Promise<void>((resolve) => { answer = resolve; }) };
+    app();
+    await settle(2_000);
+    expect(screen.getByText('Checking first-run setup\u2026')).toBeVisible(); // signed in, and nothing to work with yet
+    expect(told()).toEqual([]);
+    hub.hold = null;
+    await act(async () => answer());
+    await settle(1_000);
+    expect(document.querySelector('.dash-root')).toBeVisible();
+    expect(told()).toMatchObject([{ method: 'POST', csrf: hub.session!.csrf }]);
+    window.history.replaceState(null, '', '/'); // the address is clean by now; the window's own mark is what counts
+    hub.screenLocked = true;
+    await steps(60_000);
+    expect(again()).toBeVisible();
+    expect(told()).toHaveLength(1); // a page that waits says nothing
+    hub.screenLocked = false;
+    await steps(1_400);
+    expect(again()).toBeNull();
+    expect(told()).toHaveLength(2);
+    await settle(60_000);
+    expect(told()).toHaveLength(2);
+  });
+
+  it('on the desktop of the box it does not draw that it is locked while the lock covers it, and does when no lock came', async () => {
+    window.history.replaceState(null, '', '/?kiosk=1&desktop=1');
+    onTestFinished(() => window.history.replaceState(null, '', '/'));
+    hub.desktop = true;
+    hub.signIn();
+    writeLastUse(Date.now());
+    app();
+    await steps(1_000);
+    const frames = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 0); // covered: no frame is ever shown
+    act(heardScreenLocked);
+    hub.screenLocked = true;
+    await steps(30_000);
+    expect(document.body.dataset.waiting).toBe('screen_locked');
+    expect(document.querySelector('.dash-root')).not.toBeVisible();
+    expect(again()).toBeNull();
+    hub.screenLocked = false;
+    await steps(1_200);
+    expect(document.querySelector('.dash-root')).toBeVisible();
+    frames.mockRestore();
+    act(heardScreenLocked);
+    hub.screenLocked = true;
+    await steps(5_500);
+    expect(again()).toBeNull();
+    await steps(1_000);
+    expect(again()).toBeVisible(); // nothing covers it: the person gets a way on
+  });
+
+  it('asks again when the hub does not answer, and a page that nobody is signed in to says nothing', async () => {
+    const told = () => hub.of('/v1/auth/screen/handoff/shown');
+    boxWindow();
+    const view = app();
+    await settle(5_000);
+    expect(told()).toEqual([]);
+    view.unmount();
+    hub.desktop = true;
+    hub.signIn();
+    writeLastUse(Date.now());
+    const answers = vi.mocked(fetch).getMockImplementation()!;
+    let left = 2;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input).endsWith('/handoff/shown') && left-- > 0) { await answers(input, init); throw new TypeError('Failed to fetch'); }
+      return answers(input, init);
+    });
+    app();
+    await steps(3_000);
+    expect(told()).toHaveLength(3);
+  });
+
+  it('says so too when it asks for the code from the phone', async () => {
+    boxWindow('/?screen-factor=1&kiosk=1');
+    app();
+    await steps(1_000);
+    expect(hub.of('/v1/auth/screen/handoff/shown')).toHaveLength(1);
+  });
+
+  it.each([
+    ['an ordinary page on the box\'s own address', 'http://localhost:3000/', false],
+    ['a page on another address, also with the mark of the box\'s own window,', 'https://onemind.local/', true],
+  ])('%s says nothing, also after it heard that the screen is locked', async (_, url, marked) => {
+    const { jsdom } = globalThis as unknown as { jsdom: { reconfigure(to: { url: string }): void } };
+    const home = window.location.href;
+    jsdom.reconfigure({ url });
+    onTestFinished(() => { window.sessionStorage.clear(); jsdom.reconfigure({ url: home }); });
+    if (marked) window.sessionStorage.setItem('onemind.kiosk', '1');
+    hub.desktop = true;
+    hub.signIn();
+    writeLastUse(Date.now());
+    app();
+    await steps(2_000);
+    expect(document.querySelector('.dash-root')).toBeVisible();
+    act(heardScreenLocked);
+    hub.screenLocked = true;
+    await settle(60_000);
+    expect(document.body.dataset.waiting).toBe('screen_locked');
+    hub.screenLocked = false;
+    await steps(3_000);
+    expect(document.querySelector('.dash-root')).toBeVisible();
+    expect(hub.of('/v1/auth/screen/handoff/shown')).toEqual([]);
+  });
 });
 function Waits() { const { waiting } = useSession(); return waiting ? <p>over the work: {waiting}</p> : null; }
 function Reader() { const { api } = useSignedIn(); usePoll(() => api.me(), 5_000); return null; }

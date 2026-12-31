@@ -154,7 +154,8 @@ function buildBrowser(api: OneMindApi, me: Me, mock: boolean): Session {
     ...abilitiesFromMe(me), scoped: true, setupPending: api.setupStatus ? !!me.setup_pending : false, mock };
 }
 
-const SCREEN_CHECK_MS = 3_000;
+// The box's own lock waits for this page after the password, so there the page asks more often.
+const screenCheckMs = () => (onBoxScreen() ? 1_000 : 3_000);
 const LONGEST_WAIT_MS = 10_000;
 
 /** What the page shows first, before any answer: a token sign-in of this tab, else what this browser remembers. */
@@ -357,7 +358,7 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
         if (err.reason === 'screen_locked') {
           setWaiting('screen_locked');
           unlocked = true;
-          wait = SCREEN_CHECK_MS;
+          wait = screenCheckMs();
         } else if (err.status === 0 || err.status === 429 || err.status >= 500) setWaiting('unreachable');
         else return show(null); // nobody is signed in here
       }
@@ -431,7 +432,7 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
         api.me().then((me) => {
           if (sessionRef.current !== s || epoch !== authEpoch.current) return;
           if (cookie !== csrfToken()) {
-            screenWait.current = window.setTimeout(look, SCREEN_CHECK_MS);
+            screenWait.current = window.setTimeout(look, screenCheckMs());
             return;
           }
           screenWait.current = undefined;
@@ -442,10 +443,10 @@ export function SessionProvider({ deps, children }: { deps: SessionDeps; childre
           if (sessionRef.current !== s || epoch !== authEpoch.current) return;
           const err = e instanceof ApiError ? e : undefined;
           if (err?.status === 401 && !err.reason) close({ state: 'out', at: Date.now(), told: true });
-          else screenWait.current = window.setTimeout(look, SCREEN_CHECK_MS);
+          else screenWait.current = window.setTimeout(look, screenCheckMs());
         });
       };
-      screenWait.current = window.setTimeout(look, SCREEN_CHECK_MS);
+      screenWait.current = window.setTimeout(look, screenCheckMs());
     });
     const dropAnswers = () => { ++authEpoch.current; };
     return () => {

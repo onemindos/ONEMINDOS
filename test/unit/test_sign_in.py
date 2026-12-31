@@ -316,12 +316,14 @@ class ThePassword(WithHub):
         self.assertTrue(all(isinstance(node.ctx, ast.Load) for node in environment))
         calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)]
         self.assertCountEqual([ast.unparse(node) for node in calls if ast.unparse(node.func.value) == "os.environ"],
-                              ["os.environ.get('ONEMIND_HANDOFF_FD')", "os.environ.pop('TZ', None)"])
-        # Read-only battery and native markers. Output stays limited to readiness and exception type.
-        self.assertEqual(re.findall(r"\bopen\(([^)]*)\)", code), ["path"])
+                              ["os.environ.get('ONEMIND_HANDOFF_FD')", "os.environ.pop('TZ', None)",
+                               *["os.environ.get('XDG_RUNTIME_DIR', '')"] * 2])
+        # Read-only battery, native markers, and the word of the last lock that was asked for, which it holds and never writes. Output stays limited to readiness and exception type.
+        self.assertEqual(re.findall(r"\bopen\(([^)]*)\)", code), ["path", "path, os.O_RDONLY | os.O_NOFOLLOW"])
         self.assertCountEqual([ast.unparse(node.func.value) for node in calls if node.func.attr == "read_text"],
                               ["ready", "ready.with_name('desktop-restart-exhausted')",
-                               "ready.with_name('desktop-end-complete')", "directory / 'desktop-end-complete'"])
+                               "ready.with_name('desktop-end-complete')", "directory / name"])
+        self.assertIn('for name, word in (("desktop-end-complete", end), ("dashboard-profile-tag", profile)):', code)
         self.assertEqual(re.findall(r"\bwrite\((.*)\)", code), ['f"sign-in screen: {type(exc).__name__}\\n"', 'ready, b"\\n"'])
         packets = [node for node in calls if node.func.attr == "sendall"]
         self.assertEqual(len(packets), 1)
@@ -335,7 +337,7 @@ class ThePassword(WithHub):
         submit = inspect.getsource(si.run).split("def submit(self):")[1].split("def answered(")[0]
         cleared = submit.index('self.password.set_text("")')
         sent = submit.index("off_the_ui(work,")
-        for attempt in ("lambda: sign_in(password, *who)", "lambda: desktop_sign_in(password, *who, channel, confirmed)"):
+        for attempt in ("lambda: sign_in(password, *who)", "lambda: desktop_sign_in(password, *who, channel, confirmed, "):
             self.assertLess(cleared, submit.index(attempt))
             self.assertLess(submit.index(attempt), sent)
 

@@ -110,6 +110,37 @@ export async function requestNativeScreenLock() {
   return response.status === 204;
 }
 
+const SHOWN_WAIT_MS = 300;
+const SHOWN_TRIES = 5;
+
+/** The box's own lock stays in front of this page until the page says that it can be seen: the person's OneMind, their
+ *  setup, or the question for the code from their phone. The gateway counts it only for the password that was just
+ *  accepted there, and gives nothing for it. A window behind the lock may get no frames, so a short wait counts as drawn.
+ *  Only a window of the box's own screen says it. Its launcher and the way in from the lock mark each one (?kiosk=1, kept
+ *  for the window when the address changes); any other page on this address sends nothing. */
+export function useTellLockShown(shown: boolean) {
+  useEffect(() => {
+    if (!shown || !localScreenHost() || !inKiosk()) return;
+    let timer = 0;
+    let frame = 0;
+    let live = true;
+    let tries = 0;
+    const tell = async () => {
+      window.clearTimeout(timer);
+      window.cancelAnimationFrame(frame);
+      const status = await gatewayFetch('/v1/auth/screen/handoff/shown', { method: 'POST' }).then((r) => r.status, () => 0);
+      if (live && (status === 0 || status >= 500) && ++tries < SHOWN_TRIES) timer = window.setTimeout(() => void tell(), SHOWN_WAIT_MS);
+    };
+    timer = window.setTimeout(() => void tell(), SHOWN_WAIT_MS);
+    frame = window.requestAnimationFrame(() => { frame = window.requestAnimationFrame(() => void tell()); });
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+      window.cancelAnimationFrame(frame);
+    };
+  }, [shown]);
+}
+
 let coverUntil = 0;
 const coverListeners = new Set<() => void>();
 function publishCover(until: number) {
@@ -122,6 +153,29 @@ function subscribeCover(listener: () => void) {
 }
 export function useNativeScreenCover() {
   return useSyncExternalStore(subscribeCover, () => performance.now() < coverUntil);
+}
+
+const LOCK_COMES_MS = 6_000;
+const SEEN_FRAMES = 10;
+/** True while the box's own lock covers this desktop, and from the moment the desktop hears that it is locked: the lock is
+ *  just coming. What a window draws last before it is covered is what a person sees first after the unlock, so it must not
+ *  be the word that it is locked. It ends when no lock came: some seconds, and then a few frames that were really shown,
+ *  because the compositor gives a window behind the lock none. */
+export function useBehindNativeLock(heardLocked: boolean) {
+  const cover = useNativeScreenCover();
+  const [over, setOver] = useState(false);
+  const comes = heardLocked && desktopHint();
+  useEffect(() => {
+    if (!comes) return;
+    let frame = 0;
+    const count = (left: number) => {
+      if (left) frame = window.requestAnimationFrame(() => count(left - 1));
+      else setOver(true);
+    };
+    const timer = window.setTimeout(() => count(SEEN_FRAMES), LOCK_COMES_MS);
+    return () => { window.clearTimeout(timer); window.cancelAnimationFrame(frame); setOver(false); };
+  }, [comes]);
+  return cover || (comes && !over);
 }
 
 // The gateway answers the idle question only for the session that the box's own sign-in screen opened and still watches,

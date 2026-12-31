@@ -372,6 +372,7 @@ HUMAN_ONLY: dict[str, str] = {
     "POST /v1/auth/screen/handoff/redeem": CREDENTIAL,
     "POST /v1/auth/screen/handoff/factor": CREDENTIAL,
     "GET /v1/auth/screen/handoff/state": CREDENTIAL,
+    "POST /v1/auth/screen/handoff/shown": CREDENTIAL,
     "POST /v1/auth/screen/handoff/restart": CREDENTIAL,
     "POST /v1/auth/screen/handoff/idle": CREDENTIAL,
     "POST /v1/auth/screen/handoff/idle-active": CREDENTIAL,

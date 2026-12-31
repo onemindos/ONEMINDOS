@@ -103,7 +103,7 @@ its session. If no lock is up SEAT_SHUT seconds after the seat ended, the sessio
 UNVERIFIED on hardware: only the programs' behaviour on headless labwc is measured (research/DEBIAN-PACKAGES.md); cage's
 support for output power management, a real backlight and kanshi matching a real monitor are checked on the Dell.
 """
-import glob, http.client, json, os, re, select, signal, socket, socketserver, stat, subprocess, sys, syslog, threading, time
+import fcntl, glob, http.client, json, os, re, select, signal, socket, socketserver, stat, subprocess, sys, syslog, threading, time
 import urllib.error, urllib.request
 from datetime import datetime
 from pathlib import Path
@@ -156,6 +156,9 @@ UNLOCKED = 10                     # the sign-in screen's one exit code that mean
 LOCK_HELD = 2                     # swaylock's exit code when another program holds the lock
 KEEPER = [sys.executable, "-I", os.path.abspath(__file__), "lock-keeper"]
 LOCK_NOTE = "onemind-lock.json"   # in the session's XDG_RUNTIME_DIR, 0600: the window and its keeper, [pid, start time]
+LOCK_ASKED = "onemind-lock-asked"  # there too: a new word for every lock that is asked for (note_asked)
+ASKED_WAIT = 5.0                  # note_asked waits this long at most for that file: the sign-in screen gives it up in 3 s
+ASKED_HELD = "ONEMIND_LOCK_ASKED_HELD"   # from a lock command that waited in vain to its keeper: do not wait again
 WINDOW_WAIT = 50.0                # how long swaylock may take to lock the screen (its caller waits 60 s)
 SIGN_IN_WAIT = 20.0               # the sign-in screen's part of that; swaylock has the rest when it is needed
 RELOCKS, RELOCK_PAUSE, STEADY = 3, 2.0, 60.0   # new windows in a row; before each; a window this old starts a new row
@@ -461,10 +464,10 @@ def post(path, body, opener=ask_loopback, timeout=10):
         return 0, {}
 
 
-def desktop_seat(opener=ask_loopback):
+def desktop_seat(opener=ask_loopback, question=""):
     """Read the real seat once per native desktop loop, with a bounded wait."""
     try:
-        with opener(GATEWAY + "/v1/auth/screen/handoff/state", timeout=1.5) as response:
+        with opener(GATEWAY + "/v1/auth/screen/handoff/state" + question, timeout=1.5) as response:
             seat = json.loads(response.read(8192))
     except (OSError, ValueError, http.client.HTTPException):
         return None
@@ -543,6 +546,35 @@ def note_lock(pid, env, proc="/proc"):
         os.replace(path + ".new", path)
     except (OSError, KeyError) as exc:
         log(f"the lock's window was not written down ({exc}); only a password opens it")
+
+
+def note_asked(env, word=lambda: os.urandom(16).hex(), wait=ASKED_WAIT):
+    """A lock is asked for now. While the sign-in screen waits for the page behind it, its password is already accepted;
+    this new word tells it that the password is from before this lock, and the screen stays shut. Both sides hold the
+    file's lock: this waits until a sign-in screen that is opening has gone, and then its name is not taken for a lock.
+    It waits `wait` seconds at most, a lock command and its keeper together: whoever holds the file, the new word is
+    written and the screen locks."""
+    waited = env.pop(ASKED_HELD, None)
+    try:
+        fd = os.open(os.path.join(env["XDG_RUNTIME_DIR"], LOCK_ASKED), os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w") as f:
+            end = time.monotonic() + (0 if waited else wait)
+            while True:
+                try:
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= end:
+                        if not waited:
+                            log(f"another program held {LOCK_ASKED} for {wait:g} s; the screen locks all the same")
+                            env[ASKED_HELD] = "1"
+                        break
+                time.sleep(0.02)
+            f.write(word())    # over the old word, which is as long: whoever reads without the file's lock never sees it empty
+            f.flush()
+            f.truncate()
+    except (OSError, KeyError) as exc:
+        log(f"the new lock was not written down ({exc})")
 
 
 def read_note(env):
@@ -710,11 +742,12 @@ def cleanup_desktop_switch(env):
         return False
 
 
-def receive_handoff(channel, env):
+def receive_handoff(channel, env, launch=None):
+    """Take each accepted password's page from the sign-in screen until that program ends. True when the last one was taken."""
     sys.path.insert(0, "/usr/lib/onemind")
     from onemind_screen_handoff import CODE, NONCE, end_is_clear, prepare_switch
 
-    accepted = None
+    accepted = helper = None
     with channel:
         while packet := channel.recv(2048):
             try:
@@ -732,28 +765,44 @@ def receive_handoff(channel, env):
                 ready = False
             accepted = (code, deadline, profile, prior_end) if ready else None
             channel.sendall(b"ok" if ready else b"refused")
-    return accepted
+            if accepted:
+                helper = (launch or launch_handoff)(env, accepted, helper)
+    return accepted is not None
 
 
-def launch_handoff(env, accepted):
-    if accepted is None:
-        return
+def launch_handoff(env, accepted, before=None, spawn=subprocess.Popen):
+    """Open the person's page while the lock still covers it: the sign-in screen opens when that page is ready. `before` is
+    the helper of an earlier password at the same lock; it gives way, because only one can hand a page over."""
+    if before is not None and before.poll() is None:
+        before.terminate()
+        try:
+            before.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            before.kill()
+            before.wait()
     code, deadline, profile, prior_end = accepted
-    from onemind_screen_handoff import end_is_clear
-
-    if not end_is_clear(env["ONEMIND_SCREEN_READY"], prior_end):
-        return
     try:
-        helper = subprocess.Popen(["/usr/lib/onemind/onemind-desktop", "handoff"], env=env,
-                                  stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                  start_new_session=True)
+        helper = spawn(["/usr/lib/onemind/onemind-desktop", "handoff"], env=env,
+                       stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       start_new_session=True)
         with helper.stdin:
             helper.stdin.write(f"{code} {deadline} {profile} {prior_end or '-'}\n".encode("ascii"))
-        subprocess.Popen(["/usr/lib/onemind/onemind-desktop", "dashboard"], env=env,
-                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         start_new_session=True)
+        return helper
     except OSError:
-        pass   # the dashboard still accepts ordinary sign-in
+        return None   # the dashboard still accepts ordinary sign-in, after the sign-in screen's time limit
+
+
+def front_dashboard(env, spawn=subprocess.Popen):
+    """The screen is open: OneMind's window comes to the front, or opens when somebody had closed it."""
+    from onemind_screen_handoff import end_is_clear
+
+    if not end_is_clear(env["ONEMIND_SCREEN_READY"]):
+        return
+    try:
+        spawn(["/usr/lib/onemind/onemind-desktop", "dashboard"], env=env, stdin=subprocess.DEVNULL,
+              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        pass
 
 
 def start_fallback(env, start=start_window):
@@ -794,7 +843,7 @@ def lock_keeper(env, say, start=start_window, note=note_lock, there=compositor_t
                     locked_once = True
                     say()
             channel = getattr(child, "onemind_handoff", None)
-            accepted = None
+            accepted = False
             if channel is not None:
                 try:
                     accepted = receive_handoff(channel, env)
@@ -803,7 +852,7 @@ def lock_keeper(env, say, start=start_window, note=note_lock, there=compositor_t
             code = child.wait()
             if locked and code == (UNLOCKED if ours else 0):
                 if accepted:
-                    launch_handoff(env, accepted)
+                    front_dashboard(env)
                 return 0                        # the window unlocked the screen: a password, or boot-open's signal
             if not locked and code == LOCK_HELD and not ours:   # swaylock: another program has locked the screen
                 if not locked_once:
@@ -835,6 +884,8 @@ def lock_keeper(env, say, start=start_window, note=note_lock, there=compositor_t
 def keep_locked(env, end=end_session, there=compositor_there):
     """What `lock-keeper` runs. The desktop gets the sign-in screen first (WO-72), the kiosk only what it had. A lock that
     was asked for and cannot be shown ends the session, whoever asked: the desktop is never left open for it."""
+    note_asked(env)
+    env.pop(ASKED_HELD, None)      # for this keeper only, not for what it starts
     options = {} if is_kiosk(env) else {"start": start_fallback, "sign_in": start_sign_in}
     code = lock_keeper(env, say_locked, **options)
     if code not in (0, LOCK_HELD) and there(env):
@@ -874,11 +925,24 @@ def hub_word(status, body):
     return word if isinstance(word, bool) else None
 
 
-def hub_says(post, sleep, running, first=CATCH_UP_FIRST, cap=CATCH_UP_MAX, final=(200,), tries=None, windows=()):
+def boot_seconds():
+    return time.clock_gettime(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC))
+
+
+def password_since(began, seat=None):
+    """True when the gateway accepted a password for this screen after `began`, and its sign-in screen is about to open."""
+    opening = ((seat() if seat else desktop_seat(question="?opening=1")) or {}).get("opening")
+    seconds = opening.get("seconds") if isinstance(opening, dict) else None
+    return type(seconds) in (int, float) and seconds < boot_seconds() - began
+
+
+def hub_says(post, sleep, running, first=CATCH_UP_FIRST, cap=CATCH_UP_MAX, final=(200,), tries=None, windows=(),
+             opening=password_since):
     """Ask the gateway to lock the screen's sessions until it answers with a status in `final`, doubling the pause up to
     cap. It ends too once no lock of ours runs any more: it was unlocked, which took the gateway, and a late question
-    would lock the sessions again. (status, hub_word, the lock's windows that were known to be up when it was asked)."""
-    pause, asked = first, 0
+    would lock the sessions again; the same when a password was accepted since and the lock waits for the page behind it
+    (`opening`). (status, hub_word, the lock's windows that were known to be up when it was asked)."""
+    pause, asked, began = first, 0, boot_seconds()
     while True:
         status, body = post("/v1/auth/screen/lock", {})
         asked += 1
@@ -887,7 +951,7 @@ def hub_says(post, sleep, running, first=CATCH_UP_FIRST, cap=CATCH_UP_MAX, final
         sleep(pause)
         pause = min(pause * 2, cap)
         windows = running()
-        if not windows:
+        if not windows or opening(began):
             return status, None, windows
 
 
@@ -927,6 +991,7 @@ def lock(env, run=start_lock, running=lambda: own_swaylocks(), is_configured=Non
             print("display: the box has no role yet: its setup runs on this screen, so it does not lock", file=sys.stderr)
             return 0
         print("display: no role file, but the gateway says someone has a password: the screen locks", file=sys.stderr)
+        note_asked(env)
         if running():
             return 0
         try:
@@ -935,6 +1000,7 @@ def lock(env, run=start_lock, running=lambda: own_swaylocks(), is_configured=Non
             print(f"display: swaylock did not start: {exc}", file=sys.stderr)
             return 1
     code, ours = 0, False
+    note_asked(env)
     if not running():
         try:
             code = run(SWAYLOCK, env=env, check=False, timeout=60).returncode

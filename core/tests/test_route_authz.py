@@ -62,6 +62,7 @@ PUBLIC = {
     ("POST", "/v1/auth/screen/handoff/idle-active"),    # native compositor only
     ("GET", "/v1/auth/screen/handoff/fallback-lock"),   # no data outside the verified local page
     ("POST", "/v1/auth/screen/handoff/fallback-lock"),  # unauthenticated same-origin box screen only
+    ("POST", "/v1/auth/screen/handoff/shown"),    # same-origin box screen only, for the password just accepted; gives nothing
     ("POST", "/v1/auth/screen/handoff/restart"),  # WO-84: exact native transition only
     ("GET", "/v1/auth/screen/handoff/state"),   # WO-73: native screen peer only
     ("POST", "/v1/auth/screen/handoff/cleanup"), # WO-73: native keeper confirms former work was shut
