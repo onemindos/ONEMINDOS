@@ -56,6 +56,7 @@ class Channel(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.build("release", [path])
         row["channel"] = "dev"
+        row["source_sha"] = "a" * 40
         row["files"] = {"bundle": row["files"]["bundle"]}
         with open(path, "w") as f:
             json.dump(row, f)
@@ -65,9 +66,36 @@ class Channel(unittest.TestCase):
         repo = os.path.join(self.d, "lab")
         checked, problems = tr.verify(repo, self.root, dev_only=True)
         self.assertEqual((len(checked), problems), (1, []))
+        target = tr.Metadata.from_file(os.path.join(repo, "targets.json")).signed.targets[checked[0]]
+        self.assertEqual(target.custom["source_sha"], row["source_sha"])
+        self.assertEqual(tr.last_dev_source(repo, self.root), row["source_sha"])
         self.assertTrue(any("different trust channel" in err for err in tr.verify(repo, self.root)[1]))
         with self.assertRaises(SystemExit):
             self.build("release", [release(self.rel, "vm", "0.1.1")], prev="lab")
+
+    def test_dev_source_checks_the_newest_signed_bundle_and_refuses_missing_provenance(self):
+        def dev_release(version, source=None):
+            path = release(self.rel, "x86_64-efi", version)
+            with open(path) as f:
+                row = json.load(f)
+            row.update(channel="dev", compatible=tr.DEV_COMPAT, security=False, files={"bundle": row["files"]["bundle"]})
+            if source is not None:
+                row["source_sha"] = source
+            with open(path, "w") as f:
+                json.dump(row, f)
+            return path
+
+        with self.assertRaisesRegex(SystemExit, "full lowercase SHA"):
+            self.build("invalid", [dev_release("0.1.8-dev", "abc")], dev_only=True)
+        self.build("legacy", [dev_release("0.1.8-dev")], dev_only=True)
+        with self.assertRaisesRegex(SystemExit, "no valid source SHA"):
+            tr.last_dev_source(os.path.join(self.d, "legacy"), self.root)
+        self.build("first", [dev_release("0.1.9-dev", "a" * 40)], prev="legacy", dev_only=True)
+        self.build("next", [dev_release("0.1.10-dev", "b" * 40)], prev="first", dev_only=True)
+        self.assertEqual(tr.last_dev_source(os.path.join(self.d, "next"), self.root), "b" * 40)
+        self.forge("next", "targets.json", lambda t: None)
+        with self.assertRaisesRegex(SystemExit, "does not verify"):
+            tr.last_dev_source(os.path.join(self.d, "next"), self.root)
 
     def test_dry_run_release_needs_allow_flag(self):
         rel = release(self.rel, "vm", "0.1.1", dry_run=True)
