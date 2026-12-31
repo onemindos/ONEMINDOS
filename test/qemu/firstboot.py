@@ -3136,6 +3136,9 @@ live_owner() {
 }
 wait_for live_owner 30
 if live_owner; then ok LIVE yes; else ok LIVE no; fi
+# The seat is live from the accepted password on; the lock stays up until the page behind it is ready (10 s at most), and
+# nothing opens behind it. F81's window is opened after that, as a person would; b still asks for a screen with no lock.
+none_left 20
 """
 
 F81_OPEN = SCREEN_ENV + r"""
