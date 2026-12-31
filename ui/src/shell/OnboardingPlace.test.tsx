@@ -138,11 +138,39 @@ it('finds a typed town on the box, offline, places the map at its centre, and le
 it('says so plainly when the box knows no such town or has no place list', async () => {
   const user = userEvent.setup();
   const lookup = vi.fn().mockResolvedValueOnce({ state: 'ready', places: [] }).mockResolvedValueOnce({ state: 'not_installed', places: [] });
-  connected({ initialStep: 'address', onLookupPlace: lookup });
+  const save = connected({ initialStep: 'address', onLookupPlace: lookup });
   await user.type(screen.getByLabelText('Your address'), 'Atlantis');
   await user.click(screen.getByRole('button', { name: /Find it on this box/ }));
   expect(await screen.findByText(/No town or city by that name on this box/)).toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: /Find it on this box/ }));
   expect(await screen.findByText(/no place list installed/)).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /Save my place/ })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'Skip' }));
+  expect(await screen.findByRole('heading', { level: 2, name: 'Become the owner' })).toBeInTheDocument();
+  expect(save).not.toHaveBeenCalled();
+});
+
+it.each(['region error', 'no matches'])('offers a town search after an address lookup returns %s', async (failure) => {
+  const user = userEvent.setup();
+  const lookup = vi.fn();
+  if (failure === 'region error') lookup.mockRejectedValueOnce(new Error('Region not downloaded'));
+  else lookup.mockResolvedValueOnce({ state: 'ready', places: [] });
+  lookup.mockResolvedValueOnce({
+    state: 'ready', places: [{ name: 'Perth', admin1: 'Western Australia', country: 'AU', lat: -31.95224, lon: 115.8614, label: 'Perth, Western Australia, AU' }],
+  });
+  const save = connected({ initialStep: 'address', onLookupPlace: lookup });
+  const address = '12 Example Street, WA 6000';
+  await user.type(screen.getByLabelText('Your address'), address);
+  await user.click(screen.getByRole('button', { name: /Find it on this box/ }));
+  await user.type(await screen.findByLabelText('Town or city'), 'Perth, WA, AU');
+  await user.click(screen.getByRole('button', { name: 'Find town or city' }));
+  expect(lookup.mock.calls).toEqual([[address], ['Perth, WA, AU']]);
+  expect(screen.getByLabelText('Your address')).toHaveValue(address);
+  expect(screen.getByLabelText('Coordinates')).toHaveValue('');
+  await user.click(await screen.findByRole('button', { name: 'Perth, Western Australia, AU' }));
+  await user.click(screen.getByRole('button', { name: /Save my place/ }));
+  expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    address, location: { lat: -31.95224, lon: 115.8614, source: 'place', label: 'Perth, Western Australia, AU' },
+  }));
+  expect(network).not.toHaveBeenCalled();
 });
