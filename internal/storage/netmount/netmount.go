@@ -236,6 +236,14 @@ func tail(s string, n int) string {
 func classify(out string) error {
 	o := strings.ToLower(out)
 	switch {
+	// What stopped on this box comes first: the NAS was never asked, so it is never blamed.
+	case strings.Contains(o, "address family not supported") || strings.Contains(o, "only root can") || strings.Contains(o, "must be superuser"):
+		return refuse("box_blocked", "The hub's own settings stopped the mount; the NAS was not asked.")
+	case strings.Contains(o, "could not resolve") || strings.Contains(o, "failed to resolve") || strings.Contains(o, "resolve address") ||
+		strings.Contains(o, "name resolution") || strings.Contains(o, "name or service not known"):
+		return refuse("name_not_found", "The hub could not look up the NAS's name.")
+	case strings.Contains(o, "unknown filesystem type") || strings.Contains(o, "no such device"):
+		return refuse("client_missing", "The hub's kernel has no client for this protocol.")
 	case strings.Contains(o, "permission denied") || strings.Contains(o, "logon failure") || strings.Contains(o, "access denied") || strings.Contains(o, "error(13)"):
 		return refuse("auth_failed", "The NAS refused the user name or password.")
 	case strings.Contains(o, "no such file") || strings.Contains(o, "error(2)") || strings.Contains(o, "bad network name"):
@@ -244,8 +252,7 @@ func classify(out string) error {
 		return refuse("protocol_refused", "The NAS does not offer SMB 3 or NFS 4; older versions are refused.")
 	case strings.Contains(o, "host is down") || strings.Contains(o, "no route") || strings.Contains(o, "refused") ||
 		strings.Contains(o, "timed out") || strings.Contains(o, "unreachable") || strings.Contains(o, "error(112)") ||
-		strings.Contains(o, "could not connect") || strings.Contains(o, "error(111)") ||
-		strings.Contains(o, "could not resolve") || strings.Contains(o, "resolve address"):
+		strings.Contains(o, "could not connect") || strings.Contains(o, "error(111)"):
 		return refuse("unreachable", "The NAS cannot be reached from the hub.")
 	}
 	return refuse("mount_failed", "The NAS share could not be mounted; see the hub's journal.")

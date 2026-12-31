@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // The approval loop (contract §12.4): plan in plain words, passkey step-up bound to the plan hash,
 // and the sealed install-secrets form. A stub gateway records exactly what the page sends.
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -76,6 +76,85 @@ afterEach(() => {
 });
 
 describe('Approvals page', () => {
+  const storageType = 'storage.network.connect' as Action['type'];
+  const storageAction = { type: storageType, params: { target: 'fixture-tag' }, requested_by: { id: 'owner', kind: 'person', role: 'owner' } } as const;
+  const preview = { action_id: 'act-plan', plan_sha256: SHA, host: 'first.example.test', share: 'Photos', protocol: 'smb', access: 'ro' };
+  function deferredResponse() {
+    let finish!: (response: Response) => void;
+    const response = new Promise<Response>((resolve) => { finish = resolve; });
+    return { response, finish };
+  }
+  function storageFetch(reply: (path: string) => Response | Promise<Response>) {
+    vi.stubGlobal('fetch', withClassicDesktop(vi.fn(async (url: string) => {
+      const path = new URL(url).pathname;
+      return path.startsWith('/v1/storage/network/requests/') ? reply(path) : Response.json([]);
+    })));
+  }
+  const card = () => within(screen.getByRole('article'));
+  const canApprove = () => card().queryByRole('button', { name: /^Approve / });
+
+  it.each([404, 'wrong action', 'wrong plan'])('gates Storage approval during loading and %s, then recovers on an exact preview', async (failure) => {
+    const pending = deferredResponse();
+    let count = 0;
+    storageFetch(() => count++ === 0 ? pending.response : Response.json(preview));
+    try {
+      const { user, calls, options } = setup({ passkey: true, who: { action: storageAction } });
+      expect(await screen.findByText('Reading the exact NAS and share.', {}, T)).toBeVisible();
+      expect(canApprove()).toBeNull();
+      expect(card().getByRole('button', { name: /^Deny / })).toBeEnabled();
+      await act(async () => pending.finish(failure === 404 ? Response.json({ error: 'not_found' }, { status: 404 }) :
+        Response.json({ ...preview, ...(failure === 'wrong action' ? { action_id: 'another-action' } : { plan_sha256: 'sha256:another-plan' }) })));
+      expect(await screen.findByText(/cannot be shown|This request is not valid/, {}, T)).toBeVisible();
+      expect(canApprove()).toBeNull();
+      expect(card().getByRole('button', { name: /^Deny / })).toBeEnabled();
+      expect(options).toEqual([]);
+      expect(calls).toEqual([]);
+      await user.click(card().getByRole('button', { name: 'Retry exact preview' }));
+      expect(await screen.findByText(preview.host, {}, T)).toBeVisible();
+      await user.click(card().getByRole('button', { name: /^Approve / }));
+      await waitFor(() => expect(calls).toEqual([{ id: preview.action_id,
+        body: { plan_sha256: SHA, webauthn: { id: 'cred-1', type: 'public-key' } } }]), T);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('ignores a stale Storage preview and refuses dispatch if the displayed request changes during signing', async () => {
+    const first = deferredResponse(), next = deferredResponse();
+    const second = { ...preview, action_id: 'act-second', plan_sha256: 'sha256:second', host: 'second.example.test' };
+    let firstReads = 0;
+    storageFetch((path) => path.endsWith('/act-second') ? next.response : ++firstReads === 1 ? first.response : Response.json(preview));
+    try {
+      const { user, calls, options } = setup({ passkey: true, who: { action: storageAction }, additionalAction: {
+        ...storageAction, id: second.action_id, plan_sha256: second.plan_sha256, state: 'awaiting_approval',
+        idempotency_key: 'second', created_at: '2026-01-01', expires_at: future(), plan: null,
+      } });
+      await screen.findByText('Reading the exact NAS and share.', {}, T);
+      const rows = () => within(screen.getByRole('list', { name: 'Waiting requests' })).getAllByRole('button');
+      await user.click(rows()[1]!);
+      await act(async () => first.finish(Response.json(preview)));
+      expect(screen.queryByText(preview.host)).toBeNull();
+      expect(canApprove()).toBeNull();
+      await act(async () => next.finish(Response.json(second)));
+      expect(await screen.findByText(second.host, {}, T)).toBeVisible();
+      let finishSign!: (value: Record<string, unknown>) => void;
+      vi.mocked(getPasskey).mockImplementationOnce(() => new Promise((resolve) => { finishSign = resolve; }));
+      await user.click(card().getByRole('button', { name: /^Approve / }));
+      await waitFor(() => expect(getPasskey).toHaveBeenCalledOnce(), T);
+      await user.click(rows()[0]!);
+      expect(await screen.findByText(preview.host, {}, T)).toBeVisible();
+      await act(async () => finishSign({ id: 'cred-1', type: 'public-key' }));
+      expect(calls).toEqual([]);
+      expect(options).toEqual([second.action_id]);
+      expect(screen.queryByRole('alertdialog', { name: /passkey to approve/ })).toBeNull();
+      await user.click(card().getByRole('button', { name: /^Approve / }));
+      await waitFor(() => expect(calls).toEqual([{ id: preview.action_id,
+        body: { plan_sha256: SHA, webauthn: { id: 'cred-1', type: 'public-key' } } }]), T);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('shows a built-in record proposal before approval', async () => {
     const fetch = vi.fn(async () => new Response(JSON.stringify({
       change: 'create',

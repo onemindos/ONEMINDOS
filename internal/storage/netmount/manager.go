@@ -10,7 +10,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"os"
-	"path/filepath"
 	"time"
 )
 
@@ -106,16 +105,23 @@ func (m *Manager) List() []Status {
 // healthy is "mounted, the marker hidden, and readable".
 func (m *Manager) healthy(ctx context.Context, dir string) (string, string) {
 	ok, err := m.mounted(dir)
-	if err != nil || !ok {
+	if err != nil {
+		return "mount_state_unknown", "The hub could not read the mount table."
+	}
+	if !ok {
 		return "not_mounted", "The share is not mounted."
 	}
-	if _, err := os.Lstat(filepath.Join(dir, Marker)); err == nil {
+	switch err := m.probe(ctx, dir); {
+	case err == nil:
+		return "", ""
+	case errors.Is(err, errMarker):
 		return "not_mounted", "The mount point still shows its marker; the share is not mounted."
+	case errors.Is(err, errReadLimit):
+		return "box_busy", "The hub still waits for other shares and did not look at this one."
+	case errors.Is(err, os.ErrPermission):
+		return "read_refused", "The hub may not read this share."
 	}
-	if err := m.probe(ctx, dir); err != nil {
-		return "unreachable", "The NAS does not answer; Files shows this location as failing until it is back."
-	}
-	return "", ""
+	return "unreachable", "The NAS does not answer; Files shows this location as failing until it is back."
 }
 
 // Check reads one mount and reports its state. An id this service never
@@ -131,8 +137,12 @@ func (m *Manager) Check(ctx context.Context, id string) (Status, error) {
 	reason, msg := m.healthy(ctx, m.dir(id))
 	if prev == nil {
 		st := Status{ID: id, State: StateUnmounted, Since: m.now()}
-		if reason == "" {
+		switch reason {
+		case "":
 			st.State = StateMounted
+		case "not_mounted":
+		default: // something is mounted, from before this service started, and it does not read
+			st.State, st.Reason, st.Message = StateFailing, reason, msg
 		}
 		return st, nil
 	}
@@ -146,14 +156,25 @@ func (m *Manager) Check(ctx context.Context, id string) (Status, error) {
 	return m.update(id, st), nil
 }
 
-// Mount makes sure the share is mounted at <Base>/<id>: a read-only test
+func unverifiedServer() error {
+	return refuse("server_identity_unverified", "The hub cannot verify the named NAS server.")
+}
+
+// Mount refuses until the hub can verify the named server on the connection.
+func (*Manager) Mount(context.Context, string, Spec) (Status, error) {
+	return Status{}, unverifiedServer()
+}
+
+// mount makes sure the share is mounted at <Base>/<id>: a read-only test
 // mount that must be readable first, then the mount with the access asked
 // for. A healthy mount of exactly this spec (protocol, host, share, user,
 // access) is left alone. Anything else at <Base>/<id> is detached first and
 // the spec mounted again: a dead mount, another share or user, the other
 // access (an owner who narrows rw to ro never keeps a writable mount), or a
 // mount this service did not make since it started.
-func (m *Manager) Mount(ctx context.Context, id string, s Spec) (st Status, err error) {
+// The shipped entry points leave this implementation disconnected. Package
+// tests exercise it with an inert host until server identity is available.
+func (m *Manager) mount(ctx context.Context, id string, s Spec) (st Status, err error) {
 	if !ValidID(id) {
 		return Status{}, refuse("invalid_id", "That is not a mount id.")
 	}
@@ -256,9 +277,17 @@ func (m *Manager) Unmount(ctx context.Context, id string) error {
 	m.op.Lock()
 	defer m.op.Unlock()
 	dir := m.dir(id)
-	if ok, _ := m.mounted(dir); ok {
+	ok, err := m.mounted(dir)
+	if err != nil {
+		return refuse("mount_state_unknown", "The hub could not read the mount table.")
+	}
+	if ok {
 		m.umount(ctx, dir, true)
-		if still, _ := m.mounted(dir); still {
+		still, err := m.mounted(dir)
+		if err != nil {
+			return refuse("mount_state_unknown", "The hub could not confirm the detach.")
+		}
+		if still {
 			return errors.New("the share is still mounted")
 		}
 	}

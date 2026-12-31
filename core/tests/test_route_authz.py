@@ -170,6 +170,9 @@ def test_owner_only_routes_refuse_everyone_else(client, clock, who):
         # storage: full disk identities and the LUKS recovery key are owner only (STORAGE-ACT-1)
         ("GET", "/v1/storage/devices", None),
         ("POST", "/v1/storage/recovery-key", None),
+        # network locations: which NAS the box uses, connecting and disconnecting are owner only (item 303)
+        ("GET", "/v1/storage/network", None),
+        ("GET", "/v1/storage/network/requests/no-such-request", None),
     ]
     for method, path, body in refused:
         r = client.request(method, path, headers=who, json=body)

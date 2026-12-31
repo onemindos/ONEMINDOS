@@ -1172,6 +1172,16 @@ POLICY |= {
                                          f"{_STORAGE}: requesters file; only an owner approves, with a passkey"),
     ("GET", "/v1/storage/operations/{action_id}"): Row(grid(404, 403, 403, 403, 404), w.p_missing("/v1/storage/operations/x"),
                                                        f"{_STORAGE}: requesters read the stored plan"),
+    ("GET", "/v1/storage/network"): Row(ONLY_OWNER, w.p_static("/v1/storage/network"),
+                                        "core/tests/test_storage_network.py: which NAS the box uses is owner only"),
+    ("POST", "/v1/storage/network"): Row(grid(409, 403, 403, 403, 403), w.p_missing("/v1/storage/network",
+        json={"protocol": "nfs", "host": "nas.example.test", "share": "/export/photos"}, headers={"Idempotency-Key": "test-network-location"}),
+        "core/tests/test_storage_network.py: only an owner asks; 409 while storage is off"),
+    ("GET", "/v1/storage/network/requests/{action_id}"): Row(OWNER_ONLY_404, w.p_static("/v1/storage/network/requests/no-such-request"),
+        "core/tests/test_storage_network.py: only the owner who asked reads the exact target"),
+    ("POST", "/v1/storage/network/{location_id}/disconnect"): Row(OWNER_ONLY_404, w.p_missing(
+        "/v1/storage/network/net-00000000000000000000000000000000/disconnect", json={"generation": "sha256:" + "0" * 64}),
+        "core/tests/test_storage_network.py: only an owner disconnects; the one probed does not exist"),
     ("POST", "/v1/storage/recovery-key"): Row(grid(404, 403, 403, 403, 403), w.p_missing("/v1/storage/recovery-key"),
                                               f"{_STORAGE}: owner only, and off until F-61/F-62"),
 }

@@ -647,6 +647,10 @@ HUMAN_ONLY: dict[str, str] = {
     "PUT /v1/map/twin/places/{key}": WRITE,
     "DELETE /v1/map/twin/places/{key}": WRITE,
     "POST /v1/storage/actions": WRITE,
+    "GET /v1/storage/network": CONSOLE,  # which NAS the owner uses: the owner's alone
+    "GET /v1/storage/network/requests/{action_id}": OVERSIGHT,  # the exact target, for the owner who approves it
+    "POST /v1/storage/network": WRITE,
+    "POST /v1/storage/network/{location_id}/disconnect": WRITE,
     "POST /v1/storage/plans": WRITE,
     "POST /v1/storage/removable/{name}/eject": WRITE,
     "POST /v1/system/actions": WRITE,
