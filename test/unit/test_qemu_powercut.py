@@ -209,6 +209,157 @@ class BootAgain(unittest.TestCase):
         self.assertEqual(pc.NODE_ID.findall(vm.expect(pc.fb.ALREADY, 5).group(0)), ["1"])
 
 
+class SettleProbe(unittest.TestCase):
+    """The guest script F39 waits with, run for real against a fake systemctl and journalctl."""
+    STARTED, SUCCEEDED, FAILED = ("39f53479d3a045ac8e11786248231fbf", "7ad2d189f7e94e70a38c781354912448",
+                                  "d9b373ed55a64feb8242e02dbe79a49c")
+
+    def look(self, unit, runs, marker="2026-12-31T12:55:33Z\n", wait=0, later=None):
+        """(ok, facts) of settle_finished. `later` = (unit, runs, marker) from the third look on."""
+        import subprocess, sys, tempfile
+        pc = load()
+        base = {"LoadState": "loaded", "ActiveState": "inactive", "SubState": "dead", "Result": "success",
+                "ConditionResult": "yes", "ExecMainCode": "1", "ExecMainStatus": "0"}
+        with tempfile.TemporaryDirectory() as d:
+            mark = os.path.join(d, "k3s-settled")
+            for n, (u, r, m) in enumerate([(unit, runs, marker), later or (unit, runs, marker)]):
+                with open(os.path.join(d, f"show{n}"), "w") as f:
+                    f.write("".join(f"{k}={v}\n" for k, v in {**base, **u}.items()))
+                with open(os.path.join(d, f"log{n}"), "w") as f:
+                    f.write("".join('{"MESSAGE_ID":"%s"}\n' % i for i in r))
+                if m is not None:
+                    with open(os.path.join(d, f"mark{n}"), "w") as f:
+                        f.write(m)
+            for name, body in (("systemctl", 'n=$(($(cat looks 2>/dev/null || echo 0) + 1)); echo $n > looks; p=$((n > 2)); '
+                                             'rm -f k3s-settled; [ -e mark$p ] && cp mark$p k3s-settled; cat show$p'),
+                               ("journalctl", 'cat log$(($(cat looks) > 2))')):
+                with open(os.path.join(d, name), "w") as f:
+                    f.write(f"#!/bin/sh\ncd '{d}'\n{body}\n")
+                os.chmod(os.path.join(d, name), 0o755)
+            env = {**os.environ, "PATH": d + os.pathsep + os.environ["PATH"]}
+            r = subprocess.run([sys.executable, "-I", "-c", pc.SETTLE_PROBE, pc.SETTLE_UNIT, mark, str(wait), "0.01"],
+                               capture_output=True, text=True, env=env, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return pc.settle_finished(FakeVM(r.stdout))
+
+    def test_a_clean_end_with_the_marker_is_success(self):
+        ok, facts = self.look({}, [self.STARTED, self.SUCCEEDED])
+        self.assertTrue(ok, facts)
+
+    def test_a_unit_systemd_has_forgotten_counts_by_systemds_own_message(self):
+        gone = {"ConditionResult": "no", "ExecMainCode": "0"}
+        self.assertTrue(self.look(gone, [self.STARTED, self.SUCCEEDED])[0])
+        self.assertFalse(self.look(gone, [self.STARTED], wait=5)[0])   # the same facts, skipped: inactive alone is no success
+        self.assertFalse(self.look(gone, [], wait=5)[0])               # never ran on this boot
+
+    def test_failed_missing_and_unmarked_settles_are_named(self):
+        for unit, runs, marker in (
+                ({"ActiveState": "failed", "SubState": "failed", "Result": "exit-code", "ExecMainStatus": "1"},
+                 [self.STARTED, self.FAILED], None),
+                ({"ActiveState": "failed", "SubState": "failed", "Result": "exit-code", "ExecMainStatus": "1"},
+                 [self.STARTED, self.SUCCEEDED, self.STARTED, self.FAILED], "an older run's\n"),
+                ({"LoadState": "not-found", "ConditionResult": "no", "ExecMainCode": "0"}, [], "x\n"),
+                ({}, [self.STARTED, self.SUCCEEDED], None),            # ended well, but no marker
+                ({}, [self.STARTED, self.SUCCEEDED], "")):             # an empty marker is none
+            ok, facts = self.look(unit, runs, marker, wait=30)
+            self.assertFalse(ok, facts)
+            self.assertTrue(facts.startswith("ended-without-success "), facts)
+
+    def test_a_running_settle_is_waited_for_and_the_wait_ends(self):
+        running = ({"ActiveState": "active", "SubState": "running", "ExecMainCode": "0"}, [self.STARTED], None)
+        ok, facts = self.look(*running, wait=30, later=({}, [self.STARTED, self.SUCCEEDED], "t\n"))
+        self.assertTrue(ok, facts)
+        ok, facts = self.look(*running, wait=0.05)
+        self.assertFalse(ok)
+        self.assertTrue(facts.startswith("timeout "), facts)
+        self.assertIn("ActiveState=active", facts)
+        self.assertEqual(load().settle_finished(FakeVM("")), (False, "no answer"))
+
+
+class F39Order(unittest.TestCase):
+    """Run 52956036183: settle, started again by F28's reset, wrote k3s-settled after F39 had removed it. The next boot
+    skipped settle, so the repair F39 judges never ran."""
+
+    class Box:
+        """settle is in its last 5 s: it ends when it is waited for, or else right after the damage."""
+        def __init__(self, settle="finishes", stays=False):
+            self.settle, self.stays, self.settling, self.marker = settle, stays, True, False
+            self.damaged, self.at_cut = False, None
+
+        def mark(self, msg):
+            pass
+
+        def end(self):
+            if self.settling and self.settle == "finishes":
+                self.marker = True
+            self.settling = False
+
+        def run(self, cmd, timeout=None):
+            if "-I /run/f39-settle.py" in cmd:
+                self.end()
+                return 0, f"SETTLE={'ok' if self.marker else 'ended-without-success'} ActiveState=inactive\n"
+            if "/run/f38-probe.py" in cmd:
+                return 0, "F38REF=docker.io/x/coredns:1\nF38LAYER=/blob\nF38SNAP=/snap\n"
+            if "systemctl stop k3s" in cmd:
+                self.damaged, self.marker = True, self.stays
+                out = f"HAD=yes\nGONE=yes\nUNSETTLED={'no' if self.marker else 'yes'}\n"
+                self.end()
+                return 0, out
+            return 0, ""
+
+        def kill(self):
+            self.at_cut = self.marker
+            raise StopIteration           # the rest of the case is the next boot
+
+    def case(self, box, waits=True):
+        pc = load()
+        pc.k3s_healthy = lambda vm: (True, "ok")
+        pc.recovery_listing = lambda vm: ([], {})
+        pc.write_markers = lambda vm: {}
+        pc.diagnose = lambda vm, why: None
+        if not waits:                     # the old order: straight from "k3s is healthy" to the damage
+            pc.settle_finished = lambda vm: (True, "not waited for")
+        said = []
+        pc.record = lambda test, ok, detail: said.append((test, ok, detail))
+        try:
+            pc.f38(box, "token")
+        except StopIteration:
+            pass
+        return said
+
+    def test_the_marker_is_not_written_again_after_the_damage(self):
+        old, new = self.Box(), self.Box()
+        self.case(old, waits=False)
+        self.assertIs(old.at_cut, True)   # what the failing run had on its disk
+        self.case(new)
+        self.assertIs(new.at_cut, False)
+
+    def test_a_settle_that_failed_fails_f39_before_any_damage(self):
+        box = self.Box(settle="fails")
+        said = self.case(box)
+        self.assertEqual([(t, ok) for t, ok, _ in said], [("F39", False)])
+        self.assertIn("settle did not finish, nothing was damaged", said[0][2])
+        self.assertFalse(box.damaged)
+        self.assertIsNone(box.at_cut)
+
+    def test_a_marker_that_is_still_there_is_no_injection(self):
+        box = self.Box(stays=True)
+        said = self.case(box)
+        self.assertEqual([(t, ok) for t, ok, _ in said], [("F39", False)])
+        self.assertIn("injection not confirmed", said[0][2])
+        self.assertIsNone(box.at_cut)     # no power cut on a box that would skip the repair
+
+    def test_the_nine_checks_and_the_recovery_time_stay(self):
+        pc = load()
+        self.assertEqual(pc.HEALTHY_S, 900)
+        self.assertEqual(pc.coredns_ready.__defaults__, (900,))
+        src = open(os.path.join(ROOT, "test", "qemu", "powercut.py")).read()
+        body = src[src.index("def f38(vm, token):"):src.index("def main():")]
+        self.assertEqual(re.findall(r'"(\w+)": ', body[body.index("c = {"):body.index('record("F39", all(')]),
+                         ["injected", "coredns_ready", "record_image_repaired", "record_names_coredns", "repaired_line",
+                          "blob_back", "no_new_quarantine_folder", "markers_kept", "token_200"])
+
+
 class PreRegistered(unittest.TestCase):
     def test_amendment_hash_is_registered(self):
         import hashlib
