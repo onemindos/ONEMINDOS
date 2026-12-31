@@ -7,6 +7,8 @@ import type { ReactElement } from 'react';
 import { Platform } from 'react-native';
 import { Features, HttpApi, type FetchLike, type TokenSource } from '../api/client';
 import { useSignedIn } from '../session';
+import { setDeviceScheme } from '../ui/theme';
+import { tokens as themeTokens } from '../ui/tokens.generated';
 import { CalculatorApp } from './calculator/CalculatorApp';
 import { ClockApp } from './clock/ClockApp';
 
@@ -90,7 +92,10 @@ beforeEach(() => {
   jest.mocked(Notifications.requestPermissionsAsync).mockResolvedValue(permission(true));
 });
 
-afterEach(() => { Platform.OS = originalOS; });
+afterEach(() => {
+  Platform.OS = originalOS;
+  setDeviceScheme('box');
+});
 
 it('gets consent and schedules an audible Android timer only after the gateway saves it', async () => {
   Platform.OS = 'android';
@@ -172,6 +177,33 @@ it('does not ask for consent or schedule while the gateway rejects a save', asyn
   expect(Notifications.getPermissionsAsync).not.toHaveBeenCalled();
   expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled();
   expect(Notifications.scheduleNotificationAsync).not.toHaveBeenCalled();
+});
+
+it.each(['light', 'dark'] as const)('presents an editable expression field in the %s theme', async (scheme) => {
+  setDeviceScheme(scheme);
+  const colors = themeTokens[scheme];
+  await mount(<CalculatorApp />, async (url) =>
+    new URL(url).searchParams.get('expression') === '6 / 0'
+      ? json({ error: 'invalid', message: 'The expression has no finite result.' }, 422)
+      : json({ result: '42' }));
+
+  expect(screen.getByText('Expression')).toBeVisible();
+  const field = screen.getByLabelText('Expression');
+  expect(field).toHaveProp('placeholder', 'Try (6 + 8) * 3');
+  expect(field).toHaveProp('placeholderTextColor', colors['text-muted']);
+  expect(field).toHaveStyle({ borderColor: colors['control-border'], color: colors.text, minHeight: 44 });
+  await fireEvent(field, 'focus');
+  expect(screen.getByLabelText('Expression')).toHaveStyle({ borderColor: colors.focus });
+
+  await fireEvent.changeText(field, '6 / 0');
+  await fireEvent.press(screen.getByRole('button', { name: 'Calculate' }));
+  expect(await screen.findByText('The expression has no finite result.')).toBeTruthy();
+  await fireEvent.changeText(field, '(6 + 8) * 3');
+  await fireEvent.press(screen.getByRole('button', { name: 'Calculate' }));
+  expect(await screen.findByText('42')).toBeTruthy();
+
+  await fireEvent(field, 'blur');
+  expect(screen.getByLabelText('Expression')).toHaveStyle({ borderColor: colors['control-border'] });
 });
 
 it('encodes an expression through the actual SDK and displays the gateway result as a string', async () => {
