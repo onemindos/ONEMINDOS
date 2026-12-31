@@ -158,6 +158,7 @@ KEEPER = [sys.executable, "-I", os.path.abspath(__file__), "lock-keeper"]
 LOCK_NOTE = "onemind-lock.json"   # in the session's XDG_RUNTIME_DIR, 0600: the window and its keeper, [pid, start time]
 LOCK_ASKED = "onemind-lock-asked"  # there too: a new word for every lock that is asked for (note_asked)
 ASKED_WAIT = 5.0                  # note_asked waits this long at most for that file: the sign-in screen gives it up in 3 s
+ASKED_HELD = "ONEMIND_LOCK_ASKED_HELD"   # from a lock command that waited in vain to its keeper: do not wait again
 WINDOW_WAIT = 50.0                # how long swaylock may take to lock the screen (its caller waits 60 s)
 SIGN_IN_WAIT = 20.0               # the sign-in screen's part of that; swaylock has the rest when it is needed
 RELOCKS, RELOCK_PAUSE, STEADY = 3, 2.0, 60.0   # new windows in a row; before each; a window this old starts a new row
@@ -551,18 +552,22 @@ def note_asked(env, word=lambda: os.urandom(16).hex(), wait=ASKED_WAIT):
     """A lock is asked for now. While the sign-in screen waits for the page behind it, its password is already accepted;
     this new word tells it that the password is from before this lock, and the screen stays shut. Both sides hold the
     file's lock: this waits until a sign-in screen that is opening has gone, and then its name is not taken for a lock.
-    It waits `wait` seconds at most: whoever holds the file, the new word is written and the screen locks."""
+    It waits `wait` seconds at most, a lock command and its keeper together: whoever holds the file, the new word is
+    written and the screen locks."""
+    waited = env.pop(ASKED_HELD, None)
     try:
         fd = os.open(os.path.join(env["XDG_RUNTIME_DIR"], LOCK_ASKED), os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "w") as f:
-            end = time.monotonic() + wait
+            end = time.monotonic() + (0 if waited else wait)
             while True:
                 try:
                     fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     break
                 except BlockingIOError:
                     if time.monotonic() >= end:
-                        log(f"another program held {LOCK_ASKED} for {wait:g} s; the screen locks all the same")
+                        if not waited:
+                            log(f"another program held {LOCK_ASKED} for {wait:g} s; the screen locks all the same")
+                            env[ASKED_HELD] = "1"
                         break
                 time.sleep(0.02)
             f.write(word())    # over the old word, which is as long: whoever reads without the file's lock never sees it empty
@@ -880,6 +885,7 @@ def keep_locked(env, end=end_session, there=compositor_there):
     """What `lock-keeper` runs. The desktop gets the sign-in screen first (WO-72), the kiosk only what it had. A lock that
     was asked for and cannot be shown ends the session, whoever asked: the desktop is never left open for it."""
     note_asked(env)
+    env.pop(ASKED_HELD, None)      # for this keeper only, not for what it starts
     options = {} if is_kiosk(env) else {"start": start_fallback, "sign_in": start_sign_in}
     code = lock_keeper(env, say_locked, **options)
     if code not in (0, LOCK_HELD) and there(env):

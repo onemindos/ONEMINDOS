@@ -266,21 +266,28 @@ class Keeper(unittest.TestCase):
             fcntl.flock(held, fcntl.LOCK_EX)
             for way in ("lock", "keep_locked"):
                 word, started, said = pathlib.Path(path).read_text(), threading.Event(), []
+                seen = []
 
-                def window(*_args, **_more):
+                def window(env, *_args, **_more):
+                    seen.append(disp.ASKED_HELD in env)
                     started.set()
-                    return subprocess.CompletedProcess([], 0)
+                    return 0
 
-                def go():
+                def keeper(_argv=None, env=None, **_more):
+                    code = disp.keep_locked(env, end=lambda env: None, there=lambda env: False)
+                    return subprocess.CompletedProcess([], code)
+
+                def go():                                  # `lock` starts the keeper: the limit is for both together
                     if way == "lock":
-                        disp.lock(self.env, run=window, running=lambda: [], is_configured=lambda: True, later=lambda *_: None)
+                        disp.lock(self.env, run=keeper, running=lambda: [], is_configured=lambda: True, later=lambda *_: None)
                     else:
-                        disp.keep_locked(self.env, end=lambda env: None, there=lambda env: False)
+                        keeper(env=dict(self.env))
                 with (self.subTest(way), unittest.mock.patch.object(disp, "log", said.append),
-                      unittest.mock.patch.object(disp, "lock_keeper", lambda *a, **k: window() and 0)):
+                      unittest.mock.patch.object(disp, "lock_keeper", window)):
                     threading.Thread(target=go, daemon=True).start()
                     self.assertTrue(started.wait(disp.ASKED_WAIT + 2), "no lock came up")
                     self.assertNotEqual(pathlib.Path(path).read_text(), word)
+                    self.assertEqual(seen, [False])        # what the keeper starts does not get its mark
                     self.assertEqual(len(pathlib.Path(path).read_text()), 32)
                     self.assertEqual(len(said), 1)
 
