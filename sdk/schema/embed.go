@@ -10,6 +10,15 @@ import _ "embed"
 //go:embed onemind.app.schema.json
 var App string
 
+// BuiltinDescriptor and BuiltinLauncher supply the offline references used by
+// the builtinApp entry point in App.
+//
+//go:embed onemind.builtin.schema.json
+var BuiltinDescriptor string
+
+//go:embed onemind.builtin-app.schema.json
+var BuiltinLauncher string
+
 // WidgetTemplates is the standalone typed-widget data contract for host consumers.
 //
 //go:embed widget-templates.schema.json

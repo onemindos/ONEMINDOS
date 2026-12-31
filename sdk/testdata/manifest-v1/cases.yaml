@@ -64,6 +64,23 @@ valid:
       - {op: set, path: /spec/requires/storageFreeGb, value: 10}
       - {op: set, path: /spec/requires/devices, value: [camera]}
 invalid:
+  - name: Market plugin cannot use a Debian host engine
+    ops:
+      - {op: set, path: /spec/engines, value: [{id: samba, adapter: "host:smb", debian: samba, unit: smbd.service}]}
+  - name: an image does not allow a host adapter
+    ops: [{op: set, path: /spec/engines/0/adapter, value: "host:smb"}]
+  - name: claiming system status cannot allow a Market host engine
+    ops:
+      - {op: set, path: /spec/system, value: {class: container, update: os, disable: allowed, keepDataOnDisable: true}}
+      - {op: set, path: /spec/engines, value: [{id: samba, adapter: "host:smb", debian: samba, unit: smbd.service}]}
+  - name: a container engine cannot name a host service
+    ops: [{op: set, path: /spec/engines/0/unit, value: smbd.service}]
+  - name: Market plugin cannot require a host tool kit
+    ops: [{op: set, path: /spec/requires/kits, value: [map-tools]}]
+  - name: actuation cannot be exposed as a read tool
+    ops: [{op: set, path: /spec/operations/0/effect, value: actuate}]
+  - name: approval-required operation cannot be exposed as a read tool
+    ops: [{op: set, path: /spec/operations/0/action, value: quakes.refresh}]
   - {name: unknown spec block, ops: [{op: set, path: /spec/widgets, value: {}}]}
   # #724: requires / recommends / supports.
   - {name: unknown key in requires, expect: minDiskGb, ops: [{op: set, path: /spec/requires/minDiskGb, value: 5}]}
