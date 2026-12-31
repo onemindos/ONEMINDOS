@@ -2,6 +2,7 @@
 """The box's lock stays up after the right password until the page behind it can be seen, and a lock that is asked for in
 that time wins. The sign-in screen's side (onemind_sign_in.py) and its keeper's (onemind_display.py). No compositor,
 browser or gateway runs here."""
+import fcntl
 import inspect
 import json
 import os
@@ -253,6 +254,35 @@ class Keeper(unittest.TestCase):
             with unittest.mock.patch.object(disp, "lock_keeper", side_effect=lambda *a, **k: did.append("keeper") or 0):
                 disp.keep_locked(self.env)
             self.assertEqual(did, ["asked", "keeper"])
+
+    def test_a_file_that_somebody_holds_does_not_stop_the_lock(self):
+        """Another program holds the file of the word the whole time. Both ways to a lock still start its window."""
+        self.assertGreater(disp.ASKED_WAIT, base.si.UNLOCK_WAIT)      # a sign-in screen that opens is always waited for
+        self.assertLessEqual(disp.ASKED_WAIT, 5)
+        path = os.path.join(self.dir.name, disp.LOCK_ASKED)
+        with open(path, "w") as held:
+            held.write("0" * 32)
+            held.flush()
+            fcntl.flock(held, fcntl.LOCK_EX)
+            for way in ("lock", "keep_locked"):
+                word, started, said = pathlib.Path(path).read_text(), threading.Event(), []
+
+                def window(*_args, **_more):
+                    started.set()
+                    return subprocess.CompletedProcess([], 0)
+
+                def go():
+                    if way == "lock":
+                        disp.lock(self.env, run=window, running=lambda: [], is_configured=lambda: True, later=lambda *_: None)
+                    else:
+                        disp.keep_locked(self.env, end=lambda env: None, there=lambda env: False)
+                with (self.subTest(way), unittest.mock.patch.object(disp, "log", said.append),
+                      unittest.mock.patch.object(disp, "lock_keeper", lambda *a, **k: window() and 0)):
+                    threading.Thread(target=go, daemon=True).start()
+                    self.assertTrue(started.wait(disp.ASKED_WAIT + 2), "no lock came up")
+                    self.assertNotEqual(pathlib.Path(path).read_text(), word)
+                    self.assertEqual(len(pathlib.Path(path).read_text()), 32)
+                    self.assertEqual(len(said), 1)
 
     def test_a_late_question_does_not_take_back_a_password_that_came_after_the_lock(self):
         now = disp.boot_seconds()
