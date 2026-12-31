@@ -276,6 +276,19 @@ class Desktop(unittest.TestCase):
         # dlopen(pam_systemd.so) fails: no logind session, no XDG_RUNTIME_DIR, the session ends at once.
         self.assertTrue("CAP_IPC_LOCK" in caps or "LimitMEMLOCK=infinity" in unit)
 
+    def test_at_a_shutdown_greetd_stops_before_the_desktop_session(self):
+        # A session that ends first is a sign-out for greetd: it starts its greeter, misses systemd's SIGTERM and is killed
+        # after 90 s. systemd stops in the reverse of the start order, so every session scope is ordered before greetd.
+        dropin = LAYER / "usr/lib/systemd/system/session-.scope.d/10-onemind-greetd-first.conf"
+        self.assertTrue(dropin.is_file(), "nothing orders the stop of a session and of greetd")
+        lines = [line for line in dropin.read_text().splitlines() if line and not line.startswith("#")]
+        self.assertEqual(lines, ["[Unit]", "Before=greetd.service"])
+        # and greetd's own unit neither hides a slow stop nor orders itself the other way round
+        unit = (LAYER / "usr/lib/systemd/system/greetd.service").read_text()
+        for hides in ("TimeoutStopSec", "KillMode", "SendSIGKILL", "FinalKillSignal"):
+            self.assertNotIn(hides, unit)
+        self.assertNotIn("session-", " ".join(line for line in unit.splitlines() if line.startswith("Before=")))
+
     def test_the_greeter_sandbox_leaves_tmp_writable_for_the_xwayland_socket(self):
         unit = (LAYER / "usr/lib/systemd/system/greetd.service").read_text().splitlines()
         self.assertIn("ProtectSystem=strict", unit)
