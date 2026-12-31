@@ -30,6 +30,7 @@ export const SHORTCUTS: ReadonlyArray<ShortcutDef> = [
 export type Target =
   | { name: 'BuiltinApp'; params: RootParams['BuiltinApp'] }
   | { name: 'Tabs'; params: { screen: 'Approvals' | 'Map' | 'Ask' } }
+  | { name: 'Tabs'; params: { screen: 'Spaces'; params: { space: string } } }
   /** Open the Stop hold sheet (lib/stopIntent). Never stops by itself. */
   | { name: 'StopSheet' };
 

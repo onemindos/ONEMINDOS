@@ -75,7 +75,7 @@ export function ArrivalCard({ spaces, panelContent, panelLabel }: { spaces?: Spa
       <DevicesHere siteId={arrival.site.id} sites={sites} />
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
         {space && <Button label={`Open ${arrival.site.name} Space`} variant="secondary"
-          onPress={() => nav.navigate('Tabs', { screen: 'Home', params: { space: space.id } }, { pop: true })} />}
+          onPress={() => nav.navigate('Tabs', { screen: 'Spaces', params: { space: space.id } }, { pop: true })} />}
         {arrival.how === 'tag' && <Button label="I have left" variant="secondary" onPress={place.leave} />}
       </View>
     </Card>}

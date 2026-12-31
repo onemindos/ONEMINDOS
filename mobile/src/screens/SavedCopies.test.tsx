@@ -10,6 +10,7 @@ import { useHubData } from '../data';
 import { ApprovalsScreen } from './ApprovalsScreen';
 import { InboxBody as InboxScreen } from './InboxScreen';
 import { SpacesScreen } from './SpacesScreen';
+import { YouScreen } from './YouScreen';
 
 jest.mock('@react-navigation/native', () => ({
   ...jest.requireActual('@react-navigation/native'),
@@ -23,9 +24,10 @@ const mockApi: Record<string, unknown> = {};
 jest.mock('../session', () => {
   const { Features, OP } = jest.requireActual('../api/client');
   const features = new Features(new Set([OP.notifications, OP.approveOptions]), 'openapi');
-  return { useSignedIn: () => ({
+  return { useSession: () => ({ boxes: [] }), useSignedIn: () => ({
     api: mockApi, features, canDecide: 'yes', canRequest: 'yes',
-    principal: { id: 'owner', kind: 'person', role: 'owner' }, me: { passkeys: 1 }, markForbidden: jest.fn(),
+    principal: { id: 'owner', kind: 'person', role: 'owner' },
+    me: { principal: { id: 'owner', kind: 'person', role: 'owner' }, passkeys: 1 }, markForbidden: jest.fn(),
     connection: { mode: 'live', hubUrl: 'https://hub.test' },
   }) };
 });
@@ -46,7 +48,9 @@ beforeEach(() => {
   Object.keys(mockSnapshots).forEach((k) => delete mockSnapshots[k]);
   Object.keys(mockApi).forEach((k) => delete mockApi[k]);
   mockSave.mockClear();
-  mockSyncState.current = { ready: true, online: true, conflicts: [], rejected: [], waiting: 0, snapshot: async (k: string) => mockSnapshots[k], saveSnapshot: mockSave };
+  mockSyncState.current = { ready: true, online: true, conflicts: [], rejected: [], waiting: 0,
+    get saved() { return Object.fromEntries(Object.entries(mockSnapshots).map(([key, copy]) => [key, copy.savedAt])); },
+    snapshot: async (k: string) => mockSnapshots[k], saveSnapshot: mockSave };
   mockHub.mockReturnValue(coldOffline);
 });
 
@@ -121,6 +125,12 @@ describe('Spaces', () => {
     expect(screen.getByText('Daily')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Open Backups' })).toBeTruthy();
     expect(mockSave).not.toHaveBeenCalled();
+  });
+
+  it('offers the saved Spaces destination in Me while offline without negotiated Spaces', async () => {
+    mockSnapshots.spaces = { value: doc, savedAt };
+    await render(<YouScreen />);
+    expect(screen.getByTestId('you-Spaces')).toHaveTextContent(/Read the copy saved on this phone/);
   });
 
   it('keeps the old error and retry when nothing was ever saved', async () => {
