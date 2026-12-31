@@ -1684,6 +1684,10 @@ POLICY |= {
     # (test_screen_programs.py); from anywhere else a caller with no live credential gets 401, everyone else the same 404.
     ("POST", "/v1/instance/screen/open"): Row(cells(404, **GONE), lambda world: w.Req("/v1/instance/screen/open", json={"program": "terminal"}),
                                               f"{_SCREEN}: 404 to every caller away from the box's screen, owners too"),
+    # Who gets one of its two ends at the screen, and what it may say there: test_screen_bar.py.
+    ("WS", "/v1/instance/screen/bar"): Row(cells(403), w.p_static("/v1/instance/screen/bar"),
+                                           "core/onemind_core/routers/screen_bar.py: refused and audited for every caller away "
+                                           "from the box's screen, owners too"),
 }
 
 # ---- the box's screen settings (I17: core/onemind_core/routers/display.py) -----------------------------------

@@ -18,11 +18,13 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 import yaml
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from starlette.routing import Mount, Route, WebSocketRoute
+from starlette.websockets import WebSocketDisconnect
 
 from conftest import ScriptedExecutor
 from onemind_core.app import create_app
@@ -213,6 +215,13 @@ class World:
     def send(self, method: str, req: Req, headers: dict[str, str]):
         """Send a probe's request. A streaming one is closed right after its status line."""
         h = {**req.headers, **headers}
+        if method == "WS":
+            # A server refuses a WebSocket by closing it before it opens, and the caller sees a bare 403 (uvicorn).
+            try:
+                with self.client.websocket_connect(req.path, headers=h):
+                    return httpx.Response(101)
+            except WebSocketDisconnect:
+                return httpx.Response(403, json={"error": "permission_denied", "message": "closed before it opened"})
         if not req.stream:
             return self.client.request(method, req.path, json=req.json, content=req.content, headers=h)
         with self.client.stream(method, req.path, json=req.json, content=req.content, headers=h) as r:

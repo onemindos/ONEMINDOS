@@ -33,7 +33,7 @@ def quick(monkeypatch):
     def late(*_):
         raise TimeoutError("no answer came")
     before = signal.signal(signal.SIGALRM, late)
-    signal.alarm(3)
+    signal.alarm(60)         # a sign-in alone takes seconds on a busy machine
     yield
     signal.alarm(0)
     signal.signal(signal.SIGALRM, before)

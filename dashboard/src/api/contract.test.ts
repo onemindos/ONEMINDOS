@@ -44,11 +44,12 @@ const RAW_FETCH_ALLOWED = new Set([
 ]);
 
 /** Paths left out of the public description on purpose: only the page on the box's own screen may call them, and the
- *  gateway answers anyone else with 404. Whole paths only, never a prefix: a new one has to be added here by hand. */
+ *  gateway turns anyone else away (404, or a line that never opens). Whole paths only, never a prefix: a new one has to be added here by hand. */
 const BOX_SCREEN_ONLY = [
   '/v1/auth/screen/handoff/factor',
   '/v1/auth/screen/handoff/fallback-lock',
   '/v1/auth/screen/handoff/idle',
+  '/v1/instance/screen/bar',
 ];
 
 describe('one API client (CI-08)', () => {
