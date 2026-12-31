@@ -138,6 +138,20 @@ jobs:
           # The release step below re-runs expo prebuild, which can remove android/build outputs: keep a copy.
           mkdir -p "$RUNNER_TEMP/debug-apk"
           cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/debug-apk/app-debug.apk"
+      - name: Unit tests of the app's own native modules (plain JVM; e.g. the box-name pin in modules/onemind-box-trust)
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          cd android
+          projects=$(./gradlew --no-daemon -q projects)
+          # Every module under mobile/modules that has src/test runs its tests; one with tests but no Gradle project fails.
+          for d in ../modules/*/android/src/test; do
+            [ -d "$d" ] || continue
+            m=$(basename "$(dirname "$(dirname "$(dirname "$d")")")")
+            p=$(grep -oE "':([^' ]*:)?$m'" <<<"$projects" | head -1 | tr -d "'")
+            [ -n "$p" ] || { echo "::error::mobile/modules/$m has unit tests but no Gradle project"; exit 1; }
+            ./gradlew --no-daemon --console=plain "$p:testDebugUnitTest"
+          done
       - name: The APK requests none of the permissions app.json blocks
         run: |
           set -euo pipefail
