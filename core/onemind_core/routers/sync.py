@@ -9,7 +9,8 @@ cursor. `sync.root_changed` on /v1/events says when to ask; it carries the root 
 only, never the changes themselves. The index behind it is files/index.py.
 
 Sending a file (#699, files/transfer.py): ask which chunks are missing, PUT those, then commit the
-manifest with the file's base revision. A stale base is 412 with the current revision; an
+manifest with the file's base revision and, if the client likes, the hash of the content it
+replaces. A stale base is 412 with the current revision; an
 interrupted upload resumes by asking for the missing chunks again.
 """
 
@@ -50,9 +51,10 @@ register_route_scope("PUT", r"/v1/sync/chunks/[^/]+", OWNER_SCOPE)
 TAG = ["sync"]
 ORDER = 305  # after files (300)
 HEX_RE = r"^[0-9a-f]{64}$"
+HASH_RE = r"^sha256:[0-9a-f]{64}$"
 Hex = Annotated[str, Field(max_length=64, json_schema_extra={"pattern": HEX_RE})]
 MISSING_MAX = 3000  # hashes in one question: the body stays under the gateway's body cap
-_412 = {412: {"model": ErrorBody, "description": "stale_precondition (stale_base): the file is not at base_revision; "
+_412 = {412: {"model": ErrorBody, "description": "stale_precondition (stale_base): the file is not at base_revision, or not the content of base_hash; "
                                                  "details[0] carries current_revision and current_hash, ETag the revision"}}
 # Names the bearer scheme and the route's scope in /openapi.json (contract lint rules `security` and `scopes`).
 # It never refuses by itself: gw.principal decides, and a session cookie works as on every other route.
@@ -115,7 +117,7 @@ class ChunkRef(_Body):
 
 def _commit_schema(schema: dict) -> None:
     schema["oneOf"] = [{"required": ["chunks"]}, {"required": ["manifest_chunks"]}]
-    for name in ("chunks", "manifest_chunks"):  # absent, never null: drop the default pydantic prints
+    for name in ("chunks", "manifest_chunks", "base_hash"):  # absent, never null: drop the default pydantic prints
         schema["properties"][name].pop("default", None)
 
 
@@ -132,6 +134,9 @@ class CommitBody(_Body):
     # The file's revision the client last saw (from /v1/sync/changes or a commit); null or absent:
     # the file must not exist yet. An If-Match header says the same and wins when both are sent.
     base_revision: int | None = Field(None, ge=0)
+    # The content the client means to replace. Optional, and stronger than the revision: after the box is restored
+    # from an older backup, the same revision number can point at other content.
+    base_hash: str = Field(None, pattern=HASH_RE, max_length=71)  # type: ignore[assignment]
 
     @model_validator(mode="after")
     def _exactly_one_manifest(self):
@@ -148,7 +153,7 @@ class _DeleteBody(_Body):
 
 class SyncDeleteFile(_DeleteBody):
     type: Literal["file"]
-    base_hash: str = Field(pattern=r"^sha256:[0-9a-f]{64}$", max_length=71)
+    base_hash: str = Field(pattern=HASH_RE, max_length=71)
 
 
 class SyncDeleteDir(_DeleteBody):
@@ -290,8 +295,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
     @app.post("/v1/sync/commit", operation_id="sync.commit", tags=TAG, response_model=SyncCommitted,
               summary="Make a file from chunks, if it is still at the base revision",
               description=("409 (chunks_missing): details list the chunks to send first. 412 (stale_base): another "
-                           "device changed the file; details carry its revision. 413 (quota_exceeded). "
-                           "The replaced content stays as a version."),
+                           "device changed the file, or its content is not the base_hash sent; details carry its "
+                           "revision. 413 (quota_exceeded). The replaced content stays as a version."),
               dependencies=OWNER_SECURITY, responses={**body_errs(401, 403, 404, 409, 413, 422, 503), **_412})
     # `str`, not `str | None`: an optional header is simply absent, and a nullable schema made clients
     # (and the fuzzer) send the text "null", which is no revision.
@@ -300,7 +305,8 @@ def register(app: FastAPI, gw: Gateway) -> None:
                p: Principal = Depends(principal)):
         base = _if_match(if_match) if if_match is not None else body.base_revision
         chunks = [c.model_dump() for c in body.chunks] if body.chunks is not None else None
-        return transfer.commit(p, body.root, body.path, body.size, body.sha256, chunks, base, body.manifest_chunks)
+        return transfer.commit(p, body.root, body.path, body.size, body.sha256, chunks, base, body.manifest_chunks,
+                               body.base_hash)
 
     @app.post("/v1/sync/delete", operation_id="sync.delete", tags=TAG, response_model=SyncDeleted,
               summary="Trash the file the client saw or remove an empty folder",

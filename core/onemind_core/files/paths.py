@@ -17,6 +17,7 @@ There is no string-prefix check anywhere: confinement comes from the descriptors
 
 from __future__ import annotations
 
+import ctypes
 import errno
 import os
 import stat as stat_mod
@@ -175,6 +176,32 @@ def open_file_at(dir_fd: int, name: str) -> tuple[int, os.stat_result]:
     except OSError:
         pass
     return fd, st
+
+
+def stamp(st: os.stat_result) -> tuple[int, int, int, int]:
+    """What stays the same when a file is moved (a move sets its ctime)."""
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns
+
+
+def untouched(a: os.stat_result, b: os.stat_result) -> bool:
+    """The same file with the same bytes: no write, however it sets the times, leaves ctime as it was."""
+    return stamp(a) == stamp(b) and a.st_ctime_ns == b.st_ctime_ns
+
+
+_LIBC = ctypes.CDLL(None, use_errno=True)
+_SWAP = getattr(_LIBC, "renameat2", None) or getattr(_LIBC, "renameatx_np", None)  # Linux (the box), macOS (a dev Mac)
+_EXCHANGE = 2  # RENAME_EXCHANGE and RENAME_SWAP: the same number on both
+
+
+def exchange(a_fd: int, a: str, b_fd: int, b: str) -> None:
+    """Swap two names in one step (renameat2(2), which Python does not offer). A plain rename destroys whatever
+    holds the name at that instant, also a file that arrived after the last look; a swap hands it back under `a`.
+    ext4, btrfs, xfs and tmpfs can do it. A file system that cannot raises OSError and nothing has changed."""
+    if _SWAP is None:
+        raise OSError(errno.ENOSYS, os.strerror(errno.ENOSYS))
+    if _SWAP(a_fd, os.fsencode(a), b_fd, os.fsencode(b), ctypes.c_uint(_EXCHANGE)) != 0:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code))
 
 
 def kind_of(st: os.stat_result) -> str:
