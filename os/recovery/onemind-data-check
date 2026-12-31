@@ -13,7 +13,7 @@ FSTAB=${ONEMIND_FSTAB:-/etc/fstab}
 ONEMIND_DATA_FORMAT=1
 # shellcheck disable=SC1090
 . "${ONEMIND_DATA_FORMAT_FILE:-/usr/lib/onemind/data-format}" 2>/dev/null
-reason=""; detail=""; frozen=""
+reason=""; detail=""; frozen=""; mounted_format=0
 bad() { reason=$1; detail=$2; }
 # The format a filesystem signature means (0: not one OneMind makes). Keep in step with data-format.
 format_of() { case $1 in ext4) echo 1 ;; btrfs|crypto_LUKS) echo 2 ;; *) echo 0 ;; esac; }
@@ -35,32 +35,37 @@ elif ! mountpoint -q "$DATA"; then
     f=$(format_of "$(blkid -o value -s TYPE "$(findfs "$src" 2>/dev/null)" 2>/dev/null)")
     [ "$f" -gt "$ONEMIND_DATA_FORMAT" ] && too_new "$f"
   fi
-elif [ "$marked" -gt "$ONEMIND_DATA_FORMAT" ]; then
-  # Mounted, but its marker names a format this version does not know: no write at all, not even the probe.
-  too_new "$marked"; frozen=1
-elif ! findmnt -n -o OPTIONS "$DATA" | grep -qE '(^|,)rw(,|$)'; then
-  bad read-only "the data partition is mounted read-only (the kernel may have found filesystem errors)"
 else
-  p=$DATA/onemind/.boot-probe; id=$(cat /proc/sys/kernel/random/boot_id)
-  if ! { echo "$id" > "$p.new" && sync "$p.new" && mv "$p.new" "$p" && grep -q "$id" "$p"; } 2>/dev/null; then
-    bad unwritable "a test write to the data partition failed"
+  # The filesystem can have been mounted by the kernel even when the system cannot use it. The marker can be
+  # missing (a pre-marker install) or older than the mounted format. Use the higher before any write.
+  mounted_format=$(format_of "$(findmnt -n -o FSTYPE "$DATA" 2>/dev/null)")
+  case $(findmnt -n -o SOURCE "$DATA" 2>/dev/null) in /dev/mapper/*) [ "$mounted_format" -ge 2 ] || mounted_format=2 ;; esac
+  required_format=$mounted_format
+  [ "$marked" -le "$required_format" ] || required_format=$marked
+  if [ "$required_format" -gt "$ONEMIND_DATA_FORMAT" ]; then
+    too_new "$required_format"; frozen=1
+  elif ! findmnt -n -o OPTIONS "$DATA" | grep -qE '(^|,)rw(,|$)'; then
+    bad read-only "the data partition is mounted read-only (the kernel may have found filesystem errors)"
   else
-    # Every bind mount from fstab whose source is on the data partition must be in place.
-    while read -r what where _ opts _; do
-      case $what in "$DATA"/*) ;; *) continue ;; esac
-      case ,$opts, in *,bind,*) ;; *) continue ;; esac
-      mountpoint -q "$where" || { bad layout "$where is not bound to the data partition"; break; }
-    done < <(grep -v '^[[:space:]]*#' "$FSTAB")
+    p=$DATA/onemind/.boot-probe; id=$(cat /proc/sys/kernel/random/boot_id)
+    if ! { echo "$id" > "$p.new" && sync "$p.new" && mv "$p.new" "$p" && grep -q "$id" "$p"; } 2>/dev/null; then
+      bad unwritable "a test write to the data partition failed"
+    else
+      # Every bind mount from fstab whose source is on the data partition must be in place.
+      while read -r what where _ opts _; do
+        case $what in "$DATA"/*) ;; *) continue ;; esac
+        case ,$opts, in *,bind,*) ;; *) continue ;; esac
+        mountpoint -q "$where" || { bad layout "$where is not bound to the data partition"; break; }
+      done < <(grep -v '^[[:space:]]*#' "$FSTAB")
+    fi
   fi
 fi
 
 if [ -z "$reason" ]; then
   # The format marker (#1117): what this disk is, for older versions and for rauc-pre-install. Raised, never lowered.
-  f=$(format_of "$(findmnt -n -o FSTYPE "$DATA" 2>/dev/null)")
-  case $(findmnt -n -o SOURCE "$DATA" 2>/dev/null) in /dev/mapper/*) [ "$f" -ge 2 ] || f=2 ;; esac
-  if [ "$f" -gt "$marked" ]; then
+  if [ "$mounted_format" -gt "$marked" ]; then
     # shellcheck disable=SC1091
-    { printf 'format=%s\nwritten_by=%s\n' "$f" "$(. /usr/lib/os-release 2>/dev/null; echo "${ONEMIND_VERSION:-unknown}")" > "$MARK.new" &&
+    { printf 'format=%s\nwritten_by=%s\n' "$mounted_format" "$(. /usr/lib/os-release 2>/dev/null; echo "${ONEMIND_VERSION:-unknown}")" > "$MARK.new" &&
       sync "$MARK.new" && mv "$MARK.new" "$MARK"; } 2>/dev/null || echo "could not write the data format marker (not fatal)"
   fi
   echo "data partition ok"; exit 0
