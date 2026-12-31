@@ -11,18 +11,18 @@ import { formatBytes, requestError } from '../lib/manage';
 import { CONTROL_LABEL, hubNode, installOffer, latestSample, pct, requestOsInstall, requestSystemControl, uptimeText, usedPct } from '../lib/system';
 import { useLoad } from '../lib/useLoad';
 import { useSignedIn } from '../session';
-import { Badge, Button, Card, H1, H2, Loading, Notice, P, Row, Screen, s, STATUS_TONE } from '../ui/bits';
+import { Badge, Button, Card, H1, H2, Notice, P, Row, Screen, s, STATUS_TONE } from '../ui/bits';
 import { font, useTheme } from '../ui/theme';
+import { ScreenFrame } from './ScreenFrame';
 
 const gb = (mb: number) => `${(mb / 1024).toFixed(1)} GB`;
 const word = (v: string | null | undefined, none = 'not reported') => (v ? v : none);
 
 function Unavailable({ testID, title }: { testID: string; title: string }) {
   return (
-    <Screen testID={testID}>
-      <H1>{title}</H1>
+    <ScreenFrame testID={testID} title={title}>
       <Notice text="This hub does not serve this yet, so there is nothing to show. It appears once the hub is updated." />
-    </Screen>
+    </ScreenFrame>
   );
 }
 
@@ -41,8 +41,7 @@ export function OsUpdatesScreen() {
   const [busy, setBusy] = useState(false);
   const [filed, setFiled] = useState<Action>();
   const [msg, setMsg] = useState<{ text: string; tone: 'ok' | 'bad' }>();
-  if (!served) return <Unavailable testID="os-updates" title="OS updates" />;
-  if (status.loading) return <Loading what="OS updates" />;
+  if (!served) return <Unavailable testID="os-updates" title="Updates" />;
   const live = filed ? ((actions ?? []).find((a) => a.id === filed.id) ?? filed) : undefined;
 
   async function ask(node: string, version: string) {
@@ -61,8 +60,7 @@ export function OsUpdatesScreen() {
 
   const d = status.data;
   return (
-    <Screen testID="os-updates">
-      <H1>Updates</H1>
+    <ScreenFrame testID="os-updates" title="Updates" loading={status.loading ? 'OS updates' : undefined}>
       {status.error && !d ? <Failed e={status.error} forbidden={status.forbidden} what="OS updates" /> : null}
       {d && d.install.available !== true ? <Notice tone="warn" text={`Installing from the hub is not available yet. ${d.install.message ?? ''}`.trim()} /> : null}
       {msg ? <Notice tone={msg.tone} text={msg.text} /> : null}
@@ -113,7 +111,7 @@ export function OsUpdatesScreen() {
           </Card>
         </>
       ) : null}
-    </Screen>
+    </ScreenFrame>
   );
 }
 
@@ -198,11 +196,9 @@ export function DeviceInfoScreen() {
     const [inst, nodes] = await Promise.all([api.instance(), api.nodes()]);
     return { inst, node: hubNode(nodes, inst.hub_node_id) };
   }, [api]);
-  if (hub.loading) return <Loading what="device info" />;
   const { inst, node: n } = hub.data ?? {};
   return (
-    <Screen testID="device-info">
-      <H1>About this box</H1>
+    <ScreenFrame testID="device-info" title="About this box" loading={hub.loading ? 'device information' : undefined}>
       {hub.error && !hub.data ? <Failed e={hub.error} forbidden={hub.forbidden} what="device info" /> : null}
       {inst ? (
         <Card>
@@ -225,7 +221,7 @@ export function DeviceInfoScreen() {
           <Row label="Agent" value={n.agent_version} />
         </Card>
       ) : null}
-    </Screen>
+    </ScreenFrame>
   );
 }
 
@@ -253,11 +249,9 @@ export function LiveUsageScreen() {
   }, [api, metrics, perApp]);
   const summary = useLoad(() => (features.has(OP.monitoringSummary) ? api.monitoringSummary() : Promise.resolve(undefined)), [api, features]);
   if (!metrics && !perApp && !features.has(OP.monitoringSummary)) return <Unavailable testID="live-usage" title="Live usage" />;
-  if (usage.loading) return <Loading what="usage" />;
   const d = usage.data;
   return (
-    <Screen testID="live-usage">
-      <H1>Live usage</H1>
+    <ScreenFrame testID="live-usage" title="Live usage" loading={usage.loading ? 'usage' : undefined}>
       {usage.error && !d ? <Failed e={usage.error} forbidden={usage.forbidden} what="usage" /> : null}
       {summary.data ? (
         <Card testID="usage-summary">
@@ -298,7 +292,7 @@ export function LiveUsageScreen() {
           )}
         </Card>
       ))}
-    </Screen>
+    </ScreenFrame>
   );
 }
 
@@ -309,11 +303,9 @@ export function NetworkScreen() {
   const served = features.has(OP.mesh);
   const mesh = useLoad(() => (served ? api.mesh() : Promise.resolve(undefined)), [api, served]);
   if (!served) return <Unavailable testID="network" title="Network" />;
-  if (mesh.loading) return <Loading what="network" />;
   const m = mesh.data;
   return (
-    <Screen testID="network">
-      <H1>Network</H1>
+    <ScreenFrame testID="network" title="Network" loading={mesh.loading ? 'network settings' : undefined}>
       {mesh.error && !m ? <Failed e={mesh.error} forbidden={mesh.forbidden} what="the network" /> : null}
       {m ? (
         <Card>
@@ -325,6 +317,6 @@ export function NetworkScreen() {
         </Card>
       ) : null}
       <P muted small>Read only. The hub does not report network interfaces, the gateway or DNS servers yet, so they are not shown rather than guessed.</P>
-    </Screen>
+    </ScreenFrame>
   );
 }
