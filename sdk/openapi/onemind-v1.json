@@ -33598,7 +33598,8 @@
           "method": {
             "enum": [
               "download",
-              "print"
+              "print",
+              "paper"
             ],
             "title": "Method",
             "type": "string"
