@@ -1067,3 +1067,15 @@ F68 (a) also requires `custom/lock` directly after `custom/stop`. F68 (c) requir
 ## 77. Amendment (2026-12-29): F81 establishes the first owner's native desktop session
 
 The recovery kit confirmation must return the fresh desktop to the native lock before the first owner's normal desktop work is available. F81 still creates its synthetic owner and confirms the kit. Before starting the terminal for (b), it now requires the lock defined in section 72. It types the owner's password into that lock with the existing virtual keyboard and reads back a live owner seat with a launch generation from the gateway's local handoff state. The setup credential used to create the owner is a browser or API credential and cannot meet that readback. A missing native lock, a password refusal or missing native seat fails F81. All existing F81 assertions, including the subsequent lock with the terminal open, still apply. F84 still checks the already-enrolled boot.
+
+## 78. Amendment to section 74 (2026-12-30): the desktop's starting-page address
+
+**Status:** registered in its own commit, before the harness change and before the run it is for. Sections 75 to 77 belong to #2595 and #2596; when the two sides are joined, all of them stay.
+
+**Why:** #2596 lets the desktop tell its dashboard that the box's own bar is there. Its launcher adds `waybar=1` to the dashboard's address, also inside the starting page's `next`. In the displayed run on an image with #2596, F96 (b) to (e) held and (a) failed, because the harness still expected the address without it.
+
+- **Started with the starting page** (section 74) now means, for the desktop, that one argument is exactly `--app=file:///usr/share/onemind/screen/starting.html?next=%2F%3Fkiosk%3D1%26waybar%3D1`. The old address no longer counts there. The comparison stays exact.
+- F36, F44 (g) and F96 all look at the desktop's browser, so all three use this address. The kiosk's address is unchanged (`file:///usr/share/onemind/screen/starting.html?next=%2F%3Fkiosk%3D1`). No case of this run looks at the kiosk's browser.
+- **Evidence only:** the harness reports the address after `--app=` when it begins with `file:///usr/share/onemind/screen/starting.html`. For any other address it says only that there was another one. When F96 (a) fails, it prints this on a line of its own.
+
+No time limit and no other part of section 74 changes. An image without that part of #2596 now fails F96 (a), and fails F36 and F44 (g) after a slow start.

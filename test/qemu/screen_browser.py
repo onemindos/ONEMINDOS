@@ -15,7 +15,9 @@ prints one line, SCREENBROWSER={json}. It asks the hub for nothing itself.
 import json, os, re, subprocess, sys, time
 
 USER, CHROMIUM = "onemind-kiosk", "/usr/lib/chromium/chromium"
-STARTING_ARG = "--app=file:///usr/share/onemind/screen/starting.html?next=%2F%3Fkiosk%3D1"   # onemind_kiosk.STARTING_URL
+STARTING_PAGE = "file:///usr/share/onemind/screen/starting.html"
+KIOSK_STARTING_URL = STARTING_PAGE + "?next=%2F%3Fkiosk%3D1"         # onemind_kiosk.STARTING_URL, what the kiosk opens
+STARTING_ARG = "--app=" + KIOSK_STARTING_URL + "%26waybar%3D1"       # section 78: the desktop's, onemind-desktop's managed_dashboard_url
 SCRIPT_S = 30
 # journalctl -o short-monotonic, then uvicorn's access line: [  12.345678] host python3[1]: INFO:  127.0.0.1:5 - "GET / HTTP/1.1" 200 OK
 LINE = re.compile(r'^\[\s*(\d+\.\d+)\] .*? 127\.0\.0\.1:(\d+) - "GET (\S+) HTTP/[\d.]+" (\d{3})')
@@ -29,8 +31,14 @@ def browsers(processes):
             if p["argv"] and p["argv"][0] == CHROMIUM and not any(a.startswith("--type=") for a in p["argv"])}
     # Evidence needs only the fixed starting-page argument. A private handoff
     # app URL can carry part of a one-time value in its fragment.
-    return [{**p, "argv": [CHROMIUM] + [a for a in p["argv"] if a == STARTING_ARG]}
+    return [{**p, "argv": [CHROMIUM] + [a for a in p["argv"] if a == STARTING_ARG], "address": addresses(p["argv"])}
             for p in main.values() if p["ppid"] not in main]
+
+
+def addresses(argv):
+    """Evidence (section 78): each --app= address that is the starting page's; of any other, only that there was one."""
+    given = [a.removeprefix("--app=") for a in argv if a.startswith("--app=")]
+    return [a if a.startswith(STARTING_PAGE) else "another address" for a in given]
 
 
 def all_younger(found, since):

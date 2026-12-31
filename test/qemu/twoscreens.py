@@ -63,7 +63,8 @@ print("LOOK=" + json.dumps(seen), flush=True)
 
 
 # In the guest, as the desktop's user (section 5): the desktop has no wallpaper, so an open second screen is one colour until
-# a window is on it. This one fills the second screen, says its process number once it is drawn, and stays until it is ended.
+# a window is on it. This one fills the second screen, says its process number once a frame is painted, and stays until it is
+# ended. GTK's own style paints it: the image has no cairo binding for Python, so a "draw" handler cannot run (section 6).
 SHOW = f"SIZE, COLOURS = {MODES[1]}, {WINDOW}\n" + r"""
 import os, sys, gi
 gi.require_version("Gtk", "3.0")
@@ -72,18 +73,20 @@ display = Gdk.Display.get_default()
 sizes = [(g.width, g.height) for g in (display.get_monitor(n).get_geometry() for n in range(display.get_n_monitors()))]
 if SIZE not in sizes:
     sys.exit(f"no second screen: {sizes}")
-def draw(area, cr):
-    width, height = area.get_allocated_width(), area.get_allocated_height()
-    for half, colour in enumerate(COLOURS):
-        cr.set_source_rgb(*(c / 255 for c in colour))
-        cr.rectangle(half * width / 2, 0, width / 2, height)
-        cr.fill()
-    print("WINDOW=" + str(os.getpid()), flush=True)
-window, area = Gtk.Window(title="F97"), Gtk.DrawingArea()
-area.connect("draw", draw)
-window.add(area)
+style = Gtk.CssProvider()
+style.load_from_data("".join("#half%d { background: rgb(%d, %d, %d); }" % (n, *c) for n, c in enumerate(COLOURS)).encode())
+Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), style, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+window, halves = Gtk.Window(title="F97"), Gtk.Box(homogeneous=True)
+for n in range(len(COLOURS)):
+    halves.pack_start(Gtk.EventBox(name="half%d" % n), True, True, 0)
+window.add(halves)
 window.fullscreen_on_monitor(Gdk.Screen.get_default(), sizes.index(SIZE))
 window.connect("destroy", Gtk.main_quit)
+said = []
+def painted(_clock):
+    if not said:
+        said.append(print("WINDOW=" + str(os.getpid()), flush=True))
+window.connect("map", lambda w: w.get_frame_clock().connect("after-paint", painted))
 window.show_all()
 Gtk.main()
 """
@@ -92,6 +95,35 @@ in_session GDK_BACKEND=wayland setsid /usr/bin/python3 -I /run/f97-window.py >/r
 wait_for "grep -q ^WINDOW= /run/f97-window.out" 30
 ok SHOWN "$(sed -n 's/^WINDOW=//p' /run/f97-window.out | head -n1)"
 """
+WINDOW_SAID = r"""
+ok SAID "$(tail -c 1500 /run/f97-window.out 2>&1 | tr -c '[:print:]' ' ')"
+"""
+# Section 6: F82 leaves a one-minute idle lock on this disk. The gateway's two files are changed in place (same owner and
+# mode); the session starts its idle timer again when they change. IDLE is the time the running timer has.
+IDLE_MINUTES = 60
+IDLE_LONG = r"""
+d=/data/onemind/display; k=/run/f97-display
+[ -e $k ] || { mkdir $k; for f in settings.json swayidle.conf; do [ ! -e $d/$f ] || cp -p $d/$f $k/$f; done; }
+[ -e $k/swayidle.conf ] && [ -e $k/settings.json ] && ok KEPT yes || ok KEPT no
+sed -E "s|^timeout [0-9]+ ('/usr/lib/onemind/onemind-display lock')$|timeout $((MINUTES * 60)) \1|" $k/swayidle.conf > $d/swayidle.conf
+sed -E "s|(\"lock_after_minutes\": )[0-9]+|\1$MINUTES|" $k/settings.json > $d/settings.json
+""".replace("$((MINUTES * 60))", str(IDLE_MINUTES * 60)).replace("$MINUTES", str(IDLE_MINUTES))
+IDLE_NOW = r"""
+idle() { c=$(pgrep -u $u -a -x swayidle | sed -n 's/.* -C //p'); [ "$(printf '%s\n' "$c" | grep -c .)" = 1 ] &&
+  sed -nE "s|^timeout ([0-9]+) '/usr/lib/onemind/onemind-display lock'$|\1|p" "$c"; }
+wait_for '[ "$(idle)" = WANTED ]' 30
+ok IDLE "$(idle | tr '\n' ' ' | sed 's/ $//')"
+""".replace("WANTED", str(IDLE_MINUTES * 60))
+IDLE_BACK = r"""
+d=/data/onemind/display; k=/run/f97-display
+for f in settings.json swayidle.conf; do cat $k/$f > $d/$f; done
+cmp -s $k/settings.json $d/settings.json && cmp -s $k/swayidle.conf $d/swayidle.conf && ok BACK yes || ok BACK no
+sync
+"""
+LOCKS = r"""
+ok LOCKS "$(any_lock | wc -l)"
+"""
+CAME_UP = "a lock came up during the look"
 CLOSE_WINDOW = r"""
 p=$(sed -n 's/^WINDOW=//p' /run/f97-window.out | head -n1)
 [ -n "$p" ] && kill "$p"
@@ -307,7 +339,8 @@ def f98_judge(fb, before, facts, listed, drawn, after, lock):
     """drawn: the notice's lines of text on each screen, for every look within the 5 s."""
     ours = [n for n in listed or [] if n[0] == "OneMind"]
     return {"a_open_and_no_notice_before": both_open(fb, before) and not any(s["notice"] for s in before["shots"]),
-            "b_the_lock_command_fails_once": facts.get("FAILED") == "1" and facts.get("LEFT") == "0",
+            "b_the_lock_command_fails_once": (facts.get("FAILED") == "1" and facts.get("LEFT") == "0"
+                                              and facts.get("STILL") == "0"),
             "c_mako_has_the_notice": ours == [("OneMind", SUMMARY, BODY)],
             "d_the_notice_is_on_a_screen": any(lines >= 2 for look in drawn for lines in look),
             "e_the_next_lock_works": facts.get("LOCKED") == "0" and lock_holds(lock) and both_covered(fb, after)}
@@ -335,6 +368,7 @@ ok LEFT "$(any_lock | wc -l)"
 echo "NOTICES=$(as_seat busctl --user --json=short call org.freedesktop.Notifications /fr/emersion/Mako fr.emersion.Mako ListNotifications)"
 echo "F98-STEP-DONE"
 s=$SECONDS; while [ $((SECONDS - s)) -lt 5 ]; do in_session /usr/bin/grim -t ppm - >/dev/null 2>&1; sleep 0.2; done
+ok STILL "$(any_lock | wc -l)"
 """
 
 
@@ -342,7 +376,7 @@ def run(vm, work, owner, record, env, harness):
     """F97 and F98 on one more boot of the disk. vm is powered off and stays so; harness: firstboot.py's globals()."""
     fb, had = types.SimpleNamespace(**harness), list(vm.extra_args)
     qmp, vnc = (os.path.abspath(os.path.join(work, n)) for n in ("f97.qmp", "f97.vnc"))
-    done, viewer = [], None
+    done, viewer, idle, output = [], None, "untouched", ""
 
     def ask(script, keys, seconds):
         return fb.probe_facts(fb.run_probe(vm, fb.SCREEN_ENV + script, timeout=seconds), keys)
@@ -351,8 +385,13 @@ def run(vm, work, owner, record, env, harness):
         images = [os.path.abspath(os.path.join(work, f"{name}-screen{h + 1}.ppm")) for h in range(len(MODES))]
         return screendumps(qmp, images)
 
-    def state(name, tries=TRIES):
-        """The two captures, measured, and why they do not count. The last of `tries` looks is the one judged."""
+    def locks():
+        """How many lock processes there are now; None when the guest did not say."""
+        return ask(LOCKS, ("LOCKS",), 30).get("LOCKS")
+
+    def state(name, tries=TRIES, is_open=False):
+        """The two captures, measured, and why they do not count. The last of `tries` looks is the one judged. is_open: the
+        screens should be open, so a lock that is there after the look ends it (section 6)."""
         for left in reversed(range(tries)):
             _, out = vm.run(f"{fb.PY} -I /run/f97-look.py", 120)
             found = re.findall(r"^LOOK=(\{.*\})\s*$", out, re.M)
@@ -363,9 +402,15 @@ def run(vm, work, owner, record, env, harness):
             views = [base64.b64decode(seen.get(f"Virtual-{h + 1}", {}).pop("view", "")) for h in range(len(MODES))]
             shots = [measure(fb, image, view) for image, view in zip(captures(name), views)]
             got = {"problems": capture_problems(seen, shots), "outputs": seen, "shots": shots}
+            if is_open and (now := locks()) != "0":
+                got["problems"].append(f"{CAME_UP} ({now} lock processes)" if now else "the guest did not say whether it is locked")
+                return got
             if not got["problems"] or not left:
                 return got
             time.sleep(1)
+
+    def put_back():
+        return "restored" if ask(IDLE_BACK, ("BACK",), 30).get("BACK") == "yes" else "not restored"
 
     def lock():
         return fb.probe_facts(fb.run_probe(vm, fb.LOCKED_PROBE, timeout=60), ("SIGNIN", "SECOND"))
@@ -386,6 +431,10 @@ def run(vm, work, owner, record, env, harness):
         fb.send_file(vm, "/run/f97-window.py", SHOW)
         fb.send_file(vm, "/run/f8x-type.py", fb.F8X_TYPE.strip() + "\n")
         fb.run_probe(vm, fb.F84_BOOT, timeout=420)   # F84's own wait: the desktop, then its lock
+        idle = "changed"
+        kept = ask(IDLE_LONG + IDLE_NOW, ("KEPT", "IDLE"), 60)
+        if kept != {"KEPT": "yes", "IDLE": str(IDLE_MINUTES * 60)}:
+            raise RuntimeError(f"the idle lock could not be kept out of this boot: {kept}")
         time.sleep(3)
         before, first = state("f97-before"), lock()
         fb.f8x_type(vm, "notthepassword", "+enter")
@@ -395,21 +444,28 @@ def run(vm, work, owner, record, env, harness):
         left = fb.probe_facts(fb.run_probe(vm, fb.F8X_OPEN, timeout=60), ("LEFT",)).get("LEFT")
         shown = ask(OPEN_WINDOW, ("SHOWN",), 60).get("SHOWN") if left == "0" else "not tried"
         time.sleep(3)
-        opened = state("f97-open", OPEN_TRIES)
+        opened = state("f97-open", OPEN_TRIES if shown else 1, is_open=left == "0")
+        output = ask(WINDOW_SAID, ("SAID",), 30).get("SAID", "")
+        if not shown:
+            opened["problems"].append(f"the harness's window did not come up: {output or 'it said nothing'}")
         checks = f97_judge(fb, before, first, wrong, second, left, opened)
         done.append("F97")
         record("F97", all(checks.values()), f"checks={checks} before={before} lock={first} wrong={wrong} lock_after={second} "
-               f"left={left} window={shown} open={opened}")
+               f"left={left} window={shown} window_output={output!r} open={opened}")
 
         vm.mark("F98 a lock that fails once says so, and the next one works")
         why = f98_missing(ask(F98_HAS, ("COMMAND", "NOTICE"), 30))
         if why:
-            done.append("F98")
+            if (idle := put_back()) != "restored":
+                raise RuntimeError(f"the screen settings were not put back: {idle}")
             env.setdefault("not_applicable", {})["F98"] = why
+            done.append("F98")
             print(f"===> F98: NOT APPLICABLE {why}", flush=True)
             return
         if ask(CLOSE_WINDOW, ("CLOSED",), 30).get("CLOSED") != "yes":
             raise RuntimeError("the harness's own window on the second screen did not close")
+        if (now := locks()) != "0":
+            raise RuntimeError(f"{CAME_UP}: {now} lock processes before the lock was made to fail")
         fb.send_file(vm, "/run/f98-step.sh", fb.SCREEN_ENV + F98_STEP)
         start, looks = vm.here(), []
         vm.send("bash /run/f98-step.sh; echo __R''C=$?__")
@@ -420,19 +476,29 @@ def run(vm, work, owner, record, env, harness):
             time.sleep(0.5)
         vm.expect(r"__RC=\d+__", 120)
         said = vm.since(start)
-        facts = fb.probe_facts(said, ("FAILED", "LEFT", "NOTICES", "LOCKED"))
+        facts = fb.probe_facts(said, ("FAILED", "LEFT", "NOTICES", "STILL", "LOCKED"))
         time.sleep(3)
         after, last = state("f98-locked"), lock()
         drawn = [[notice_box(*fb.read_ppm(image)) if image else 0 for image in look] for look in looks]
         checks = f98_judge(fb, opened, facts, notices(facts.get("NOTICES", "")), drawn, after, last)
+        came = "" if facts.get("STILL") in (None, "0") else f"{CAME_UP}: {facts['STILL']} lock processes "
+        idle = put_back()
         done.append("F98")
-        record("F98", all(checks.values()), f"checks={checks} facts={facts} lines_of_text={drawn} after={after} lock={last}")
+        record("F98", all(checks.values()) and idle == "restored", f"{came}checks={checks} idle_setting={idle} facts={facts} lines_of_text={drawn} after={after} lock={last}")
     except Exception as exc:  # noqa: BLE001
         if "F97" not in done:
             record("F97", False, str(exc))
         if "F98" not in done:
             record("F98", False, f"not reached: {exc}" if "F97" not in done else str(exc))
     finally:
+        alive = vm.proc and vm.proc.poll() is None
+        if alive and idle == "changed":
+            try:
+                idle = put_back()
+            except Exception as exc:  # noqa: BLE001
+                idle = f"not restored: {exc}"
+            print(f"F97 and F98: the screen settings: {idle}", flush=True)
+        fb.failed_journal(vm, work, {"window's output": output} if output else {})
         if viewer:
             viewer.close()
         vm.extra_args[:] = had

@@ -3,7 +3,7 @@
 
 The rule under test: a browser that never leaves the "OneMind is starting" page is a FAIL in all three.
 """
-import contextlib, hashlib, importlib.util, io, os, re, subprocess, sys, tempfile, unittest
+import contextlib, hashlib, importlib.util, io, os, re, runpy, subprocess, sys, tempfile, unittest
 from pathlib import Path
 from shlex import quote
 from unittest import mock
@@ -47,12 +47,42 @@ def look(log=LOG_MOVED, found=None):
 
 
 class TheBrowserAndTheLog(unittest.TestCase):
-    def test_the_address_is_the_one_the_images_launcher_uses(self):
-        k = load("onemind_kiosk_wo135", "os", "rootfs", "layers", "onemind", "usr", "lib", "onemind", "onemind_kiosk.py")
-        self.assertEqual(sb.STARTING_ARG, "--app=" + k.STARTING_URL)
-        self.assertEqual(unquote(sb.STARTING_ARG.partition("next=")[2]), "/?kiosk=1")
+    KIOSK = os.path.join(ROOT, "os", "rootfs", "layers", "onemind", "usr", "lib", "onemind")
+    LAUNCHER = os.path.join(ROOT, "os", "rootfs", "layers", "desktop-pc", "usr", "lib", "onemind", "onemind-desktop")
+
+    def test_the_kiosks_address_is_the_one_the_image_uses(self):
+        k = load("onemind_kiosk_wo135", self.KIOSK, "onemind_kiosk.py")
+        self.assertEqual(sb.KIOSK_STARTING_URL, k.STARTING_URL)
+        self.assertEqual(k.start_url(False), k.STARTING_URL)
+        self.assertEqual(unquote(sb.STARTING_ARG.partition("next=")[2]), "/?kiosk=1&waybar=1")
         with open(os.path.join(ROOT, "test", "qemu", "CRITERIA-FIRSTBOOT.md"), encoding="utf-8") as f:
-            self.assertIn(f"`{sb.STARTING_ARG}`", f.read())
+            said = f.read()
+        self.assertIn(f"exactly `{sb.STARTING_ARG}`", said)
+        self.assertIn(f"(`{sb.KIOSK_STARTING_URL}`)", said)
+
+    def test_the_desktops_address_is_the_one_its_launcher_gives(self):
+        """Section 78. The launcher of #2596 decides the address. A tree whose launcher says nothing of waybar=1 does not
+        have that change yet: skipped there, with the reason. Once it says it, a missing function is an error, not a skip."""
+        with open(self.LAUNCHER, encoding="utf-8") as f:
+            source = f.read()
+        if "waybar=1" not in source and "waybar%3D1" not in source and "managed_dashboard_url" not in source:
+            self.skipTest("this tree's onemind-desktop does not add waybar=1 (#2596 is not in it), so F96 cannot pass on its image")
+        with mock.patch.object(sys, "path", [self.KIOSK, os.path.dirname(self.LAUNCHER), *sys.path]):
+            desktop = runpy.run_path(self.LAUNCHER, run_name="onemind_desktop_wo135")
+        address = desktop["managed_dashboard_url"](desktop["start_url"](False))
+        self.assertEqual("--app=" + address, sb.STARTING_ARG)
+        self.assertIn(sb.STARTING_ARG, desktop["browser_args"](Path("/p"), False, address))
+        self.assertIn("managed_dashboard_url(start_url(wait_for_gateway()))", source)      # what the session's browser is started with
+        self.assertNotIn(sb.STARTING_ARG, desktop["browser_args"](Path("/p"), True, desktop["start_url"](False)))
+
+    def test_only_the_starting_pages_address_is_ever_reported(self):
+        private = "file:///run/onemind-session/handoff/start.html#synthetic-fragment"
+        old = "file:///usr/share/onemind/screen/starting.html?next=%2F%3Fkiosk%3D1"
+        for given, said in ((sb.STARTING_ARG, [sb.STARTING_ARG[6:]]), ("--app=" + old, [old]), ("--app=" + private, ["another address"]),
+                            (DASHBOARD_ARG, ["another address"]), ("--kiosk", [])):
+            found = sb.browsers([browser(given)])
+            self.assertEqual(found[0]["address"], said)
+            self.assertNotIn("synthetic-fragment", str(found))
 
     def test_only_the_main_process_is_the_browser(self):
         renderer = browser(pid=701, ppid=700)
@@ -91,8 +121,8 @@ class TheBrowserAndTheLog(unittest.TestCase):
         self.assertFalse(sb.reached(look(found=[browser(start=101.0)])))                  # asked before it was started
         self.assertFalse(sb.reached(look(found=[])))
         self.assertFalse(sb.reached(look(found=[browser(), browser(pid=900)])))           # a second browser
-        for arg in (DASHBOARD_ARG, sb.STARTING_ARG + "x", sb.STARTING_ARG.partition("?")[0],
-                    "--app=file:///tmp/starting.html?next=%2F%3Fkiosk%3D1"):
+        for arg in (DASHBOARD_ARG, "--app=" + sb.KIOSK_STARTING_URL, sb.STARTING_ARG + "x", sb.STARTING_ARG.partition("?")[0],
+                    "--app=file:///tmp/starting.html?next=%2F%3Fkiosk%3D1%26waybar%3D1"):
             self.assertFalse(sb.reached(look(found=[browser(arg)])), arg)
         for nothing in ({}, {"browsers": [browser()]}, {"asked": sb.requests(LOG_MOVED)}):
             self.assertFalse(sb.reached(nothing))
@@ -227,7 +257,8 @@ class F96TheStartingPageMovesOn(unittest.TestCase):
         self.assertEqual(self.failed(after=self.after(found=[])), "d")
 
     def test_the_browser_is_the_new_sessions_and_was_started_with_the_page(self):
-        for before in ({"browsers": []}, {}, {"browsers": [browser(DASHBOARD_ARG)]}, {"browsers": [browser(), browser(pid=9)]}):
+        for before in ({"browsers": []}, {}, {"browsers": [browser(DASHBOARD_ARG)]}, {"browsers": [browser(), browser(pid=9)]},
+                       {"in_time": True, "browsers": [browser("--app=" + sb.KIOSK_STARTING_URL)]}):   # section 78: the old address
             self.assertIn("a", self.failed(before=before))
         self.assertEqual(self.failed(held=None), "a")
         self.assertEqual(self.failed(held=80.5), "a")                                     # older than the hold
@@ -343,7 +374,7 @@ esac
             """All of F96, with everything after (a) as it should be for this browser."""
             before = self.younger(*rounds, **clock)
             # Keep the observed identity and fixed starting argument in evidence, late or not.
-            self.assertEqual(before["browsers"], [{**new, "argv": [CHROMIUM, sb.STARTING_ARG]}])
+            self.assertEqual(before["browsers"], [{**new, "argv": [CHROMIUM, sb.STARTING_ARG], "address": [sb.STARTING_ARG[6:]]}])
             log = LOG_MOVED.replace("[  100.", "[  300.")
             return before["in_time"], self.failed(held=100.0, before=before, after=self.after(log, found=[new]))
 
@@ -371,6 +402,20 @@ esac
              mock.patch.object(fb, "record", lambda *a: None):
             fb.f96(mock.Mock(), "/nowhere")
         self.assertEqual(asked, ["younger 812.5 180"])
+
+    def test_f96_says_which_address_it_saw_when_it_is_not_the_expected_one(self):
+        for given, seen in (("--app=" + sb.KIOSK_STARTING_URL, sb.KIOSK_STARTING_URL), ("--app=http://localhost/#synthetic-fragment", "another address")):
+            before = {**self.BEFORE, "browsers": sb.browsers([browser(given)])}
+            said, kept = io.StringIO(), []
+            with mock.patch.object(fb, "run_probe", lambda *a, **k: "HELD=70.0\nAPPLY=0\n"), \
+                 mock.patch.object(fb, "screen_browser_run", lambda vm, args, timeout: before if "younger" in args else self.after()), \
+                 mock.patch.object(fb, "f96_picture", lambda vm, work, name: self.SHOWN if "held" in name else self.LAST), \
+                 mock.patch.object(fb.time, "sleep"), mock.patch.object(fb, "record", lambda *a: kept.append(a)), \
+                 contextlib.redirect_stdout(said):
+                fb.f96(mock.Mock(), "/nowhere")
+            self.assertIs(kept[0][1], False)
+            self.assertIn(f"F96 (a) saw [['{seen}']], expected {sb.STARTING_ARG[6:]}\n", said.getvalue())
+            self.assertNotIn("synthetic-fragment", said.getvalue() + str(kept))
 
     def test_f96_runs_last(self):
         import inspect

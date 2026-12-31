@@ -67,4 +67,12 @@ The two screens have different sizes, so one can never stand in for the other.
 
 The desktop has no wallpaper, so an open second screen with nothing on it is simply black, and black is also what a broken
 picture looks like. That is why the test puts a window of its own, half orange and half blue, on the second screen after the
-sign-in: only when that window can be seen does the second screen count as open.
+sign-in: only when that window can be seen does the second screen count as open. GTK paints it from two style colours,
+because the image has no cairo binding for Python. When the window does not come up, F97 fails and prints what it said.
+
+An earlier check (F82) leaves a one-minute idle lock on the test disk. For this one boot the test sets it to an hour and puts
+the saved setting back at the end, so that a slow machine is not mistaken for a lock that did not open. A lock that comes up
+all the same is named in the result.
+
+When any check on the displayed run fails, `firstboot.py` saves the journal of that boot as `journal-<case>.txt` in the work
+folder, before the disk is removed. Passwords, tokens and codes are taken out inside the guest first.
