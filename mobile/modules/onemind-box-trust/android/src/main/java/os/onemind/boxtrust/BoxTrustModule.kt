@@ -25,6 +25,11 @@ class BoxTrustModule : Module() {
 
     Function("pinned") { PinnedTrust.pinnedSha256() }
 
+    // Away from home through the owner's relay: the box's names go to the relay, still trusted on the box CA only.
+    Function("setRelay") { host: String? -> PinnedTrust.setRelay(context, host) }
+
+    Function("relay") { PinnedTrust.relayHost() }
+
     // Network: runs on the module's background queue, never the UI thread.
     AsyncFunction("probe") { url: String, timeoutMs: Int -> PinnedTrust.probe(url, timeoutMs.toLong()) }
     AsyncFunction("claimPhone") { url: String, caDer: String, code: String, protocol: Int, timeoutMs: Int ->

@@ -33,9 +33,11 @@ import org.json.JSONObject
 object PinnedTrust {
   private const val PREFS = "onemind.boxtrust"
   private const val KEY = "ca_der"
+  private const val RELAY = "relay_host"
   private const val MAX_CA_BYTES = 64 * 1024
 
   @Volatile private var pinned: X509Certificate? = null
+  @Volatile private var relay: String? = null
   @Volatile private var installed = false
 
   private val system: X509TrustManager by lazy { trustManagerFor(null) }
@@ -86,10 +88,16 @@ object PinnedTrust {
     prefs(context).getString(KEY, null)?.let { b64 ->
       pinned = runCatching { certFrom(Base64.decode(b64, Base64.NO_WRAP)) }.getOrNull()
     }
+    relay = prefs(context).getString(RELAY, null)?.let { BoxNames.checkRelayHost(it) }
     val app = context.applicationContext
     OkHttpClientProvider.setOkHttpClientFactory(OkHttpClientFactory {
       val ssl = SSLContext.getInstance("TLS").apply { init(null, arrayOf<TrustManager>(trustManager), null) }
-      OkHttpClientProvider.createClientBuilder(app).sslSocketFactory(ssl.socketFactory, trustManager).build()
+      OkHttpClientProvider.createClientBuilder(app).sslSocketFactory(ssl.socketFactory, trustManager)
+        // The box's own names: reached through the owner's relay when away (RelayDns), and trusted on the pinned
+        // box CA alone, never a system or user CA (BoxNameGuard, BoxNames).
+        .dns(RelayDns({ relay }))
+        .addNetworkInterceptor(BoxNameGuard { pinned })
+        .build()
     })
   }
 
@@ -101,9 +109,19 @@ object PinnedTrust {
   }
 
   fun clear(context: Context) {
-    prefs(context).edit().remove(KEY).apply()
+    prefs(context).edit().remove(KEY).remove(RELAY).apply()
     pinned = null
+    relay = null
   }
+
+  /** The owner's relay for the pinned box (`away.relay` of GET /v1/mesh/reach), or null to stop using one. */
+  fun setRelay(context: Context, host: String?) {
+    val checked = host?.let { BoxNames.checkRelayHost(it) ?: throw IOException("not a public relay address") }
+    prefs(context).edit().apply { if (checked == null) remove(RELAY) else putString(RELAY, checked) }.apply()
+    relay = checked
+  }
+
+  fun relayHost(): String? = relay
 
   fun pinnedSha256(): String? = pinned?.let { sha256Hex(it.encoded) }
 

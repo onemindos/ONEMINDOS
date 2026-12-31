@@ -222,6 +222,8 @@ export const OP = {
   secretsPublicKey: 'GET /v1/secrets/public-key',
   /** G10: a one-time Headscale key for this device (owner session + step-up; mobile/src/mesh). */
   meshDeviceKey: 'POST /v1/mesh/device-keys',
+  /** Remote access (the owner API behind Settings > Remote access): `away.relay` is the owner's relay, a way in when away. */
+  meshReach: 'GET /v1/mesh/reach',
   /** Move to OneMind (move-in): the kinds, the caller's move and the passwords import into the Vault. */
   moveKinds: 'GET /v1/move/kinds',
   moveJobs: 'POST /v1/move/jobs',
@@ -427,6 +429,8 @@ export interface OneMindApi {
   secretsPublicKey?(): Promise<SecretsPublicKey>;
   /** G10 (optional: only the live client; feature-detect with OP.meshDeviceKey). The hub asks for the step-up. */
   meshDeviceKey?(body: MeshDeviceKeyBody): Promise<MeshDeviceKey>;
+  /** Remote access, read (optional: only the live client). `away.relay` is checked by boxes/relay.ts before use. */
+  meshReach?(): Promise<unknown>;
   /**
    * Plain reads and one delete for screens that show a hub page as it is (optional: only the live client has
    * them; feature-detect the route with `features`). They go through the same renewal and step-up path as every
@@ -1489,6 +1493,9 @@ export class HttpApi implements OneMindApi {
   }
   meshDeviceKey(body: MeshDeviceKeyBody) {
     return this.req<MeshDeviceKey>('POST', '/v1/mesh/device-keys', body);
+  }
+  meshReach() {
+    return this.req<unknown>('GET', '/v1/mesh/reach');
   }
   eventsEndpoint() {
     return {
