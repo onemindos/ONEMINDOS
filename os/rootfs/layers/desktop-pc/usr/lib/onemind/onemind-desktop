@@ -506,7 +506,7 @@ def managed_dashboard_url(address: str) -> str:
 
 def browser_args(profile: Path, kiosk: bool, url: str = KIOSK_URL) -> list[str]:
     mode = ["--kiosk", url] if kiosk else [
-        f"--app={url}", "--class=onemind-dashboard", "--start-maximized",
+        f"--app={url}", "--class=onemind-dashboard",
     ]
     return ["/usr/bin/chromium", "--ozone-platform=wayland", "--incognito", "--no-first-run",
             "--no-default-browser-check", "--disable-background-networking", "--disable-component-update",
@@ -554,8 +554,7 @@ def show_surface(profile: Path, browser, env: dict[str, str], run=subprocess.run
                         found = run(focus, env=env, timeout=1, capture_output=True)
                         if found.returncode == 1 and not found.stderr:
                             address = KIOSK_URL.split("?", 1)[0] + path
-                            command = [arg for arg in browser_args(profile, kiosk=False, url=address)
-                                       if arg != "--start-maximized"]
+                            command = browser_args(profile, kiosk=False, url=address)
                         elif found.returncode != 0:
                             raise subprocess.SubprocessError("the compositor did not answer")
                     if command is not None and browser.poll() is None:

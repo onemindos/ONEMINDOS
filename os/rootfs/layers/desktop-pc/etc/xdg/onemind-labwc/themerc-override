@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-# WO-87: the menus in menu.xml have the colours of the box's bar (/etc/xdg/waybar/onemind.css). labwc-theme(5).
+# WO-87: the colours of the menus in menu.xml. labwc-theme(5).
 menu.border.color: #2d464f
 menu.items.bg.color: #132229
 menu.items.text.color: #eaf5f3

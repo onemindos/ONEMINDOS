@@ -12,7 +12,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
 
@@ -41,7 +41,11 @@ class Desktop(unittest.TestCase):
         profile = Path("/run/user/965/session/browser")
         desktop = args(profile, kiosk=False)
         self.assertIn("--app=http://localhost:8080/?kiosk=1", desktop)
-        self.assertIn("--start-maximized", desktop)
+        # labwc maximizes OneMind (rc.xml). Chromium must not ask for it itself: then its panels' windows would be full size too.
+        self.assertNotIn("--start-maximized", desktop)
+        rules = ElementTree.parse(LAYER / "etc/xdg/onemind-labwc/rc.xml").getroot().find("windowRules")
+        self.assertIn([{"name": "Maximize"}], [[action.attrib for action in rule] for rule in rules
+                                               if rule.get("identifier") == "chrome-localhost__-Default"])
         self.assertIn("--class=onemind-dashboard", desktop)
         kiosk = args(profile, kiosk=True)
         self.assertEqual(kiosk[-2:], ["--kiosk", "http://localhost:8080/?kiosk=1"])
@@ -218,8 +222,9 @@ class Desktop(unittest.TestCase):
 
     def test_permanent_bar_resets_backoff_after_a_healthy_run(self):
         follow = runpy.run_path(str(LAUNCHER.with_name("onemind-panel")))["follow_permanent"]
-        clock, waits, stopped = [0], [], []
+        clock, waits, stopped, started = [0], [], [], []
         lifetimes = iter([0, 0, 40, 0])
+        runtime = self.enterContext(tempfile.TemporaryDirectory())
 
         def watch(*_):
             clock[0] += next(lifetimes)
@@ -231,10 +236,32 @@ class Desktop(unittest.TestCase):
 
         with patch.dict(follow.__globals__, session_over=over, watch_change=watch, stop=stopped.append,
                         attempt=lambda run, *args: run(*args)), \
-                patch("subprocess.Popen", side_effect=lambda _args: object()), \
+                patch("subprocess.Popen", side_effect=lambda args: started.append(args) or Mock(pid=7, **{"poll.return_value": 1})), \
+                patch.dict(os.environ, {"XDG_RUNTIME_DIR": runtime}), \
                 patch("time.monotonic", side_effect=lambda: clock[0]):
             follow(object())
         self.assertEqual(waits, [1, 2, 1, 2])
+        # Its colours are a file of this session, dark until OneMind's page says otherwise.
+        style = Path(runtime, "onemind-bar/style.css")
+        self.assertEqual(started, [["/usr/bin/waybar", "-c", "/etc/xdg/waybar/onemind.conf", "-s", str(style)]] * 4)
+        self.assertEqual(style.read_text(), '@import url("/etc/xdg/waybar/onemind-dark.css");\n')
+        self.assertEqual(style.parent.stat().st_mode & 0o777, 0o700)
+
+    def test_one_program_reads_the_presses_for_all_screens_and_is_started_again(self):
+        """Waybar would start one for each screen, end the wrong one when a screen goes, and leave a bar that does nothing."""
+        panel = runpy.run_path(str(LAUNCHER.with_name("onemind-panel")))
+        keep, helper = panel["keep_helper"], panel["HELPER"]
+        bar, asked = Mock(pid=4242), []
+        bar.poll.side_effect = [None, None, 0]          # it ends twice while the bar runs, then the bar ends
+        over = Mock(return_value=False)
+        with patch.dict(keep.__globals__, session_over=over, watch_change=lambda *args: asked.append((*args, os.environ["ONEMIND_BAR_PID"]))), \
+                patch.dict(os.environ):
+            keep("seat", bar)
+        self.assertEqual(asked, [("seat", bar, None, [helper], "4242")] * 3)
+        self.assertEqual(over.mock_calls, [call("seat", 1)] * 2)
+        self.assertEqual(helper[2], "/usr/lib/onemind/onemind-bar")
+        text = (LAYER / "etc/xdg/waybar/onemind.conf").read_text()
+        self.assertNotIn("/usr/lib/onemind", "".join(line for line in text.splitlines() if not line.lstrip().startswith("//")))
 
     def test_dashboard_fallback_requires_a_confirmed_failed_desktop_handoff(self):
         fallback = self.launcher["dashboard_fallback"]
@@ -567,10 +594,8 @@ class EverydayApps(unittest.TestCase):
             entry = configparser.ConfigParser(interpolation=None)
             entry.read(LAYER / f"usr/local/share/applications/{app}.desktop")
             self.assertEqual(entry["Desktop Entry"]["Exec"], exec_)
-        bar = (LAYER / "etc/xdg/waybar/onemind.conf").read_text()
         rc = (LAYER / "etc/xdg/onemind-labwc/rc.xml").read_text()
-        for app in ("files", "terminal", "browser"):
-            self.assertIn(f'"on-click": "/usr/lib/onemind/onemind-desktop {app}"', bar)
+        for app in ("files", "terminal", "browser"):       # the keys; the dock has their tiles (dashboard/src/shell/boxScreen.test.tsx)
             self.assertIn(f'command="/usr/lib/onemind/onemind-desktop {app}"', rc)
         foot = (LAYER / "etc/xdg/onemind-foot/foot.ini").read_text()
         self.assertIn("shell=/usr/lib/onemind/onemind-shell", foot.splitlines())
@@ -630,7 +655,7 @@ class EverydayApps(unittest.TestCase):
         })
         self.assertIn("sort=-priority", defaults.splitlines())
         restored = [block.splitlines()[0] for block in fixed]
-        self.assertEqual(len(restored), 4)
+        self.assertEqual(len(restored), 5)
         for match in restored:
             self.assertIn('app-name="OneMind" app-icon="" category="" desktop-entry="" !actionable', match)
             self.assertIn('body="', match)
@@ -638,8 +663,9 @@ class EverydayApps(unittest.TestCase):
     def test_the_desktop_uses_one_typeface_and_the_terminal_its_own(self):
         xdg = LAYER / "etc/xdg"
         css = (xdg / "waybar/onemind.css").read_text()
-        self.assertIn('* { font-family: "Inter"; font-size: 12px; }', css.splitlines())
-        self.assertIn('#clock { font-feature-settings: "tnum"; }', css.splitlines())   # the minute never moves the bar
+        self.assertRegex(css, r'(?m)^\* \{ font-family: "Inter"; font-size: 14px; ')
+        self.assertEqual(set(re.findall(r"font-family: ([^;]+);", css)), {'"Inter"'})
+        self.assertRegex(css, r'(?m)^#custom-clock \{[^}]*font-feature-settings: "tnum";')   # the minute never moves the bar
         for file, line in (("fuzzel/fuzzel.ini", "font=Inter:size=11"), ("mako/onemind.conf", "font=Inter 11"),
                            ("gtk-3.0/settings.ini", "gtk-font-name=Inter 11"),
                            ("onemind-foot/foot.ini", "font=JetBrains Mono:size=11")):
@@ -662,61 +688,88 @@ class EverydayApps(unittest.TestCase):
         # No key, no autostart line, no bar button and no unit of the desktop names one of them: no copy history either.
         commands = {"cliphist", "notify-send", "slurp", "swappy", "wf-recorder", "wlsunset", "wob", "xdg-user-dirs-update"}
         pattern = re.compile(r"(?<![\w-])(%s)(?![\w-])" % "|".join(sorted(commands)))
-        # Two files may name one tool: the message that no program opens an office file yet (WO-119), and the one that
-        # OneMind's window did not open because the screen could not be locked first.
+        # Three files may name one tool: the message that no program opens an office file yet (WO-119), the one that
+        # OneMind's window did not open because the screen could not be locked first, and the bar's, that OneMind does not answer.
         found = {str(path.relative_to(LAYER)): set(pattern.findall(path.read_text()))
                  for path in LAYER.rglob("*") if path.is_file() and path.parent.name != "__pycache__"}     # Python's own, left by a test that ran a file
         self.assertEqual({path: names for path, names in found.items() if names},
-                         {"usr/lib/onemind/onemind-no-office": {"notify-send"}, "usr/lib/onemind/onemind-desktop": {"notify-send"}})
+                         {"usr/lib/onemind/onemind-no-office": {"notify-send"}, "usr/lib/onemind/onemind-desktop": {"notify-send"},
+                          "usr/lib/onemind/onemind-bar": {"notify-send"}})
 
-    def test_the_bar_is_decluttered_and_launches_the_everyday_apps_with_vendored_icons(self):
-        """Founder 2026-12-06: a decluttered top bar and a dock of Files, Terminal, Browser and the dashboard."""
+    def test_the_one_bar_has_every_item_in_order_and_each_press_is_one_word(self):
+        """Founder 2026-12-31: OneMind's own bar over every program. The apps moved to the dock (founder 2026-12-06)."""
         import json
-        text = (LAYER / "etc/xdg/waybar/onemind.conf").read_text()
+        waybar = LAYER / "etc/xdg/waybar"
+        text = (waybar / "onemind.conf").read_text()
         bar = json.loads("\n".join(line for line in text.splitlines() if not line.lstrip().startswith("//")))
         shown = []
         for key in ("modules-left", "modules-center", "modules-right"):
             for module in bar[key]:
                 shown += bar[module]["modules"] if module.startswith("group/") else [module]
-        # The new targets use existing signed-in screens and the native lock.
-        self.assertEqual(shown, ["image#dashboard", "wlr/taskbar", "image#apps", "image#files", "image#terminal",
-                                 "image#browser", "network", "image#alerts", "custom/controls", "custom/stop",
-                                 "custom/lock", "clock", "image#session"])
-        self.assertEqual(bar["layer"], "top")
-        self.assertIs(bar["exclusive"], True)
-        for gone in ("battery", "wireplumber", "custom/local", "custom/onemind"):
-            self.assertNotIn(gone, shown)
-            self.assertNotIn(f'"{gone}"', text)
-        for target in ("controls", "stop"):
-            self.assertEqual(bar[f"custom/{target}"]["on-click"], f"/usr/lib/onemind/onemind-desktop panel {target}")
-        self.assertEqual(bar["custom/lock"]["on-click"], "/usr/lib/onemind/onemind-desktop lock")
-        commands = {name: bar[name]["on-click"] for name in shown if name.startswith("image#")}
-        self.assertEqual(commands["image#dashboard"], "/usr/lib/onemind/onemind-desktop dashboard")
-        self.assertEqual(commands["image#apps"], "/usr/lib/onemind/onemind-desktop launcher")
-        self.assertEqual(commands["image#session"], "/usr/lib/onemind/onemind-desktop open sign-out")
-        self.assertEqual(commands["image#alerts"], "/usr/bin/makoctl restore")
-        # Debian-native tools only: every command runs a packaged binary or OneMind's own launcher.
-        packages = (ROOT / "os/boards/x86_64-efi/packages-debian.txt").read_text()
-        for exe in ("fuzzel", "makoctl"):
-            self.assertTrue(exe in packages or "mako-notifier" in packages)
-        # Every icon the bar names is a vendored SVG on the image, none is fetched, and none sits unused.
+        words = {"custom/onemind": "onemind", "custom/space": "space", "custom/app": "app", "custom/notes": "app-notes",
+                 "custom/health": "health", "network": "network", "pulseaudio": "sound", "battery": "battery",
+                 "custom/controls": "controls", "custom/stop": "stop", "custom/clock": "notifications", "custom/count": "notifications"}
+        self.assertEqual(shown, list(words))
+        for item, word in words.items():       # a press says which item, and starts no program
+            # labwc's menu, opened while the button is down, would keep the release, and Waybar gives every later click to that item.
+            event = "on-click-release" if item == "custom/app" else "on-click"
+            self.assertEqual({key: bar[item][key] for key in bar[item] if key.startswith("on-")},
+                             {event: f"echo {word} 1<>$XDG_RUNTIME_DIR/onemind-bar/press"}, item)
+        # Every text that a person or a program can choose is escaped: Waybar reads markup.
+        for item in ("custom/onemind", "custom/space", "custom/app", "custom/stop", "custom/clock"):
+            self.assertIs(bar[item]["escape"], True, item)
+        # The window manager keeps the bar's room free, so a bar that starts again changes no window.
+        rc = (LAYER / "etc/xdg/onemind-labwc/rc.xml").read_text()
+        self.assertEqual(re.findall(r'<margin top="([0-9]+)" />', rc), [str(bar["height"])])
+        self.assertEqual((bar["layer"], bar["exclusive"], bar["margin-top"]), ("top", False, -bar["height"]))
+        for gone in ("wireplumber", "custom/local", "wlr/taskbar", "custom/lock", "image#"):
+            self.assertNotIn(f'"{gone}', text)
+        # Every picture the styles name is on the image, drawn there and fetched from nowhere, and none sits unused.
         icons = LAYER / "usr/share/onemind/icons"
-        paths = {name: bar[name]["path"] for name in shown if name.startswith("image#")}
-        for path in paths.values():
-            self.assertTrue(path.startswith("/usr/share/onemind/icons/") and path.endswith(".svg"), path)
-            svg = (icons / Path(path).name).read_text()
-            self.assertTrue(svg.startswith('<svg xmlns="http://www.w3.org/2000/svg"'))
+        styles = "".join((waybar / name).read_text() for name in ("onemind.css", "onemind-light.css", "onemind-dark.css"))
+        named = set(re.findall(r'url\("/usr/share/onemind/icons/bar/([\w-]+\.svg)"\)', styles))
+        self.assertEqual(styles.count(".svg"), len(re.findall(r'url\("/usr/share/onemind/icons/bar/[\w-]+\.svg"\)', styles)))
+        self.assertEqual({path.name for path in (icons / "bar").iterdir()}, named)
+        self.assertEqual({path.name for path in icons.glob("*.svg")}, {"dashboard.svg"})
+        for path in icons.rglob("*.svg"):
+            svg = path.read_text()
+            self.assertTrue(svg.startswith('<svg xmlns="http://www.w3.org/2000/svg"'), path)
             self.assertNotRegex(svg, r"(?i)https?://(?!www\.w3\.org/2000/svg)|<script|<image|xlink:href")
-        self.assertEqual({p.name for p in icons.glob("*.svg")}, {Path(p).name for p in paths.values()})
-        self.assertIn("MIT License", (icons / "LICENSE").read_text())
-        self.assertIn("Phosphor", (icons / "LICENSE").read_text())
-        # The same style sheet sizes the buttons for touch.
-        self.assertIn("min-width: 48px", (LAYER / "etc/xdg/waybar/onemind.css").read_text())
-        # The dashboard is also an entry in the launcher (fuzzel), with the same icon.
+        for owner in ("MIT License", "Phosphor", "Lucide"):
+            self.assertIn(owner, (icons / "LICENSE").read_text())
+        # Every app tile the hub lets through has its picture here, and none more.
+        relay = (ROOT / "core/onemind_core/routers/screen_bar.py").read_text()
+        self.assertEqual(set(re.search(r"Picture = Literal\[(.*?)\]", relay, re.S).group(1).replace('"', "").replace(",", " ").split()),
+                         {name[4:-4] for name in named if name.startswith("app-")})
+        # The dashboard is also an entry in the launcher (fuzzel), with its own icon.
         entry = configparser.ConfigParser(interpolation=None)
         entry.read(LAYER / "usr/local/share/applications/onemind-dashboard.desktop")
         self.assertEqual(entry["Desktop Entry"]["Exec"], "/usr/lib/onemind/onemind-desktop dashboard")
         self.assertTrue((icons / Path(entry["Desktop Entry"]["Icon"]).name).is_file())
+
+    def test_the_window_manager_puts_a_panel_under_its_item(self):
+        """labwc 0.8.3 has no "move to x, y": the page writes the distance in twelve bits, and each bit has one rule."""
+        import fnmatch
+        rules = ElementTree.parse(LAYER / "etc/xdg/onemind-labwc/rc.xml").getroot().find("windowRules")
+
+        def placed(title, app_id="chrome-localhost__-Default"):
+            x = y = 0
+            seen = []
+            for rule in rules:
+                if (fnmatch.fnmatchcase(app_id, rule.get("identifier", "*")) and fnmatch.fnmatchcase(title, rule.get("title", "*"))):
+                    for action in rule.findall("action"):
+                        seen.append(action.get("name"))
+                        if action.get("name") == "MoveRelative":
+                            x, y = x + int(action.get("x")), y + int(action.get("y"))
+            return x, y, seen
+        for side, sign in (("L", 1), ("R", -1)):
+            for distance in (0, 1, 8, 300, 1366, 4095):
+                x, y, seen = placed(f"about:blank#onemind-panel-{side}-{distance:012b}")
+                self.assertEqual((x, y), (sign * distance, 6))
+                self.assertNotIn("Maximize", seen)
+                self.assertIn("ToggleAlwaysOnTop", seen)
+        self.assertEqual(placed("OneMind"), (0, 0, ["Maximize"]))      # the page itself still fills the screen
+        self.assertEqual(placed("OneMind panel"), (0, 0, ["Maximize"]))  # rules look once, when a window opens with its address
 
     def test_the_terminal_shell_shows_the_cli_sign_in_until_signed_in(self):
         shell = LAYER / "usr/lib/onemind/onemind-shell"
@@ -1067,20 +1120,15 @@ class BoxMenus(unittest.TestCase):
                 self.assertEqual(launcher["main"](), 0)
                 self.assertEqual(run.call_args_list[0].args[0][-2:], ["--", "/usr/bin/fuzzel"])
 
-    def test_they_have_the_colours_of_the_box_bar(self):
+    def test_they_have_their_own_fixed_colours(self):
         lines = [line for line in (self.FOLDER / "themerc-override").read_text().splitlines()
                  if line and not line.startswith("#")]
         theme = dict(line.split(": ") for line in lines)
         self.assertEqual(len(theme), len(lines))
         self.assertTrue(all(key.startswith("menu.") and key.endswith(".color") for key in theme), theme)
-        self.assertEqual({k: theme[k] for k in ("menu.items.bg.color", "menu.items.text.color",
-                                                "menu.items.active.bg.color", "menu.items.active.text.color")},
-                         {"menu.items.bg.color": "#132229", "menu.items.text.color": "#eaf5f3",
-                          "menu.items.active.bg.color": "#27434c", "menu.items.active.text.color": "#eaf5f3"})
-        bar = (LAYER / "etc/xdg/waybar/onemind.css").read_text()
-        for key, colour in theme.items():
-            self.assertRegex(colour, r"\A#[0-9a-f]{6}\Z")
-            self.assertIn(colour, bar, key)
+        self.assertEqual(theme, {"menu.border.color": "#2d464f", "menu.items.bg.color": "#132229", "menu.items.text.color": "#eaf5f3",
+                                 "menu.items.active.bg.color": "#27434c", "menu.items.active.text.color": "#eaf5f3",
+                                 "menu.separator.color": "#2d464f", "menu.title.bg.color": "#1d333b", "menu.title.text.color": "#eaf5f3"})
 
 
 class OwnPrograms(unittest.TestCase):
@@ -1479,7 +1527,8 @@ class StartsLocked(unittest.TestCase):
             self.assertTrue(any(later in line for line in lines[2:]), later)
         # Approved launches (the user manager) see the ready mark too.
         self.assertIn("ONEMIND_SCREEN_READY", next(line for line in lines if "dbus-update-activation-environment" in line))
-        # Every key binding goes through the gated launcher, and none of those works at the lock. The only two others are
+        # Every key binding goes through the gated launcher, and none of those works at the lock. One opens the window manager's
+        # own menu of the window in front (the bar's item for a program). The only two others are
         # the brightness keys (WO-71): one fixed command each, and the only ones that work at the lock. The whole keyboard
         # part is compared, so another binding, a second or nested command, or another attribute fails here.
         rc = ElementTree.parse(LAYER / "etc/xdg/onemind-labwc/rc.xml").getroot()
@@ -1492,9 +1541,11 @@ class StartsLocked(unittest.TestCase):
             return e.tag, e.attrib, (e.text or "").strip(), [tree(c) for c in e]
         self.assertEqual([tree(k) for k in rc.iter() if k.tag.lower() == "keyboard"], [("keyboard", {}, "", [
             ("default", {}, "", []),
-            *(("keybind", at, "", [("action", {"name": "Execute", "command": c}, "", [])]) for at, c in bindings)])])
+            *(("keybind", at, "", [("action", {"name": "Execute", "command": c}, "", [])]) for at, c in bindings[:4]),
+            ("keybind", {"key": "C-A-space"}, "", [("action", {"name": "ShowMenu", "menu": "client-menu", "atCursor": "yes"}, "", [])]),
+            *(("keybind", at, "", [("action", {"name": "Execute", "command": c}, "", [])]) for at, c in bindings[4:])])])
         everything = [w.lower() for e in rc.iter() for w in (e.tag, *e.attrib, *e.attrib.values())]
-        self.assertEqual([everything.count(w) for w in ("keybind", "execute", "command", "allowwhenlocked")], [6, 6, 6, 2])
+        self.assertEqual([everything.count(w) for w in ("keybind", "execute", "command", "allowwhenlocked")], [7, 6, 6, 2])
 
 
 class DesktopPanel(unittest.TestCase):
@@ -1719,9 +1770,12 @@ class DesktopPanel(unittest.TestCase):
         lists = self.launcher_names()
         rules = ElementTree.parse(LAYER / "etc/xdg/onemind-labwc/rc.xml").getroot().find("windowRules")
         panel_names = ["chrome-localhost__desktop-panel-Default", "chrome-localhost__desktop-stop-Default"]
-        ours = [rule for rule in rules if rule.get("identifier") not in ["onemind-dashboard", *panel_names]]
+        # A panel of the page is a window of the same name. It opens with its address as its title ("about:blank#onemind-panel-…",
+        # test_the_window_manager_puts_a_panel_under_its_item), so the rule for the page passes over a title that begins with an "a".
+        ours = [rule for rule in rules if rule.get("identifier") not in [None, "onemind-dashboard", *panel_names]]
         self.assertEqual([rule.attrib for rule in ours],
-                         [{"identifier": name, "type": "normal", "serverDecoration": "no"} for name in lists])
+                         [{"identifier": name, "title": "[!a]*", "type": "normal", "serverDecoration": "no"} for name in lists])
+        self.assertTrue(all(rule.get("title", "").startswith("about:blank#onemind-panel-") for rule in rules if not rule.get("identifier")))
         self.assertEqual([[action.attrib for action in rule] for rule in ours], [[{"name": "Maximize"}]] * len(lists))
         self.assertFalse([name for name in lists if set(name) & set("*?[\\")])    # labwc reads the name as a shell pattern
         panels = [rule for rule in rules if rule.get("identifier") in panel_names]

@@ -70,6 +70,8 @@ How the parts work: [How a built-in app keeps your items: versions, order, recen
 
 How a part works: ["OneMind is starting": how the box's screen gets from the waiting page to the dashboard](starting-page.md) (WO-135, 2026-12-25).
 
+How a part works: [The bar on the box's own screen: who draws it, how a panel opens over a program, and what it shows when something is missing](box-bar.md) (2026-12-31).
+
 Also from founder questions: [The Mac NATS leaf, retired 2026-12-21: what ran, the lessons and how to rebuild it](mac-nats-leaf-retired.md) (feeds #2488).
 
 Also from founder questions: [First Android build: the app live on a real phone, why the nightly APK crashed and how to build, install and connect it](android-first-build.md) (2026-11-26).

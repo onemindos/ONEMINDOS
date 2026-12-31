@@ -1067,3 +1067,59 @@ F68 (a) also requires `custom/lock` directly after `custom/stop`. F68 (c) requir
 ## 77. Amendment (2026-12-29): F81 establishes the first owner's native desktop session
 
 The recovery kit confirmation must return the fresh desktop to the native lock before the first owner's normal desktop work is available. F81 still creates its synthetic owner and confirms the kit. Before starting the terminal for (b), it now requires the lock defined in section 72. It types the owner's password into that lock with the existing virtual keyboard and reads back a live owner seat with a launch generation from the gateway's local handoff state. The setup credential used to create the owner is a browser or API credential and cannot meet that readback. A missing native lock, a password refusal or missing native seat fails F81. All existing F81 assertions, including the subsequent lock with the terminal open, still apply. F84 still checks the already-enrolled boot.
+
+## 78. Amendment (2026-12-31): the box's bar is OneMind's bar: F68 (a) and (c), and F99
+
+**Status:** PRE-REGISTERED in its own commit, before the harness code and before any run of F68 or F99 on the new bar. The bar itself had been tried by hand in the lab earlier that day; its code is committed after this. Sections 49, 75 and 76 stay readable as history. The sha256 of this file with this section is added to `PREREGISTRATION.sha256`. **Serves:** the founder's "yes build it" of 2026-12-31 (one bar, OneMind's, over every program), D-016, D-041.
+
+**The change being judged:** Debian's Waybar stays the one bar of the box's screen, and shows OneMind's own items in the order of the dashboard's bar. Each item opens OneMind's own panel under itself, also over a full-size program. The loose "Desktop menu" button and the launcher buttons are gone: the programs are in the dock and in the OneMind menu, Lock screen and Sign out are in the OneMind menu.
+
+**F68.** (b), (d) and (e) do not change. (a) and (c) are now:
+
+| | Before (sections 49, 75, 76) | From now on |
+|---|---|---|
+| (a) order | `image#dashboard`, `wlr/taskbar`, `image#apps`, `image#files`, `image#terminal`, `image#browser`, `network`, `image#alerts`, `custom/controls`, `custom/stop`, `custom/lock`, `clock`, `image#session` | exactly `custom/onemind`, `custom/space`, `custom/app`, `custom/notes`, `custom/health`, `network`, `pulseaudio`, `battery`, `custom/controls`, `custom/stop`, `custom/clock`, `custom/count` |
+| (a) layer | `top` | `top`, unchanged |
+| (a) room for the bar | `exclusive` is true: Waybar asks for the room | the window manager keeps the room, so that it is not lost when the bar starts again: `<margin top="H" />` in `/etc/xdg/onemind-labwc/rc.xml`, and in the bar `height` H, `exclusive` false and `margin-top` -H, with the same H above 0 |
+| (a) not there | `battery`, `wireplumber`, `custom/local` | `wireplumber`, `custom/local`. `battery` was left out for a decluttered bar; the approved bar has it, and it shows only on a machine with a battery |
+| (c) every item runs something that is there | the first word of each `image#` command is executable; `onemind-desktop panel controls`, `panel stop`, `lock`, `open sign-out` | every item has a command, and it is exactly `echo NAME 1<>$XDG_RUNTIME_DIR/onemind-bar/press`, with the item's own NAME (`onemind`, `space`, `app`, `app-notes`, `health`, `network`, `sound`, `battery`, `controls`, `stop`, `notifications` for both the clock and the count); the program that reads it, `/usr/lib/onemind/onemind-bar`, is executable, is what `custom/onemind` runs, and names every one of them |
+| (c) icons | (b) reads each `image#` module's `path` | the bar has no `image#` module any more, so (c) also requires of every `url("...svg")` in the style sheets `/etc/xdg/waybar/onemind*.css` what (b) requires of a `path`; at least one is there |
+| (c) the launcher's entry | `onemind-dashboard.desktop` runs an executable | unchanged |
+
+**Where each old item is judged now:** Dashboard: F99 (b), the page is the desktop itself; the running programs: F99 (e), the app item names the one in front; Apps, Files, Terminal, Browser: the dock (`dashboard/src/shell` tests) and the keys (F100, F67); Alerts: health and messages, F99 (b); Control Centre and STOP: F99 (e); Lock: F99 (g); Sign out: F99 (h).
+
+**Section 74, one number:** the box's own bar is now 36 rows high, so "the picture's top 34 rows" of F96 reads "36". Nothing else of F96 changes.
+
+**New test,** on the desktop first-boot run (`--desktop`), after F96 on the same boot.
+
+**Start.** The owner of F81 signs in to the hub's API from the box itself with the password on standard input, saves the first-run settings with "backups later" (else the setup pages show, which have no bar of their own), and that API session is signed out. The screen is started again with the image's own `onemind-kiosk-apply.service`; it must be covered (section 72). The owner's password is typed at the lock, and a live owner seat must be read back (section 77). Any of these missing: F99 is a FAIL with "harness precondition not met".
+
+**Words.** "The bar's words" are the files Waybar shows, `/run/user/<uid>/onemind-bar/{space,app,notes,health,stop,clock,count}`. "Red" is a pixel within 24 per channel of `#cc1f2b`. A "panel" is a window whose title starts with `OneMind panel` or `about:blank#onemind-panel-`, from `wlrctl toplevel list`. A press is written into the bar's own pipe, the same word a click writes. For pictures the pointer is moved to the bottom left corner first, and each picture may be tried up to 5 times, 3 s apart; the last is judged.
+
+| ID | Test | PASS if | FAIL if |
+|---|---|---|---|
+| F99 | The box's screen has one bar, OneMind's, with every item, and each opens its panel over a program | (a) exactly one process of `onemind-kiosk` runs `/usr/bin/waybar` and exactly one runs `/usr/lib/onemind/onemind-bar`; (b) within 40 s of the live seat the bar's words come from the page: `space` is neither empty nor `OneMind`, `notes` is not empty, `health` has none of the class `unknown`, `stop` contains `STOP`, `clock` is not empty; (c) a picture of the empty desktop shows every item: in rows 6 to 29 there is exactly one red block at least 28 wide; left of it, within 200 pixels, exactly five separate marks (Notes, health, network, sound, Control Centre), or six when `/sys/class/power_supply` has a battery; at the left end, within 200 pixels, at least two (the logo and the Space); and at least one right of the red block (the clock); a mark is a run of columns that differ from the bar's own colour by more than 30 in a channel, runs at most 6 apart are one; (d) no second bar and no loose button: rows 36 to 79 of that picture have no red block 28 wide and fewer than 40 pixels with every channel at 176 or more (the desktop is dark after setup); (e) with a terminal that fills the screen: for each of `onemind`, `space`, `app-notes`, `health`, `network`, `sound`, `controls`, `stop`, `notifications`, a press gives exactly one panel within 5 s, and after the same press again no panel is left within 5 s and the terminal is the window in front; pressing `controls` and then `stop` leaves exactly one panel; and `app` in the bar's words is `Terminal` meanwhile; (f) with the `controls` panel open the screen is locked: within 5 s of the lock no panel is left, `space` is `OneMind`, `notes` is empty, `count` is empty and `health` is `unknown`; a press of `stop` at the lock gives no panel, and 5 s after the owner's password there is still none and the lock is gone; (g) `onemind` is pressed, then End, Up and Enter are typed: the screen is covered within 15 s, and the owner's password opens it; (h) with the terminal closed, `onemind` is pressed, then End and Enter: within 30 s the hub reads back no live seat, and the screen is covered | Any of (a)-(h) not met, or any value unreadable |
+
+**It must be able to fail:** before the pull request is ready, the same F99 is run once on an image of `main` without this change, and must fail there; its result is given in the pull request.
+
+**What this does not show:** a pointer on the items (a click writes the same word; the pictures of the lab run show clicks), how the panels look, a battery or Wi-Fi reading (the VM has neither), two screens, and a page that hangs (unit tests and the lab run).
+
+## 79. Amendment to section 78 (2026-12-31): the item of the program in front acts when the button is let go
+
+**Status:** PRE-REGISTERED in its own commit, before the change of the harness and before any run of F68 with it.
+
+**Why:** a press on `custom/app` opens the window manager's own menu. While that menu is open the window manager keeps the pointer to itself. Opened at the press, it also kept the release, so Waybar took the button for held and gave every later click, wherever it was, to `custom/app`. Seen by hand on 2026-12-31 on the image of commit 5d11edbff.
+
+**F68 (c), one item:** `custom/app` has its command, word for word the one of section 78, in `on-click-release`, and has no `on-click`. Every other item has it in `on-click`, as before. An image with `custom/app` in `on-click` now fails F68 (c). Nothing else of F68 or F99 changes.
+
+**What F99 still does not show:** a pointer on the items. The unit tests hold the setting, and the lab run shows real clicks on the other items after the menu.
+
+## 80. Amendment to section 78 (2026-12-31): one `onemind-bar` for all screens, started by `onemind-panel`
+
+**Status:** PRE-REGISTERED in its own commit, before the change of the harness and before any run of F68 with it.
+
+**Why:** Waybar draws one bar for each screen and starts the program of a `custom/` item once for each. When a screen comes or goes it ends these programs, at times also the one of a bar that stays, and never starts it again. Seen by hand on 2026-12-31: after a second screen was switched off, in 5 of 10 tries, no `onemind-bar` was left. The bar then showed old words and no press did anything, STOP included.
+
+**F68 (c), the program that reads the presses:** section 78 asked that `/usr/lib/onemind/onemind-bar` is what `custom/onemind` runs. Now `/usr/lib/onemind/onemind-panel`, which keeps Waybar running, names it and keeps it running too; `custom/onemind` shows a file of it like the other items (`cat $XDG_RUNTIME_DIR/onemind-bar/logo 2>/dev/null`), and no item of the bar runs it. That it is executable and names every item stays.
+
+**F99** does not change. Its (a), exactly one process of `onemind-kiosk` runs `/usr/lib/onemind/onemind-bar`, now holds with more screens too. F99 has one screen; the second screen that comes and goes is in the lab run, not in F99.

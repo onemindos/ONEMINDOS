@@ -163,12 +163,13 @@ class OpenCommand(unittest.TestCase):
                 url(bad)
             self.assertEqual(str(refused.exception), "Usage: onemind-desktop open " + "|".join(self.desktop["OPEN"]))
         ids = {command for _, _, _, command in dashboard_gestures()}
-        # The gestures' screens, and sign-out, which only the box's own bar runs.
+        # The gestures' screens, and sign-out, which no finger opens.
         self.assertNotIn("sign-out", ids)
         self.assertEqual(set(self.desktop["OPEN"]), ids | {"sign-out"})
+        # The bar opens no screen by itself: a press is one word for OneMind's page, whose own menu has Sign out.
         bar = (LAYER / "etc/xdg/waybar/onemind.conf").read_text()
-        session = re.search(r'"image#session": \{[^}]*\}', bar)[0]
-        self.assertIn('"on-click": "/usr/lib/onemind/onemind-desktop open sign-out"', session)
+        self.assertNotIn("onemind-desktop", bar)
+        self.assertIn('"on-click": "echo onemind 1<>$XDG_RUNTIME_DIR/onemind-bar/press"', bar)
 
 
 if __name__ == "__main__":

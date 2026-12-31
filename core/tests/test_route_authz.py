@@ -26,6 +26,7 @@ from __future__ import annotations
 import re
 
 import pytest
+from starlette.routing import WebSocketRoute
 
 import sec_policy
 import sec_world
@@ -45,6 +46,7 @@ PUBLIC = {
     ("GET", "/v1/auth/setup/status"),          # no account fields, just whether the box is ready
     ("GET", "/v1/instance/kiosk/screen"),      # 404 unless the kernel says the box screen's own account called over loopback
     ("GET", "/v1/instance/screen"),            # WO-75: 404 unless OneMind's own page on the box's screen asks; no address or name in it
+    ("WS", "/v1/instance/screen/bar"),         # closed before it opens unless OneMind's page at the box's screen, or the bar there, asks
     ("POST", "/v1/system/screen-keys"),        # WO-71: 404 unless OneMind's own program on the box's screen asks; changes nothing
     ("POST", "/v1/auth/setup/options"),        # code stays on the screen
     ("POST", "/v1/auth/recovery/options"),     # no user data, screen is on the home network
@@ -94,6 +96,9 @@ PUBLIC = {
 
 def inventory(app):
     for route in app.routes:
+        if isinstance(route, WebSocketRoute):
+            yield "WS", route.path
+            continue
         methods = getattr(route, "methods", None)
         if not methods:
             continue

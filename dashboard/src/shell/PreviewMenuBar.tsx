@@ -13,6 +13,7 @@ import { Row } from './bar/parts';
 import { StopItem } from './bar/StopItem';
 import { BatteryItem, HealthItem, NetworkItem, SoundItem, useNetwork } from './bar/StatusItems';
 import { href } from './routes';
+import { StripBridge } from './bar/StripBridge';
 import { SpaceDisplayContext } from './spaceDisplay';
 import { routeFor } from './wm/ScreenRoutes';
 import { WORKSPACES } from './wm/store';
@@ -35,7 +36,8 @@ interface PreviewMenuBarProps extends BarFacts, Omit<ControlCentreProps, 'viewCh
   onSignOut: () => void;
   demo?: boolean;
   canStop?: boolean;
-  nativeMenu?: boolean;
+  /** The bar is drawn by the box's own strip (Waybar): here only the panels are seen, each under its item in the strip. */
+  strip?: boolean;
   front?: FrontWindow;
   /** Receives the place in the bar where the current Space puts its name and menu. */
   spaceSlot?: Ref<HTMLDivElement>;
@@ -43,7 +45,7 @@ interface PreviewMenuBarProps extends BarFacts, Omit<ControlCentreProps, 'viewCh
 
 export function PreviewMenuBar({
   boxName, workspace, onSwitchWorkspace, now, timeZone, person, recent, onShowDesktop, onLock, onSwitchPerson, onSignOut,
-  demo, canStop, front, spaceSlot, notices, nativeMenu, ...controls
+  demo, canStop, front, spaceSlot, notices, strip, ...controls
 }: PreviewMenuBarProps) {
   const [stopping, setStopping] = useState(false);
   const spaceName = useContext(SpaceDisplayContext);
@@ -54,6 +56,7 @@ export function PreviewMenuBar({
   const stop = !!routeFor('/stop');
 
   return <>
+    {strip && <StripBridge />}
     <div className="dsk-preview-group dsk-preview-you" role="group" aria-label="OneMind, Space and app">
       <OneMindMenu boxName={boxName} person={person} recent={recent} front={front?.title} onShowDesktop={onShowDesktop} onClose={front?.onClose} onLock={onLock} onSwitchPerson={onSwitchPerson} onSignOut={onSignOut} />
       {/* The Space's name and its menu: the Space draws them here (spaces/SpaceMenu.tsx). */}
@@ -61,17 +64,17 @@ export function PreviewMenuBar({
       {/* With no window in front the name of the Space says where one is: a second word beside it reads like another Space. */}
       {(front || !spaceName) && <AppMenu front={front} barApps={barApps} />}
     </div>
-    {!nativeMenu && <div className="dsk-preview-group dsk-preview-place" role="group" aria-label="Your box">
+    <div className="dsk-preview-group dsk-preview-place" role="group" aria-label="Your box">
       {!demo && <AppItems barApps={barApps} />}
       <HealthItem demo={demo} />
       <NetworkItem boxName={boxName} network={network} />
       <SoundItem boxName={boxName} />
       <BatteryItem boxName={boxName} />
       <ControlCentre boxName={boxName} network={network} {...controls} />
-    </div>}
-    {!nativeMenu && (stop
+    </div>
+    {stop
       ? <StopItem />
-      : <button type="button" className="dsk-preview-control dsk-preview-stop" onClick={() => setStopping(true)} aria-haspopup="dialog">STOP</button>)}
+      : <button type="button" className="dsk-preview-control dsk-preview-stop" onClick={() => setStopping(true)} aria-haspopup="dialog">STOP</button>}
     <div className="dsk-preview-group dsk-preview-alerts" role="group" aria-label="Time and messages">
       <NotificationItem now={now} timeZone={timeZone} notices={notices} />
     </div>

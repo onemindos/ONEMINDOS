@@ -42,7 +42,7 @@ export function OneMindMenu({ boxName, person, recent, front, onShowDesktop, onC
   return <>
     <BarItem id="onemind" side="left" title="OneMind" label="OneMind menu" className="dsk-preview-brand" content={<BrandMark size={19} />}>
       {({ run }) => <Panel {...{ recent, front, person }} onAbout={() => run(() => setDialog('about'))} onPower={kind => run(() => setDialog(kind))}
-        onShowDesktop={onShowDesktop && (() => run(onShowDesktop))} onClose={onClose && (() => run(onClose))} onLock={onLock && (() => run(onLock))} onSwitchPerson={onSwitchPerson && (() => run(onSwitchPerson))} onSignOut={() => run(onSignOut)} />}
+        onShowDesktop={onShowDesktop && (() => run(onShowDesktop))} onClose={onClose && (() => run(onClose))} onLock={onLock && (() => run(onLock, true))} onSwitchPerson={onSwitchPerson && (() => run(onSwitchPerson))} onSignOut={() => run(onSignOut)} />}
     </BarItem>
     {dialog === 'about' && <AboutDialog boxName={boxName} close={shut} />}
     {dialog && dialog !== 'about' && <PowerDialog kind={dialog} boxName={boxName} close={shut} />}

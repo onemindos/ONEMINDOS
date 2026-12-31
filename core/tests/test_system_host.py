@@ -29,6 +29,14 @@ def test_the_system_service_uses_the_host_link(box):
     assert ctl["system.factory_reset"] == {**ctl["system.factory_reset"], "available": False, "unavailable_reason": "factory-reset is off here"}
 
 
+def test_reading_the_controls_asks_the_host_once(box, monkeypatch):
+    """OneMind's menu waits for this read: six questions to a slow host kept Restart and Shut down grey for seconds."""
+    asked, call = [], type(box.link._probe).call
+    monkeypatch.setattr(type(box.link._probe), "call", lambda self, *a, **k: asked.append(a) or call(self, *a, **k))
+    assert box.get("/v1/system/controls", headers=OWNER).json()["controls"][0]["available"]
+    assert asked == [("GET", "/v1/status")]
+
+
 @pytest.mark.parametrize("typ, kind", [("system.restart", "restart"), ("system.shutdown", "shutdown")])
 def test_an_approved_power_control_reaches_the_host_and_ends_succeeded(box, host, typ, kind):
     a = ask(box, typ).json()

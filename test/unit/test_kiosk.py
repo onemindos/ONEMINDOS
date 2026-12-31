@@ -244,8 +244,10 @@ class BrowserPolicy(unittest.TestCase):
         for name in ("onemind-privacy.json", "onemind-kiosk.json"):
             with open(os.path.join(self.MANAGED, name)) as f:
                 pol.update(json.load(f))
-        # No policy forbids pop-ups, so Chromium's default holds: a pop-up from the person's own click opens.
-        self.assertFalse([key for key in pol if "Popup" in key])
+        # No policy forbids pop-ups, so Chromium's default holds: a pop-up from the person's own click opens. One address may
+        # open one without a click in the page, OneMind's own page: the click was in the bar (panelWindow.ts). An entry without
+        # "[*.]" is that host alone, so no app under it (http://<id>.localhost:8080) may.
+        self.assertEqual({key: pol[key] for key in pol if "Popup" in key}, {"PopupsAllowedForUrls": ["http://localhost:8080"]})
 
     def test_the_browser_makes_no_background_calls_out(self):
         # C-10 (final review 2), offline first and sovereign ownership: no metrics, no Safe Browsing lookups,

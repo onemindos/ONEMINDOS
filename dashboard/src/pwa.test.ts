@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 // public/sw.js: static files and the shell only. API answers, authenticated requests, other
 // origins and non-GET requests are never touched, never cached.
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import SCREEN from '../public/sw-screen.js?raw';
 import SRC from '../public/sw.js?raw';
+import { registerServiceWorker } from './pwa';
 
 interface Ev {
   request: { method: string; url: string; mode: string; headers: Headers };
@@ -73,5 +75,26 @@ describe('service worker', () => {
     expect(fire('https://box.local/?kiosk=1', { mode: 'navigate' })).toBe(true);
     await new Promise((r) => setTimeout(r, 10));
     expect(puts).toEqual(['/']);
+  });
+});
+
+describe('the box\'s own screen', () => {
+  afterEach(() => { window.history.replaceState(null, '', '/'); window.sessionStorage.clear(); Reflect.deleteProperty(navigator, 'serviceWorker'); });
+  const registered = async (address: string) => {
+    window.history.replaceState(null, '', address);
+    const register = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { register } });
+    registerServiceWorker(true);
+    window.dispatchEvent(new Event('load'));
+    return register.mock.calls as unknown[][];
+  };
+
+  it('has a second worker for its STOP and control windows only there', async () => {
+    expect(await registered('/')).toEqual([['/sw.js', { scope: '/' }]]);
+    expect(await registered('/?kiosk=1&desktop=1')).toContainEqual(['/sw-screen.js', { scope: '/desktop-' }]);
+  });
+
+  it('answers no request in that worker: the browser asks the box itself', () => {
+    expect(SCREEN).not.toMatch(/addEventListener\(\s*['"]fetch|onfetch|respondWith/);
   });
 });

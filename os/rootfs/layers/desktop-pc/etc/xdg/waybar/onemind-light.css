@@ -1,0 +1,15 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* The light colours of the bar (ui/src/tokens/tokens.css). The bar itself stays dark in both, and so does its quiet warning. */
+@import url("/etc/xdg/waybar/onemind.css");
+@define-color bar #1b2223;
+@define-color tint #323839;
+@define-color warn_bg #2e2309;
+@define-color warn_fg #f2b45a;
+@define-color bad_bg #fdeceb;
+@define-color bad_fg #b8141f;
+@define-color warn_line #523f12;
+@define-color bad_line #f9d1ce;
+#custom-onemind { background-image: url("/usr/share/onemind/icons/bar/logo-light.svg"); }
+#custom-health.warn { background-image: url("/usr/share/onemind/icons/bar/alert-warn.svg"); }
+#custom-health.bad { background-image: url("/usr/share/onemind/icons/bar/alert-bad-light.svg"); }
+#battery.warning:not(.charging) { background-image: url("/usr/share/onemind/icons/bar/battery-warning-light.svg"); }

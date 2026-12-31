@@ -766,9 +766,10 @@ class F81F83ScreenLock(unittest.TestCase):
         self.assertIn("shell=/usr/lib/onemind/onemind-shell", ini)
         self.assertIn("sleep 3", self.fb.F81_OPEN)
         self.assertIn('ok FOOTLATER', self.fb.F81_OPEN)
-        # Section 63: as the bar's terminal button: the launcher, with the bar's own environment.
-        bar = open(os.path.join(root, "os/rootfs/layers/desktop-pc/etc/xdg/waybar/onemind.conf")).read()
-        self.assertIn('"on-click": "/usr/lib/onemind/onemind-desktop terminal"', bar)
+        # Section 63: as the desktop's own key for the terminal (the bar had a button for it until section 78): the launcher,
+        # with the environment of the session.
+        keys = open(os.path.join(root, "os/rootfs/layers/desktop-pc/etc/xdg/onemind-labwc/rc.xml")).read()
+        self.assertIn('command="/usr/lib/onemind/onemind-desktop terminal"', keys)
         self.assertIn('env -i "${senv[@]}" /usr/lib/onemind/onemind-desktop terminal', self.fb.F81_OPEN)
         self.assertIn("pgrep -u $u -x waybar", self.fb.F81_OPEN)
         self.assertIn("mapfile -d '' senv < /proc/$src/environ", self.fb.F81_OPEN)

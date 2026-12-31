@@ -1,21 +1,116 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-* { font-family: "Inter"; font-size: 12px; }
-window#waybar { background: #132229; color: #eaf5f3; border-bottom: 1px solid #2d464f; }
-#network, #clock { padding: 0 8px; }
-#custom-controls, #custom-stop, #custom-lock { min-width: 48px; padding: 0 8px; margin: 3px 2px; border-radius: 6px; }
-#custom-controls, #custom-lock { background: #2b3334; }
-#custom-controls:hover, #custom-lock:hover { background: #394545; }
-#custom-stop { background: #148674; color: white; font-weight: bold; }
-#custom-stop:hover { background: #0f7062; }
-/* Inter's digits differ in width ("1" is narrow); equal-width digits keep the bar still when the minute changes. */
-#clock { font-feature-settings: "tnum"; }
-#taskbar button { padding: 0 6px; margin: 2px 1px; border-radius: 8px; }
-#taskbar button.active { background: #27434c; }
-#taskbar button:hover { background: #1d333b; }
-/* The launchers and the bar's buttons are icons; touch gets at least a 48 px wide hit area. */
-#image.dashboard, #image.apps, #image.files, #image.terminal, #image.browser, #image.alerts, #image.session {
-  min-width: 48px; border-radius: 8px;
-}
-#image.dashboard:hover, #image.apps:hover, #image.files:hover, #image.terminal:hover, #image.browser:hover,
-#image.alerts:hover, #image.session:hover { background: #1d333b; }
-#launchers { border-left: 1px solid #2d464f; border-right: 1px solid #2d464f; padding: 0 6px; }
+/* The look of OneMind's bar, drawn by Debian's Waybar: dashboard/src/shell/preview-menu-bar.css and bar/bar.css, value by value.
+   Its colours that differ between light and dark stand in onemind-light.css and onemind-dark.css, which take this file in. */
+@define-color ink #f1f4f3;          /* --preview-bar-ink */
+@define-color action #cc1f2b;       /* --om-color-action */
+@define-color action_hover #b8141f; /* --om-color-action-hover */
+
+* { font-family: "Inter"; font-size: 14px; border: none; border-radius: 0; box-shadow: none; text-shadow: none; min-height: 0; min-width: 0; margin: 0; padding: 0; }
+window#waybar { background: @bar; color: @ink; border-bottom: 1px solid @tint; }
+tooltip { background: @bar; border: 1px solid @tint; border-radius: 8px; }
+tooltip label { color: @ink; padding: 4px 8px; font-size: 12px; }
+
+/* .bar-button: 28 px high, 4 px at each side, a corner of 6 px. An item with a picture only is 27 px wide. */
+#custom-onemind, #custom-space, #custom-app, #custom-notes, #custom-health, #network, #pulseaudio, #battery, #custom-controls,
+#custom-stop { min-height: 28px; padding: 0 4px; border-radius: 6px; background-repeat: no-repeat; background-position: center; }
+#custom-onemind, #custom-notes, #custom-health, #network, #pulseaudio, #custom-controls { min-width: 19px; font-size: 1px; background-size: 17px 17px; background-position: 5px 5px; }
+#custom-onemind:hover, #custom-space:hover, #custom-app:hover, #custom-notes:hover, #network:hover, #pulseaudio:hover, #battery:hover,
+#custom-controls:hover, #custom-health:hover,
+#custom-onemind.open, #custom-space.open, #custom-app.open, #custom-notes.open, #custom-health.open { background-color: @tint; }
+
+#custom-onemind { margin: 4px 2px 4px 8px; background-size: 19px 19px; background-position: 4px 4px; }
+#custom-space { margin: 4px 2px 4px 2px; font-weight: 600; }
+#custom-space.bad { background-color: @bad_bg; color: @bad_fg; }
+#custom-app { margin: 4px 2px 4px 2px; font-weight: 700; }
+
+/* .dsk-preview-place */
+#place { margin: 4px 8px 4px 8px; padding: 0 2px; border-radius: 8px; background: @tint; }
+#place > widget > * { margin: 0 2px; }
+#custom-notes { background-size: 18px 18px; background-position: 4px 5px; background-image: url("/usr/share/onemind/icons/bar/app-notes.svg"); }
+#custom-health { background-image: url("/usr/share/onemind/icons/bar/health.svg"); }
+#custom-health.unknown { opacity: 0.65; }
+#custom-health.warn { background-color: @warn_bg; }
+#custom-health.bad { background-color: @bad_bg; }
+#custom-health.warn:hover, #custom-health.warn.open { background-color: @warn_bg; box-shadow: inset 0 0 0 2px @warn_line; }
+#custom-health.bad:hover, #custom-health.bad.open { background-color: @bad_bg; box-shadow: inset 0 0 0 2px @bad_line; }
+#network { background-image: url("/usr/share/onemind/icons/bar/network.svg"); }
+#network.ethernet { background-image: url("/usr/share/onemind/icons/bar/ethernet.svg"); }
+#network.wifi { background-image: url("/usr/share/onemind/icons/bar/wifi.svg"); }
+#network.disconnected, #network.disabled { background-image: url("/usr/share/onemind/icons/bar/wifi-off.svg"); }
+#pulseaudio { background-image: url("/usr/share/onemind/icons/bar/sound.svg"); }
+#battery { padding-left: 27px; background-size: 17px 17px; background-position: 4px 5px; background-image: url("/usr/share/onemind/icons/bar/battery-full.svg"); font-feature-settings: "tnum"; }
+#battery.medium { background-image: url("/usr/share/onemind/icons/bar/battery-medium.svg"); }
+#battery.low { background-image: url("/usr/share/onemind/icons/bar/battery-low.svg"); }
+#battery.charging { background-image: url("/usr/share/onemind/icons/bar/battery-charging.svg"); }
+#battery.warning { background-color: @bad_bg; color: @bad_fg; font-weight: 700; }
+#custom-controls { background-image: url("/usr/share/onemind/icons/bar/settings.svg"); }
+
+#custom-stop { padding-right: 3px; margin: 4px 8px 4px 0; background-color: @action; color: #ffffff; font-size: 12px; font-weight: 700; }
+#custom-stop:hover, #custom-stop.open { background-color: @action_hover; }
+
+/* .dsk-preview-alerts */
+#time { margin: 4px 8px 4px 0; padding-left: 4px; border-left: 1px solid @tint; }
+#custom-clock { min-height: 28px; padding: 0 4px; font-feature-settings: "tnum"; }
+#custom-count { min-width: 18px; min-height: 18px; margin: 5px 4px 5px 0; border-radius: 9px; background: @action; color: #ffffff; font-size: 11px; font-weight: 700; }
+
+/* The app in front, with its tile of 18 px. */
+#custom-app.tile { padding-left: 26px; background-size: 18px 18px; background-position: 4px 5px; }
+#custom-app.i-activity { background-image: url("/usr/share/onemind/icons/bar/app-activity.svg"); }
+#custom-app.i-agents { background-image: url("/usr/share/onemind/icons/bar/app-agents.svg"); }
+#custom-app.i-alerts { background-image: url("/usr/share/onemind/icons/bar/app-alerts.svg"); }
+#custom-app.i-approvals { background-image: url("/usr/share/onemind/icons/bar/app-approvals.svg"); }
+#custom-app.i-apps { background-image: url("/usr/share/onemind/icons/bar/app-apps.svg"); }
+#custom-app.i-ask { background-image: url("/usr/share/onemind/icons/bar/app-ask.svg"); }
+#custom-app.i-automation { background-image: url("/usr/share/onemind/icons/bar/app-automation.svg"); }
+#custom-app.i-backups { background-image: url("/usr/share/onemind/icons/bar/app-backups.svg"); }
+#custom-app.i-boards { background-image: url("/usr/share/onemind/icons/bar/app-boards.svg"); }
+#custom-app.i-box-browser { background-image: url("/usr/share/onemind/icons/bar/app-box-browser.svg"); }
+#custom-app.i-box-files { background-image: url("/usr/share/onemind/icons/bar/app-box-files.svg"); }
+#custom-app.i-calculator { background-image: url("/usr/share/onemind/icons/bar/app-calculator.svg"); }
+#custom-app.i-calendar { background-image: url("/usr/share/onemind/icons/bar/app-calendar.svg"); }
+#custom-app.i-calls { background-image: url("/usr/share/onemind/icons/bar/app-calls.svg"); }
+#custom-app.i-cameras { background-image: url("/usr/share/onemind/icons/bar/app-cameras.svg"); }
+#custom-app.i-clock { background-image: url("/usr/share/onemind/icons/bar/app-clock.svg"); }
+#custom-app.i-contacts { background-image: url("/usr/share/onemind/icons/bar/app-contacts.svg"); }
+#custom-app.i-daily-ops { background-image: url("/usr/share/onemind/icons/bar/app-daily-ops.svg"); }
+#custom-app.i-dashboards { background-image: url("/usr/share/onemind/icons/bar/app-dashboards.svg"); }
+#custom-app.i-fabric { background-image: url("/usr/share/onemind/icons/bar/app-fabric.svg"); }
+#custom-app.i-family { background-image: url("/usr/share/onemind/icons/bar/app-family.svg"); }
+#custom-app.i-feed { background-image: url("/usr/share/onemind/icons/bar/app-feed.svg"); }
+#custom-app.i-file-sharing { background-image: url("/usr/share/onemind/icons/bar/app-file-sharing.svg"); }
+#custom-app.i-files { background-image: url("/usr/share/onemind/icons/bar/app-files.svg"); }
+#custom-app.i-find { background-image: url("/usr/share/onemind/icons/bar/app-find.svg"); }
+#custom-app.i-graph { background-image: url("/usr/share/onemind/icons/bar/app-graph.svg"); }
+#custom-app.i-health { background-image: url("/usr/share/onemind/icons/bar/app-health.svg"); }
+#custom-app.i-help { background-image: url("/usr/share/onemind/icons/bar/app-help.svg"); }
+#custom-app.i-home { background-image: url("/usr/share/onemind/icons/bar/app-home.svg"); }
+#custom-app.i-legacy { background-image: url("/usr/share/onemind/icons/bar/app-legacy.svg"); }
+#custom-app.i-library { background-image: url("/usr/share/onemind/icons/bar/app-library.svg"); }
+#custom-app.i-mail { background-image: url("/usr/share/onemind/icons/bar/app-mail.svg"); }
+#custom-app.i-map { background-image: url("/usr/share/onemind/icons/bar/app-map.svg"); }
+#custom-app.i-market { background-image: url("/usr/share/onemind/icons/bar/app-market.svg"); }
+#custom-app.i-media { background-image: url("/usr/share/onemind/icons/bar/app-media.svg"); }
+#custom-app.i-messages { background-image: url("/usr/share/onemind/icons/bar/app-messages.svg"); }
+#custom-app.i-modes { background-image: url("/usr/share/onemind/icons/bar/app-modes.svg"); }
+#custom-app.i-nearby { background-image: url("/usr/share/onemind/icons/bar/app-nearby.svg"); }
+#custom-app.i-network { background-image: url("/usr/share/onemind/icons/bar/app-network.svg"); }
+#custom-app.i-news { background-image: url("/usr/share/onemind/icons/bar/app-news.svg"); }
+#custom-app.i-notes { background-image: url("/usr/share/onemind/icons/bar/app-notes.svg"); }
+#custom-app.i-onemcp { background-image: url("/usr/share/onemind/icons/bar/app-onemcp.svg"); }
+#custom-app.i-oneradio { background-image: url("/usr/share/onemind/icons/bar/app-oneradio.svg"); }
+#custom-app.i-photos { background-image: url("/usr/share/onemind/icons/bar/app-photos.svg"); }
+#custom-app.i-recorder { background-image: url("/usr/share/onemind/icons/bar/app-recorder.svg"); }
+#custom-app.i-search { background-image: url("/usr/share/onemind/icons/bar/app-search.svg"); }
+#custom-app.i-settings { background-image: url("/usr/share/onemind/icons/bar/app-settings.svg"); }
+#custom-app.i-spatial { background-image: url("/usr/share/onemind/icons/bar/app-spatial.svg"); }
+#custom-app.i-stop { background-image: url("/usr/share/onemind/icons/bar/app-stop.svg"); }
+#custom-app.i-studio { background-image: url("/usr/share/onemind/icons/bar/app-studio.svg"); }
+#custom-app.i-tak { background-image: url("/usr/share/onemind/icons/bar/app-tak.svg"); }
+#custom-app.i-terminal { background-image: url("/usr/share/onemind/icons/bar/app-terminal.svg"); }
+#custom-app.i-tips { background-image: url("/usr/share/onemind/icons/bar/app-tips.svg"); }
+#custom-app.i-updates { background-image: url("/usr/share/onemind/icons/bar/app-updates.svg"); }
+#custom-app.i-vault { background-image: url("/usr/share/onemind/icons/bar/app-vault.svg"); }
+#custom-app.i-weather { background-image: url("/usr/share/onemind/icons/bar/app-weather.svg"); }
+#custom-app.i-wellness { background-image: url("/usr/share/onemind/icons/bar/app-wellness.svg"); }
+#custom-app.i-work { background-image: url("/usr/share/onemind/icons/bar/app-work.svg"); }
+#custom-app.i-world { background-image: url("/usr/share/onemind/icons/bar/app-world.svg"); }

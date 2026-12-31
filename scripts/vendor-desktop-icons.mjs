@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: Apache-2.0
 // Writes the box desktop's icons as plain SVG files from the pinned @phosphor-icons/react package (MIT licence,
-// compatible with Apache-2.0; see ui/src/icons/LICENSE-ICONS.md). The bar (waybar "image" modules) cannot read
+// compatible with Apache-2.0; see ui/src/icons/LICENSE-ICONS.md). The launcher cannot read
 // CSS currentColor, so the ink colour is baked in. Run after changing a glyph or the package pin:
 //   cd dashboard && npm ci && cd .. && node scripts/vendor-desktop-icons.mjs
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -18,8 +18,7 @@ const HEADER = '<!-- SPDX-License-Identifier: MIT (Phosphor Icons, vendored by s
 
 // file name -> Phosphor glyph (the same ones ui/src/icons/identityGlyphs.ts gives the dashboard).
 export const ICONS = {
-  dashboard: 'Layout', apps: 'SquaresFour', files: 'Folder', terminal: 'TerminalWindow', browser: 'Browsers',
-  alerts: 'Bell', session: 'SignOut',
+  dashboard: 'Layout',     // OneMind's entry in the launcher (onemind-dashboard.desktop); the bar's own: scripts/bar-icons.tsx
 };
 
 export function svgFor(name) {
@@ -33,6 +32,5 @@ export function svgFor(name) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   mkdirSync(out, { recursive: true });
   for (const [file, glyph] of Object.entries(ICONS)) writeFileSync(join(out, `${file}.svg`), svgFor(glyph));
-  writeFileSync(join(out, 'LICENSE'), readFileSync(join(pkg, 'LICENSE')));
   console.log(`wrote ${Object.keys(ICONS).length} icons to ${out}`);
 }

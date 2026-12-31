@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, F66, F68, F72-F74, FB1, FP1-FP3; F85, F36, F44, F67, F68, F90, F91, F94, F95, F81-F84, F86, F87, F92 F93 and F96 with --desktop; F26-F28 are powercut.py's). Criteria:
+"""OneMind QEMU battery, first boot (F0-F25, F29-F32, F34, F37, F40-F43, F45, F47-F49, F58, F60-F61, F66, F68, F72-F74, FB1, FP1-FP3; F85, F36, F44, F67, F68, F90, F91, F94, F95, F81-F84, F86, F87, F92 F93, F96 and F99 with --desktop; F26-F28 are powercut.py's). Criteria:
 test/qemu/CRITERIA-FIRSTBOOT.md
 (pre-registered; never edited to make a result pass). Reuses run-tests.py's VM driver.
 
@@ -32,6 +32,9 @@ _spec.loader.exec_module(screen_browser)   # the box screen's browser, for F36, 
 _spec = importlib.util.spec_from_file_location("twoscreens", os.path.join(HERE, "twoscreens.py"))
 twoscreens = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(twoscreens)       # F97 and F98, CRITERIA-TWO-SCREENS.md
+_spec = importlib.util.spec_from_file_location("screenbar", os.path.join(HERE, "screenbar.py"))
+screenbar = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(screenbar)        # F99, CRITERIA-FIRSTBOOT.md section 78
 
 PY = "/usr/lib/onemind/gateway/venv/bin/python3"
 GW = "http://127.0.0.1:8080"
@@ -2837,7 +2840,7 @@ def f44(vm):
     record("F44", all(checks.values()), f"checks={checks} facts={got}" + (f" after_a_slow_start={look}" if look else ""))
 
 
-# F68 (CRITERIA-FIRSTBOOT.md sections 49 and 75): the desktop bar is decluttered, its icons are on the image and its launchers
+# F68 (CRITERIA-FIRSTBOOT.md sections 49 and 78): the desktop bar has OneMind's items in their order, its icons are on the image and its launchers
 # run packaged tools. Runs right after F44 on the same boot; reads only.
 F68_PROBE = r"""
 python3 - <<'PY'
@@ -2849,31 +2852,41 @@ mods = []
 for key in ("modules-left", "modules-center", "modules-right"):
     for m in bar[key]:
         mods += bar[m]["modules"] if m.startswith("group/") else [m]
-want = ["image#dashboard", "wlr/taskbar", "image#apps", "image#files", "image#terminal", "image#browser", "network", "image#alerts", "custom/controls", "custom/stop", "custom/lock", "clock", "image#session"]
-print("A=" + ("ok" if mods == want and bar.get("layer") == "top" and bar.get("exclusive") is True
-             and not {"battery", "wireplumber", "custom/local"} & set(mods) else "bad"))
+want = {"custom/onemind": "onemind", "custom/space": "space", "custom/app": "app", "custom/notes": "app-notes", "custom/health": "health",
+        "network": "network", "pulseaudio": "sound", "battery": "battery", "custom/controls": "controls", "custom/stop": "stop",
+        "custom/clock": "notifications", "custom/count": "notifications"}
+# The window manager keeps the bar's room free, so that it is there again when the bar starts again.
+room = re.findall(r'<margin top="([0-9]+)" />', Path("/etc/xdg/onemind-labwc/rc.xml").read_text())
+high = bar.get("height") or 0
+print("A=" + ("ok" if mods == list(want) and bar.get("layer") == "top" and high > 0 and room == [str(high)]
+             and bar.get("exclusive") is False and bar.get("margin-top") == -high
+             and not {"wireplumber", "custom/local"} & set(mods) else "bad"))
 images = [bar[m] for m in mods if m.startswith("image#")]
 icons = Path("/usr/share/onemind/icons")
-good = True
-for m in images:
-    f = Path(m["path"])
+def drawn(f):
     try:
         svg = f.read_text()
     except OSError:
-        good = False
-        continue
-    if f.parent != icons or not svg.startswith("<svg") or "<script" in svg or re.search(r"http(?!://www\.w3\.org/2000/svg)", svg):
-        good = False
+        return False
+    return (icons in f.parents and svg.startswith("<svg") and "<script" not in svg
+            and not re.search(r"http(?!://www\.w3\.org/2000/svg)", svg))
+good = all(drawn(Path(m["path"])) and Path(m["path"]).parent == icons for m in images)
 lic = (icons / "LICENSE").read_text() if (icons / "LICENSE").exists() else ""
 print("B=" + ("ok" if good and "MIT License" in lic and "Phosphor" in lic else "bad"))
 cmds = [m["on-click"].split()[0] for m in images]
-launcher = "/usr/lib/onemind/onemind-desktop"
-panels = all(bar[f"custom/{target}"]["on-click"].split() == [launcher, "panel", target]
-             for target in ("controls", "stop"))
-seat = (bar["custom/lock"]["on-click"].split() == [launcher, "lock"]
-        and bar["image#session"]["on-click"].split() == [launcher, "open", "sign-out"])
+helper = "/usr/lib/onemind/onemind-bar"
+def commands(m):   # section 79: the program's item acts when the button is let go, every other one at the press
+    return [bar.get(m, {}).get(k) for k in (("on-click-release", "on-click") if m == "custom/app" else ("on-click", "on-click-release"))]
+presses = (all(commands(m) == [f"echo {name} 1<>$XDG_RUNTIME_DIR/onemind-bar/press", None] for m, name in want.items())
+           and bar.get("custom/onemind", {}).get("exec") == "cat $XDG_RUNTIME_DIR/onemind-bar/logo 2>/dev/null" and os.access(helper, os.X_OK)
+           and helper not in "".join(str(m) for m in bar.values())   # section 80: onemind-panel runs it, once for all screens
+           and f'"{helper}"' in Path("/usr/lib/onemind/onemind-panel").read_text()
+           and all(f'"{name}"' in Path(helper).read_text() for name in want.values()))
+styles = "".join(p.read_text() for p in sorted(Path("/etc/xdg/waybar").glob("onemind*.css")))
+named = re.findall(r'url\("([^"]+\.svg)"\)', styles)
+icons_there = bool(named) and all(drawn(Path(n)) for n in named)
 entry = re.search(r"(?m)^Exec=(\S+)", Path("/usr/local/share/applications/onemind-dashboard.desktop").read_text())
-print("C=" + ("ok" if panels and seat and all(os.access(c, os.X_OK) for c in [*cmds, launcher]) and entry and os.access(entry.group(1), os.X_OK) else "bad"))
+print("C=" + ("ok" if presses and icons_there and all(os.access(c, os.X_OK) for c in cmds) and entry and os.access(entry.group(1), os.X_OK) else "bad"))
 PY
 s=$SECONDS; until pgrep -u onemind-kiosk -f '/usr/bin/waybar -c /etc/xdg/waybar/onemind.conf' >/dev/null || [ $((SECONDS - s)) -ge 30 ]; do sleep 1; done
 pgrep -u onemind-kiosk -f '/usr/bin/waybar -c /etc/xdg/waybar/onemind.conf' >/dev/null && echo D=ok || echo D=bad
@@ -2883,7 +2896,7 @@ echo "E=${miss:-ok}"
 
 
 def f68(vm):
-    vm.mark("F68 PC desktop: decluttered bar, vendored icons, launchers run packaged tools")
+    vm.mark("F68 PC desktop: OneMind's bar, vendored icons, every item runs something that is there")
     script = base64.b64encode(F68_PROBE.strip().encode()).decode()
     _, out = vm.run(f"echo {script} | base64 -d | bash", 90)
     got = dict(re.findall(r"^([A-E])=(.*?)\s*$", out, re.M))
@@ -3739,7 +3752,7 @@ EV_SYN, EV_KEY = 0, 1
 UI_DEV_CREATE, UI_DEV_DESTROY, UI_DEV_SETUP, UI_SET_EVBIT, UI_SET_KEYBIT = 0x5501, 0x5502, 0x405C5503, 0x40045564, 0x40045565
 CODES = {c: k for row, first in (("1234567890", 2), ("qwertyuiop", 16), ("asdfghjkl", 30), ("zxcvbnm", 44))
          for k, c in enumerate(row, first)}
-CODES.update({"enter": 28, "tab": 15, "shift": 42, "left": 105, "right": 106})
+CODES.update({"enter": 28, "tab": 15, "shift": 42, "left": 105, "right": 106, "up": 103, "end": 107})
 def key(code, down):
     for kind, c, value in ((EV_KEY, code, down), (EV_SYN, 0, 0)):
         os.write(board, struct.pack("llHHi", 0, 0, kind, c, value))
@@ -4419,7 +4432,7 @@ case "$e" in /dev/tty[0-9]*) fold -w 160 "/dev/vcs${e#/dev/tty}" 2>/dev/null | g
 echo "== F96 evidence end"
 """
 STARTING_RING = (0x24, 0x37, 0x3B)
-BAR_HEIGHT = 34   # the box's own bar ("height" in etc/xdg/waybar/onemind.conf; test/unit holds the two equal)
+BAR_HEIGHT = 36   # the box's own bar ("height" in etc/xdg/waybar/onemind.conf; test/unit holds the two equal)
 
 
 def shows_starting_page(image):
@@ -4530,7 +4543,8 @@ def desktop_firstboot(vm, args, env):
         f92(vm, args.work, owner)   # section 72: the sign-in program dies at that lock
         f93(vm, args.work, owner)   # section 72: a wrong password, then the owner's
         sign_in_pictures(vm, args.work, owner)   # section 72: evidence only
-        f96(vm, args.work)   # section 74: last, it starts the screen again
+        f96(vm, args.work)   # section 74: it starts the screen again
+        screenbar.run(vm, args.work, owner, record, globals())   # section 78: F99, last, it finishes setup and starts it once more
         vm.poweroff()
         twoscreens.run(vm, args.work, owner, record, env, globals())   # one more boot of this disk, with two screens
     except (TimeoutError, RuntimeError) as exc:
@@ -5151,7 +5165,7 @@ def main():
     ap.add_argument("--log", required=True)
     ap.add_argument("--upto", default="F4", choices=["F2", "F3", "F4"])
     ap.add_argument("--results")
-    ap.add_argument("--desktop", action="store_true", help="run the graphical PC first-boot checks (F85, F36, F44, F67, F68, F90, F91, F94, F95, F81-F84, F86, F87, F92, F93, F96)")
+    ap.add_argument("--desktop", action="store_true", help="run the graphical PC first-boot checks (F85, F36, F44, F67, F68, F90, F91, F94, F95, F81-F84, F86, F87, F92, F93, F96, F99)")
     a = ap.parse_args()
     if a.desktop and a.board != "x86_64-efi":
         ap.error("--desktop requires the x86_64-efi PC image")

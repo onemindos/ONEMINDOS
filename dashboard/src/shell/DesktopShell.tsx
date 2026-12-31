@@ -248,8 +248,6 @@ function DesktopShellContent(props: DesktopShellProps) {
   const nav = useMemo(() => demo ? screens : screens.map(item => item.id === 'home' ? { ...item, href: '/home' } : item), [demo, screens]);
   const box = useBoxScreen();
   const hasNativeBar = !demo && (onManagedDesktop() || (inKiosk() && !!box?.programs.length));
-  const [nativeMenuOpen, setNativeMenuOpen] = useState(false);
-  const nativeMenuTrigger = useRef<HTMLButtonElement>(null);
   const atBox = Boolean(box);
   const readProgramCount = useScreenProgramCount();
   const [signOutCount, setSignOutCount] = useState<number | 'unknown' | null>(null);
@@ -420,7 +418,7 @@ function DesktopShellContent(props: DesktopShellProps) {
   });
 
   const previewMenu = props.menuBar && (
-    <PreviewMenuBar nativeMenu={hasNativeBar}
+    <PreviewMenuBar strip={hasNativeBar}
       workspace={wm.workspace}
       onSwitchWorkspace={wm.switchWorkspace}
       {...props.menuBar}
@@ -472,26 +470,10 @@ function DesktopShellContent(props: DesktopShellProps) {
       </a>
       <EdgeSwipes onCommand={gesture} />
       <div ref={barRef} className="dsk-stop-header">
-      {hasNativeBar && (previewMenu || bell) && (
-        <div className="dsk-native-menu" onKeyDown={event => {
-          if (event.key !== 'Escape' || event.defaultPrevented || !nativeMenuOpen
-              || !event.currentTarget.contains(event.target as Node)) return;
-          event.preventDefault();
-          setNativeMenuOpen(false);
-          nativeMenuTrigger.current?.focus();
-        }}>
-          <Button ref={nativeMenuTrigger} size="sm" aria-expanded={nativeMenuOpen} aria-controls="native-desktop-menu"
-            onClick={() => setNativeMenuOpen(open => !open)}>Desktop menu</Button>
-          <div id="native-desktop-menu" className="dsk-native-menu-items" hidden={!nativeMenuOpen}>
-            {previewMenu || bell}
-            <Button size="sm" variant="ghost" onClick={onSearch}>Search</Button>
-            {spacesOn && <Button size="sm" variant="ghost" onClick={() => props.onOpen?.('/ask')}>Ask</Button>}
-            {!previewMenu && onLock && <Button size="sm" variant="ghost" onClick={onLock}>Lock screen</Button>}
-          </div>
-        </div>
-      )}
-      <header hidden={hasNativeBar} className={props.menuBar ? 'dsk-bar dsk-preview-bar' : 'dsk-bar'}>
-        {hasNativeBar ? null : previewMenu || <>
+      {/* On the box's own screen Waybar draws the bar over every program. The same bar stands here without height and
+          without buttons to press: its panels open right under the strip's items, at the same places. */}
+      <header className={`dsk-bar${props.menuBar ? ' dsk-preview-bar' : ''}${hasNativeBar && props.menuBar ? ' dsk-strip-panels' : ''}`} hidden={hasNativeBar && !props.menuBar}>
+        {previewMenu || <>
         <a href="/" className="dsk-brand" aria-label={`${boxName}: desktop`}>
           <BrandMark size={22} />
           <span className="dsk-box">{boxName}</span>

@@ -21,6 +21,7 @@ import time
 STYLE = ["-s", "/etc/xdg/waybar/onemind.css"]
 BAR_SHOWN = ["/usr/bin/waybar", "-c", "/etc/xdg/waybar/onemind.conf", *STYLE]
 BAR_AWAY = ["/usr/bin/waybar", "-c", "/etc/xdg/waybar/onemind.conf.away", *STYLE]
+HELPER = ["/usr/lib/onemind/gateway/venv/bin/python3", "-I", "/usr/lib/onemind/onemind-bar"]
 UDEV = "/usr/bin/udevadm"
 WLRCTL = ["/usr/bin/wlrctl", "toplevel"]
 # The dashboard has the bar inside it. The pages before it, in the same window, have none: there the box's bar must stay.
@@ -202,16 +203,31 @@ def main():
         follow_permanent(session)
 
 
+def keep_helper(session, bar):
+    """Until this bar ends: one onemind-bar for all its screens, started again when it ends. Waybar itself would start one
+    for each screen, end them when a screen comes or goes, at times the wrong one, and never start it again."""
+    os.environ["ONEMIND_BAR_PID"] = str(bar.pid)
+    while True:
+        attempt(watch_change, session, bar, None, [HELPER])
+        if bar.poll() is not None or session_over(session, 1):
+            return
+
+
 def follow_permanent(session):
     """One process covers current and newly connected outputs. Retry a failed bar without ending the seat."""
+    # Waybar reads its colours from a file of this session, which onemind-bar changes with the person's light or dark.
+    here = Path(os.environ["XDG_RUNTIME_DIR"], "onemind-bar")
+    here.mkdir(mode=0o700, exist_ok=True)
+    (here / "style.css").write_text('@import url("/etc/xdg/waybar/onemind-dark.css");\n')
+    shown = [*BAR_SHOWN[:-1], str(here / "style.css")]
     bar = None
     restart_delay = 1
     try:
         while not session_over(session):
             started = time.monotonic()
-            bar = attempt(subprocess.Popen, BAR_SHOWN)
+            bar = attempt(subprocess.Popen, shown)
             if bar is not None:
-                attempt(watch_change, session, bar, None, [])
+                keep_helper(session, bar)
                 if time.monotonic() - started >= LONGEST_PAUSE:
                     restart_delay = 1
             stop(bar)

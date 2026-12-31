@@ -23,7 +23,7 @@ def test_route_scope_registry_stays_stable_across_startups_and_requests(settings
         app = create_app(settings, clock=clock)
         with TestClient(app) as client:
             assert tuple(_ROUTES) == registered
-            mounted = [(route.path, route.methods) for route in app.routes]
+            mounted = [(route.path, getattr(route, "methods", "WebSocket")) for route in app.routes]
             if routes is None:
                 routes = mounted
             assert mounted == routes
