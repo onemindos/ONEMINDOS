@@ -1,5 +1,9 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <labwc_config>
+  <!-- The bar's 36 pixels are kept free here and not by the bar (waybar/onemind.conf: "exclusive": false), so a bar that starts
+       again changes no window. When it did, labwc gave the page behind a new height twice; a page that was slow to answer the
+       first (0.1 s) never heard of the second and stayed 36 pixels too tall. -->
+  <margin top="36" />
   <keyboard>
     <default />
     <keybind key="W-space">
@@ -13,6 +17,10 @@
     </keybind>
     <keybind key="W-b">
       <action name="Execute" command="/usr/lib/onemind/onemind-desktop browser" />
+    </keybind>
+    <!-- The bar's item for a program: onemind-bar presses this, and the menu of that window opens at the item. -->
+    <keybind key="C-A-space">
+      <action name="ShowMenu" menu="client-menu" atCursor="yes" />
     </keybind>
     <!-- WO-71: the only two keys that work while the screen is locked, so a dim lock screen can be made readable. Each
          runs one fixed command that changes the panel's brightness and nothing else (onemind_display.py). -->
@@ -37,17 +45,51 @@
     </windowRule>
     <!-- Chromium's Wayland app ID is derived from the address the window was opened with: the hub, the starting page of a
          slow hub, or the form of a sign-in at the lock. The same three as DASHBOARD_WINDOWS (onemind_desktop_lifecycle.py). -->
-    <windowRule identifier="chrome-localhost__-Default" type="normal" serverDecoration="no">
+    <windowRule identifier="chrome-localhost__-Default" title="[!a]*" type="normal" serverDecoration="no">
       <action name="Maximize" />
     </windowRule>
-    <windowRule identifier="chrome-__usr_share_onemind_screen_starting.html-Default" type="normal" serverDecoration="no">
+    <windowRule identifier="chrome-__usr_share_onemind_screen_starting.html-Default" title="[!a]*" type="normal" serverDecoration="no">
       <action name="Maximize" />
     </windowRule>
-    <windowRule identifier="chrome-__run_onemind-session_handoff_start.html-Default" type="normal" serverDecoration="no">
+    <windowRule identifier="chrome-__run_onemind-session_handoff_start.html-Default" title="[!a]*" type="normal" serverDecoration="no">
       <action name="Maximize" />
     </windowRule>
     <windowRule identifier="onemind-dashboard" serverDecoration="no" matchOnce="yes">
       <action name="Maximize" />
     </windowRule>
+    <windowRule title="about:blank#onemind-panel-*" serverDecoration="no" fixedPosition="yes">
+      <action name="SetDecorations" decorations="none" forceSSD="yes" />
+      <action name="ToggleAlwaysOnTop" />
+      <action name="AutoPlace" policy="cursor" />
+      <action name="AutoPlace" policy="center" />
+      <action name="MoveToEdge" direction="up" snapWindows="no" />
+      <action name="MoveRelative" x="0" y="6" />
+    </windowRule>
+    <windowRule title="about:blank#onemind-panel-L-*"><action name="MoveToEdge" direction="left" snapWindows="no" /></windowRule>
+    <windowRule title="about:blank#onemind-panel-R-*"><action name="MoveToEdge" direction="right" snapWindows="no" /></windowRule>
+    <windowRule title="about:blank#onemind-panel-L-1???????????"><action name="MoveRelative" x="2048" y="0" /></windowRule>
+    <windowRule title="about:blank#onemind-panel-L-?1??????????"><action name="MoveRelative" x="1024" y="0" /></windowRule>
+    <windowRule title="about:blank#onemind-panel-L-??1?????????"><action name="MoveRelative" x="512" y="0" /></windowRule>
+    <windowRule title="about:blank#onemind-panel-L-???1????????"><action name="MoveRelative" x="256" y="0" /></windowRule>
+    <windowRule title="about:blank#onemind-panel-L-????1???????"><action name="MoveRelative" x="128" y="0" /></windowRule>
+    <windowRule title="about:blank#onemind-panel-L-?????1??????"><action name="MoveRelative" x="64" y="0" /></windowRule>
+    <windowRule title="about:blank#onemind-panel-L-??????1?????"><action name="MoveRelative" x="32" y="0" /></windowRule>
+    <windowRule title="about:blank#onemind-panel-L-???????1????"><action name="MoveRelative" x="16" y="0" /></windowRule>
+    <windowRule title="about:blank#onemind-panel-L-????????1???"><action name="MoveRelative" x="8" y="0" /></windowRule>
+    <windowRule title="about:blank#onemind-panel-L-?????????1??"><action name="MoveRelative" x="4" y="0" /></windowRule>
+    <windowRule title="about:blank#onemind-panel-L-??????????1?"><action name="MoveRelative" x="2" y="0" /></windowRule>
+    <windowRule title="about:blank#onemind-panel-L-???????????1"><action name="MoveRelative" x="1" y="0" /></windowRule>
+    <windowRule title="about:blank#onemind-panel-R-1???????????"><action name="MoveRelative" x="-2048" y="0" /></windowRule>
+    <windowRule title="about:blank#onemind-panel-R-?1??????????"><action name="MoveRelative" x="-1024" y="0" /></windowRule>
+    <windowRule title="about:blank#onemind-panel-R-??1?????????"><action name="MoveRelative" x="-512" y="0" /></windowRule>
+    <windowRule title="about:blank#onemind-panel-R-???1????????"><action name="MoveRelative" x="-256" y="0" /></windowRule>
+    <windowRule title="about:blank#onemind-panel-R-????1???????"><action name="MoveRelative" x="-128" y="0" /></windowRule>
+    <windowRule title="about:blank#onemind-panel-R-?????1??????"><action name="MoveRelative" x="-64" y="0" /></windowRule>
+    <windowRule title="about:blank#onemind-panel-R-??????1?????"><action name="MoveRelative" x="-32" y="0" /></windowRule>
+    <windowRule title="about:blank#onemind-panel-R-???????1????"><action name="MoveRelative" x="-16" y="0" /></windowRule>
+    <windowRule title="about:blank#onemind-panel-R-????????1???"><action name="MoveRelative" x="-8" y="0" /></windowRule>
+    <windowRule title="about:blank#onemind-panel-R-?????????1??"><action name="MoveRelative" x="-4" y="0" /></windowRule>
+    <windowRule title="about:blank#onemind-panel-R-??????????1?"><action name="MoveRelative" x="-2" y="0" /></windowRule>
+    <windowRule title="about:blank#onemind-panel-R-???????????1"><action name="MoveRelative" x="-1" y="0" /></windowRule>
   </windowRules>
 </labwc_config>

@@ -11,10 +11,19 @@ import type { LevelControl, PowerControl, ToggleControl } from './controls';
 type SystemControls = components['schemas']['SystemControls'];
 const none = () => Promise.resolve(undefined);
 
+/** Restart and Shut down stand side by side and need the same answer: who asks while a question is on its way waits for that one. */
+let asking: { token: string | null | undefined; answer: Promise<SystemControls> } | undefined;
+function systemControls(token: string | null | undefined, ask: () => Promise<SystemControls>): Promise<SystemControls> {
+  if (asking?.token === token) return asking!.answer;
+  const mine = { token, answer: ask().finally(() => { if (asking === mine) asking = undefined; }) };
+  asking = mine;
+  return mine.answer;
+}
+
 function usePowerAction(type: 'system.restart' | 'system.shutdown'): PowerControl {
   const { token, mock } = useSignedIn();
   const sdk = useGateway(token);
-  const res = usePoll(() => mock ? none() : viaSdk(() => sdk.call<SystemControls>({ method: 'GET', path: '/v1/system/controls' })), 0);
+  const res = usePoll(() => mock ? none() : systemControls(token, () => viaSdk(() => sdk.call<SystemControls>({ method: 'GET', path: '/v1/system/controls' }))), 0);
   const key = useRef(uuid4());
   const found = res.data?.controls?.find(control => control.type === type);
   const off = mock ? 'Needs a real box' : res.error?.status === 403 ? 'Owner only' : res.error ? 'Unknown'

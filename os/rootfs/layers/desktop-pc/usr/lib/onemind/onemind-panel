@@ -204,12 +204,17 @@ def main():
 
 def follow_permanent(session):
     """One process covers current and newly connected outputs. Retry a failed bar without ending the seat."""
+    # Waybar reads its colours from a file of this session, which onemind-bar changes with the person's light or dark.
+    here = Path(os.environ["XDG_RUNTIME_DIR"], "onemind-bar")
+    here.mkdir(mode=0o700, exist_ok=True)
+    (here / "style.css").write_text('@import url("/etc/xdg/waybar/onemind-dark.css");\n')
+    shown = [*BAR_SHOWN[:-1], str(here / "style.css")]
     bar = None
     restart_delay = 1
     try:
         while not session_over(session):
             started = time.monotonic()
-            bar = attempt(subprocess.Popen, BAR_SHOWN)
+            bar = attempt(subprocess.Popen, shown)
             if bar is not None:
                 attempt(watch_change, session, bar, None, [])
                 if time.monotonic() - started >= LONGEST_PAUSE:

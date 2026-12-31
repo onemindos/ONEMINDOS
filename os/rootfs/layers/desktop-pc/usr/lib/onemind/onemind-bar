@@ -1,0 +1,312 @@
+#!/usr/lib/onemind/gateway/venv/bin/python3 -I
+# SPDX-License-Identifier: Apache-2.0
+"""What stands between Debian's Waybar, the bar of the box's own screen, and OneMind's page.
+
+Waybar starts `onemind-bar` with the bar and it ends with it. It listens to two sides and writes one small file for each
+item, which Waybar shows (onemind.conf):
+
+  the window manager   which programs are open and which is in front (wlr-foreign-toplevel, as Waybar's own taskbar)
+  the gateway          what the bar of OneMind's page says now, over the private line (core: routers/screen_bar.py)
+
+A press in the bar is one word in a pipe of this session. The page opens or closes its own panel of that item. When no page
+answers (the browser is gone, or it hangs), OneMind's own window for STOP and the control centre opens, or the sign-in.
+It has no sign-in, asks for no right and keeps nothing: when the line or the page is gone, so are the words."""
+
+import json
+import os
+from pathlib import Path
+import queue
+import select
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+from websockets.exceptions import WebSocketException
+from websockets.sync.client import connect
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # the same, read-only OS directory
+from onemind_desktop_lifecycle import DASHBOARD_WINDOWS  # noqa: E402
+
+RUNTIME = Path(os.environ["XDG_RUNTIME_DIR"])
+HERE = RUNTIME / "onemind-bar"
+LINE = "ws://localhost:8080/v1/instance/screen/bar"
+DESKTOP = "/usr/lib/onemind/onemind-desktop"
+ITEMS = ("onemind", "space", "app", "app-notes", "health", "network", "sound", "battery", "controls", "stop", "notifications")
+WINDOWS_OF = {"controls": "chrome-localhost__desktop-panel-Default", "stop": "chrome-localhost__desktop-stop-Default"}
+PANEL, PANEL_TITLES = "panel", ("OneMind panel", "about:blank#onemind-panel-")   # a panel of the page (bar/panelWindow.ts)
+# The dock's own names and tiles for the box's three programs.
+PROGRAMS = {"foot": ("Terminal", "terminal"), "chromium": ("Browser", "box-browser"), "thunar": ("Files on this computer", "box-files")}
+MANAGER = "zwlr_foreign_toplevel_manager_v1"
+SIGNALS = ("space", "app", "notes", "health", "stop", "clock", "count")   # the "signal" of each item in onemind.conf
+ANSWER_S = 1.2          # the page opens a panel within this, or it is taken for hung (it lets a press go after 0.4 s)
+AGAIN_S = 1.0           # between two tries to reach the gateway
+NAME = "from gi.repository import GioUnix; import sys; print(GioUnix.DesktopAppInfo.new(sys.argv[1]).get_display_name())"
+
+
+def said(name, text, *classes):
+    """One line for Waybar, only when it changed; then Waybar's own signal for that item, on which it reads it again."""
+    line = json.dumps({"text": text, "class": [c for c in classes if c]}) + "\n"
+    path = HERE / name
+    try:
+        if path.read_text() == line:
+            return
+    except OSError:
+        pass
+    fresh = HERE / f".{name}.new"
+    fresh.write_text(line)
+    fresh.replace(path)
+    os.kill(os.getppid(), signal.SIGRTMIN + SIGNALS.index(name) + 1)
+
+
+def program_name(app_id, names={}):  # noqa: B006 - remembered for as long as the bar runs
+    """The name a program gives itself (its desktop entry, read by Debian's GLib), or its window's own name."""
+    known = PROGRAMS.get(app_id.lower())
+    if known:
+        return known
+    if app_id not in names:
+        try:
+            found = subprocess.run(["/usr/bin/python3", "-I", "-c", NAME, app_id + ".desktop"], check=True, capture_output=True, text=True, timeout=2)
+            names[app_id] = found.stdout.strip() or app_id
+        except (OSError, subprocess.SubprocessError):
+            names[app_id] = app_id
+    return names[app_id], ""
+
+
+class Windows:
+    """The few messages of the Wayland wire that tell the title, the name and the state of every window."""
+
+    def __init__(self):
+        self.wire = socket.socket(socket.AF_UNIX)
+        self.wire.connect(str(RUNTIME / os.environ["WAYLAND_DISPLAY"]))
+        self.rest, self.windows, self.manager = b"", {}, None
+        self.send(1, 1, struct.pack("=I", 2))      # wl_display.get_registry
+
+    def send(self, thing, code, body=b""):
+        self.wire.sendall(struct.pack("=II", thing, (8 + len(body)) << 16 | code) + body)
+
+    @staticmethod
+    def text(body):
+        size = struct.unpack_from("=I", body)[0]
+        return body[4:4 + size - 1].decode("utf-8", "replace")
+
+    def read(self):
+        got = self.wire.recv(65536)
+        if not got:
+            raise SystemExit(0)                    # the desktop ended
+        self.rest += got
+        changed = False
+        while len(self.rest) >= 8:
+            thing, head = struct.unpack_from("=II", self.rest)
+            if len(self.rest) < head >> 16:
+                break
+            body, self.rest = self.rest[8:head >> 16], self.rest[head >> 16:]
+            changed = self.event(thing, head & 0xffff, body) or changed
+        return changed
+
+    def event(self, thing, code, body):
+        if thing == 1 and code == 0:
+            raise SystemExit("onemind-bar: the compositor refused: " + self.text(body[8:]))
+        if thing == 2 and code == 0:
+            name = struct.unpack_from("=I", body)[0]
+            kind = self.text(body[4:])
+            if kind == MANAGER:
+                self.manager = 3
+                word = MANAGER.encode() + b"\0"
+                self.send(2, 0, struct.pack("=II", name, len(word)) + word + b"\0" * (-len(word) % 4) + struct.pack("=II", 1, 3))
+        elif thing == self.manager and code == 0:
+            self.windows[struct.unpack("=I", body)[0]] = {"title": "", "app_id": "", "front": False}
+        elif thing in self.windows:
+            window = self.windows[thing]
+            if code == 0:
+                window["title"] = self.text(body)
+            elif code == 1:
+                window["app_id"] = self.text(body)
+            elif code == 4:
+                states = struct.unpack(f"={(len(body) - 4) // 4}I", body[4:])
+                window["front"] = 2 in states
+            elif code == 6:
+                del self.windows[thing]
+            return code in (5, 6)
+        return False
+
+
+class Line(threading.Thread):
+    """The bar's end of the private line. It connects again for as long as the bar runs."""
+
+    def __init__(self, wake):
+        super().__init__(daemon=True)
+        self.wake, self.end, self.heard = wake, None, queue.SimpleQueue()
+
+    def tell(self, what):
+        self.heard.put(what)
+        os.write(self.wake, b"!")
+
+    def run(self):
+        while True:
+            try:
+                with connect(LINE, open_timeout=3, close_timeout=1, compression=None, proxy=None, max_size=16384, user_agent_header=None) as end:
+                    self.end = end
+                    for raw in end:
+                        self.tell(json.loads(raw))
+            except (OSError, ValueError, WebSocketException):
+                pass
+            if self.end is not None:
+                self.end = None
+                self.tell({"page": False, "words": None})
+            time.sleep(AGAIN_S)
+
+    def ask(self, item, number):
+        try:
+            self.end.send(json.dumps({"press": item, "number": number}))
+            return True
+        except (AttributeError, OSError, WebSocketException):
+            return False
+
+
+class Bar:
+    def __init__(self, line):
+        self.line, self.words, self.page = line, None, False
+        self.front = self.program = None
+        self.windows = []
+        self.number, self.waits = 0, {}          # the presses the page has not answered yet: number -> (item, until when)
+
+    def hear(self, what):
+        if "page" in what:
+            self.page, self.words = what["page"], what["words"]
+            if not self.page:                    # it went with a press on its way
+                for number in list(self.waits):
+                    self.without_page(self.waits.pop(number)[0])
+        self.waits.pop(what.get("done"), None)
+
+    def see(self, windows):
+        """Which program is in use. A panel in a window of its own is over it, and it is still the one in use."""
+        self.windows = [window["app_id"] for window in windows]
+        self.front = next((PANEL if window["title"].startswith(PANEL_TITLES) else window["app_id"] for window in windows if window["front"]), None)
+        if self.front == PANEL or self.front in WINDOWS_OF.values():
+            self.program = self.program if self.program in self.windows else None
+        else:
+            self.program = self.front if self.front and self.front not in DASHBOARD_WINDOWS else None
+
+    def show(self):
+        items = self.words["items"] if self.words else {}
+        if self.words:
+            style = f'@import url("/etc/xdg/waybar/onemind-{self.words["look"]}.css");\n'
+            if (HERE / "style.css").read_text() != style:
+                (HERE / "style.css").write_text(style)
+
+        def item(key):
+            found = items.get(key) or {}
+            return found.get("text", ""), found, "open" if found.get("open") else ""
+
+        text, space, on = item("space")
+        said("space", text or "OneMind", on, space.get("tone"))
+        if self.program:
+            name, tile = program_name(self.program)
+            said("app", name, "tile" if tile else "", f"i-{tile}" if tile else "")
+        else:
+            text, app, on = item("app")
+            said("app", text, on, "tile" if app.get("picture") else "", f'i-{app["picture"]}' if app.get("picture") else "")
+        said("notes", " " if "app-notes" in items else "", item("app-notes")[2])
+        _, health, on = item("health")
+        said("health", " ", on, health.get("tone", "ok") if "health" in items else "unknown")
+        text, _, on = item("stop")
+        said("stop", (text or "STOP").replace("STOP", "STOP  ", 1).strip(), on)
+        # The page says how this person writes the time; the minute is the box's own, so a page that rests never stops the clock.
+        words, messages, _ = item("notifications")
+        half = not words or words.endswith(("AM", "PM"))
+        english = time.strftime("%a, %b %-d ") + time.strftime("%-I:%M %p" if half else "%H:%M")
+        said("clock", english if not words or words[:3] in ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun") else words)
+        said("count", messages.get("count", ""))
+        return item("onemind")[2]
+
+    def press(self, item):
+        if item not in ITEMS:
+            return
+        for name, window in WINDOWS_OF.items():     # OneMind's own window for a page that hung: a second press only closes it
+            if window in self.windows:
+                wlrctl("toplevel", "close", f"app_id:{window}")
+                if name == item and self.front == window:
+                    return
+        if item == "app" and self.program:
+            wlrctl("keyboard", "type", " ", "modifiers", "CTRL,ALT")      # labwc's own menu of that window (rc.xml, menu.xml)
+            return
+        self.number += 1
+        if self.page and self.line.ask(item, self.number):
+            self.waits[self.number] = item, time.monotonic() + ANSWER_S
+        else:
+            self.without_page(item)
+
+    def late(self):
+        for number, (item, until) in list(self.waits.items()):
+            if time.monotonic() >= until:
+                del self.waits[number]
+                self.without_page(item)
+
+    def without_page(self, item):
+        """STOP and the control centre have a window of their own; for the rest OneMind comes to the front. With no browser
+        its supervisor opens it again, behind the sign-in. A press is never just lost: the person is told."""
+        command = [DESKTOP, "panel", item] if item in WINDOWS_OF else [DESKTOP, "dashboard"]
+        threading.Thread(target=way_out, args=(command,), daemon=True).start()
+
+
+def wlrctl(*words):
+    try:
+        return subprocess.run(["/usr/bin/wlrctl", *words], check=False, timeout=2, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+    except subprocess.TimeoutExpired:
+        return False
+
+
+def way_out(command):
+    try:
+        if subprocess.run(command, check=False, timeout=10, stderr=subprocess.DEVNULL).returncode == 0:
+            return
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    subprocess.run(["/usr/bin/notify-send", "--app-name=OneMind", "OneMind does not answer", "Nothing was opened. Try again in a moment."],
+                   check=False, timeout=2, capture_output=True)
+
+
+def main():
+    signal.signal(signal.SIGCHLD, signal.SIG_DFL)
+    HERE.mkdir(mode=0o700, exist_ok=True)
+    pipe = HERE / "press"
+    if not pipe.is_fifo():
+        pipe.unlink(missing_ok=True)
+        os.mkfifo(pipe, 0o600)
+    presses = os.open(pipe, os.O_RDWR | os.O_NONBLOCK | os.O_CLOEXEC)
+    ear, wake = os.pipe2(os.O_CLOEXEC)
+    windows, line = Windows(), Line(wake)
+    bar, shown = Bar(line), None
+    events = select.poll()
+    for source in (windows.wire, presses, ear):
+        events.register(source, select.POLLIN)
+    events.register(sys.stdout, 0)
+    line.start()
+    while True:
+        logo = json.dumps({"text": " ", "class": [on for on in [bar.show()] if on]})
+        if logo != shown:
+            print(logo, flush=True)
+            shown = logo
+        first = min((until for _, until in bar.waits.values()), default=None)
+        minute = 60_050 - time.time() % 60 * 1000
+        heard = dict(events.poll(int(minute if first is None else max(0, min(minute, (first - time.monotonic()) * 1000 + 1)))))
+        if sys.stdout.fileno() in heard:
+            return                                 # the bar has gone; the next one starts its own
+        if windows.wire.fileno() in heard and windows.read():
+            bar.see(list(windows.windows.values()))
+        if ear in heard:
+            os.read(ear, 4096)
+            while not line.heard.empty():
+                bar.hear(line.heard.get())
+        if presses in heard:
+            for item in os.read(presses, 4096).decode("ascii", "replace").split():
+                bar.press(item)
+        bar.late()
+
+
+if __name__ == "__main__":
+    main()

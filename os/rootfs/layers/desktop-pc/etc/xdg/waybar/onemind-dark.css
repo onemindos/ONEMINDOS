@@ -1,0 +1,15 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* The dark colours of the bar (ui/src/tokens/tokens.css; the bar itself is dark in both, as on December 28). */
+@import url("/etc/xdg/waybar/onemind.css");
+@define-color bar #121a1b;
+@define-color tint #2a3132;
+@define-color warn_bg #2e2309;
+@define-color warn_fg #f2b45a;
+@define-color bad_bg #3a1512;
+@define-color bad_fg #ff6a6f;
+@define-color warn_line #523f12;
+@define-color bad_line #63231d;
+#custom-onemind { background-image: url("/usr/share/onemind/icons/bar/logo-dark.svg"); }
+#custom-health.warn { background-image: url("/usr/share/onemind/icons/bar/alert-warn.svg"); }
+#custom-health.bad { background-image: url("/usr/share/onemind/icons/bar/alert-bad-dark.svg"); }
+#battery.warning:not(.charging) { background-image: url("/usr/share/onemind/icons/bar/battery-warning-dark.svg"); }

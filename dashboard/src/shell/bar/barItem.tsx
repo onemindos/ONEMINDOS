@@ -6,6 +6,7 @@ import {
   type KeyboardEvent as ReactKey, type MouseEvent as ReactMouse, type PointerEvent as ReactPointer, type ReactNode, type RefObject,
 } from 'react';
 import { Icon, type IconName } from '@onemind/ui';
+import { createPortal } from 'react-dom';
 import './bar.css';
 
 type How = 'press' | 'move';
@@ -13,6 +14,9 @@ interface Bar {
   open: string | null;
   how: How;
   show: (id: string | null, how?: How) => void;
+  /** The body of the window of its own in which the open panel stands (over a Debian program), else it stands in the page. */
+  host: HTMLElement | null;
+  setHost: (host: HTMLElement | null) => void;
 }
 const BarContext = createContext<Bar | null>(null);
 
@@ -29,6 +33,7 @@ const ownsSideKeys = (node: EventTarget | null) => node instanceof Element && !!
 const shown = (node: Element) => getComputedStyle(node).display !== 'none';
 
 function useBarState(): Bar {
+  const [host, setHost] = useState<HTMLElement | null>(null);
   const [{ open, how }, setState] = useState<{ open: string | null; how: How }>({ open: null, how: 'press' });
   /** What had the focus when a panel was opened from outside the bar: it gets the focus back. */
   const from = useRef<HTMLElement | null>(null);
@@ -78,7 +83,7 @@ function useBarState(): Bar {
       document.removeEventListener('focusin', outside);
     };
   }, [open, show]);
-  return useMemo(() => ({ open, how, show }), [open, how, show]);
+  return useMemo(() => ({ open, how, show, host, setHost }), [open, how, show, host]);
 }
 
 /** Holds which panel is open for the whole bar, and for a page that wants to open one of them. */
@@ -103,19 +108,24 @@ export function useBarItem(id: string, given?: RefObject<HTMLButtonElement | nul
   const panelId = useId();
   const moved = useRef(0);
   const open = bar.open === id;
-  const { show, how } = bar;
+  const { show, how, host } = bar;
+  const before = useRef(host);
 
   useLayoutEffect(() => {
-    if (!open) return;
+    const back = !!before.current && !host; // out of its own window for a question on the page, which has the focus now
+    before.current = host;
+    if (!open || back) return;
     // Moving along the bar keeps the focus on the bar, as on any computer; a press goes into the panel.
     if (how === 'move') { trigger.current?.focus(); return; }
+    // In its own window the panel itself has the focus: a link would bring the browser's label with its address, over the last row.
+    if (host) { (panel.current?.querySelector<HTMLElement>('[data-first]') ?? panel.current)?.focus({ preventScroll: true }); return; }
     const all = focusables(panel.current);
     (panel.current?.querySelector<HTMLElement>('[data-first]') ?? all.find(item => item.getAttribute('aria-pressed') === 'true' && item.closest('[data-start-on-chosen]')) ?? all[0] ?? panel.current)?.focus({ preventScroll: true });
-  }, [open, how, trigger]);
+  }, [open, how, trigger, host]);
 
   const close = useCallback(() => { show(null); trigger.current?.focus(); }, [show, trigger]);
   /** Closes, gives the focus back, then acts: a dialog opened here returns there too. */
-  const run = useCallback((action: () => void) => { close(); action(); }, [close]);
+  const run = useCallback((action: () => void) => { if (bar.host) window.focus(); close(); action(); }, [bar.host, close]);
 
   return {
     open, close, run, show,
@@ -148,7 +158,7 @@ export function useBarItem(id: string, given?: RefObject<HTMLButtonElement | nul
         if (!panel.current?.contains(event.target as Node)) return;
         if ((event.target as Element).matches('input, textarea, select')) return;
         const all = focusables(panel.current);
-        const at = all.indexOf(document.activeElement as HTMLElement);
+        const at = all.indexOf(panel.current!.ownerDocument.activeElement as HTMLElement);
         const to = { ArrowDown: at + 1, ArrowUp: at < 0 ? all.length - 1 : at - 1, Home: 0, End: all.length - 1 }[event.key];
         if (to === undefined || !all.length) return;
         event.preventDefault();
@@ -156,6 +166,12 @@ export function useBarItem(id: string, given?: RefObject<HTMLButtonElement | nul
       },
     },
   };
+}
+
+/** Where an item's panel stands: under its button, or in the window of its own that the strip asked for. */
+export function PanelPlace({ open, children }: { open: boolean; children: ReactNode }) {
+  const { host } = useBar();
+  return open && host ? createPortal(children, host) : children;
 }
 
 export type BarTone = 'ok' | 'warn' | 'bad' | 'unknown';
@@ -181,8 +197,8 @@ export function BarItem({ id, label, title, icon, content, side = 'right', width
     <button type="button" className={`dsk-preview-control bar-button ${className}`} aria-label={label} title={title} data-tone={tone} {...item.trigger}>
       {icon && <Icon name={icon} size={17} />}{content}
     </button>
-    <div className="bar-panel" data-width={width} role="group" aria-label={title} {...item.panel}>
+    <PanelPlace open={item.open}><div className="bar-panel" data-width={width} role="group" aria-label={title} {...item.panel}>
       {item.open && children(item)}
-    </div>
+    </div></PanelPlace>
   </div>;
 }

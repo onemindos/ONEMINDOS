@@ -279,7 +279,7 @@ describe('the window that the box\'s own bar opens to sign out', () => {
     const { app } = openWindow();
     const logout = vi.spyOn(app.getApi(), 'logout');
     await confirm();
-    fireEvent.click(screen.getByRole('button', { name: 'Desktop menu' }));
+    expect(screen.queryByRole('button', { name: 'Desktop menu' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'OneMind menu' }));
     fireEvent.click(within(screen.getByRole('group', { name: 'Leave' })).getByRole('button', { name: /^Sign out/ }));
     expect(logout).not.toHaveBeenCalled();

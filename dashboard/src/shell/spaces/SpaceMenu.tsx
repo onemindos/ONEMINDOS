@@ -3,7 +3,7 @@
 // into the bar (a portal), because the Space's page is inert while an app window is in front and the bar never is.
 import { useEffect, useState, type ReactNode, type RefObject } from 'react';
 import { Icon } from '@onemind/ui';
-import { useBarItem } from '../bar/barItem';
+import { PanelPlace, useBarItem } from '../bar/barItem';
 import { Group, Row } from '../bar/parts';
 
 /** Closes the menu, gives the focus back to the Space's name, then acts: a dialog opened here returns there too. */
@@ -63,13 +63,13 @@ export function SpaceMenu({ name, state, retry, reload, trigger, takeFocus, chil
     {/* Always said to a screen reader; seen only while the hub is slow to answer. */}
     <span role="status" className={slow ? 'dsk-space-saving' : 'om-visually-hidden'}>{said}</span>
     {/* The panel can take the focus itself, so a click on a line of text, or on a button in Safari, does not close it. */}
-    <div className="bar-panel dsk-space-menu" data-width="menu" data-start-on-chosen="" role="group" aria-label="Space menu" {...item.panel}>
+    <PanelPlace open={open}><div className="bar-panel dsk-space-menu" data-width="menu" data-start-on-chosen="" role="group" aria-label="Space menu" {...item.panel}>
       {open && state.error && <Group label="Not saved">
         <p className="bar-text dsk-space-failed">Your last change was not saved. {state.error}</p>
         <Row icon="restart" first onClick={() => run(retry)}>Try again</Row>
         <Row icon="updates" onClick={() => run(reload)}>Reload from hub</Row>
       </Group>}
       {children(open, run)}
-    </div>
+    </div></PanelPlace>
   </div>;
 }

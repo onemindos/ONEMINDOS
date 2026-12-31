@@ -14,6 +14,7 @@ OFFICE = "usr/lib/onemind/onemind-no-office"
 NOTICES = (
     ("Screen lock could not be confirmed", "Try Lock again."),
     ("OneMind did not open", "Open OneMind from the strip and try again."),
+    ("OneMind does not answer", "Nothing was opened. Try again in a moment."),
 )
 LIMITED = {"app-name=OneMind", "app-icon=", "category=", "desktop-entry=", "!actionable"}
 

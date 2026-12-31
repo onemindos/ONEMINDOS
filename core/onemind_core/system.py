@@ -117,6 +117,10 @@ class HostLinkExecutor:
         problem = self.link.problem(action_type)
         return problem[1] if problem else None
 
+    def unavailable_all(self, action_types: tuple[str, ...]) -> dict[str, str | None]:
+        """The same answers from one question to the host: a menu waits for this read."""
+        return {t: problem[1] if problem else None for t, problem in self.link.read_problems(*action_types).items()}
+
     def run(self, action_type: str) -> ExecResult:  # the Protocol's synchronous form: a host action is never synchronous
         return ExecResult("failed", "a host control runs through dispatch, after approval", steps=[{"step": "host", "result": "bad_request"}])
 
@@ -226,11 +230,13 @@ class SystemService:
 
     def controls(self) -> dict:
         pending = [a for a in self.gw.actions.list() if a["type"] in CONTROLS and a["state"] not in TERMINAL]
+        ask_all = getattr(self.executor, "unavailable_all", None)
+        why = ask_all(tuple(CONTROLS)) if ask_all else {t: self.executor.unavailable(t) for t in CONTROLS}
         return {
             "controls": [{
                 "type": t, "label": label, "risk": risk, "needs_passkey": passkey,
                 "confirm_phrase": RESET_PHRASE if t == "system.factory_reset" else None,
-                "available": self.executor.unavailable(t) is None, "unavailable_reason": self.executor.unavailable(t),
+                "available": why[t] is None, "unavailable_reason": why[t],
             } for t, (label, risk, _, passkey) in CONTROLS.items()],
             "pending": pending,
         }
