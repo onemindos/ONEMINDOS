@@ -8,7 +8,7 @@
 // reach from anywhere, the brief, theme), backups with the emergency kit (cannot be skipped, ONB-B2), and
 // a summary that opens the desktop Map. Full-screen, no navigation; each step has one heading that
 // receives focus, and each answer adds one honest thing to the map.
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Check } from 'lucide-react';
 import { cx } from '../lib/cx';
 import { applyTheme, type ThemeChoice } from '../lib/theme';
@@ -179,16 +179,27 @@ function Field({ label, hint, error, children, id }: { label: string; hint?: Rea
 }
 
 /** One read-only plan preview. Nothing runs; the owner approves the exact plan later in Approvals. */
-export function PlanLine({ appId, name, previewPlan }: { appId: string; name: string; previewPlan: (appId: string) => Promise<string> }) {
+export function PlanLine({ appId, name, previewPlan, onSettled }: {
+  appId: string;
+  name: string;
+  previewPlan: (appId: string) => Promise<string>;
+  onSettled?: (appId: string, ok: boolean) => void;
+}) {
   const [text, setText] = useState<{ ok: boolean; value: string }>();
   // Read through a ref so a parent that passes a fresh function each render cannot re-run the request.
   const preview = useRef(previewPlan);
   preview.current = previewPlan;
   useEffect(() => {
     let live = true;
-    preview.current(appId).then((value) => live && setText({ ok: true, value }), (e: unknown) => live && setText({ ok: false, value: e instanceof Error ? e.message : 'No plan available.' }));
+    const show = (ok: boolean, value: string) => {
+      if (!live) return;
+      setText({ ok, value });
+      onSettled?.(appId, ok);
+    };
+    void preview.current(appId).then((value) => show(true, value),
+      (e: unknown) => show(false, e instanceof Error ? e.message : 'No plan available.'));
     return () => { live = false; };
-  }, [appId]);
+  }, [appId, onSettled]);
   return <p className="om-hint" data-plan={appId}><strong>{name}</strong>: {text ? (text.ok ? text.value : `no plan (${text.value})`) : 'Checking the plan…'}</p>;
 }
 
@@ -320,6 +331,12 @@ export function Onboarding({
   const offer = useMemo(() => offerable(apps), [apps]);
 
   const s = steps[step]!;
+  const [planResults, setPlanResults] = useState(new Map<string, boolean>());
+  const recordPlan = useCallback((appId: string, ok: boolean) => {
+    setPlanResults((results) => new Map(results).set(appId, ok));
+  }, []);
+  const requests = s.id === 'done' ? finishRequests(d) : [];
+  const plansPending = !!previewPlan && requests.some((r) => !planResults.has(r.params.app_id));
   // Reach from anywhere is read from the box when the owner gets to "A few new things"; if it cannot be read, nothing is shown.
   const onFeatures = s.id === 'features';
   useEffect(() => {
@@ -382,6 +399,7 @@ export function Onboarding({
     try {
       exiting.current = exit || undefined;
       if (exit) await exit.finished;
+      if (steps[target]?.id === 'done') setPlanResults(new Map());
       setStep(target);
       arrived?.();
     } catch {
@@ -428,7 +446,7 @@ export function Onboarding({
 
   const next = async (e?: FormEvent, skip = false) => {
     e?.preventDefault();
-    if (savingRef.current || changingStep.current) return;
+    if (savingRef.current || changingStep.current || plansPending) return;
     if (issues.length && !skip) {
       setTried(true);
       return;
@@ -444,7 +462,7 @@ export function Onboarding({
       if (s.id === 'features' && !skip) await onSaveFeatures?.(d);
       if (s.id === 'done') {
         // The finish work first, with "Saving…" showing; a failure keeps the owner here with the reason.
-        await onFinish(d, finishRequests(d));
+        await onFinish(d, previewPlan ? requests.filter((r) => planResults.get(r.params.app_id)) : requests);
         if (onLeave) {
           await handOff();
           onLeave();
@@ -831,7 +849,6 @@ export function Onboarding({
           </>
         );
       case 'done': {
-        const reqs = finishRequests(d);
         return (
           <>
             <div className="oms-done-art" aria-hidden="true">
@@ -897,8 +914,8 @@ export function Onboarding({
               </div>
               <div>
                 <dt>Starter apps</dt>
-                <dd>{reqs.length === 0 ? 'None. Browse the Market from Home.' : `${reqs.length} install ${reqs.length === 1 ? 'request' : 'requests'} will wait for you on Home`}
-                  {previewPlan && reqs.map((r) => <PlanLine key={r.params.app_id} appId={r.params.app_id} name={apps.find((a) => a.id === r.params.app_id)?.name ?? r.params.app_id} previewPlan={previewPlan} />)}
+                <dd>{requests.length === 0 ? 'None. Browse the Market from Home.' : previewPlan ? 'Apps with a plan go to Approvals.' : `${requests.length} install ${requests.length === 1 ? 'request' : 'requests'} will wait for you on Home`}
+                  {previewPlan && requests.map((r) => <PlanLine key={r.params.app_id} appId={r.params.app_id} name={apps.find((a) => a.id === r.params.app_id)?.name ?? r.params.app_id} previewPlan={previewPlan} onSettled={recordPlan} />)}
                 </dd>
               </div>
             </dl>
@@ -1044,7 +1061,7 @@ export function Onboarding({
                   Skip
                 </button>
               )}
-              <button type="submit" disabled={saving} aria-busy={saving || undefined} className="om-btn om-btn-primary oms-onb-next" aria-describedby={tried && issues.length ? ids.issues : undefined}>
+              <button type="submit" disabled={saving || plansPending} aria-busy={saving || plansPending || undefined} className="om-btn om-btn-primary oms-onb-next" aria-describedby={tried && issues.length ? ids.issues : undefined}>
                 {saving ? 'Saving…' : s.id === 'done' ? finishLabel : s.id === 'backups' ? 'Finish setup' : s.id === 'welcome' ? 'Start'
                   : s.id === 'box' ? 'Draw my map' : s.id === 'address' && d.location && onSaveLocation && !site ? 'Save my place'
                   : s.id === 'spaces' && d.spaceKit && !space ? 'Create this Space' : 'Continue'}
