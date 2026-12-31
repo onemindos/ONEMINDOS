@@ -148,6 +148,12 @@ def test_request_rules(box):
     assert put(box, {"policy": "off", "window": "any"}).status_code == 202
 
 
+@pytest.mark.parametrize("window", ("0١:00-03:00", "01:0０-03:00"))
+def test_non_ascii_window_is_rejected_before_approval(box, window):
+    response = put(box, {"window": window})
+    assert response.status_code == 422, response.text
+
+
 def test_approval_rechecks_that_the_change_is_still_a_change(box):
     a = put(box, {"policy": "auto"}).json()
     box.report(policy="auto", settings_source="owner")  # set at the box meanwhile
