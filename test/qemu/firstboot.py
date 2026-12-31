@@ -3134,11 +3134,15 @@ live_owner() {
     """ + PY + r""" -I -c 'import json, sys; s = json.load(sys.stdin); sys.exit(not (
         s.get("state") == "live" and s.get("owner") is True and s.get("launch_generation")))' 2>/dev/null
 }
-wait_for live_owner 30
-if live_owner; then ok LIVE yes; else ok LIVE no; fi
-# The seat is live from the accepted password on; the lock stays up until the page behind it is ready (10 s at most), and
-# nothing opens behind it. F81's window is opened after that, as a person would; b still asks for a screen with no lock.
-none_left 20
+now() { echo $((${EPOCHREALTIME/./} / 1000)); }   # milliseconds
+s=$SECONDS; live=no
+while [ $((SECONDS - s)) -lt 30 ]; do if live_owner; then live=yes; break; fi; sleep 0.2; done
+seen=$(now); ok LIVE $live
+# The seat is live from the accepted password on; the lock stays up until the page behind it is ready, 10 s at most, and
+# nothing opens behind it. So F81 opens its window when the lock is gone, as a person would. It waits 12 s at most from
+# the live seat on. LOCKWAITED: how long the lock stayed, in ms. LOCKLEFT: lock programs still there at the end.
+while any_lock >/dev/null && [ $(($(now) - seen)) -lt 12000 ]; do sleep 0.2; done
+ok LOCKWAITED $(($(now) - seen)); ok LOCKLEFT "$(any_lock | wc -l)"
 """
 
 F81_OPEN = SCREEN_ENV + r"""
@@ -3436,12 +3440,15 @@ def f81_to_f83(vm, work, token):
             raise RuntimeError("the compositor did not lock after recovery kit confirmation")
         send_file(vm, "/run/f8x-type.py", F8X_TYPE.strip() + "\n")
         f8x_type(vm, "+secret", "+enter")
-        native = probe_facts(run_probe(vm, F81_NATIVE_SEAT, timeout=45), ("LIVE",))
+        native = probe_facts(run_probe(vm, F81_NATIVE_SEAT, timeout=60),
+                             ("LIVE", "LOCKWAITED", "LOCKLEFT"))
         if native.get("LIVE") != "yes":
             raise RuntimeError("sign-in at the native lock did not establish an owner seat")
         out_open = run_probe(vm, F81_OPEN, timeout=120)
         opened = probe_facts(out_open, ("A", "FOOT", "FOOTLATER", "LOCKS", "LW", "GWSINCE", "LAUNCH", "LANGSESSION",
                                         "FOOTCG"))
+        if native.get("LOCKLEFT") != "0":   # section 55: a lock that outlived its limit fails (b), also when it went later
+            opened["LOCKS"] = native.get("LOCKLEFT", "")
         terminal = f81_terminal_evidence(out_open)   # section 63: evidence only
         time.sleep(3)   # let the window paint
         shots["before"] = f8x_shot(work, "f81-before")
@@ -3452,7 +3459,7 @@ def f81_to_f83(vm, work, token):
         compositor["after"] = compositor_share(vm, work, "f81-locked")
         ok_pre, checks = f81_judge(pre, opened, locked, shots.get("before"), shots.get("after"))
         detail = (f"checks={checks} precondition={pre} facts={opened} {locked} shots={shots} settled={settled} "
-                  f"compositor={compositor}" + (f" terminal_evidence={terminal}" if terminal else ""))
+                  f"sign_in={native} compositor={compositor}" + (f" terminal_evidence={terminal}" if terminal else ""))
         record("F81", ok_pre and all(checks.values()),
                detail if ok_pre else "harness precondition not met (first owner not made): " + detail)
     except Exception as exc:  # noqa: BLE001

@@ -5,7 +5,10 @@ browser or gateway runs here."""
 import inspect
 import json
 import os
+import pathlib
+import runpy
 import socket
+import socketserver
 import subprocess
 import sys
 import tempfile
@@ -16,11 +19,51 @@ import unittest.mock
 import test_sign_in as base
 
 si, disp = base.si, base.disp
+LAYERS = pathlib.Path(__file__).resolve().parents[2] / "os/rootfs/layers"
+LAUNCHER, ONEMIND = LAYERS / "desktop-pc/usr/lib/onemind/onemind-desktop", LAYERS / "onemind/usr/lib/onemind"
 NUMBER, PROFILE, END = "1" * 32, "a" * 32, "e" * 32
 
 
 def state(number=NUMBER, shown=False):
     return 200, {"state": "live", "opening": {"number": number, "shown": shown, "seconds": 0.2}}, None
+
+
+class NothingOpensBehindTheLock(unittest.TestCase):
+    """After the right password the seat is live in the gateway while the lock still waits for the page. A terminal that
+    is asked for in that time is refused. The real launcher asks the real seat socket here; only the gateway's answer,
+    the lock's processes and the start of a program are stood in for."""
+
+    def ask_for_a_terminal(self, lock_is_up):
+        with unittest.mock.patch.object(sys, "path", [str(LAUNCHER.parent), str(ONEMIND), *sys.path]):
+            launcher = runpy.run_path(str(LAUNCHER), run_name="launcher")
+        guards = launcher["launch"].__globals__
+        live = {"state": "live", "owner": True, "launch_generation": "c" * 32}
+        started = []
+        with tempfile.TemporaryDirectory(dir="/tmp") as d:      # a socket's name has to be short
+            env = {"ONEMIND_SCREEN_READY": os.path.join(d, "ready"), "XDG_RUNTIME_DIR": d, "HOME": d}
+            open(env["ONEMIND_SCREEN_READY"], "w").close()
+            with open(os.path.join(d, disp.LOCK_NOTE), "w") as f:
+                json.dump({"window": [11, 1], "keeper": [12, 1]}, f)
+            with (unittest.mock.patch.object(disp, "desktop_seat", return_value=live),
+                  unittest.mock.patch.object(disp, "still_runs", return_value=lock_is_up),
+                  unittest.mock.patch.dict(guards, launch_seat=disp.launch_seat, pending=lambda env: False,
+                                           run_unit=lambda *a, **k: started.append(a[0]) or 0),
+                  socketserver.UnixStreamServer(disp.seat_socket(env), disp.SeatStatusRequest) as server):
+                server.seat_env = env
+                threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True).start()
+                try:
+                    return guards["launch"]("terminal", [], env), started
+                except SystemExit as refused:
+                    return str(refused), started
+                finally:
+                    server.shutdown()
+
+    def test_a_terminal_is_refused_while_the_lock_is_up(self):
+        self.assertEqual(self.ask_for_a_terminal(lock_is_up=True), ("Sign in on this screen first.", []))
+
+    def test_the_same_terminal_opens_when_the_lock_is_gone(self):
+        said, started = self.ask_for_a_terminal(lock_is_up=False)
+        self.assertEqual((said, [command[0] for command in started]), (0, ["/usr/bin/foot"]))
 
 
 class Behind(unittest.TestCase):
