@@ -43,6 +43,9 @@ battery = fb.battery
 
 CUT_AFTER_S = 25                      # CRITERIA-FIRSTBOOT.md §21, F26
 HEALTHY_S = 900
+SETTLED = "/data/onemind/firstboot/k3s-settled"
+SETTLE_UNIT = "onemind-k3s-settle.service"
+SETTLE_WAIT_S = 900                   # F39's start: as long as settle itself waits for k3s (SETTLE_TIMEOUT_S)
 RECOVERY = re.compile(r"ONEMIND-K3S-RECOVERY: [^\n]*")
 NODE_ID = re.compile(r"node_id=(\w+)")
 # The k3s files of CRITERIA-FIRSTBOOT.md §21. One shell list, used to check and to empty them.
@@ -93,6 +96,8 @@ def diagnose(vm, why):
                         "echo '== ctr snapshots ls'; k3s ctr -n k8s.io snapshots ls 2>&1 | cut -c1-200 | head -60; "
                         "echo '== ctr containers ls'; k3s ctr -n k8s.io containers ls 2>&1 | cut -c1-200 | head -30; "
                         "echo '== ctr leases ls'; k3s ctr -n k8s.io leases ls 2>&1 | cut -c1-200 | head -20; "
+                        f"echo '== settle unit'; systemctl show {SETTLE_UNIT} -p ActiveState,SubState,Result,ConditionResult,ExecMainCode,ExecMainStatus; "
+                        f"test -s {SETTLED} && echo k3s-settled=present || echo k3s-settled=absent; "
                         "echo '== settle image store'; journalctl -u onemind-k3s-settle --no-pager -o cat 2>&1 "
                         "| grep -E 'image store|ONEMIND-K3S-IMAGES' | tail -30 | cut -c1-300; "
                         "k3s crictl ps -a 2>&1 | cut -c1-160 | head -20; "
@@ -388,6 +393,60 @@ print("F38SNAP=" + (snap.group(1) if snap else ""))
 """
 
 
+# F39: on the box, wait until settle has ended well. argv: unit, marker, seconds. Prints one KEY=value line of facts.
+# systemd (257 in Debian 13) may forget an ended unit that no other unit names: `systemctl show` then reads ConditionResult=no
+# and no exit code, as for a unit that was skipped. So success also needs systemd's own message about the unit's last run
+# ("Deactivated successfully", MESSAGE_ID in systemd's sd-messages.h). A skipped or failed run does not have it.
+SETTLE_PROBE = r"""
+import json, os, subprocess, sys, time
+UNIT, MARKER, WAIT = sys.argv[1], sys.argv[2], float(sys.argv[3])
+STEP = float(sys.argv[4]) if len(sys.argv) > 4 else 2
+RUNS = {"39f53479d3a045ac8e11786248231fbf": "started", "7ad2d189f7e94e70a38c781354912448": "succeeded",
+        "d9b373ed55a64feb8242e02dbe79a49c": "failed"}
+KEYS = ("LoadState", "ActiveState", "SubState", "Result", "ConditionResult", "ExecMainCode", "ExecMainStatus")
+def out(*cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ""
+def look():
+    f = dict(l.split("=", 1) for l in out("systemctl", "show", UNIT, "-p", ",".join(KEYS)).splitlines() if "=" in l)
+    f = {k: f.get(k, "") for k in KEYS}
+    f["LastRun"] = "none"
+    for l in out("journalctl", "-b", "-q", "--no-pager", "-o", "json", "--output-fields=MESSAGE_ID", "_PID=1", "UNIT=" + UNIT,
+                 *("MESSAGE_ID=" + i for i in RUNS)).splitlines():
+        f["LastRun"] = RUNS.get(json.loads(l).get("MESSAGE_ID"), f["LastRun"])
+    f["Marker"] = "present" if os.path.exists(MARKER) and os.path.getsize(MARKER) else "absent"
+    return f
+def good(f):
+    kept = f["ExecMainCode"] not in ("", "0")          # systemd still knows the last run: then its exit has to be a clean one
+    return (f["LoadState"] == "loaded" and f["ActiveState"] == "inactive" and f["SubState"] == "dead" and f["Result"] == "success"
+            and f["LastRun"] == "succeeded" and f["Marker"] == "present"
+            and (not kept or (f["ExecMainCode"], f["ExecMainStatus"], f["ConditionResult"]) == ("1", "0", "yes")))
+end, ended = time.monotonic() + WAIT, 0
+while True:
+    f = look()
+    if good(f):
+        verdict = "ok"; break
+    # Ended, or not there, in three looks running: it will not finish by itself any more.
+    ended = ended + 1 if f["ActiveState"] in ("inactive", "failed", "") else 0
+    if ended >= 3:
+        verdict = "ended-without-success"; break
+    if time.monotonic() >= end:
+        verdict = "timeout"; break
+    time.sleep(STEP)
+print("SETTLE=" + verdict + " " + " ".join(k + "=" + (v or "?") for k, v in f.items()), flush=True)
+"""
+
+
+def settle_finished(vm, wait=SETTLE_WAIT_S):
+    """(settle ended successfully and its marker is there, the facts as one line). Bounded by `wait`."""
+    fb.send_file(vm, "/run/f39-settle.py", SETTLE_PROBE.strip() + "\n")   # in pieces: too long for one serial line
+    _, out = vm.run(f"{fb.PY} -I /run/f39-settle.py {SETTLE_UNIT} {SETTLED} {wait}; rm -f /run/f39-settle.py", wait + 120)
+    facts = (re.findall(r"^SETTLE=([^\r\n]*)", out, re.M) or ["no answer"])[-1].strip()
+    return facts.split(" ")[0] == "ok", facts
+
+
 def coredns_ready(vm, timeout=HEALTHY_S):
     """F39: seconds until a kube-system coredns pod is Ready on THIS boot (None if not within timeout).
     Harness fix after image run 47237676914 (named under section 1's rule): right after a power cut the API serves
@@ -413,6 +472,14 @@ def f38(vm, token):
         diagnose(vm, f"k3s not healthy before F39: {last}")
         record("F39", False, f"starting state: k3s not healthy ({last})")
         return
+    # F28's approved reset started settle again. k3s is healthy before settle has written its marker, and a marker written
+    # after the damage below makes the next boot skip settle, and with it the repair this case judges (run 52956036183).
+    settled, facts = settle_finished(vm)
+    print(f"F39 settle after F28's reset: {facts}", flush=True)
+    if not settled:
+        diagnose(vm, f"settle did not finish before F39: {facts}")
+        record("F39", False, f"starting state: settle did not finish, nothing was damaged ({facts})")
+        return
     probe = base64.b64encode(F38_PROBE.encode()).decode()
     _, out = vm.run("img=$(k3s kubectl -n kube-system get pods -l k8s-app=kube-dns -o jsonpath='{.items[0].spec.containers[0].image}'); "
                     f"echo {probe} | base64 -d > /run/f38-probe.py; {fb.PY} -I /run/f38-probe.py \"$img\" 2>&1 | tail -5; "
@@ -422,9 +489,11 @@ def f38(vm, token):
     dirs0, _ = recovery_listing(vm)
     marks = write_markers(vm)
     _, out = vm.run(f"echo HAD=$([ -s '{layer}' ] && [ -d '{snap}/fs' ] && echo yes || echo no); systemctl stop k3s; "
-                    f"rm -f '{layer}'; rm -rf '{snap}'; rm -f /data/onemind/firstboot/k3s-settled; sync; "
-                    f"echo GONE=$([ ! -e '{layer}' ] && [ ! -e '{snap}' ] && echo yes || echo no)", 180)
-    injected = bool(ref and layer and snap) and get("HAD", out) == "yes" and get("GONE", out) == "yes"
+                    f"rm -f '{layer}'; rm -rf '{snap}'; rm -f {SETTLED}; sync; "
+                    f"echo GONE=$([ ! -e '{layer}' ] && [ ! -e '{snap}' ] && echo yes || echo no); "
+                    f"echo UNSETTLED=$([ ! -e {SETTLED} ] && echo yes || echo no)", 180)
+    injected = (bool(ref and layer and snap) and get("HAD", out) == "yes" and get("GONE", out) == "yes"
+                and get("UNSETTLED", out) == "yes")
     if not injected:
         record("F39", False, f"injection not confirmed (harness): ref={ref!r} layer={layer!r} snap={snap!r} {out.strip()[-300:]}")
         return
