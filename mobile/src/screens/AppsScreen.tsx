@@ -101,7 +101,7 @@ function Chip({ label, on, onPress }: { label: string; on: boolean; onPress: () 
     <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: on }} onPress={onPress}
       style={{ minHeight: 48, paddingHorizontal: space.md, justifyContent: 'center', borderRadius: radius, borderWidth: 1,
         borderColor: on ? t.accent : t.borderStrong, backgroundColor: on ? t.accentSoft : t.card }}>
-      <Text style={{ color: on ? t.accentText : t.text, fontWeight: font.semibold, fontSize: font.sm }}>{label}</Text>
+      <Text style={{ color: t.text, fontWeight: font.semibold, fontSize: font.sm }}>{label}</Text>
     </Pressable>
   );
 }

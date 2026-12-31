@@ -2,6 +2,8 @@
 // The Map tab against the real stream parser path: events are fed through the mocked EventStream, sites through a fake api.
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { Features, OP } from '../api/client';
+import { setThemeChoice } from '../ui/theme';
+import { tokens } from '../ui/tokens.generated';
 import { MapScreen } from './MapScreen';
 
 type Opts = { onEvent: (e: unknown) => void; onState?: (s: string) => void; types?: string[] };
@@ -53,6 +55,26 @@ it('subscribes to asset.* only, through the gateway', async () => {
   await render(<MapScreen />);
   expect(streams[0]!.types).toEqual(['asset.*']);
   await act(async () => {});
+});
+
+it.each(['light', 'dark'] as const)('keeps the enabled layer label readable in %s mode', async (mode) => {
+  setThemeChoice(mode);
+  try {
+    await render(<MapScreen />);
+    await act(async () => {
+      streams[0]!.onState?.('open');
+      streams[0]!.onEvent(snap(0));
+    });
+    const palette = tokens[mode];
+    const devices = screen.getByTestId('layer-devices');
+    expect(devices.props.accessibilityState.selected).toBe(true);
+    expect(devices).toHaveStyle({ backgroundColor: palette['accent-soft'], borderColor: palette.accent });
+    expect(screen.getByText('Devices 0')).toHaveStyle({ color: palette.text });
+    await fireEvent.press(devices);
+    expect(screen.getByTestId('layer-devices').props.accessibilityState.selected).toBe(false);
+  } finally {
+    await act(() => setThemeChoice('system'));
+  }
 });
 
 it('says nothing exists only after a ready, empty snapshot on an open stream', async () => {

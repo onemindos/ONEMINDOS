@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import type { BuiltinApp } from '../api/client';
 import { useHubData } from '../data';
+import { setThemeChoice } from '../ui/theme';
+import { tokens } from '../ui/tokens.generated';
 import { AppsScreen } from './AppsScreen';
 
 const mockNavigate = jest.fn();
@@ -65,6 +67,21 @@ it('filters by group chip', async () => {
   expect(screen.queryByTestId('builtin-app-notes')).toBeNull();
   expect(screen.queryByText('From Market (1)')).toBeNull();
   expect(screen.getByRole('button', { name: 'Media' }).props.accessibilityState.selected).toBe(true);
+});
+
+it.each(['light', 'dark'] as const)('keeps the selected category label readable in %s mode', async (mode) => {
+  hub();
+  setThemeChoice(mode);
+  try {
+    await render(<AppsScreen />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Media' }));
+    const palette = tokens[mode];
+    const selected = screen.getByRole('button', { name: 'Media', selected: true });
+    expect(selected).toHaveStyle({ backgroundColor: palette['accent-soft'], borderColor: palette.accent });
+    expect(screen.getByText('Media')).toHaveStyle({ color: palette.text });
+  } finally {
+    await act(() => setThemeChoice('system'));
+  }
 });
 
 it('searches across the launcher and installed Market apps, and says so when nothing matches', async () => {
