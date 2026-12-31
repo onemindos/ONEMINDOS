@@ -166,8 +166,8 @@ jobs:
       # Lets `docker buildx` in run steps reach the GitHub Actions cache (without it buildx skips type=gha silently).
       - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
       # The pinned place files for the rootfs build: from the caller's run, or for a battery started by hand from the
-      # cache of image.yml. This workflow asks for no actions: read, because image.yml's calls do not grant it; so a
-      # start by hand stops here when the cache does not have them (an image run on main fills it).
+      # cache of image.yml, else from the kept artifact. This workflow asks for no actions: read, because image.yml's
+      # calls do not grant it; a start by hand got the kept artifact without it (run 52935831750, contents: read only).
       - id: run_places
         if: inputs.built_once == '' && inputs.places_id != ''
         uses: ./.github/actions/fetch-basemap-inputs
