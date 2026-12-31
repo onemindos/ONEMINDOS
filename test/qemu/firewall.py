@@ -3,6 +3,7 @@
 """OneMind QEMU battery, host firewall (FW1-FW4, FWP1). Criteria: test/qemu/CRITERIA-FIREWALL.md (pre-registered).
 FW6-FW8 (owner allow rules with automatic revert, P-09 part 2; pre-registered as FW5-FW7, renumbered because
 netcheck.py owns FW5) follow in the same session; criteria: test/qemu/CRITERIA-FIREWALL-ALLOW.md (pre-registered).
+AW1-AW10 (away from home, WO-122, awaycheck.py) come last, over a third card; criteria: CRITERIA-FIREWALL.md section 6.
 
 Two VMs boot the fixture image: the box (hub seed) and a scanner (no seed, so no role: the setup wizard runs).
 A QEMU socket link joins them with two address pairs, a LAN one and a documentation-range "public" one. The
@@ -23,9 +24,12 @@ def _load(name, fn):
 
 
 fb = _load("firstboot_h", "firstboot.py")
+aw = _load("awaycheck_h", "awaycheck.py")
 battery = fb.battery
 
 LINK_PORT = int(os.environ.get("ONEMIND_QEMU_LINK_PORT", "18770"))
+AWAY_PORT = int(os.environ.get("ONEMIND_QEMU_AWAY_LINK_PORT", "18772"))
+LINK_CON = "onemind-test-link"
 MAC = {"box": "52:54:00:fe:00:01", "scan": "52:54:00:fe:00:02"}
 ADDR = {"lan": {"box": "192.168.77.1", "scan": "192.168.77.2"}, "pub": {"box": "198.51.100.1", "scan": "198.51.100.2"}}
 TCP = [22, 80, 443, 445, 631, 4222, 6443, 7422, 7443, 8080, 8443, 8444, 10250]
@@ -78,14 +82,20 @@ def link_args(who):
     return ["-netdev", nd, "-device", f"virtio-net-pci,netdev=fwlink,mac={MAC[who]}"]
 
 
+def link_cmd(mac, addrs):
+    """Bring up a link NIC (found by MAC) with these addresses. On a NetworkManager board through a connection without
+    a mark, as at home: a card NetworkManager did not connect is closed (CRITERIA-FIREWALL.md section 6)."""
+    nets = [f"{a}/24" for a in addrs]
+    return (f"IF=$(ip -o link | awk '/{mac}/ {{sub(\":\",\"\",$2); print $2; exit}}'); echo IF=$IF; "
+            f"if command -v nmcli >/dev/null; then "
+            f"nmcli connection add type ethernet con-name {LINK_CON} ifname $IF ipv4.method manual ipv4.addresses {','.join(nets)} "
+            f"ipv4.never-default yes ipv6.method link-local && nmcli --wait 45 connection up {LINK_CON}; "
+            f"else ip link set $IF up && " + " && ".join(f"ip addr add {n} dev $IF" for n in nets) + "; fi; echo ADDR-RC=$?")
+
+
 def addr_cmd(who):
-    """Bring up the link NIC (found by MAC) with both of this side's addresses."""
-    a = [ADDR[k][who] for k in ("lan", "pub")]
-    return (f"IF=$(ip -o link | awk '/{MAC[who]}/ {{sub(\":\",\"\",$2); print $2; exit}}'); echo IF=$IF; "
-            # NetworkManager boards: the test link is not the box's network, so NetworkManager must leave it alone (else its
-            # default DHCP profile re-activates the NIC and flushes the addresses set here while the scan runs)
-            f"if command -v nmcli >/dev/null; then nmcli device set $IF managed no; fi; "
-            f"ip link set $IF up && ip addr add {a[0]}/24 dev $IF && ip addr add {a[1]}/24 dev $IF; echo ADDR-RC=$?")
+    """The link NIC with both of this side's addresses."""
+    return link_cmd(MAC[who], [ADDR[k][who] for k in ("lan", "pub")])
 
 
 def probe(vm, src, dst, tcp, udp):
@@ -238,9 +248,9 @@ def main():
     env = {"board": a.board, "accel": box.accel, "cpu": box.cpu, "host_cpus": os.cpu_count(), "host_machine": platform.machine()}
     print(f"ENV {json.dumps(env)}", flush=True)
     scan.fwd = battery.FWD + 1
-    box.extra_args, scan.extra_args = link_args("box"), link_args("scan")
+    box.extra_args, scan.extra_args = (link_args(w) + aw.link_args(w, AWAY_PORT) for w in ("box", "scan"))
     box.failfast = True
-    rc = 1
+    rc, closes = 1, True
     try:
         box.mark("box: first boot as hub")
         box.start()
@@ -300,6 +310,7 @@ def main():
                and pub == "000" and ("tcp", 631) in reach["lan"] and ("tcp", 631) not in reach["pub"],
                f"lan={lan} public={pub} counter_lan_accepts_631={('tcp', 631) in reach['lan']} counter_public_accepts_631={('tcp', 631) in reach['pub']}")
         allow_tests(box, scan)
+        closes = aw.away(box, scan, record, sys.modules[__name__], fb)
         rc = 0
     except (TimeoutError, RuntimeError) as e:
         record("HARNESS", False, f"aborted: {e}")
@@ -320,7 +331,9 @@ def main():
             os.remove(os.path.join(d, "disk.img"))
         except OSError:
             pass
-    return 0 if RESULTS and all(r["verdict"] == "PASS" for r in RESULTS) else 1
+    # On a networkd image AW1-AW10 are BLOCKED by what the image is (section 6): reported, not a failed run.
+    judged = [r for r in RESULTS if closes or r["test"] not in aw.IDS]
+    return 0 if judged and all(r["verdict"] == "PASS" for r in judged) else 1
 
 
 if __name__ == "__main__":

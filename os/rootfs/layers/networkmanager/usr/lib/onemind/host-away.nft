@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: Apache-2.0
+# Away from home, the hub closes its doors (WO-122). NetworkManager boards only: host.nft includes this file, so it is
+# loaded in the same transaction, before any card has a network. A networkd image does not have it.
+#
+# home_cards lists the network cards that are open. It starts empty: every card is closed until NetworkManager brings up
+# a connection with the home mark, or with no mark, on it (/usr/lib/onemind/onemind-away). A connection whose
+# connection.zone is "away" never gets its card in. So an unknown card, a card that appears later, a mark that cannot be
+# read and a script that does not run all give the same answer: closed.
+#
+# By card, not by address: a stranger's Wi-Fi may use the same address range as the home network.
+# `flush table` in host.nft removes rules, not set members: after a firewall restart an open card is still open and a
+# closed one was closed all the time.
+table inet onemind_host {
+  set home_cards { type ifname; }
+
+  # Before the port forwards of k3s (they run at dstnat, after mangle), so this closes the ports of apps as well as
+  # the box's own. It only takes away: what is not dropped here still has to pass "input" in host.nft.
+  chain away {
+    type filter hook prerouting priority mangle; policy accept;
+    iifname "lo" accept
+    iifname "tailscale0" accept
+    iifname "flannel*" accept
+    iifname "cni0" accept
+    iifname "veth*" accept
+    iifname @home_cards accept
+
+    # Answers to what the box itself (or an app on it) asked for. "reply" matters: a session that a stranger, or a
+    # device at home, opened to the box is cut the moment its card is no longer home.
+    ct state established ct direction reply accept
+    # The network basics of host.nft: ping, path-MTU, IPv6 neighbours, the router's address.
+    meta l4proto icmp accept
+    meta l4proto ipv6-icmp accept
+    udp sport 67 udp dport 68 accept
+    udp sport 547 udp dport 546 ip6 saddr fe80::/10 accept
+    # The mesh's own port. What comes through the mesh arrives on tailscale0.
+    udp dport 41641 accept
+    drop
+  }
+
+  # The box does not say its name or its services in a strange network: NetBIOS, UPnP, Windows discovery, mDNS and
+  # LLMNR leave only through home cards. Everything else the box sends is not filtered.
+  chain away_quiet {
+    type filter hook output priority filter; policy accept;
+    oifname "lo" accept
+    oifname "tailscale0" accept
+    oifname "flannel*" accept
+    oifname "cni0" accept
+    oifname "veth*" accept
+    oifname @home_cards accept
+    udp dport { 137, 138, 1900, 3702, 5353, 5355 } drop
+  }
+}

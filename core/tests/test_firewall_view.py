@@ -397,3 +397,34 @@ def test_a_named_set_that_holds_everyone_is_the_internet_not_one_address():
     body["host"]["sets"].append({"name": "one", "elements": ["203.0.113.7"]})
     body["host"]["chains"][0]["rules"].append(R(proto="tcp", dport=["80"], saddr="@one"))
     assert parse_view(body).exposure == "lan_and_mesh_only"
+
+
+def _with_away(cards):
+    """The golden view plus the two lists of host-away.nft (WO-122), as internal/firewall emits them."""
+    d = json.loads(GOLDEN.read_text())
+    ok = {"understood": True}
+    d["host"]["sets"].append({"name": "home_cards", "elements": cards})
+    d["host"]["chains"] += [
+        {"name": "away", "hook": "prerouting", "policy": "accept", "rules": [
+            {"verdict": "accept", "iif": "@home_cards", **ok}, {"verdict": "accept", "ct": ["established"], "ct_dir": "reply", **ok},
+            {"verdict": "accept", "proto": "udp", "dport": ["41641"], **ok}, {"verdict": "drop", **ok}]},
+        {"name": "away_quiet", "hook": "output", "policy": "accept", "rules": [
+            {"verdict": "accept", "oif": "@home_cards", **ok}, {"verdict": "drop", "proto": "udp", "dport": ["137", "5353"], **ok}]}]
+    return d
+
+
+def test_the_away_lists_are_explained_and_open_nothing():
+    v = parse_view(_with_away(["eth0", "enx00005e005301"]))
+    assert v.exposure == "lan_and_mesh_only" and v.open_to_anywhere == [] and v.dropped == 0
+    assert next(s for s in v.sets if s.name == "home_cards").elements == ["eth0", "enx00005e005301"]
+    away, quiet = rules(v, "away"), rules(v, "away_quiet")
+    assert all("allowed in" not in r.summary for r in away + quiet), "these lists let nobody in"
+    assert away[-1].kind == "block" and "not home" in away[-1].summary and "apps" in away[-1].summary
+    assert quiet[-1].kind == "block" and "does not announce" in quiet[-1].summary
+
+
+def test_only_the_home_list_may_hold_card_names():
+    assert parse_view(_with_away(["eth0; drop"])).exposure == "not_fully_understood"
+    d = _with_away(["eth0"])
+    d["host"]["sets"][-1]["name"] = "other"
+    assert parse_view(d).exposure == "not_fully_understood"

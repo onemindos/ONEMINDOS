@@ -56,5 +56,9 @@ echo "$BOOT_ID $(date +%s%N)" > "$P.new" 2>/dev/null && sync "$P.new" && mv "$P.
 
 # G6. Local OneMind API answers with this boot's ID (as in the k3s check).
 curl -fsS -m 3 http://127.0.0.1:7070/health 2>/dev/null | grep -q "boot_id=$BOOT_ID" || fail 6 "local OneMind API not answering for this boot"
+#     And reachable at home (WO-122), as in the k3s check.
+if [ "$(cat "$R/usr/lib/onemind/network-stack" 2>/dev/null)" = networkmanager ]; then
+  DOORS=$("$R/usr/lib/onemind/onemind-away" --check 2>/dev/null) || fail 6 "${DOORS:-the home doors check does not run}"
+fi
 
 echo "ok (fresh: onemindd boot_id, no hub services, $leaf, data rw, api)"

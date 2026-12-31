@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: Apache-2.0
+# Which network cards are home (WO-122): makes the firewall's list of open cards match what NetworkManager has
+# connected. NetworkManager's dispatcher does this at every connect; this unit is the second try shortly after the
+# start, runs again after a firewall restart (WantedBy=onemind-firewall.service), and is started by onemind-away.path
+# when a saved connection changes, because NetworkManager sends no event for a new mark.
+[Unit]
+Description=OneMind: close the doors of network cards that are not home
+After=onemind-firewall.service NetworkManager.service NetworkManager-wait-online.service
+# Recovery mode runs without NetworkManager and stays reachable as before (onemind-recovery.service.d).
+ConditionPathExists=!/run/onemind-recovery/status
+# A burst of changes must never switch the watcher off: a start-limit hit would also stop onemind-away.path.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/onemind/onemind-away --sync
+TimeoutStartSec=120
+
+User=root
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_ADMIN
+AmbientCapabilities=
+# "full", not "strict": the lock it shares with the dispatcher is a file in /run.
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+RestrictAddressFamilies=AF_NETLINK AF_UNIX
+IPAddressDeny=any
+
+[Install]
+WantedBy=multi-user.target onemind-firewall.service

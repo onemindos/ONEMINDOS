@@ -436,6 +436,19 @@ Decisions are cached by the edge for 30 s per session and app, so a revoked sess
 - **Desktop:** `onemind tls trust` installs the CA into the OS store (macOS Keychain, Windows, Debian `update-ca-certificates`) with a confirmation prompt.
 - **Tailscale apps and the box CA:** a node never needs it in the system store (it pins the CA itself). A phone's Tailscale app talks to the coordinator over HTTPS with the **system** trust store. **UNVERIFIED** whether the official iOS and Android apps accept a user-installed root (NT-12). Until that passes, phones use a **public control name with a publicly trusted certificate** (§4.4, relay or direct mode), which needs an owner domain. This is why `lan` mode does not offer **Add a device**.
 
+### 9.5 Away from home: closed (WO-122)
+
+The LAN rules of the host firewall trust every private address, and a hotel hands out private addresses too. So the firewall also asks which network a card is on. In plain words: [closed away from home](../learning/closed-away-from-home.md).
+
+- **The mark** is NetworkManager's own `connection.zone` on a saved connection. `away` is not home; `home` or no mark is home. A mark that cannot be read, or another word, counts as away. Who sets the mark (the question "Is this your home network?") is not part of this.
+- **Closed first.** On NetworkManager images `host-away.nft` drops everything that arrives on a card that is not in the set `home_cards`, which starts empty. `onemind-away`, called by NetworkManager's dispatcher, adds a card when a home connection comes up and takes it out when it goes down. `onemind-away.service` does the same again shortly after the start, after a firewall restart and when a saved connection changes. Images on networkd have none of this: nothing is closed there.
+- **What still gets in on an away card:** answers to the box's own requests, the router's DHCP answer, ICMP and ICMPv6, and 41641/udp, the mesh's own port. What comes through the mesh arrives on `tailscale0` and is not touched.
+- **Apps too.** The rule runs before the port forwards of k3s, so a node port or a host port of an app is closed as well.
+- **Quiet:** on an away card the box sends nothing to UDP 137, 138, 1900, 3702, 5353 and 5355, so it does not announce its name or its services.
+- **By card, not by address:** the home cable and a strange Wi-Fi can be connected at once, also with the same address range.
+- **Where it shows:** `GET /v1/network` and `onemind network show` give `zone` (home or away) and `doors` (open or closed) for each connection. If a home card stays closed after an update, the health gate says `fail G6` and the box goes back to the version before.
+- **Recovery mode** runs without NetworkManager and answers as it did before.
+
 ## 10. Remote access for phones and laptops
 
 1. Owner sets reach mode `relay` (or `direct`) with a public control name, e.g. `control.example.org` (owner's domain; example name).

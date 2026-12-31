@@ -175,7 +175,7 @@ firstboot:
 	  rm -f -- "$$disk" || printf 'firstboot cleanup failed for %s (firstboot exit %s)\n' "$$disk" "$$rc" >&2; \
 	  exit $$rc
 
-# Host firewall port scan from a second VM (test/qemu/firewall.py, CRITERIA-FIREWALL.md FW1-FW4).
+# Host firewall port scan from a second VM (test/qemu/firewall.py, CRITERIA-FIREWALL.md FW1-FW4, AW1-AW10).
 .PHONY: firewall
 firewall:
 	@$(call require-input,$(OUT)/fx-$(BOARD)/disk.img,$(MAKE) fixtures BOARD=$(BOARD))
