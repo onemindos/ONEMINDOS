@@ -56,7 +56,7 @@ export function FeaturesStep({ theme, brief, canSaveBrief, networkHref, onPairPh
   useEffect(() => { if (phone.kind !== 'idle' && phone.kind !== 'busy') result.current?.focus(); }, [phone.kind]);
 
   const pair = async () => {
-    if (!onPairPhone) return;
+    if (!onPairPhone || paired) return;
     setPhone({ kind: 'busy' });
     try {
       const pairing = await onPairPhone();
@@ -126,7 +126,7 @@ export function FeaturesStep({ theme, brief, canSaveBrief, networkHref, onPairPh
           <h3 id={ids.phone} className="oms-feature-title">Pair your phone</h3>
           <p className="om-hint">Your phone becomes a twin of this box: the same Spaces, map and approvals, from anywhere.</p>
           {!onPairPhone && <p className="om-hint">Pair it later from Network → Add a device.</p>}
-          {onPairPhone && phone.kind === 'idle' && (
+          {onPairPhone && !paired && phone.kind === 'idle' && (
             <button type="button" className="om-btn om-btn-secondary" onClick={() => void pair()}>
               <ShellIcon name="qr" size={16} /> Show the pairing code
             </button>
