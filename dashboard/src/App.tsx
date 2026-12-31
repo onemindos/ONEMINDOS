@@ -22,7 +22,7 @@ import { BoxCodeHost } from './lib/boxcode';
 import { VerificationHost } from './lib/verification';
 import { Shell } from './shell/Shell';
 import { LockScreen } from './shell/lock/LockScreen';
-import { inKiosk, useDesktopFallback, useNativeScreenCover, useSigningOut } from './shell/lock/state';
+import { inKiosk, useBehindNativeLock, useDesktopFallback, useSigningOut, useTellLockShown } from './shell/lock/state';
 import { KioskKeyboard } from './shell/keyboard/KioskKeyboard';
 import { KioskScreenCode } from './shell/KioskScreenCode';
 import { DevLayerBanner } from './components/DevLayerBanner';
@@ -44,6 +44,13 @@ function Appearance({ children }: { children: React.ReactNode }) {
   );
 }
 
+/** Stands beside a page that a person can use: the box's own lock opens on its word. */
+function ShownToLock() {
+  const { waiting, locked } = useSignedIn();
+  useTellLockShown(!waiting && !locked);
+  return null;
+}
+
 type DetachedPanel = ReturnType<typeof nativePanel>;
 
 function Appliance({ detached }: { detached?: DetachedPanel }) {
@@ -54,9 +61,10 @@ function Appliance({ detached }: { detached?: DetachedPanel }) {
         {wizard === undefined ? (
           <p role="status">Checking first-run setup…</p>
         ) : wizard ? (
-          <FirstRun onDone={() => setWizard(false)} />
+          <><ShownToLock /><FirstRun onDone={() => setWizard(false)} /></>
         ) : (
         <>
+        <ShownToLock />
         <TrialBanner />
         <OpenAppProvider>
           <NotificationPrivacy>
@@ -79,6 +87,7 @@ export function SignedInApp({ arrival, onArrivalDone, detached }: { arrival?: Ar
   if (setupPending === undefined) return waiting;
   const owner = setupPending && !setupDone;
   if (owner || arrival) return <Suspense fallback={waiting}>
+    <ShownToLock />
     <IdentitySetup owner={owner} arrival={arrival} onDone={owner ? () => setSetupDone(true) : () => onArrivalDone?.()} />
   </Suspense>;
   return <Appliance detached={detached} />;
@@ -124,7 +133,7 @@ function InviteWhileSignedIn({ onStay }: { onStay: () => void }) {
 export function App({ mock, invite: opened }: { mock: boolean; invite?: string }) {
   const { session, locked, waiting, leaveLock, leave } = useSession();
   const detached = useRef(mock ? undefined : nativePanel(window.location.pathname)).current;
-  const nativeCover = useNativeScreenCover();
+  const nativeCover = useBehindNativeLock(waiting === 'screen_locked' && !!session);
   const desktopFallback = useDesktopFallback(!mock && !locked && (!session || waiting === 'screen_locked'));
   const signingOut = useSigningOut(!!session);
   const [invite, setInvite] = useState(() => opened ?? takeInvite());

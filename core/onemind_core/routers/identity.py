@@ -806,6 +806,20 @@ def register(app: FastAPI, gw: Gateway) -> None:
             svc.screen.lock(None, "dashboard_fallback")
         return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
+    @app.post("/v1/auth/screen/handoff/shown", include_in_schema=False)
+    def desktop_shown(request: Request) -> Response:
+        """The page on the box's own screen says that it can be seen, so the lock in front of it may open."""
+        require_fallback_page(request)
+        try:
+            principal(request)    # the desktop's own sign-in; the code step has none yet, only its factor cookie
+        except ApiError:
+            session = None
+        else:
+            ctx = ctx_of(request)
+            session = ctx.session if ctx else None
+        svc.screen.page_shown(request, session)
+        return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
     @app.post(IDLE_LEASE_PATH, include_in_schema=False)
     def desktop_idle(body: DesktopIdleBody, request: Request) -> Response:
         if not from_box_screen(request) or request.url.hostname not in LOOPBACK_NAMES:

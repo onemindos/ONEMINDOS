@@ -93,6 +93,7 @@ OWNER_ONLY = "Only an owner can open this screen after a restart."
 HANDOFF_LIFETIME = timedelta(seconds=30)
 FACTOR_LIFETIME = timedelta(minutes=5)
 FACTOR_COOKIE = "__Host-onemind-screen-factor"
+PAGE_WAITS = 5.0    # seconds; a page behind the lock asks more often than that, so without a question none waits there
 BOOT_ID_PATH = Path("/proc/sys/kernel/random/boot_id")
 
 
@@ -140,6 +141,17 @@ class ScreenGrant(ScreenProof):
 
 
 @dataclass
+class ScreenOpening:
+    """An accepted password whose lock is still up: it opens when the page behind it says that it shows something. The
+    number opens nothing; it only tells the sign-in screen that this is still about its own password."""
+    number: str
+    user_id: str
+    since: float                     # _boot_time() of the password
+    session_id: str | None = None    # the desktop's sign-in it opens; None until a new one is made
+    shown: bool = False
+
+
+@dataclass
 class ScreenFactor(ScreenProof):
     failed: int = 0
     profile: str | None = None
@@ -167,6 +179,8 @@ class ScreenLock:
         self.arrival_deadline: float | None = None
         self.aged_native_open = False
         self.idle_ack: tuple[str, int, float, bool] | None = None
+        self.opening: ScreenOpening | None = None
+        self.page_waiting_at: float | None = None    # when a page of the seat last heard that the screen is locked
         self._restore_seat()
 
     def forget_seat_eligibility(self, user_id: str) -> None:
@@ -252,6 +266,8 @@ class ScreenLock:
                 self.grant = None
             if self.factor is not None and self.factor.user_id == user_id:
                 self.factor = None
+            if self.opening is not None and self.opening.user_id == user_id:
+                self.opening = None
 
     @staticmethod
     def _nonce(value) -> str | None:
@@ -365,10 +381,14 @@ class ScreenLock:
             # This screen has a native lock, so it is no kiosk: finishing setup gives it no app windows.
             result = self.svc.start_session(request, user, method, None, bearer=False, passkey=False)
             self.setup_browser = None
+            if self.opening is not None:
+                self.opening.session_id = result["session"]["id"]
             return result
         result = self.svc.start_session(request, user, method, None, bearer=False, passkey=False,
                                         replaces_screen_session=self.seat_session)
         self.seat_session = result["session"]["id"]
+        if self.opening is not None:
+            self.opening.session_id = self.seat_session
         self.seat_profile = profile
         self.desktop_end_nonce = secrets.token_hex(16)
         self.launch_generation = secrets.token_hex(16)
@@ -400,8 +420,41 @@ class ScreenLock:
         with self.transition:
             current, _ = self._seat_identity()
             if current is not None and current.id == row.id and not self.svc._session_live(current, self.svc.now()):
+                self._page_waits(request, row)
                 raise ValidSignInRefused(401, "unauthenticated", "the box's screen is locked: unlock it at the box",
                                          reason="screen_locked")
+
+    # ---- the lock opens when the page behind it is ready -------------------------------------------------------
+    def _page_waits(self, request: Request, row: SessionRow) -> None:
+        """A page of the desktop's own window heard that the screen is locked. It hides its content until it hears of the
+        unlock, so the lock has to wait for it. An installed app's window has another host and is none."""
+        if row.id == self.seat_session and request.url.hostname in LOOPBACK_NAMES and from_box_screen(request):
+            self.page_waiting_at = _boot_time()
+
+    def _current_opening(self) -> ScreenOpening | None:
+        """Under transition: the accepted password that still counts. A lock, a sign-out, a page lock or a changed
+        password after it ends it, and then the sign-in screen stays."""
+        opening = self.opening
+        if opening is not None and opening.session_id is not None:
+            row = self.svc.repo.get(SessionRow, opening.session_id)
+            if (row is None or row.revoked_at is not None or row.locked_at is not None or row.page_locked_at is not None):
+                self.opening = opening = None
+        return opening
+
+    def page_shown(self, request: Request, session: SessionRow | None) -> None:
+        """The page behind the lock shows the person's desktop, or the question for the code from their phone. It gives no
+        access: the password was accepted before, and only the box's sign-in screen reads the answer."""
+        from .service import named_cookie   # service.py imports this module
+        with self.transition:
+            opening = self._current_opening()
+            if opening is not None and opening.session_id is None:
+                ours = (self.factor is not None and self.factor.user_id == opening.user_id
+                        and secrets.compare_digest(self.factor.digest, sha256_hex(named_cookie(request, FACTOR_COOKIE))))
+            else:
+                ours = opening is not None and session is not None and session.id == opening.session_id
+            if not ours:
+                raise ApiError(404, "not_found", "no such resource")
+            opening.shown = True
 
     def desktop_fallback_pending(self) -> bool:
         """Under transition: the current native unlock did not carry over before its deadline."""
@@ -494,6 +547,16 @@ class ScreenLock:
     def handoff_state(self, request: Request) -> dict:
         if not from_box_screen_program(request):
             raise ApiError(404, "not_found", "no such resource")
+        with self.transition:
+            state = self._handoff_state()
+            # Only the sign-in screen and a late lock ask for it.
+            opening = self._current_opening() if "opening" in request.query_params else None
+            if opening is not None:
+                state["opening"] = {"number": opening.number, "shown": opening.shown,
+                                    "seconds": max(0.0, _boot_time() - opening.since)}
+            return state
+
+    def _handoff_state(self) -> dict:
         with self.transition:
             now = self.svc.now()
             row, user = self._seat_identity()
@@ -605,6 +668,7 @@ class ScreenLock:
             self.svc.repo.update(SessionRow, [SessionRow.id == s.id, SessionRow.locked_at.is_(None)], self._locked_values(now))
             self.svc.emit("auth", "screen.locked", {"session_ids": [s.id], "by": "idle", "user_id": user.id},
                           self.svc.principal_for(user))
+        self._page_waits(request, s)
         # The page behind the lock goes on asking. Counted as failed sign-ins, its questions would shut out this address,
         # and the lock with it (WO-130). A wrong password at the lock (unlock, below) does count.
         raise ValidSignInRefused(401, "unauthenticated", "the box's screen is locked: unlock it at the box with your "
@@ -666,6 +730,7 @@ class ScreenLock:
             return self._lock(p, by)
 
     def _lock(self, p: Principal | None, by: str) -> dict:
+        self.opening = None    # a password from before this lock does not open it
         now = self.svc.now()
         lock_screen = self.can_unlock()
         ids = [s.id for s in self._live_screen_sessions(now) if s.locked_at is None]
@@ -678,6 +743,8 @@ class ScreenLock:
 
     def session_revoked(self, session_id: str) -> None:
         """Under transition, once the revocation is stored: wake the screen when it was the seat's own session."""
+        if self.opening is not None and session_id == self.opening.session_id:
+            self.opening = None
         if session_id == self.seat_session:
             self._tell_screen(SEAT_ENDED, self.svc.now())
 
@@ -959,6 +1026,7 @@ class ScreenLock:
                 raise self.handoff_refused()
         self.grant = None
         self.factor = None
+        self.opening = None
         self.arrival_deadline = None
         self.aged_native_open = bool(aged and not handoff and from_box_screen_program(request))
         # Keep the dashboard belonging to a different person locked even between the local unlock and redemption.
@@ -984,7 +1052,13 @@ class ScreenLock:
         svc.emit("auth", "screen.unlocked", {"session_ids": ids, "user_id": who.id}, svc.principal_for(who))
         result = {"unlocked_sessions": len(ids), "person": self._name(who)}
         if handoff:
+            self.opening = ScreenOpening(secrets.token_hex(16), who.id, _boot_time())
+            result["opening"] = self.opening.number
             if resumable:
+                self.opening.session_id = current.id
+                # A page that never heard of the lock still shows its content, and a closed one never answers.
+                waits = self.page_waiting_at is not None and _boot_time() - self.page_waiting_at < PAGE_WAITS
+                self.opening.shown = not waits
                 self._remember(who.id, now)
                 return {**result, "resumed": True}
             if current is not None and current.user_id != who.id:
