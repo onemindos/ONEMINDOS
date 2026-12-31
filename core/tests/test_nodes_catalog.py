@@ -30,6 +30,7 @@ def heartbeat(node_id="3f9c2a1b7d4e", **extra):
     return json.dumps(hb).encode()
 
 
+@pytest.mark.disposable_sqlite
 def test_nodes_empty_when_nats_down(client):
     # conftest runs with NATS disabled; the gateway still serves an empty list.
     r = client.get("/v1/nodes", headers=GUEST)
@@ -42,6 +43,7 @@ def test_nodes_with_unreachable_nats_url_still_serves(settings, clock):
         assert c.get("/healthz").json() == {"ok": True}
 
 
+@pytest.mark.disposable_sqlite
 def test_node_status_online_stale_offline(client, clock):
     reg = client.app.state.registry
     assert reg.ingest("onemind.node.3f9c2a1b7d4e.status", heartbeat())
@@ -60,6 +62,7 @@ def test_node_status_online_stale_offline(client, clock):
     assert client.get("/v1/nodes", headers=OWNER).json()[0]["status"] == "online"
 
 
+@pytest.mark.disposable_sqlite
 def test_get_unknown_node_404(client):
     r = client.get("/v1/nodes/nope", headers=OWNER)
     assert r.status_code == 404 and r.json()["error"] == "not_found"
