@@ -88,6 +88,7 @@ export interface CatalogApp {
   // contract §9.3 / §11.4
   links?: { docs?: string | null; github?: string | null; website?: string | null; support?: string | null };
   tier: AppTier | null;
+  rescan_on_request?: boolean;
   scan: (ScanSummary & { smoke?: 'pass' | 'fail' | 'skipped' }) | null;
   upstream?: { release: string; released_at: string; archived: boolean };
   updates?: { channel: 'security' | 'stable'; automerge: 'patch' | 'none' };

@@ -121,7 +121,7 @@ function QualityFact({ app }: { app: CatalogApp }) {
 export function StoreTrustCard({ app, now }: { app: CatalogApp; now: number }) {
   const cls = DEPLOY_CLASSES[app.deploy_class];
   const listOnly = app.deploy_class === 'list-only';
-  const block = listOnly || app.deploy_class === 'core' ? undefined : installBlockReason(app.scan, app.tier, now);
+  const block = listOnly || app.deploy_class === 'core' ? undefined : installBlockReason(app.scan, app.tier, now, app.rescan_on_request);
   const scan = app.scan;
   const scanAge = scan ? secondsSince(scan.scanned_at, now) : Number.NaN;
   const links = (['docs', 'github', 'website', 'support'] as const)
@@ -139,6 +139,9 @@ export function StoreTrustCard({ app, now }: { app: CatalogApp; now: number }) {
         <Icon name={block ? 'alert' : 'approvals'} />
         <span>{block ?? (listOnly ? (app.list_only_reason ?? cls.sentence) : cls.sentence)}</span>
       </p>
+      {!block && app.rescan_on_request && (
+        <p className="om-note om-tone-info">The last scan is more than 7 days old. The box will scan it again before installing. It must pass first.</p>
+      )}
       {app.deploy_class === 'market-community' && app.community_gaps?.length ? (
         <p className="om-note om-tone-neutral">Not fully checked by OneMind: {app.community_gaps.join('; ')}.</p>
       ) : null}

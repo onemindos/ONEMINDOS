@@ -146,6 +146,21 @@ describe('Market', () => {
 
 describe('AppDetail', () => {
   const imm = catalog.find((a) => a.id === 'immich')!;
+  it('keeps stale preloads blocked and explains the required scan for eligible requests', async () => {
+    const h = handlers();
+    const app = { ...imm, scan: { ...imm.scan!, scanned_at: new Date(NOW - 8 * 86_400_000).toISOString() } };
+    const page = (rescan_on_request: boolean) => (
+      <AppDetail app={{ ...app, rescan_on_request }} state={READY} planState={READY} now={NOW} backHref="#/store" {...h} />
+    );
+    const { rerender } = render(page(false));
+    expect(screen.getAllByText(/Waiting for a new scan/).length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: /^Request install/ })).toBeDisabled();
+    rerender(page(true));
+    expect(screen.getByText(/box will scan it again/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Waiting for a new scan/)).not.toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: /^Request install/ }));
+    expect(h.onRequestInstall).toHaveBeenCalledOnce();
+  });
   it('shows hero, trust, fit verdict with the stale node, and passes axe', async () => {
     const h = handlers();
     const { container } = render(<AppDetail app={imm} state={READY} plan={planFor('immich')} planState={READY} now={NOW} backHref="#/store" {...h} />);
