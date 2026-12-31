@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """OneMind USB installer (os/boards/installer-x86_64): disk choice, role file, write + verify, LAN checks."""
-import hashlib, io, json, os, sys, tempfile, unittest
+import hashlib, io, json, os, stat, subprocess, sys, tempfile, unittest
+from pathlib import Path
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -176,6 +177,27 @@ class GrowData(unittest.TestCase):
     def test_an_older_ext4_data_partition_is_still_checked_and_resized(self):
         _, tools = self.grow("ext4")
         self.assertEqual(tools[-2:], ["e2fsck", "resize2fs"])
+
+
+class ImageModes(unittest.TestCase):
+    def test_private_checkout_overlay_gets_runtime_modes(self):
+        recipe = Path(ROOT, "os", "boards", "installer-x86_64", "Containerfile").read_text()
+        self.assertTrue("COPY --from=installer-context /installer-context/ /" in recipe,
+                        "installer must copy the normalized overlay")
+        stage = recipe.split("AS installer-context\n", 1)[1].split("\nFROM ", 1)[0]
+        command = next(line.split()[1:] for line in stage.splitlines() if line.startswith("RUN chmod "))
+        self.assertEqual(command[-1], "/installer-context")
+        with tempfile.TemporaryDirectory() as temp:
+            overlay = Path(temp, "installer-context")
+            overlay.mkdir(mode=0o700)
+            unit = overlay / "installer.service"
+            program = overlay / "installer.py"
+            for path, mode in ((unit, 0o600), (program, 0o700)):
+                path.touch(mode=mode)
+            subprocess.run([*command[:-1], overlay], check=True)
+            self.assertEqual(stat.S_IMODE(overlay.stat().st_mode), 0o755)
+            self.assertEqual(stat.S_IMODE(unit.stat().st_mode), 0o644)
+            self.assertEqual(stat.S_IMODE(program.stat().st_mode), 0o755)
 
 
 class Web(unittest.TestCase):
