@@ -49,6 +49,8 @@ on:
       # required). Empty for standalone callers.
       built_once: {type: string, default: ''}
       built_once_id: {type: string, default: ''}
+      # The caller's place-inputs artifact, for a leg that builds its own rootfs (place-inputs.yml). Empty with built_once.
+      places_id: {type: string, default: ''}
   workflow_dispatch:
     inputs:
       board: {type: string, default: x86_64-efi}
@@ -163,11 +165,30 @@ jobs:
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
       # Lets `docker buildx` in run steps reach the GitHub Actions cache (without it buildx skips type=gha silently).
       - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
+      # The pinned place files for the rootfs build: from the caller's run, or for a battery started by hand from the
+      # cache of image.yml, else from the kept artifact. This workflow asks for no actions: read, because image.yml's
+      # calls do not grant it; a start by hand got the kept artifact without it (run 52935831750, contents: read only).
+      - id: run_places
+        if: inputs.built_once == '' && inputs.places_id != ''
+        uses: ./.github/actions/fetch-basemap-inputs
+        with:
+          artifact-id: ${{ inputs.places_id }}
+      - id: kept_places
+        if: inputs.built_once == '' && inputs.places_id == ''
+        uses: ./.github/actions/verified-basemap-inputs
+      # For the build below, and for `make rootfs` should a later step have to build the rootfs again.
+      - name: Place files for every rootfs build of this job
+        if: inputs.built_once == ''
+        env:
+          PLACES: ${{ steps.run_places.outputs.path || steps.kept_places.outputs.path }}
+        run: |
+          printf 'BASEMAP_INPUTS=%s\nREQUIRE_BASEMAP_INPUTS=1\n' "$PLACES" >> "$GITHUB_ENV"
       - name: Build rootfs (${{ inputs.leg }}, ${{ inputs.board }})
         if: inputs.built_once == ''
         run: |
           mkdir -p out
           sh os/rootfs/buildx-cache.sh rootfs-${{ inputs.leg }}-${{ inputs.board }} -- docker buildx build -f os/rootfs/Containerfile --target rootfs --progress plain \
+            --build-context "basemap-inputs=$BASEMAP_INPUTS" --build-arg REQUIRE_BASEMAP_INPUTS=1 \
             --build-arg BOARD=${{ inputs.board }} $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/${{ inputs.leg }}.args) \
             --output type=tar,dest=out/rootfs-${{ inputs.leg }}-${{ inputs.board }}.tar .
       - name: Build tools image

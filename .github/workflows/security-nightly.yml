@@ -90,6 +90,16 @@ env:
   CHANNEL_TAG: os-channel-security
   TRACKER_URL: https://security-tracker.debian.org/tracker/data/json
 jobs:
+  # The pinned place files for the rootfs builds after `decide` (place-inputs.yml), when something can be built. No
+  # environment and no secret. A build job reads the artifact of this run, which takes no right it did not have. It runs
+  # beside the first checks, so nothing waits longer; without it no rootfs is built, and so nothing is signed.
+  place-inputs:
+    if: github.event_name != 'pull_request' && !inputs.rollout_version && github.event.schedule != '41 */6 * * *' && github.event.schedule != '11 3,9,15,21 * * *'
+    permissions:
+      contents: read
+      actions: read      # the kept artifact
+    uses: ./.github/workflows/place-inputs.yml
+
   # The two checks that need no key, on one machine (WO-143): each job of its own waits in line for its own machine.
   # Every check keeps its name at the front of its steps, and a failed step ends this job, so `decide` never starts.
   # On a pull request, and for a rollout change, only the unit tests run here.
@@ -98,6 +108,10 @@ jobs:
   first-checks:
     if: ${{ !github.event.pull_request.draft && github.event.schedule != '41 */6 * * *' && github.event.schedule != '11 3,9,15,21 * * *' }}
     runs-on: ubuntu-24.04
+    # actions: read is for the kept place files of that fallback build, which waits for no other job. No key is here.
+    permissions:
+      contents: read
+      actions: read
     # unit tests 15, as before; the fallback rootfs build of `check` 60, as before
     timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 75 }}
     steps:
@@ -133,12 +147,17 @@ jobs:
           fi
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
         if: steps.published.outputs.found == 'false'
+      - id: places
+        if: steps.published.outputs.found == 'false'
+        uses: ./.github/actions/verified-basemap-inputs
       - name: "check: build the rootfs and extract its package lists"
         if: steps.published.outputs.found == 'false'
         env:
+          BASEMAP_INPUTS: ${{ steps.places.outputs.path }}
           BOARD: x86_64-efi
         run: |
           docker buildx build -f os/rootfs/Containerfile --target rootfs --progress plain \
+            --build-context "basemap-inputs=$BASEMAP_INPUTS" --build-arg REQUIRE_BASEMAP_INPUTS=1 \
             --build-arg BOARD="$BOARD" $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
             --cache-from type=gha,scope=rootfs-debian-$BOARD \
             --output type=tar,dest=rootfs.tar .
@@ -298,7 +317,7 @@ jobs:
   # environment, so no release key is in reach while the rootfs is built. `build` and the battery legs take the artifact by
   # the ID and SHA-256 published here (test/qemu/fetch-build) and stop when the bytes are not these.
   build-rootfs:
-    needs: decide
+    needs: [decide, place-inputs]
     if: needs.decide.outputs.rebuild == 'true'
     runs-on: ubuntu-24.04
     permissions:
@@ -317,10 +336,17 @@ jobs:
       - name: Apply the security snapshot (generated change)
         run: python3 -I os/update/pick-snapshot.py apply --snapshot "$SNAPSHOT" && git diff --stat
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+      - id: places
+        uses: ./.github/actions/fetch-basemap-inputs
+        with:
+          artifact-id: ${{ needs.place-inputs.outputs.artifact_id }}
       - name: Build rootfs
+        env:
+          BASEMAP_INPUTS: ${{ steps.places.outputs.path }}
         run: |
           mkdir -p out
           docker buildx build -f os/rootfs/Containerfile --target rootfs --progress plain \
+            --build-context "basemap-inputs=$BASEMAP_INPUTS" --build-arg REQUIRE_BASEMAP_INPUTS=1 \
             --build-arg BOARD="$BOARD" $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
             --cache-from type=gha,scope=rootfs-debian-$BOARD --cache-to type=gha,mode=max,scope=rootfs-debian-$BOARD \
             --output type=tar,dest=out/rootfs-debian-$BOARD.tar .
@@ -635,7 +661,7 @@ jobs:
   # environment and no secret, so the bundle is always signed by a throwaway CA and marked dry_run, on publishing runs
   # too. The artifact is not called release-*: tuf and publish take every release-* artifact.
   build-arm64-efi:
-    needs: decide
+    needs: [decide, place-inputs]
     if: needs.decide.outputs.rebuild == 'true'
     runs-on: ubuntu-24.04-arm
     permissions:
@@ -656,10 +682,17 @@ jobs:
           name: decide
           path: decide
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+      - id: places
+        uses: ./.github/actions/fetch-basemap-inputs
+        with:
+          artifact-id: ${{ needs.place-inputs.outputs.artifact_id }}
       - name: Build rootfs and tools image
+        env:
+          BASEMAP_INPUTS: ${{ steps.places.outputs.path }}
         run: |
           mkdir -p out
           docker buildx build -f os/rootfs/Containerfile --target rootfs --progress plain \
+            --build-context "basemap-inputs=$BASEMAP_INPUTS" --build-arg REQUIRE_BASEMAP_INPUTS=1 \
             --build-arg BOARD="$BOARD" $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
             --cache-from type=gha,scope=rootfs-debian-$BOARD --cache-to type=gha,mode=max,scope=rootfs-debian-$BOARD \
             --output type=tar,dest=out/rootfs.tar .
@@ -693,10 +726,10 @@ jobs:
 
   # T1 and the first boot, F4's real update from slot A to slot B included (test/qemu/CRITERIA.md section 12).
   battery-arm64-efi:
-    needs: decide
+    needs: [decide, place-inputs]
     if: needs.decide.outputs.rebuild == 'true'
     uses: ./.github/workflows/battery.yml
-    with: {board: arm64-efi, upto: T1, firstboot: true, runner: ubuntu-24.04-arm, snapshot: '${{ needs.decide.outputs.snapshot }}'}
+    with: {board: arm64-efi, upto: T1, firstboot: true, runner: ubuntu-24.04-arm, snapshot: '${{ needs.decide.outputs.snapshot }}', places_id: '${{ needs.place-inputs.outputs.artifact_id }}'}
 
   # The installer stick of this build (#234, D-010, D-031; os/boards/installer-x86_64/UPDATES.md): install once, update
   # forever. When the bundle was signed with the release keys, the stick carries the x86_64-efi image whose RAUC keyring is
@@ -713,7 +746,7 @@ jobs:
   # keyring, so its first real execution is not the first publishing build.
   installer:
     # Waits on the build matrix (needs cannot name one matrix leg); since 2026-12-08 its only leg is x86_64-efi.
-    needs: [decide, build, bundle-x86_64-efi]
+    needs: [decide, build, bundle-x86_64-efi, place-inputs]
     if: needs.decide.outputs.rebuild == 'true'
     runs-on: ubuntu-24.04
     environment: secureboot-signing   # the db key, release mode only; main only
@@ -744,6 +777,10 @@ jobs:
         with:
           name: release-x86_64-efi
           path: rel
+      - id: places
+        uses: ./.github/actions/fetch-basemap-inputs
+        with:
+          artifact-id: ${{ needs.place-inputs.outputs.artifact_id }}
       - name: Release-keyed or dry run? (public CA certificate only; refuses any mismatch)
         id: payload
         run: |
@@ -771,10 +808,13 @@ jobs:
           printf '%s\n' "$SB_DB_CERT" > "$RUNNER_TEMP/sbkeys/db.crt"
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
       - name: Build the x86_64-efi rootfs and tools image
+        env:
+          BASEMAP_INPUTS: ${{ steps.places.outputs.path }}
         run: |
           mkdir -p out
           mapfile -t args < <(sed -n 's/^\([A-Z]*=.*\)/--build-arg\n\1/p' os/rootfs/debian.args)
           docker buildx build -f os/rootfs/Containerfile --target rootfs --progress plain \
+            --build-context "basemap-inputs=$BASEMAP_INPUTS" --build-arg REQUIRE_BASEMAP_INPUTS=1 \
             --build-arg BOARD=x86_64-efi "${args[@]}" --cache-from type=gha,scope=rootfs-debian-x86_64-efi \
             --output type=tar,dest=out/rootfs-debian-x86_64-efi.tar .
           docker buildx build -f os/rootfs/Containerfile --target tools --progress plain \

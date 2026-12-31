@@ -554,7 +554,7 @@ class Wiring(unittest.TestCase):
         self.assertNotRegex(text, r"KEYDIR|signer\.key|RAUC_KEY|RAUC_CERT")
         self.assertEqual(job["runs-on"], "ubuntu-24.04")
         # bundle-x86_64-efi makes release-x86_64-efi since the db-key signing split (security-nightly.yml, Lane S).
-        self.assertEqual(set(job["needs"]), {"decide", "build", "bundle-x86_64-efi"})
+        self.assertEqual(set(job["needs"]), {"decide", "build", "bundle-x86_64-efi", "place-inputs"})
         self.assertEqual(job["if"], "needs.decide.outputs.rebuild == 'true'")
 
     def test_the_security_stick_job_selects_then_checks_the_keyring(self):

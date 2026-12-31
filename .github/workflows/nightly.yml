@@ -11,12 +11,20 @@ on:
 permissions:
   contents: read
 jobs:
+  # The pinned place files, once for both batteries (place-inputs.yml).
+  place-inputs:
+    permissions:
+      contents: read
+      actions: read      # the kept artifact
+    uses: ./.github/workflows/place-inputs.yml
   debian-full:
+    needs: place-inputs
     uses: ./.github/workflows/battery.yml
-    with: {board: x86_64-efi, upto: T10, leg: debian}
+    with: {board: x86_64-efi, upto: T10, leg: debian, places_id: '${{ needs.place-inputs.outputs.artifact_id }}'}
   # The Ubuntu leg keeps GRUB-route fixtures on x86_64-efi (CRITERIA.md section 5): it keeps the GRUB route that vm,
   # the GPU variant and the realtime board ship under test (T0-T5); debian-full runs the signed-UKI route. Since the
   # vm-do run was removed, no nightly runs T6-T10 on the GRUB route (CRITERIA.md section 8 names the follow-up).
   ubuntu-hedge:
+    needs: place-inputs
     uses: ./.github/workflows/battery.yml
-    with: {board: x86_64-efi, upto: T5, leg: ubuntu, route: grub}
+    with: {board: x86_64-efi, upto: T5, leg: ubuntu, route: grub, places_id: '${{ needs.place-inputs.outputs.artifact_id }}'}

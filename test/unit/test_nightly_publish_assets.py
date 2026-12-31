@@ -168,7 +168,7 @@ class Arm64NeverHoldsBackX86(unittest.TestCase):
         for job in self.jobs:
             self.assertEqual([n for n in self.waits_for(job) if "arm64" in n], [], job)
         for name, job in self.arm.items():       # they start as soon as the run knows it rebuilds, like the x86 ones
-            self.assertEqual((job["needs"], job["if"]), ("decide", "needs.decide.outputs.rebuild == 'true'"), name)
+            self.assertEqual((job["needs"], job["if"]), (["decide", "place-inputs"], "needs.decide.outputs.rebuild == 'true'"), name)
 
     def test_every_board_released_apart_has_a_build_and_a_battery(self):
         self.assertEqual(RELEASED_APART, ("arm64-efi",))
@@ -179,7 +179,8 @@ class Arm64NeverHoldsBackX86(unittest.TestCase):
             self.assertEqual((build["env"]["BOARD"], build["runs-on"], build["timeout-minutes"]), (board, runner, 60))
             self.assertEqual(battery["uses"], "./.github/workflows/battery.yml")
             self.assertEqual(battery["with"], {"board": board, "upto": "T1", "firstboot": True, "runner": runner,
-                                               "snapshot": "${{ needs.decide.outputs.snapshot }}"})
+                                               "snapshot": "${{ needs.decide.outputs.snapshot }}",
+                                               "places_id": "${{ needs.place-inputs.outputs.artifact_id }}"})
 
     def test_the_arm64_jobs_hold_no_key_and_write_nothing(self):
         for name, job in self.arm.items():
@@ -215,7 +216,8 @@ class Arm64NeverHoldsBackX86(unittest.TestCase):
         rootfs = steps("build-rootfs")["Build rootfs"]["run"].replace("out/rootfs-debian-$BOARD.tar", "out/rootfs.tar")
         move, tools = x86["Build tools image"]["run"].split("\n", 1)
         self.assertEqual(move, "mv out/rootfs-debian-x86_64-efi.tar out/rootfs.tar")
-        x86["Build rootfs and tools image"] = {"name": "Build rootfs and tools image", "run": rootfs + tools}
+        x86["Build rootfs and tools image"] = {"name": "Build rootfs and tools image", "run": rootfs + tools,
+                                               "env": steps("build-rootfs")["Build rootfs"]["env"]}
         for name in ("Free disk space", "Apply the security snapshot (generated change)", "Build rootfs and tools image",
                      "Scan (check, VEX, SBOM, Trivy, ClamAV) and gate"):
             self.assertEqual(arm[name], {**x86[name], "run": x86[name]["run"].replace("${{ matrix.runner }}",
