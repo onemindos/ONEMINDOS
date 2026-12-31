@@ -9,6 +9,8 @@
 #   scripts/lab-dev.sh undo   <host> [--dry-run] [--yes]   back to the image's own code
 #   scripts/lab-dev.sh unlock <host> [--dry-run] [--yes]   8 hours of pushes without the password (typed now, once)
 #   scripts/lab-dev.sh lock   <host> [--yes]               end the unlock at once
+#   scripts/lab-dev.sh app    <host> apps/<id> [--image FILE.tar]... [--dry-run] [--yes]
+#                                                          run that app as a throwaway side copy (see below)
 #
 # HARD SAFETY. This script changes a box only when BOTH are true, and it never creates either one itself:
 #   1. <host> is listed, exactly, in the allow-list file on THIS computer that the founder keeps:
@@ -55,6 +57,15 @@
 # `lock` deletes it at once. The password is used once for that sudo call and never stored. Every change any run makes
 # on the box is appended to $LOG there (time, account, how sudo was granted, what was pushed). The DEV banner on the
 # box's screens shows "unlocked until" from /run/onemind/lab-unlock.json.
+#
+# App side copy (founder, 2026-12-12, option 1). `app` pushes one app folder from this checkout (and the images given
+# with --image, from `docker save`) and runs it in a namespace of its own, labdev-<id>, with EMPTY data: never the
+# app's real install (app-<id>) or its data. It skips the owner's approval and the image scan, and only for that copy.
+# The install sandbox still applies: the box renders and checks it with the gateway's own rules (onemind_core/
+# labdev_app.py, run as the gateway's user), so what a real install refuses, the copy refuses too; only digest pinning
+# is relaxed, for images this push imported. Each push starts the copy fresh (its namespace and volumes deleted first).
+# `undo` deletes the copies, their volumes and the images the pushes imported; so does every boot
+# (onemind-labdev-clean.service), from the record in $APPS_RECORD. Reach the copy through SSH: the end of `app` says how.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -68,30 +79,40 @@ UNLOCK_RULE=$UNLOCK_DIR/lab-dev
 UNLOCK_STATE=/run/onemind/lab-unlock.json
 UNLOCK_SECONDS=28800   # 8 hours (founder, 2026-12-12)
 LOG=/data/onemind/lab-dev.log
+APPS_RECORD=/data/onemind/lab-dev-apps
+K3S=/usr/local/bin/k3s
 LAB_USER=${ONEMIND_LAB_USER:-admin}
 HOSTS_FILE=${ONEMIND_LAB_HOSTS_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/onemind/lab-hosts}
 GO_UNITS=${ONEMIND_LAB_GO_UNITS:-onemindd}
 
 die() { echo "lab-dev: $*" >&2; exit 1; }
 refuse() { echo "lab-dev: REFUSED: $*" >&2; exit 3; }
-usage() { sed -n '6,11p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '6,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
 # ---- arguments -------------------------------------------------------------------------------------------------
 [ $# -ge 2 ] || usage
 CMD=$1 HOST=$2
 shift 2
 DO_CORE=0 DO_GO=0 DO_DASH=0 DRY=0 YES=0
-for a in "$@"; do
-  case "$a" in
+APP_DIR='' IMAGES=()
+if [ "$CMD" = app ]; then
+  [ $# -ge 1 ] || usage
+  APP_DIR=$1
+  shift
+fi
+while [ $# -gt 0 ]; do
+  case "$1" in
     --core) DO_CORE=1 ;;
     --go) DO_GO=1 ;;
     --dashboard) DO_DASH=1 ;;
+    --image) if [ "$CMD" != app ] || [ $# -lt 2 ]; then usage; fi; IMAGES+=("$2"); shift ;;
     --dry-run) DRY=1 ;;
     --yes) YES=1 ;;
     *) usage ;;
   esac
+  shift
 done
-case "$CMD" in sync|status|undo|unlock|lock) ;; *) usage ;; esac
+case "$CMD" in sync|status|undo|unlock|lock|app) ;; *) usage ;; esac
 [ "$CMD" = sync ] && [ $DO_CORE -eq 0 ] && [ $DO_GO -eq 0 ] && [ $DO_DASH -eq 0 ] && DO_CORE=1 DO_GO=1
 
 # A host name or address only: no option, user, path or shell characters reach ssh.
@@ -99,6 +120,18 @@ case "$CMD" in sync|status|undo|unlock|lock) ;; *) usage ;; esac
 for u in $GO_UNITS; do
   [[ "$u" =~ ^onemind[a-z0-9-]*$ ]] || refuse "ONEMIND_LAB_GO_UNITS: '$u' is not a OneMind unit name"
 done
+APP_NAME=''
+if [ "$CMD" = app ]; then
+  if [ ! -d "$APP_DIR" ] || [ -L "$APP_DIR" ]; then die "$APP_DIR is not an app folder"; fi
+  APP_DIR=$(cd "$APP_DIR" && pwd)
+  APP_NAME=$(basename "$APP_DIR")
+  [[ "$APP_NAME" =~ ^[a-z0-9]([a-z0-9-]{0,57}[a-z0-9])?$ ]] || die "$APP_NAME is not an app id (apps/<id>)"
+  [ -f "$APP_DIR/onemind.app.yaml" ] || die "$APP_DIR has no onemind.app.yaml"
+  [ -z "$(find "$APP_DIR" ! -type f ! -type d -print -quit)" ] || die "$APP_DIR holds a link or special file; push plain files only"
+  for img in ${IMAGES[@]+"${IMAGES[@]}"}; do
+    if [ ! -f "$img" ] || [ -L "$img" ]; then die "--image $img is not a plain file (make one with: docker save -o FILE.tar IMAGE)"; fi
+  done
+fi
 
 # ---- safety 1: the founder's allow-list on this computer ---------------------------------------------------------
 [ -e "$HOSTS_FILE" ] || refuse "no allow-list at $HOSTS_FILE. This script never creates it; the founder adds lab hosts there by hand."
@@ -203,6 +236,8 @@ for u in $GATEWAY $GO_UNITS; do
   echo \"unit=\$u active=\$(systemctl is-active \$u.service 2>/dev/null || true) code=\$d\"
 done
 if [ -d $DEV ]; then echo devdir=\$(du -sh $DEV | cut -f1); else echo devdir=none; fi
+if [ -x $K3S ]; then echo k3s=yes; else echo k3s=no; fi
+if [ -d $APPS_RECORD ]; then echo app_copies=\$(ls $APPS_RECORD | tr '\\n' ' '); fi
 if [ -f $UNLOCK_RULE ]; then echo unlock_until=\$(sed -n 's/.*\"until\": *\"\([^\"]*\)\".*/\1/p' $UNLOCK_STATE 2>/dev/null); fi" \
     </dev/null || die "could not run the check on $HOST over SSH as $LAB_USER (key, network, or sudo: see above)"
 }
@@ -218,6 +253,7 @@ if [ "$CMD" = status ]; then
   echo "  box CA sha256: $(field ca_sha256)   (compare with npm run dev:hub-pin)"
   printf '%s\n' "$PRE" | sed -n 's/^unit=/  unit /p'
   echo "  dev files ($DEV): $(field devdir)"
+  [ -z "$(field app_copies)" ] || echo "  lab app copies (labdev-<id>): $(field app_copies)"
   if [ -n "$(field unlock_until)" ]; then echo "  unlocked (sudo without a password) until $(field unlock_until), unless that is past"
   else echo "  locked (sudo needs the password)"; fi
   exit 0
@@ -242,6 +278,9 @@ if [ "$CMD" = sync ] && [ $DO_GO -eq 1 ]; then
 fi
 if [ "$CMD" = sync ] && { [ $DO_CORE -eq 1 ] || [ $DO_DASH -eq 1 ]; } && [ "$(field gateway_unit)" != yes ]; then
   die "$HOST has no $GATEWAY.service (not a hub?)"
+fi
+if [ "$CMD" = app ] && { [ "$(field gateway_unit)" != yes ] || [ "$(field k3s)" != yes ]; }; then
+  die "$HOST has no gateway or no k3s (not a hub?)"
 fi
 
 echo "Lab box $HOST: allow-listed in $HOSTS_FILE, lab-ring marker $([ "$MARKED" = yes ] && echo present || echo MISSING)."
@@ -271,10 +310,19 @@ if [ "$CMD" = sync ]; then
 elif [ "$CMD" = undo ]; then
   echo "  - remove every $RUNDIR/*.service.d/$DROPIN, restart those units on the image's own code"
   echo "  - remove $DEV"
+  echo "  - delete the lab app copies (namespaces labelled onemind.io/lab-dev=true, with their test data) and the images"
+  echo "    their pushes imported; remove $APPS_RECORD"
 elif [ "$CMD" = unlock ]; then
   echo "  - write $UNLOCK_RULE: $LAB_USER may use sudo without a password until now + 8 hours (sudo's own NOTAFTER)"
   echo "  - write $UNLOCK_STATE (the DEV banner shows 'unlocked until'); log it in $LOG"
   echo "  - it ends by itself after 8 hours, at any reboot (/run is memory), or at once with: scripts/lab-dev.sh lock $HOST"
+elif [ "$CMD" = app ]; then
+  echo "  - copy $APP_DIR ($SHA) and its sandbox check (core/onemind_core) to $DEV/app.new; removed when done"
+  for img in ${IMAGES[@]+"${IMAGES[@]}"}; do echo "  - import the image archive $img into k3s's image store"; done
+  echo "  - render and check it with the gateway's install sandbox, as the gateway's user (refused = nothing runs)"
+  echo "  - record it in $APPS_RECORD, delete namespace labdev-$APP_NAME if there (its test data too), apply the copy there"
+  echo "  - no owner approval and no image scan, for this copy only; the app's real install (app-$APP_NAME) is untouched"
+  echo "  - removed again by: scripts/lab-dev.sh undo $HOST, or any reboot (onemind-labdev-clean.service)"
 else
   echo "  - remove $UNLOCK_RULE and $UNLOCK_STATE: sudo needs the password again; log it in $LOG"
 fi
@@ -337,8 +385,87 @@ systemctl daemon-reload
 for u in \$units; do systemctl restart \"\$u\"; echo \"restarted \$u on the image's code\"; done
 rm -rf $DEV
 echo \"removed $DEV\"
+if [ -d $APPS_RECORD ]; then
+  $K3S kubectl --kubeconfig /run/k3s/k3s.yaml delete namespace -l onemind.io/lab-dev=true --ignore-not-found=true \\
+    --wait=true --timeout=300s || { echo 'deleting the lab app copies failed; the record stays and the next boot retries'; exit 4; }
+  for f in $APPS_RECORD/*; do
+    [ -f \"\$f\" ] || continue
+    while IFS= read -r ref; do [ -n \"\$ref\" ] && $K3S ctr -n k8s.io images rm \"\$ref\" >/dev/null 2>&1 || true; done < \"\$f\"
+  done
+  rm -rf $APPS_RECORD
+  echo 'removed the lab app copies, their test data and the images they imported'
+fi
 case \" \$units \" in *' $GATEWAY.service '*) wait_healthz ;; esac
 [ -n \"\$units\" ] || echo 'no dev drop-ins were active'" </dev/null || die "undo failed on $HOST (see above); a reboot also returns it to the image's code"
+  exit 0
+fi
+
+# ---- app: a throwaway side copy ------------------------------------------------------------------------------------
+if [ "$CMD" = app ]; then
+  stage=$(mktemp -d)
+  trap 'rm -rf "$stage"' EXIT
+  mkdir -p "$stage/tool" "$stage/images"
+  ln -s "$APP_DIR" "$stage/app"
+  ln -s "$ROOT/core/onemind_core" "$stage/tool/onemind_core"
+  ln -s "$ROOT/sdk/policy/app-objects.yaml" "$stage/tool/app-objects.yaml"
+  i=0
+  for img in ${IMAGES[@]+"${IMAGES[@]}"}; do ln -s "$(cd "$(dirname "$img")" && pwd)/$(basename "$img")" "$stage/images/$i.tar"; i=$((i + 1)); done
+  echo "== app: copying $APP_NAME$([ $i -gt 0 ] && echo " and $i image archive(s)")"
+  # -h: the staging links are followed (the app folder itself was checked to hold plain files only)
+  COPYFILE_DISABLE=1 tar -h -C "$stage" -czf - --exclude '__pycache__' --exclude '*.pyc' . | remote "# lab-dev:install-app
+need_marker
+lab_log \"\${1:-password}\" 'app $APP_NAME $SHA'
+work=$DEV/app.new
+kc='$K3S kubectl --kubeconfig /run/k3s/k3s.yaml'
+rm -rf \"\$work\"
+install -d -m 0755 $DEV \"\$work\"
+trap 'rm -rf \"\$work\"' EXIT
+tar -xzf - -C \"\$work\" --no-same-owner --no-same-permissions --warning=no-unknown-keyword
+find \"\$work\" -name '._*' -delete
+[ -z \"\$(find \"\$work\" ! -type f ! -type d -print -quit)\" ] || { echo 'the copy holds a link or special file'; exit 5; }
+chown -R root:root \"\$work\"
+find \"\$work\" -type d -exec chmod 0755 {} +
+find \"\$work\" -type f -exec chmod 0644 {} +
+$K3S ctr -n k8s.io images ls -q | sort > \"\$work/before\"
+for f in \"\$work\"/images/*.tar; do
+  [ -f \"\$f\" ] || continue
+  $K3S ctr -n k8s.io images import \"\$f\" >/dev/null || { echo \"importing an image archive failed\"; exit 5; }
+done
+$K3S ctr -n k8s.io images ls -q | sort > \"\$work/after\"
+comm -13 \"\$work/before\" \"\$work/after\" > \"\$work/imported\"
+chmod 0644 \"\$work/imported\"
+rules=/usr/lib/onemind/sdk/policy/app-objects.yaml
+[ -f \"\$rules\" ] || rules=\$work/tool/app-objects.yaml
+install -d -m 0755 -o onemind -g onemind \"\$work/out\"
+# The gateway's own install sandbox, as the gateway's user with its HOME, as the gateway renders (no root, no
+# cluster credential: it only renders and checks).
+if ! runuser -u onemind -- env -i PATH=/usr/bin:/bin HOME=/data/onemind/gateway /usr/lib/onemind/gateway/venv/bin/python3 -I -c \\
+    'import sys; sys.path.insert(0, sys.argv[1]); from onemind_core.labdev_app import main; sys.exit(main(sys.argv[2:]))' \\
+    \"\$work/tool\" \"\$work/app\" --rules \"\$rules\" --kubectl /usr/lib/onemind/bin/kubectl --imported \"\$work/imported\" \\
+    --out \"\$work/out\"; then
+  while IFS= read -r ref; do $K3S ctr -n k8s.io images rm \"\$ref\" >/dev/null 2>&1 || true; done < \"\$work/imported\"
+  echo 'nothing runs: the install sandbox refused the copy (above); images this push imported were removed again'
+  exit 5
+fi
+id=\$(head -n 1 \"\$work/out/app-id\")
+printf '%s\n' \"\$id\" | grep -Eqx '[a-z0-9]([a-z0-9-]{0,57}[a-z0-9])?' || { echo 'no plain app id'; exit 5; }
+ns=labdev-\$id
+install -d -m 0755 -o root -g root $APPS_RECORD
+(umask 022; cat \"\$work/imported\" >> $APPS_RECORD/\$id)
+\$kc delete namespace \"\$ns\" --ignore-not-found=true --wait=true --timeout=300s
+\$kc apply -f \"\$work/out/namespace.json\"
+\$kc apply -n \"\$ns\" -f \"\$work/out/objects.yaml\"
+echo \"applied the side copy of \$id in namespace \$ns (empty data)\"
+rc=0
+if \$kc -n \"\$ns\" get deployments -o name | grep -q .; then
+  \$kc -n \"\$ns\" wait --for=condition=Available deployment --all --timeout=180s || rc=4
+fi
+\$kc -n \"\$ns\" get pods,services -o wide || true
+exit \$rc" || die "app push failed on $HOST (see above). Remove the copies: scripts/lab-dev.sh undo $HOST --yes"
+  echo "Reach it from this computer through SSH (nothing is exposed on the network):"
+  echo "  ssh -t -L 18080:127.0.0.1:18080 $LAB_USER@$HOST sudo $K3S kubectl --kubeconfig /run/k3s/k3s.yaml \\"
+  echo "    -n labdev-$APP_NAME port-forward service/<name> 18080:<service port>"
+  echo "then open http://127.0.0.1:18080. Remove it: scripts/lab-dev.sh undo $HOST (a reboot also removes it)."
   exit 0
 fi
 

@@ -20,6 +20,7 @@ NOT_MOUNTED_YET: dict[str, str] = {}
 RUN_AS_MODULE: dict[str, str] = {
     "builtin_apps.recorder.check": "I14: the Whisper worker kit's first-boot check (deploy/recorder/README.md)",
     "legacy.modelkit": "I11: the offline Ollama model kit loader",
+    "labdev_app": "lab ring: scripts/lab-dev.sh app runs it on a lab box to check an app's throwaway side copy",
 }
 ENTRY_POINTS = {"__init__", "__main__", "openapi", "cli"}  # run by `python -m`, a console script (pyproject [project.scripts]), or imported as a package
 

@@ -16,6 +16,7 @@ REPO = Path(__file__).resolve().parents[2]
 @pytest.fixture(autouse=True)
 def _no_real_unlock(tmp_path, monkeypatch):
     monkeypatch.setattr(instance, "LAB_UNLOCK_STATE", tmp_path / "no-unlock.json")
+    monkeypatch.setattr(instance, "LAB_DEV_APPS", tmp_path / "no-app-copies")
 
 
 def test_open_and_inactive_without_the_dev_folder(settings, clock, tmp_path, monkeypatch):
@@ -90,3 +91,25 @@ def test_the_unlock_state_is_the_file_lab_dev_writes():
     source = Path(instance.__file__).read_text()  # the module's own path (the fixture above swaps it in tests)
     assert 'LAB_UNLOCK_STATE = Path("/run/onemind/lab-unlock.json")' in source
     assert "UNLOCK_STATE=/run/onemind/lab-unlock.json\n" in (REPO / "scripts" / "lab-dev.sh").read_text()
+
+
+def test_a_recorded_app_copy_turns_the_banner_on_even_after_boot_cleared_the_dev_folder(tmp_path, monkeypatch):
+    record = tmp_path / "lab-dev-apps"
+    record.mkdir()
+    monkeypatch.setattr(instance, "LAB_DEV_APPS", record)
+    assert instance.dev_layer(tmp_path / "dev") == {"active": False, "parts": [], "unlocked_until": None}
+    (record / "demo").write_text("docker.io/library/demo:dev\n")
+    assert instance.dev_layer(tmp_path / "dev") == {"active": True, "parts": ["app copy"], "unlocked_until": None}
+    (tmp_path / "dev" / "core").mkdir(parents=True)
+    assert instance.dev_layer(tmp_path / "dev")["parts"] == ["gateway", "app copy"]
+
+
+def test_the_app_record_is_the_one_lab_dev_and_the_boot_clean_up_use():
+    source = Path(instance.__file__).read_text()
+    assert 'LAB_DEV_APPS = Path("/data/onemind/lab-dev-apps")' in source
+    script = (REPO / "scripts" / "lab-dev.sh").read_text()
+    assert "APPS_RECORD=/data/onemind/lab-dev-apps\n" in script
+    clean = (REPO / "os/rootfs/layers/onemind/usr/lib/onemind/onemind_labdev_clean.py").read_text()
+    assert 'RECORD = Path("/data/onemind/lab-dev-apps")' in clean
+    unit = (REPO / "os/rootfs/layers/onemind/usr/lib/systemd/system/onemind-labdev-clean.service").read_text()
+    assert "ConditionPathExists=/data/onemind/lab-dev-apps\n" in unit
