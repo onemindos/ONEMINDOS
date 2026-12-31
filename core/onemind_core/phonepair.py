@@ -24,6 +24,7 @@ class PhoneDisplay:
         self.owner: Principal | None = None
         self.until = None
         self.ticket_id: str | None = None
+        self.hub_url: str | None = None
 
     def arm(self, owner: Principal) -> dict:
         with self.lock:
@@ -54,7 +55,8 @@ class PhoneDisplay:
             return
         ticket = self.fabric.repo.ticket(self.ticket_id) if self.ticket_id else None
         if (ticket and ticket["used_at"] is None and ticket["revoked_at"] is None
-                and ticket["expires_at"] > now and self.path.is_file()):
+                and ticket["expires_at"] > now and self.path.is_file()
+                and self.hub_url == self.fabric.join_addresses("phone", screen=True)[0]):
             return
         self._clear()
         ttl = min(TICKET_SECONDS, int((self.until - now).total_seconds()))
@@ -64,6 +66,7 @@ class PhoneDisplay:
         reply = self.fabric.create_ticket(self.owner, TicketRequest(role="phone", expires_in_s=ttl),
                                           screen=True)
         self.ticket_id = reply["ticket_id"]
+        self.hub_url = reply["hub_url"]
         if not isinstance(reply.get("qr_payload_v2"), str):
             self._clear()
             raise ApiError(503, "unavailable", "the box could not create a phone pairing QR")

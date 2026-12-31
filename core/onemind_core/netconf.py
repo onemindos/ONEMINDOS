@@ -23,16 +23,44 @@ from .sections import config_section
 _DOC_NETS = tuple(ipaddress.ip_network(n) for n in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "2001:db8::/32"))
 
 
-def route_lan_addr() -> str | None:
-    """The IPv4 address this box's default route leaves from, now (#1719: the LAN address can change after first
-    boot). connect() on a UDP socket sends no packet; 192.0.2.1 is TEST-NET-1 (RFC 5737), never answered."""
+def route_lan_addr(destination: str = "192.0.2.1") -> str | None:
+    """Ask the kernel which IPv4 source reaches a destination. UDP connect sends no packets.
+    The default TEST-NET-1 destination selects the usual outbound route."""
     try:
+        socket.inet_pton(socket.AF_INET, destination)  # accept numeric destinations only
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect(("192.0.2.1", 9))
+            s.connect((destination, 9))
             addr = s.getsockname()[0]
     except OSError:
         return None
     return None if addr.startswith(("0.", "127.")) else addr
+
+
+def interface_ipv4(name: str) -> str | None:
+    """The IPv4 address of interface `name` (SIOCGIFADDR on an AF_INET socket: no netlink needed)."""
+    import fcntl
+    import struct
+
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        try:
+            raw = fcntl.ioctl(s.fileno(), 0x8915, struct.pack("256s", name.encode()[:15]))
+        except OSError:  # no IPv4 address on it
+            return None
+    return socket.inet_ntoa(raw[20:24])
+
+
+def physical_lan_addrs(sys_class_net: Path = Path("/sys/class/net")) -> tuple[str, ...]:
+    """IPv4 on hardware-backed interfaces (including VM NICs), even on a LAN with no default route.
+    Exclude virtual-only interfaces such as pod bridges and mesh tunnels from pairing addresses."""
+    found = []
+    for device in sorted(sys_class_net.glob("*/device")):
+        try:
+            addr = interface_ipv4(device.parent.name)
+        except OSError:
+            continue
+        if addr:
+            found.append(addr)
+    return tuple(found)
 
 
 @config_section("net")
@@ -105,10 +133,13 @@ class NetSettings:
         return self.box_name or box_name_from_hostname(socket.gethostname())
 
     def lan_addrs(self) -> tuple[str, ...]:
-        """The box's LAN IPv4 addresses for its certificate and join QR (#1719): the one first boot found
-        (ONEMIND_NET_LAN_ADDR) and the one the default route uses now, private ranges only, without repeats."""
+        """Private IPv4 addresses for pairing. Keep the configured address only while the kernel owns it."""
+        route = route_lan_addr()
+        # Routing to the saved address yields the current source on that LAN, even after DHCP changes it.
+        local = route_lan_addr(self.lan_addr) if self.lan_addr and self.lan_addr != route else route
+        candidates = (local, route) if local or route else physical_lan_addrs()
         out: list[str] = []
-        for a in (self.lan_addr, route_lan_addr()):
+        for a in candidates:
             try:
                 ip = ipaddress.ip_address(a) if a else None
             except ValueError:
