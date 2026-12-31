@@ -3,6 +3,13 @@
 # Reproducible-build check (Step 2 PR 8): build the rootfs twice from nothing (--no-cache, a pause between so the
 # clock differs), assemble each into rootfs.ext4 the way the image does, and compare hashes.
 #   make repro-check BOARD=x86_64-efi         (run from the repo root; needs Docker, no KVM)
+# The GeoNames files change every few days, so both builds take the pinned pair from a local folder:
+#   BASEMAP_INPUTS=/absolute/folder make repro-check     (cities1000.zip and admin1.txt, and nothing else in it)
+# The pins are checked before each build, and a build that lost the pair stops. CI sets REQUIRE_BASEMAP_INPUTS=1 as well:
+# then this script stops when no folder is given. Without both, the build downloads the files as before, and stops at
+# the pin once GeoNames has replaced them. The kept pair, for a person with gh and a GitHub sign-in:
+#   gh api repos/onemindos/ONEMINDOS/actions/artifacts/18217597084/zip > places.zip
+#   mkdir places && python3 -I os/rootfs/unpack-basemap-inputs.py places.zip places
 # Exit 0 only when the rootfs tar AND rootfs.ext4 are byte-identical across both builds. On a difference it prints
 # the first differing tar entries so the cause is visible in the CI log. Throwaway material only: the keyring made
 # here is a dummy certificate with its private key thrown away at creation.
@@ -11,6 +18,11 @@ set -eu
 SRC=$(pwd)
 EPOCH=$(python3 -I os/rootfs/source-date-epoch.py "$(sed -n 's/^SNAPSHOT=//p' "os/rootfs/$LEG.args")")
 [ -n "$EPOCH" ] || { echo "repro-check: leg $LEG has no pinned snapshot, so no SOURCE_DATE_EPOCH" >&2; exit 2; }
+PLACES=${BASEMAP_INPUTS:-}
+if [ -z "$PLACES" ]; then
+  [ "${REQUIRE_BASEMAP_INPUTS:-0}" != 1 ] || { echo "repro-check: REQUIRE_BASEMAP_INPUTS=1, but BASEMAP_INPUTS names no folder" >&2; exit 2; }
+  echo "repro-check: no BASEMAP_INPUTS, so the place files come live from GeoNames; if the pin check stops the build, see the top of $0" >&2
+fi
 ARGS=$(sed -n 's/^\([A-Z_]*=.*\)/--build-arg \1/p' "os/rootfs/$LEG.args")
 R="$OUT/repro-$BOARD"; rm -rf "$R"; mkdir -p "$R"
 # One dummy keyring for both runs (the image embeds it; a fresh one each time would be the difference we test for).
@@ -18,9 +30,14 @@ docker run --rm -v "$SRC/$R":/r "$TOOLS" openssl req -x509 -newkey rsa:2048 -nod
   -out /r/ca.pem -subj "/O=OneMind DEV (throwaway)/CN=repro" 2>/dev/null
 for n in 1 2; do
   echo "== build $n of 2 (no cache, SOURCE_DATE_EPOCH=$EPOCH)"
+  set --
+  if [ -n "$PLACES" ]; then
+    sh os/rootfs/fetch-basemap.sh --verify-places "$PLACES"
+    set -- --build-context "basemap-inputs=$PLACES" --build-arg REQUIRE_BASEMAP_INPUTS=1
+  fi
   # shellcheck disable=SC2086
   docker buildx build --no-cache -f os/rootfs/Containerfile --target rootfs --build-arg BOARD="$BOARD" \
-    --build-arg SOURCE_DATE_EPOCH="$EPOCH" $ARGS \
+    --build-arg SOURCE_DATE_EPOCH="$EPOCH" $ARGS "$@" \
     --output "type=tar,dest=$R/rootfs-$n.tar,rewrite-timestamp=true" .
   echo "== assemble rootfs.ext4 from build $n"
   docker run --rm -v "$SRC":/src:ro -v "$SRC/$R":/r -e SOURCE_DATE_EPOCH="$EPOCH" -e BOARD="$BOARD" -e N="$n" "$TOOLS" sh -eu -c '
