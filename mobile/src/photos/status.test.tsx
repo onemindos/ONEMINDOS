@@ -58,6 +58,13 @@ describe('summarize', () => {
     expect(v.lines.join(' ')).toMatch(/connection to your OneMind dropped; it will continue where it stopped/);
   });
 
+  it('identifies the missing phone receiver without claiming the library or previous backups are missing', () => {
+    const v = summarize({ ...base, ledger: ledger([item('done')]), availability: { state: 'not_in_catalog' } });
+    expect(v.headline).toBe('Phone backup is unavailable on this box');
+    expect(v.lines.join(' ')).toMatch(/receive photos from this phone/);
+    expect(v.counts.done).toBe(1);
+  });
+
   it('refuses plain HTTP and missing Photos with a reason', () => {
     expect(summarize({ ...base, availability: { state: 'needs_https', hubUrl: 'http://x' } })).toMatchObject({ headline: 'Backup needs a secure connection', tone: 'bad' });
     expect(summarize({ ...base, availability: { state: 'not_installed' } }).cannotRun).toBe('Photos is not installed');

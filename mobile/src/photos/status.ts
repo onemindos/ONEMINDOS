@@ -78,16 +78,16 @@ export function summarize(x: StatusInput): StatusView {
 
   switch (x.availability.state) {
     case 'checking':
-      return view('Looking for Photos on your OneMind…', 'neutral', 'Still checking your OneMind');
+      return view('Checking phone backup on your OneMind…', 'neutral', 'Still checking your OneMind');
     case 'not_in_catalog':
-      lines.push('This OneMind does not offer the Photos app yet. Nothing on this phone has been sent.');
-      return view('Photos is not available on this OneMind', 'warn', 'Photos is not available');
+      lines.push('This box’s catalog does not offer a service to receive photos from this phone.');
+      return view('Phone backup is unavailable on this box', 'warn', 'Phone backup is unavailable');
     case 'not_installed':
-      lines.push('Install Photos on your OneMind first (an owner approves it). Nothing on this phone has been sent.');
-      return view('Photos is not installed on your OneMind', 'warn', 'Photos is not installed');
+      lines.push('Ask an owner to install Photos from Market on this box so it can receive phone backups.');
+      return view('Phone backup needs the Photos service', 'warn', 'Photos is not installed');
     case 'not_running':
-      lines.push(`Photos on your OneMind reports “${x.availability.status.replace(/_/g, ' ')}”. Backup waits until it is running.`);
-      return view('Photos is not running on your OneMind', 'warn', 'Photos is not running');
+      lines.push(`The Photos backup service reports “${x.availability.status.replace(/_/g, ' ')}”. Ask an owner to check the service in Market.`);
+      return view('Phone backup is waiting for the Photos service', 'warn', 'Photos is not running');
     case 'needs_https':
       lines.push('This phone reaches your OneMind over plain HTTP. Photos are only ever sent over HTTPS, so backup stays off until the connection is secure.');
       return view('Backup needs a secure connection', 'bad', 'Needs an HTTPS connection to your OneMind');
