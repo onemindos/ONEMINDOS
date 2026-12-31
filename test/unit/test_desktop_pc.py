@@ -695,8 +695,10 @@ class EverydayApps(unittest.TestCase):
                  "custom/controls": "controls", "custom/stop": "stop", "custom/clock": "notifications", "custom/count": "notifications"}
         self.assertEqual(shown, list(words))
         for item, word in words.items():       # a press says which item, and starts no program
-            self.assertEqual(bar[item]["on-click"], f"echo {word} 1<>$XDG_RUNTIME_DIR/onemind-bar/press")
-            self.assertEqual([key for key in bar[item] if key.startswith("on-") and key != "on-click"], [])
+            # labwc's menu, opened while the button is down, would keep the release, and Waybar gives every later click to that item.
+            event = "on-click-release" if item == "custom/app" else "on-click"
+            self.assertEqual({key: bar[item][key] for key in bar[item] if key.startswith("on-")},
+                             {event: f"echo {word} 1<>$XDG_RUNTIME_DIR/onemind-bar/press"}, item)
         # Every text that a person or a program can choose is escaped: Waybar reads markup.
         for item in ("custom/onemind", "custom/space", "custom/app", "custom/stop", "custom/clock"):
             self.assertIs(bar[item]["escape"], True, item)

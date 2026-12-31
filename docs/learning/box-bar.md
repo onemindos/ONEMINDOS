@@ -41,6 +41,10 @@ A bar cannot draw OneMind's panels, and writing them a second time in another to
 
 Waybar can keep its own room free. Then the room disappears when Waybar restarts, and labwc tells every window its new size twice within a moment. A page that is slow to answer the first (0.1 seconds) never heard of the second and stayed 36 pixels too tall. With `<margin top="36" />` in `rc.xml` nothing changes when the bar comes back.
 
+## Why one item waits until the button is let go
+
+The item of the program in front opens labwc's own menu, and labwc keeps the pointer to itself while a menu is open. Opened at the press, the menu would keep the release too: Waybar would take the button for held and give every later click to that item. So this item acts at the release. Such a menu closes at a click anywhere else, and that click does nothing more: with it open, STOP takes two clicks.
+
 ## Changing it
 
 - An item: `etc/xdg/waybar/onemind.conf`, `onemind-bar`, `StripBridge.tsx` and `screen_bar.py` name the same items; `test/unit` holds them together.

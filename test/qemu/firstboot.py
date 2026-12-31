@@ -2875,7 +2875,9 @@ lic = (icons / "LICENSE").read_text() if (icons / "LICENSE").exists() else ""
 print("B=" + ("ok" if good and "MIT License" in lic and "Phosphor" in lic else "bad"))
 cmds = [m["on-click"].split()[0] for m in images]
 helper = "/usr/lib/onemind/onemind-bar"
-presses = (all(bar.get(m, {}).get("on-click") == f"echo {name} 1<>$XDG_RUNTIME_DIR/onemind-bar/press" for m, name in want.items())
+def commands(m):   # section 79: the program's item acts when the button is let go, every other one at the press
+    return [bar.get(m, {}).get(k) for k in (("on-click-release", "on-click") if m == "custom/app" else ("on-click", "on-click-release"))]
+presses = (all(commands(m) == [f"echo {name} 1<>$XDG_RUNTIME_DIR/onemind-bar/press", None] for m, name in want.items())
            and bar.get("custom/onemind", {}).get("exec") == "exec " + helper and os.access(helper, os.X_OK)
            and all(f'"{name}"' in Path(helper).read_text() for name in want.values()))
 styles = "".join(p.read_text() for p in sorted(Path("/etc/xdg/waybar").glob("onemind*.css")))

@@ -129,7 +129,7 @@ class Shows(Case):
 
 class Presses(Case):
     def test_a_press_is_one_question_to_the_page(self):
-        self.page()
+        self.page(app={"text": "Notes"})
         for number, item in enumerate(self.m.ITEMS, 1):
             self.bar.press(item)
             self.assertEqual(self.line.asked[-1], (item, number))
@@ -189,6 +189,27 @@ class Presses(Case):
         self.windows("foot", front="foot")
         self.bar.press("app")
         self.assertEqual((self.keys, self.line.asked), ([("keyboard", "type", " ", "modifiers", "CTRL,ALT")], []))
+
+    def test_a_panel_over_the_program_goes_before_the_menu_of_the_program(self):
+        self.page()
+        front, menu = next(iter(self.m.DASHBOARD_WINDOWS)), ("keyboard", "type", " ", "modifiers", "CTRL,ALT")
+        self.windows("foot", front="foot")
+        self.windows("foot", front, front=front, title="OneMind panel")
+        self.bar.press("app")
+        self.assertEqual(self.keys, [("toplevel", "close", "title:OneMind panel")])      # not yet: the menu would be the panel's
+        self.windows("foot", front="foot")
+        self.windows("foot", front="foot")
+        self.assertEqual(self.keys[1:], [menu])                  # once
+        self.windows("foot", front, front=front, title="OneMind panel")
+        self.bar.press("app")
+        with patch.object(self.m.time, "monotonic", return_value=self.bar.menu_until + 0.01):
+            self.windows("foot", front="foot")                   # much later: nobody waits for a menu now
+        self.assertEqual(self.keys.count(menu), 1)
+
+    def test_the_item_of_a_program_that_has_just_gone_does_nothing(self):
+        self.page(space={"text": "Work"})
+        self.bar.press("app")
+        self.assertEqual((self.line.asked, self.out, self.keys), ([], [], []))
 
     def test_when_nothing_opens_the_person_is_told(self):
         way_out, ran = self.real_way_out, []

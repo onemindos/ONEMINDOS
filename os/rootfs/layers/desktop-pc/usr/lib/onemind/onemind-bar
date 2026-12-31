@@ -172,6 +172,7 @@ class Bar:
         self.line, self.words, self.page = line, None, False
         self.front = self.program = None
         self.windows = []
+        self.menu_until = 0                      # a window's menu was asked for, and its window is not in front yet
         self.number, self.waits = 0, {}          # the presses the page has not answered yet: number -> (item, until when)
 
     def hear(self, what):
@@ -190,6 +191,7 @@ class Bar:
             self.program = self.program if self.program in self.windows else None
         else:
             self.program = self.front if self.front and self.front not in DASHBOARD_WINDOWS else None
+        self.menu()
 
     def show(self):
         items = self.words["items"] if self.words else {}
@@ -232,13 +234,24 @@ class Bar:
                 if name == item and self.front == window:
                     return
         if item == "app" and self.program:
-            wlrctl("keyboard", "type", " ", "modifiers", "CTRL,ALT")      # labwc's own menu of that window (rc.xml, menu.xml)
+            # labwc's menu is the one of the window in front, so a panel over the program goes first.
+            self.menu_until = time.monotonic() + ANSWER_S
+            if self.front == PANEL:
+                wlrctl("toplevel", "close", f"title:{PANEL_TITLES[0]}")
+            self.menu()
             return
+        if item == "app" and self.words and "app" not in self.words["items"]:
+            return                                  # its program went at this moment: there is no such item any more
         self.number += 1
         if self.page and self.line.ask(item, self.number):
             self.waits[self.number] = item, time.monotonic() + ANSWER_S
         else:
             self.without_page(item)
+
+    def menu(self):
+        if time.monotonic() < self.menu_until and self.front == self.program:
+            self.menu_until = 0
+            wlrctl("keyboard", "type", " ", "modifiers", "CTRL,ALT")      # labwc's own menu of that window (rc.xml, menu.xml)
 
     def late(self):
         for number, (item, until) in list(self.waits.items()):
