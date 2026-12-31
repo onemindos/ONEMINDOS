@@ -9,6 +9,7 @@ import { useLoad } from '../../lib/useLoad';
 import { useSignedIn } from '../../session';
 import { Badge, Button, Card, H2, Loading, Notice, P, s } from '../../ui/bits';
 import { font, space, useTheme } from '../../ui/theme';
+import { FilesChoice } from './FilesChoice';
 
 const SHARE_STATE: Record<string, { label: string; tone: 'ok' | 'warn' | 'bad' | 'neutral' }> = {
   active: { label: 'Active', tone: 'ok' }, awaiting_approval: { label: 'Waiting for approval', tone: 'warn' }, expired: { label: 'Expired', tone: 'neutral' }, revoked: { label: 'Stopped', tone: 'neutral' },
@@ -109,7 +110,7 @@ export function AppPasswordsSection() {
     await list.reload();
   }
   const Pick = ({ id, value, set }: { id: string; value: string; set: (v: string) => void }) => (
-    <View style={s.wrap}>{ACCESS.map(([v, text]) => <Button key={v} testID={`${id}-${v || 'none'}`} variant="secondary" selected={value === v} label={text} onPress={() => set(v)} />)}</View>
+    <View style={s.wrap}>{ACCESS.map(([v, text]) => <FilesChoice key={v} testID={`${id}-${v || 'none'}`} selected={value === v} label={text} onPress={() => set(v)} />)}</View>
   );
   return (
     <View testID="files-app-passwords" style={{ gap: space.sm }}>

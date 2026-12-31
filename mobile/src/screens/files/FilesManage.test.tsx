@@ -2,7 +2,7 @@
 // Files > Manage and the per-file actions, against a fake gateway: every action files a request or says why it could
 // not; a request is approved with the owner's password (D-046) over the shared challenge; parts hide without routes.
 import { NavigationContainer } from '@react-navigation/native';
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen, within } from '@testing-library/react-native';
 import { AccessibilityInfo } from 'react-native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import type { ReactElement, ReactNode } from 'react';
@@ -12,11 +12,16 @@ import { HubDataProvider } from '../../data';
 import { SessionProvider, useSession, type SessionDeps } from '../../session';
 import type { Connection } from '../../storage';
 import { v0Api } from '../../test/fakes';
+import { setDeviceScheme } from '../../ui/theme';
+import { tokens } from '../../ui/tokens.generated';
 import { FilesScreen } from '../FilesScreen';
 import { FilesManageScreen } from './FilesManageScreen';
 
 beforeEach(() => jest.spyOn(AccessibilityInfo, 'isReduceMotionEnabled').mockResolvedValue(true));
-afterEach(() => jest.restoreAllMocks());
+afterEach(() => {
+  setDeviceScheme('box');
+  jest.restoreAllMocks();
+});
 
 const LIVE: Connection = { mode: 'live', hubUrl: 'https://hub.example', token: 't' };
 const OWNER = {
@@ -49,6 +54,47 @@ const REQ: FileRequest = { id: 'fr1', type: 'files.move', risk: 'sensitive', sta
   plan: { summary: 'Move taxes.pdf into Archive' }, requested_by: { id: 'agent1', kind: 'agent' }, deny_reason: null };
 
 describe('Manage files', () => {
+  it.each(['light', 'dark'] as const)('marks the active section, trash scope and password permissions in %s mode', async scheme => {
+    setDeviceScheme(scheme);
+    const roles = tokens[scheme];
+    const filesTrash = jest.fn(async () => []);
+    await mount(<FilesManageScreen />, {
+      filesRequests: async () => [], filesShares: async () => [], filesTrash,
+      filesHeldDownloads: async () => [], filesGrants: async () => [], appPasswords: async () => ({ app_passwords: [] }),
+    });
+    const sections = ['requests', 'shares', 'held', 'access', 'trash', 'passwords'];
+    const selection = (id: string, selected: boolean) => {
+      const item = screen.getByTestId(id);
+      expect(item.props.accessibilityState.selected).toBe(selected);
+      expect(item).toHaveStyle({
+        borderWidth: selected ? 2 : 1,
+        borderColor: selected ? roles.accent : roles['border-strong'],
+        backgroundColor: selected ? roles['accent-soft'] : roles.surface,
+      });
+      expect(within(item).getByText(/\S/)).toHaveStyle({ color: roles.text });
+    };
+    for (const part of sections) {
+      await fireEvent.press(screen.getByTestId(`manage-${part}`));
+      for (const section of sections) selection(`manage-${section}`, section === part);
+      if (part === 'trash') {
+        selection('trash-home', true);
+        selection('trash-shared', false);
+        await fireEvent.press(screen.getByTestId('trash-shared'));
+        selection('trash-home', false);
+        selection('trash-shared', true);
+        expect(filesTrash).toHaveBeenLastCalledWith('shared');
+      }
+      if (part === 'passwords') {
+        for (const scope of ['home', 'shared']) {
+          for (const grant of ['none', 'r', 'rw']) {
+            await fireEvent.press(screen.getByTestId(`apw-${scope}-${grant}`));
+            for (const option of ['none', 'r', 'rw']) selection(`apw-${scope}-${option}`, option === grant);
+          }
+        }
+      }
+    }
+  });
+
   it('hides the parts the hub does not serve', async () => {
     await mount(<FilesManageScreen />, { filesRequests: async () => [] }, [OP.me, OP.filesRequests]);
     expect(await screen.findByTestId('manage-requests')).toBeTruthy();
