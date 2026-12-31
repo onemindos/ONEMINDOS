@@ -48,6 +48,30 @@ it('places the backup recovery action inside the full-screen backup step', async
   expect(recover).toHaveBeenCalledOnce();
 });
 
+it('submits the issued kit and wizard settings through separate forms', async () => {
+  const user = userEvent.setup();
+  const confirm = vi.fn().mockResolvedValue(undefined);
+  const save = vi.fn().mockResolvedValue(undefined);
+  const kit = { state: 'issued' as const, positions: [2, 4], issue: vi.fn(), confirm };
+  const { container } = render(<Onboarding apps={[]} initialStep={BACKUPS}
+    initial={{ ...emptyDraft('UTC'), boxName: 'home-hub' }} kit={kit} onSaveSettings={save} onFinish={vi.fn()} />);
+
+  // A browser parsing the markup must retain both submit buttons' own forms.
+  const parsed = new DOMParser().parseFromString(container.innerHTML, 'text/html');
+  const [confirmButton, finishButton] = [...parsed.querySelectorAll<HTMLButtonElement>('button[type="submit"]')];
+  expect(confirmButton?.form).toBeInstanceOf(HTMLFormElement);
+  expect(finishButton?.form).toBeInstanceOf(HTMLFormElement);
+  expect(confirmButton?.form).not.toBe(finishButton?.form);
+
+  await user.type(screen.getByRole('textbox', { name: 'Group 2' }), 'ABCD');
+  await user.type(screen.getByRole('textbox', { name: 'Group 4' }), 'EFGH{Enter}');
+  expect(confirm).toHaveBeenCalledExactlyOnceWith({ 2: 'ABCD', 4: 'EFGH' });
+  expect(save).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: 'Finish setup' }));
+  expect(save).toHaveBeenCalledOnce();
+  expect(await screen.findByRole('heading', { name: 'Your place is ready' })).toBeVisible();
+});
+
 it('a wizard opened with an issued, unconfirmed kit can still skip it and finish, or re-issue', async () => {
   const user = userEvent.setup();
   const save = vi.fn().mockResolvedValue(undefined);
