@@ -90,6 +90,15 @@
     },
     "plugins": [
       [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#000000",
+          "image": "./assets/brand/mark-on-dark-256.png",
+          "imageWidth": 88,
+          "resizeMode": "contain"
+        }
+      ],
+      [
         "expo-secure-store",
         {
           "configureAndroidBackup": false

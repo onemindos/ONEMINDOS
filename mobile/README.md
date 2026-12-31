@@ -171,7 +171,7 @@ All direct runtime dependencies are **MIT** (the dev dependency TypeScript is **
 - **Not run on a device yet:** v1 is unit- and screen-tested in jest (with fakes for the authenticator, push and the hub); the UnifiedPush Kotlin module and the passkey library are compiled only by the `ci-mobile` android job. Real-phone tests from `docs/leap/core/MOBILE.md` §6 (push with the app closed, approve in under 10 s, replayed link fails) are still to do.
 - **Gateway side missing:** none of the §12 identity, inbox, event or push routes, nor the device registry, are on the gateway yet; the app lights each up when its route appears.
 - **iPhone push text:** until the Notification Service Extension ships (F-4), a closed iPhone shows "Something new on your box".
-- **No QR pairing or per-box CA pinning** (CORE-MOBILE-2), so plain HTTP is still allowed with a warning; **no offline cache or audit checkpoint store** (CORE-MOBILE-6); **no splash screen** (needs `expo-splash-screen`).
+- **No QR pairing or per-box CA pinning** (CORE-MOBILE-2), so plain HTTP is still allowed with a warning; **no offline cache or audit checkpoint store** (CORE-MOBILE-6).
 - **Device key in software**, not in the Secure Enclave or StrongBox.
 - One hub at a time.
 
