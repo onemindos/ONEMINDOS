@@ -3,7 +3,7 @@
 // FILE a request (`backup.run`, `backup.verify`, always `approve: false`); an owner approves it in Needs you.
 // Restore is not here: it is destructive and always needs a passkey, so it stays on the dashboard.
 import { useNavigation } from '@react-navigation/native';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { OP } from '../api/client';
 import type { Action, BackupBadge } from '../api/types';
@@ -39,13 +39,24 @@ export function BackupsScreen() {
   const [busy, setBusy] = useState(false);
   const [filed, setFiled] = useState<Action>();
   const [msg, setMsg] = useState<{ text: string; tone: 'ok' | 'bad' }>();
+  const sending = useRef(false);
 
   if (status.loading) return <Loading what="backups" />;
-  const mayAsk = canRequest !== 'no' && features.has(OP.backupRequestRun);
+  const d = status.data;
+  const needsSetup = d?.health === 'not_configured' || d?.copies === 0;
+  const configured = !needsSetup && ['ok', 'stale', 'failing'].includes(d?.health ?? '');
+  const hasBackup = !!d?.last_success_at;
+  const offersRun = features.has(OP.backupRequestRun);
+  const offersVerify = features.has(OP.backupVerify);
+  const mayAsk = canRequest !== 'no' && configured && !status.error;
+  const mayRun = mayAsk && offersRun;
+  const mayVerify = mayAsk && offersVerify && hasBackup;
   // The live state of the request just filed: it moves on once an owner decides.
   const live = filed ? ((actions ?? []).find((a) => a.id === filed.id) ?? filed) : undefined;
 
   async function file(kind: 'run' | 'verify') {
+    if (sending.current || !(kind === 'run' ? mayRun : mayVerify)) return;
+    sending.current = true;
     setBusy(true);
     setMsg(undefined);
     try {
@@ -60,16 +71,24 @@ export function BackupsScreen() {
     } catch (e) {
       setMsg({ text: requestError(e, kind === 'run' ? 'a backup' : 'a backup check').text, tone: 'bad' });
     } finally {
+      sending.current = false;
       setBusy(false);
     }
   }
 
-  const d = status.data;
   const h = HEALTH[d?.health ?? ''] ?? { label: d?.health ?? 'Unknown', tone: 'neutral' as Tone };
   const apps = Object.entries(d?.badges?.apps ?? {});
   return (
     <Screen testID="backups">
       <H1>Backups</H1>
+      {needsSetup && (
+        <Notice tone="warn" text="Open Backups on the box dashboard to complete setup. Once the box is ready, refresh here to ask for a backup." />
+      )}
+      <Button label="Refresh backup status" variant="secondary" onPress={() => {
+        void status.reload();
+        void dests.reload();
+        void runs.reload();
+      }} />
       {status.error && !d ? <Notice tone={status.forbidden ? 'warn' : 'bad'} text={status.forbidden ? 'This sign-in may not read backups.' : `Could not read backups: ${status.error.message}`} /> : null}
       {d && (
         <Card>
@@ -125,14 +144,15 @@ export function BackupsScreen() {
         ))
       )}
       <H2>Ask for a backup</H2>
-      {!features.has(OP.backupRequestRun) ? (
+      {!offersRun && !offersVerify ? (
         <P muted>This hub cannot take backup requests from the phone yet.</P>
       ) : (
         <>
           <View style={s.wrap}>
-            <Button testID="backup-run" label={busy ? 'Sending…' : 'Back up now'} disabled={busy || !mayAsk} onPress={() => void file('run')} />
-            <Button testID="backup-verify" variant="secondary" label="Check latest backup" disabled={busy || !mayAsk} onPress={() => void file('verify')} />
+            {offersRun && <Button testID="backup-run" label={busy ? 'Sending…' : 'Back up now'} disabled={busy || !mayRun} onPress={() => void file('run')} />}
+            {offersVerify && <Button testID="backup-verify" variant="secondary" label="Check latest backup" disabled={busy || !mayVerify} onPress={() => void file('verify')} />}
           </View>
+          {mayAsk && offersVerify && !hasBackup && <P muted>You can check a restore after the first successful backup.</P>}
           {canRequest === 'no' && <Notice tone="warn" text="Only an owner (or an agent) can ask for a backup." />}
         </>
       )}
