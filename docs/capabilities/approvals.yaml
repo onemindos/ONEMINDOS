@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: Apache-2.0
+id: approvals
+summary: Review pending requests, decide them and see what happened after each decision.
+lives: "core/onemind_core/actions.py and core/onemind_core/routers/actions.py"
+reach:
+  screen: Approvals
+  cli: "`onemind actions list`"
+  api: "`GET /v1/actions`"
+  mcp: "`list_actions`"
+licence: Apache-2.0
+added_by_pr: 9
+covers:
+  openapi:
+    - GET /v1/actions
+    - GET /v1/actions/{action_id}
+    - POST /v1/actions/{action_id}/approve
+    - POST /v1/actions/{action_id}/deny
+  manifest:
+    - "core/onemind_core/approvals/onemind.app.yaml: GET /v1/actions"
+    - "core/onemind_core/approvals/onemind.app.yaml: GET /v1/actions/{action_id}"
+    - "core/onemind_core/approvals/onemind.app.yaml: POST /v1/actions/{action_id}/approve"
+    - "core/onemind_core/approvals/onemind.app.yaml: POST /v1/actions/{action_id}/deny"

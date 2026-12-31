@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+id: kit-maker-bench
+summary: "Flash and talk to ESP32, AVR, STM32 and MicroPython boards."
+lives: kits/maker-bench.yaml
+reach:
+  cli: "Validate the manifest with python3 scripts/kits/validate.py kits/maker-bench.yaml"
+licence: "Apache-2.0 manifest. Debian main package notices include GPL-2.0-or-later, MIT, BSD-3-Clause"
+added_by_pr: 2057
+covers:
+  kits:
+    - kits/maker-bench.yaml

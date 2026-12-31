@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+id: samba-sharing
+summary: Open an owner-approved OneMind file share from Finder or File Explorer on the local network.
+lives: "internal/smb/ and the Samba packages in os/rootfs/packages/"
+reach:
+  screen: File Sharing
+  api: "`GET /v1/shares/smb`"
+licence: Apache-2.0 for OneMind and GPL-3.0-or-later for Samba (Debian main)
+added_by_pr: 446
+covers:
+  packages:
+    - "os/rootfs/packages/debian-common.txt: samba"
+    - "os/rootfs/packages/debian-common.txt: samba-vfs-modules"
+    - "os/rootfs/packages/ubuntu-common.txt: samba"
+    - "os/rootfs/packages/ubuntu-common.txt: samba-vfs-modules"
+  openapi:
+    - GET /v1/shares/smb
+    - POST /v1/shares/smb/password
+    - POST /v1/shares/smb/{share_id}/stop

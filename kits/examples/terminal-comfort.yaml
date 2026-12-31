@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+schema: onemind.kit/v1
+id: terminal-comfort
+version: "1.0.0"
+name: Terminal Comfort
+description: Find entries in terminal lists with fzf.
+delivery: sysext
+os_match: {id: onemind, version_id: ">=0.1", level: 1}
+packages:
+  - name: fzf
+    min: "0.60"
+    section: main
+    description_contains: fuzzy finder
+licences: [MIT]
+hardware:
+  arch: [amd64, arm64]
+tier: tool-pack
+tests:
+  - run: fzf --version
+removes: clean

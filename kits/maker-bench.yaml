@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+schema: onemind.kit/v1
+id: maker-bench
+version: "1.0.0"
+name: "Maker Bench (flash microcontrollers)"
+description: "Flash and talk to ESP32, AVR, STM32 and MicroPython boards."
+delivery: sysext
+os_match: {id: onemind, version_id: ">=0.1", level: 1}
+packages:
+  - {name: esptool, section: main, description_contains: "create and flash firmware files to ESP8266 and ESP32 chips"}
+  - {name: micropython, section: main, description_contains: "Unix/Linux port of MicroPython for board-independent use on the host"}
+  - {name: micropython-mpremote, section: main, description_contains: "Tool for interacting remotely with MicroPython on a microcontroller"}
+  - {name: dfu-util, section: main, description_contains: "Device firmware update (DFU) USB programmer"}
+  - {name: avrdude, section: main, description_contains: "software for programming Atmel AVR microcontrollers"}
+  - {name: openocd, section: main, description_contains: "Open on-chip JTAG/SWD debug solution for embedded target devices"}
+  - {name: stlink-tools, section: main, description_contains: "OpenSource ST-Link tools replacement."}
+licences: ["GPL-2.0-or-later", "MIT", "BSD-3-Clause"]
+hardware:
+  arch: [amd64, arm64]
+  needs: ["USB microcontroller board"]
+tier: tool-pack
+tests:
+  - run: "command -v avrdude"
+  - run: "command -v openocd"
+removes: clean

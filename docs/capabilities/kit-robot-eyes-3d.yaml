@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+id: kit-robot-eyes-3d
+summary: "Pi and robot cameras, AprilTags, point clouds, 3D maps, depth cameras."
+lives: kits/robot-eyes-3d.yaml
+reach:
+  cli: "Validate the manifest with python3 scripts/kits/validate.py kits/robot-eyes-3d.yaml"
+licence: "Apache-2.0 manifest. Debian main package notices include BSD-3-Clause, MIT, Apache-2.0, GPL-2.0, UNVERIFIED NVIDIA licence terms in libopenni2-0"
+added_by_pr: 2057
+covers:
+  kits:
+    - kits/robot-eyes-3d.yaml
