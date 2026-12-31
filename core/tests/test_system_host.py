@@ -69,11 +69,19 @@ def test_a_host_that_failed_in_its_journal_ends_failed(box, host):
     assert final["state"] == "failed" and final["result"]["message"] == "systemctl poweroff failed"
 
 
-def test_a_host_that_vanishes_after_the_request_ends_failed_not_succeeded(box, host):
+@pytest.mark.parametrize("socket_remains", [False, True])
+def test_a_host_that_vanishes_after_the_request_ends_failed_not_succeeded(box, host, monkeypatch, socket_remains):
     a = ask(box, "system.restart").json()
     host.close()  # the socket goes away between filing and approval
+    if socket_remains:
+        monkeypatch.setattr(box.link, "present", lambda: True)
     done = approve(box, a["id"]).json()
     assert done["state"] == "failed" and "host service" in done["result"]["message"]
+    assert done["decided_by"]["id"]
+    assert "Your approval is recorded" in done["result"]["message"]
+    assert "rescue console" in done["result"]["message"]
+    assert "socket" not in done["result"]["message"]
+    assert host.posts == []
 
 
 def test_a_control_that_becomes_unavailable_is_refused_before_filing(box, host):
