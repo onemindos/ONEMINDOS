@@ -51,9 +51,16 @@ jobs:
         env:
           BOARD: ${{ inputs.board }}
         run: python3 -I scripts/ci-tier2-boards.py matrix --board "${BOARD:-all}" | tee -a "$GITHUB_OUTPUT"
+  # The pinned place files, once for all boards (place-inputs.yml).
+  place-inputs:
+    if: github.repository == 'onemindos/ONEMINDOS'
+    permissions:
+      contents: read
+      actions: read      # the kept artifact
+    uses: ./.github/workflows/place-inputs.yml
   build:
     name: build (${{ matrix.board }})
-    needs: plan
+    needs: [plan, place-inputs]
     strategy:
       fail-fast: false
       matrix:
@@ -73,11 +80,19 @@ jobs:
       - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
       # Lets `docker buildx` in run steps reach the GitHub Actions cache (without it buildx skips type=gha silently).
       - uses: crazy-max/ghaction-github-runtime@04d248b84655b509d8c44dc1d6f990c879747487 # v4.0.0
+      - id: places
+        if: matrix.kind != 'jetson'
+        uses: ./.github/actions/fetch-basemap-inputs
+        with:
+          artifact-id: ${{ needs.place-inputs.outputs.artifact_id }}
       - name: Build rootfs
         if: matrix.kind != 'jetson'
+        env:
+          BASEMAP_INPUTS: ${{ steps.places.outputs.path }}
         run: |
           mkdir -p out
           sh os/rootfs/buildx-cache.sh "rootfs-debian-$ROOTFS_BOARD" --read-only -- docker buildx build -f os/rootfs/Containerfile --target rootfs --progress plain \
+            --build-context "basemap-inputs=$BASEMAP_INPUTS" --build-arg REQUIRE_BASEMAP_INPUTS=1 \
             --build-arg "BOARD=$ROOTFS_BOARD" $(sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) \
             --output "type=tar,dest=out/rootfs-debian-$ROOTFS_BOARD.tar" .
       - name: Build tools image

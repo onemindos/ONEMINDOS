@@ -139,7 +139,9 @@ class BatteryWorkflow(unittest.TestCase):
     def test_the_nightly_keeps_its_full_order_battery(self):
         # The founder's decision of 2026-12-26 is for releases only: nightly.yml still runs T0-T10, then TD1-TD3, as one job.
         self.assertEqual(wf("nightly.yml")["jobs"]["debian-full"], {
-            "uses": "./.github/workflows/battery.yml", "with": {"board": "x86_64-efi", "upto": "T10", "leg": "debian"}})
+            "needs": "place-inputs", "uses": "./.github/workflows/battery.yml",
+            "with": {"board": "x86_64-efi", "upto": "T10", "leg": "debian",
+                     "places_id": "${{ needs.place-inputs.outputs.artifact_id }}"}})
 
 
 class Harness(unittest.TestCase):

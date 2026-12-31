@@ -1,0 +1,37 @@
+# SPDX-License-Identifier: Apache-2.0
+# The pinned GeoNames pair for one workflow run. GeoNames replaces its files every few days, so a rootfs build that
+# downloads them live stops at the pin (seen since 2026-12-30). A workflow calls this once, and its build jobs take the
+# artifact by its ID through .github/actions/fetch-basemap-inputs, which checks both pins again. image.yml has its own
+# job of the same kind, which also fills the cache; this one only reads.
+# No environment and no secret: the caller passes none, and never adds `secrets: inherit` here. It needs actions: read
+# for the kept artifact, and nothing here writes to the repository.
+name: place-inputs
+on:
+  workflow_call:
+    outputs:
+      artifact_id:
+        description: Artifact with the verified pair, in the caller's own run
+        value: ${{ jobs.fetch.outputs.artifact_id }}
+permissions:
+  contents: read
+  actions: read
+jobs:
+  fetch:
+    name: verified pair
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - id: places
+        uses: ./.github/actions/verified-basemap-inputs
+      - id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: place-inputs-${{ github.run_attempt }}
+          path: ${{ steps.places.outputs.path }}
+          retention-days: 7
+          if-no-files-found: error
