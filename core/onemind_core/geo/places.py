@@ -54,10 +54,9 @@ def place_key(text: str) -> str:
     return re.sub(r"[\W_]+", " ", plain.casefold()).strip()
 
 
-def _phrases(part: str) -> list[str]:
-    """Candidate place names in one comma-separated part: the whole part, then runs of up to four words.
-    "12 Orchard Lane Springfield" yields "springfield" among others; pure numbers are never a name."""
-    words = [w for w in place_key(part).split() if not w.isdigit()]
+def _address_phrases(key: str) -> list[str]:
+    """Look for city names within a numbered address, including an address without commas."""
+    words = [w for w in key.split() if not w.isdigit()]
     out: list[str] = []
     for size in range(min(len(words), MAX_PHRASE_WORDS), 0, -1):
         for start in range(len(words) - size + 1):
@@ -100,28 +99,27 @@ class Places:
             return []
         qualifiers = {place_key(p) for p in parts}
         found: dict[int, tuple[tuple, Place]] = {}
-        sql = ("SELECT p.id, p.name, p.admin1, p.admin1_code, p.country, p.lat, p.lon, p.population "
-               "FROM name n JOIN place p ON p.id = n.place WHERE n.key = ? ORDER BY p.population DESC LIMIT 50")
+        select = ("SELECT DISTINCT p.id, p.name, p.admin1, p.admin1_code, p.country, p.lat, p.lon, p.population "
+                  "FROM name n JOIN place p ON p.id = n.place")
+        order = "ORDER BY p.population DESC LIMIT 50"
         for index, part in enumerate(parts):
-            for phrase in _phrases(part):
-                for gid, name, admin1, code, cc, lat, lon, pop in db.execute(sql, (phrase,)):
+            key = place_key(part)
+            # Keep all words of a plain place name together. The packaged index drops alternate names,
+            # so "New York" may need the full prefix to find "New York City". "York" is a different city.
+            address = any(word.isdigit() for word in key.split())
+            for phrase in _address_phrases(key) if address else [key]:
+                rows = db.execute(f"{select} WHERE n.key = ? {order}", (phrase,)).fetchall()
+                if not address and not rows and len(key) >= 3:
+                    rows = db.execute(f"{select} WHERE n.key >= ? AND n.key < ? {order}",
+                                      (key, key + "\U0010ffff")).fetchall()
+                for gid, name, admin1, code, cc, lat, lon, pop in rows:
                     # Another part naming its state, province or country ("Springfield, IL", "Paris, FR") ranks it first.
                     keys = {place_key(x) for x in (admin1 or "", code or "", cc, f"{cc}-{code}" if code else "") if x}
-                    hits = len((qualifiers - {place_key(part)}) & keys)
+                    hits = len((qualifiers - {key}) & keys)
                     score = (hits, len(phrase.split()), -index, pop)
                     label = ", ".join(x for x in (name, admin1, cc) if x)
                     place = Place(name=name, admin1=admin1, country=cc, lat=lat, lon=lon, population=pop, label=label)
                     if gid not in found or found[gid][0] < score:
                         found[gid] = (score, place)
-        if not found:
-            # Nothing matched a whole name: offer places that start with what was typed (while typing a name).
-            prefix = place_key(parts[0])
-            if len(prefix) >= 3:
-                rows = db.execute(
-                    "SELECT DISTINCT p.id, p.name, p.admin1, p.country, p.lat, p.lon, p.population FROM name n "
-                    "JOIN place p ON p.id = n.place WHERE n.key >= ? AND n.key < ? ORDER BY p.population DESC LIMIT ?",
-                    (prefix, prefix + "\U0010ffff", limit))
-                return [Place(name=n, admin1=a, country=c, lat=la, lon=lo, population=po,
-                              label=", ".join(x for x in (n, a, c) if x)) for _, n, a, c, la, lo, po in rows]
         ranked = sorted(found.values(), key=lambda item: item[0], reverse=True)
         return [place for _, place in ranked[:limit]]

@@ -109,10 +109,11 @@ CITIES = [
     (4717560, "Paris", "Paris", "", 33.66094, -95.55551, "P", "PPLA2", "US", "", "TX", "", "", "", 24782),
     (3448439, "São Paulo", "Sao Paulo", "", -23.5475, -46.63611, "P", "PPLA", "BR", "", "27", "", "", "", 10021295),
     (5128581, "New York City", "New York City", "", 40.71427, -74.00597, "P", "PPL", "US", "", "NY", "", "", "", 8804190),
+    (2633352, "York", "York", "", 53.95763, -1.08271, "P", "PPL", "GB", "", "ENG", "", "", "", 153717),
 ]
 ADMIN1 = ["US.IL\tIllinois\tIllinois\t1", "US.MO\tMissouri\tMissouri\t2", "US.MA\tMassachusetts\tMassachusetts\t3",
           "FR.11\tÎle-de-France\tIle-de-France\t4", "US.TX\tTexas\tTexas\t5", "BR.27\tSão Paulo\tSao Paulo\t6",
-          "US.NY\tNew York\tNew York\t7"]
+          "US.NY\tNew York\tNew York\t7", "GB.ENG\tEngland\tEngland\t8"]
 
 
 @pytest.fixture(scope="module")
@@ -152,6 +153,18 @@ def test_a_name_being_typed_offers_places_that_start_with_it(index):
     assert names and set(names) == {"Springfield"}
 
 
+def test_multiword_place_search_keeps_the_whole_name(index):
+    places = Places(index)
+    for query in ("New York", "New York, NY", "New York, US"):
+        assert [p.name for p in places.search(query).places] == ["New York City"]
+    assert places.search("Atlantis York").places == []
+    assert places.search("York").places[0].country == "GB"
+
+
+def test_numbered_addresses_still_find_the_city_without_commas(index):
+    assert Places(index).search("12 Orchard Lane Springfield").places[0].name == "Springfield"
+
+
 def test_nothing_found_and_no_index_are_honest(index, tmp_path):
     assert Places(index).search("Atlantis Lane 7").places == []
     assert Places(index).search("12, 34").places == []
@@ -166,5 +179,8 @@ def test_the_route_searches_the_index(settings, clock, index):
         body = got.json()
         assert body["state"] == "ready" and body["precision"] == "city"
         assert body["places"][0]["label"] == "Springfield, Massachusetts, US" and len(body["places"]) == 2
+        new_york = client.get("/v1/map/places", params={"q": "New York"}, headers=OWNER)
+        assert new_york.status_code == 200
+        assert [place["name"] for place in new_york.json()["places"]] == ["New York City"]
         assert client.get("/v1/map/places", headers=OWNER).status_code == 422
         assert client.get("/v1/map/places", params={"q": "Paris"}).status_code == 401
