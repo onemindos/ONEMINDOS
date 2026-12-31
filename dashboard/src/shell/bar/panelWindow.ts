@@ -12,6 +12,9 @@ export function panelAddress(side: 'L' | 'R', distance: number): string {
   return `about:blank#onemind-panel-${side}-${Math.min(4095, Math.max(0, Math.round(distance))).toString(2).padStart(12, '0')}`;
 }
 
+/** From the click on the strip to the word about it here. A panel that lost the focus within this lost it to that click. */
+const SAME_CLICK_MS = 300;
+
 /** The page's styles as one text. A panel's window is as narrow as a phone, so what a rule asks about the size of the
  *  window is answered here for the page: the panel looks as it does there. */
 export function pageStyles(sheets: Iterable<CSSStyleSheet>, matches: (query: string) => boolean): string {
@@ -29,6 +32,7 @@ export function usePanelWindow() {
   const now = useRef(open);
   now.current = open;
   const own = useRef<Window | null>(null);
+  const left = useRef({ id: '', at: 0 });      // the panel that lost the focus last, and when
 
   /** The window goes. What it showed stays open only when it goes on in the page. */
   const away = useCallback((stays = false) => {
@@ -40,7 +44,9 @@ export function usePanelWindow() {
     old.close();
   }, [setHost, show]);
 
-  const press = useCallback((id: string): boolean => {
+  const press = useCallback((id: string, at = Date.now()): boolean => {
+    // The click that closes a panel took its focus first, so it is closed already: not open it again.
+    if (!own.current && left.current.id === id && at - left.current.at < SAME_CLICK_MS) { left.current.id = ''; return true; }
     if (own.current) {
       const same = now.current === id;
       away();
@@ -73,7 +79,7 @@ export function usePanelWindow() {
     doc.body.className = 'dsk bar-window';
     const gone = () => { if (own.current === child) away(); };
     child.addEventListener('pagehide', gone);
-    child.addEventListener('blur', gone);      // a click outside, or another program
+    child.addEventListener('blur', () => { if (own.current === child) left.current = { id: now.current ?? '', at: Date.now() }; gone(); });      // a click outside, or another program
     child.addEventListener('keydown', event => { if (event.key === 'Escape') { event.preventDefault(); gone(); } });
     // A link leads to a screen of OneMind: the page comes to the front.
     child.addEventListener('click', event => { if ((event.target as Element).closest?.('a[href]')) front.current(); }, true);

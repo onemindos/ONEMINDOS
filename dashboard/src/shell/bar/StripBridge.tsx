@@ -64,7 +64,7 @@ export function StripBridge() {
         // The hub asks now and then: a page that hangs cannot answer, and then the strip shows nothing old.
         if (asked.here) return mine.send(JSON.stringify({ here: true }));
         if (!ITEMS.includes(asked.press) || Date.now() - asked.at > FRESH_MS) return;
-        if (press(asked.press) && mine.readyState === WebSocket.OPEN) mine.send(JSON.stringify({ done: asked.number }));
+        if (press(asked.press, asked.at) && mine.readyState === WebSocket.OPEN) mine.send(JSON.stringify({ done: asked.number }));
       };
       mine.onclose = () => {
         if (ended) return;

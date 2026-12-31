@@ -155,6 +155,26 @@ it.each([
   expect(screen.queryByRole('button', { name: 'stop inside' })).toBeNull();
 });
 
+it('leaves a panel closed when the click that closes it took its focus first, and opens it at the next press', () => {
+  vi.useFakeTimers();
+  front = false;
+  const { line } = start();
+  line.press('stop', 1);
+  fireEvent.blur(opened[0]!.child);
+  line.press('stop', 2);
+  expect(windows()).toBe(0);
+  expect(line.done).toEqual([1, 2]);
+  line.press('stop', 3);
+  expect(windows()).toBe(1);
+  fireEvent.blur(opened[1]!.child);
+  line.press('health', 4);                       // another item is never the same click
+  expect(windows()).toBe(1);
+  fireEvent.blur(opened[2]!.child);
+  vi.advanceTimersByTime(400);
+  line.press('health', 5);                       // a click elsewhere, and later a press
+  expect(windows()).toBe(1);
+});
+
 it('closes that window when the hub ends the line, as at a lock, and does not open it again with the next line', async () => {
   vi.useFakeTimers();
   front = false;
