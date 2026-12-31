@@ -79,13 +79,18 @@ class EveryKindOfRun(unittest.TestCase):
             for result in ("failure", "cancelled"):
                 with self.subTest(name=name, result=result):
                     ran = walk(NIGHT, name, result)
-                    self.assertLessEqual(ran, {"first-checks", "rauc-keys", "root-expiry", "decide"})
+                    self.assertLessEqual(ran, {"first-checks", "rauc-keys", "root-expiry", "decide", "place-inputs"})
                     self.assertEqual("decide" in ran, name == "decide")
 
+    def test_nothing_is_built_or_signed_without_the_place_files(self):
+        for result in ("failure", "cancelled"):
+            self.assertEqual(walk(NIGHT, "place-inputs", result),
+                             {"first-checks", "rauc-keys", "root-expiry", "decide", "place-inputs"}, result)
+
     def test_the_build_waits_in_line_twice_before_it_is_queued(self):
-        self.assertEqual(JOBS["build-rootfs"]["needs"], "decide")
+        self.assertEqual(JOBS["build-rootfs"]["needs"], ["decide", "place-inputs"])
         self.assertEqual(JOBS["decide"]["needs"], ["first-checks", "rauc-keys"])
-        for name in ("first-checks", "rauc-keys", "root-expiry"):
+        for name in ("first-checks", "rauc-keys", "root-expiry", "place-inputs"):   # side by side, so still twice
             self.assertNotIn("needs", JOBS[name], name)
 
 
@@ -103,7 +108,8 @@ class EveryCheckIsStillThere(unittest.TestCase):
             ("check: hand the package list to decide", BUILD_RUN)])
         self.assertEqual([(s["uses"].split("@")[0], s.get("if")) for s in self.steps if "name" not in s],
                          [("actions/checkout", None), ("actions/setup-go", None),
-                          ("docker/setup-buildx-action", FALLBACK)])
+                          ("docker/setup-buildx-action", FALLBACK),
+                          ("./.github/actions/verified-basemap-inputs", FALLBACK)])
 
     def test_the_unit_tests_run_whole(self):
         unit = next(s for s in self.steps if s.get("name", "").startswith("update-unit: unit tests"))
@@ -158,7 +164,7 @@ class RightsAreAsNarrowAsBefore(unittest.TestCase):
         self.assertEqual(WORKFLOW["permissions"], {"contents": "read"})
         rights = {n: (JOBS[n].get("environment"), JOBS[n].get("permissions"), JOBS[n].get("env"))
                   for n in ("first-checks", "rauc-keys", "decide", "root-expiry")}
-        self.assertEqual(rights, {"first-checks": (None, None, None),
+        self.assertEqual(rights, {"first-checks": (None, {"contents": "read", "actions": "read"}, None),
                                   "rauc-keys": ("rauc-signing", {"contents": "read", "actions": "read"}, None),
                                   "decide": ("tuf-signing", None, None),
                                   "root-expiry": (None, None, None)})

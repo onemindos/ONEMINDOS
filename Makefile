@@ -89,9 +89,16 @@ tools: | $(OUT)
 	docker image inspect $(TOOLS) >/dev/null 2>&1 || $(CACHED) tools-$(ARCH_OF) -- docker buildx build -f os/rootfs/Containerfile --target tools --platform $(PLATFORM) \
 	  $(shell sed -n 's/^\([A-Z]*=.*\)/--build-arg \1/p' os/rootfs/debian.args) --load -t $(TOOLS) .
 
+# BASEMAP_INPUTS=<absolute folder>: the pinned place files (cities1000.zip, admin1.txt), checked before the build and
+# required inside it. Without it the build downloads them, and stops at the pin once GeoNames has replaced them (how to
+# get the kept pair: os/rootfs/repro-check.sh). REQUIRE_BASEMAP_INPUTS=1 (CI): stop when no folder is given.
+PLACES_ARG  = $(if $(BASEMAP_INPUTS),--build-context "basemap-inputs=$(BASEMAP_INPUTS)" --build-arg REQUIRE_BASEMAP_INPUTS=1)
+
 rootfs: | $(OUT)
+	@if [ -n "$(BASEMAP_INPUTS)" ]; then sh os/rootfs/fetch-basemap.sh --verify-places "$(BASEMAP_INPUTS)"; \
+	  elif [ "$(REQUIRE_BASEMAP_INPUTS)" = 1 ]; then echo "REQUIRE_BASEMAP_INPUTS=1, but BASEMAP_INPUTS names no folder" >&2; exit 1; fi
 	$(CACHED) rootfs-$(LEG)-$(BOARD) -- docker buildx build -f os/rootfs/Containerfile --target rootfs --platform $(PLATFORM) \
-	  --build-arg BOARD=$(BOARD) --build-arg FIRMWARE=$(FIRMWARE) --build-arg MAN_DATE_EPOCH=$(EPOCH) $(LEG_ARGS) $(SDE_ARG) --output type=tar,dest=$(ROOTFS)$(SDE_TAR) .
+	  --build-arg BOARD=$(BOARD) --build-arg FIRMWARE=$(FIRMWARE) --build-arg MAN_DATE_EPOCH=$(EPOCH) $(LEG_ARGS) $(SDE_ARG) $(PLACES_ARG) --output type=tar,dest=$(ROOTFS)$(SDE_TAR) .
 	@ls -la $(ROOTFS)
 
 # Reproducible build (Step 2 PR 8): two from-scratch rootfs builds must give the same tar and the same rootfs.ext4.

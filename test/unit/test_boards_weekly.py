@@ -152,7 +152,7 @@ class WeeklyWorkflow(unittest.TestCase):
         self.assertIn("scripts/ci-tier2-boards.py check", plan)
         self.assertIn("scripts/ci-tier2-boards.py matrix", plan)
         build = self.jobs["build"]
-        self.assertEqual(build["needs"], "plan")
+        self.assertEqual(build["needs"], ["plan", "place-inputs"])
         self.assertIs(build["strategy"]["fail-fast"], False)
         self.assertEqual(build["strategy"]["matrix"]["include"], "${{ fromJSON(needs.plan.outputs.matrix) }}")
         self.assertEqual(build["runs-on"], "${{ matrix.runner }}")     # GitHub-hosted labels from the list: no KVM pool
@@ -197,10 +197,11 @@ class WeeklyWorkflow(unittest.TestCase):
 
     def test_actions_are_pinned_and_forks_do_not_run_it(self):
         for job in self.jobs.values():
-            for s in job["steps"]:
-                if "uses" in s:
+            for s in job.get("steps", [job]):                    # a job without steps calls a workflow
+                if "uses" in s and not s["uses"].startswith("./.github/"):   # this commit's own files
                     self.assertRegex(s["uses"], r"@[0-9a-f]{40}$", s["uses"])
-        self.assertIn("github.repository == 'onemindos/ONEMINDOS'", self.jobs["plan"]["if"])
+        for name in ("plan", "place-inputs"):
+            self.assertIn("github.repository == 'onemindos/ONEMINDOS'", self.jobs[name]["if"])
 
 
 if __name__ == "__main__":

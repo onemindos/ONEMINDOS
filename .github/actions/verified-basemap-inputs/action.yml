@@ -31,7 +31,9 @@ runs:
       with:
         script: |
           const { recover } = require('./.github/actions/fetch-basemap-inputs/recover.cjs');
-          await recover(github, context, process.env.STAGING);
+          // The id comes from the runner: a run on a schedule may have no repository in its event.
+          const repository = { id: Number(process.env.GITHUB_REPOSITORY_ID) };
+          await recover(github, { payload: { repository } }, process.env.STAGING);
     - id: verified
       shell: bash
       env:
