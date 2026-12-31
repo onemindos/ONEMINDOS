@@ -30,6 +30,17 @@ def test_owner_places_the_box_and_everyone_who_reads_nodes_sees_it(client, setti
     assert client.delete(f"{TWIN}/places/node:nuc-1", headers=OWNER).status_code == 404
 
 
+def test_create_only_placement_preserves_the_position_chosen_first(client):
+    url = f"{TWIN}/places/box"
+    first = {"lat": 40.7128, "lon": -74.006, "create_only": True}
+    saved = client.put(url, headers=OWNER, json=first)
+    assert saved.status_code == 200, saved.text
+    duplicate = client.put(url, headers=OWNER, json={**first, "lat": 48.86, "lon": 2.35})
+    assert duplicate.status_code == 409
+    assert duplicate.json()["reason"] == "map_position_exists"
+    assert client.get(TWIN, headers=OWNER).json() == {"places": [saved.json()]}
+
+
 def test_only_the_owner_places_and_only_real_positions_are_taken(client):
     body = {"lat": 40.7, "lon": -74.0}
     assert client.put(f"{TWIN}/places/box", json=body).status_code == 401
