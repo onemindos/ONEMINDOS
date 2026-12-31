@@ -119,12 +119,16 @@ func appFacts(x *onemind.CatalogApp) [][2]string {
 	if x.WebPort != nil {
 		web = fmt.Sprintf("port %d", *x.WebPort)
 	}
-	return [][2]string{
+	facts := [][2]string{
 		{"id", x.Id}, {"name", deref(x.Name)}, {"version", deref(x.Version)}, {"category", dash(deref(x.Category))},
 		{"description", deref(x.Description)}, {"licence", dash(deref(x.License))}, {"source", dash(deref(x.Source))},
 		{"archs", strings.Join(x.Archs, ", ")}, {"web", web}, {"tier", tier}, {"scan", scan}, {"status", x.Status},
 		{"ai policy", aiPolicyMeaning(aiPolicyName(*x))},
 	}
+	if x.Scan != nil && x.Scan.Reason != nil && strings.TrimSpace(*x.Scan.Reason) != "" {
+		facts = append(facts, [2]string{"scan finding", *x.Scan.Reason})
+	}
+	return facts
 }
 
 // aiPolicyName is the app's aiPolicy (#165) as GET /v1/apps sends it, or "none" when it declares none.

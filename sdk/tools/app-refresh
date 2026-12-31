@@ -48,7 +48,7 @@ def cmd_plan(args) -> int:
     from applib import common
     from refreshlib import pins
     reg = pins.RefreshRegistry()
-    doc = {"apps": {}, "errors": {}}
+    doc = {"apps": {}, "errors": {}, "matrix": []}
     for app in _inventory(args.apps_dir, args.app_ids):
         try:
             plan = pins.plan_app(args.apps_dir / app, reg)
@@ -57,13 +57,14 @@ def cmd_plan(args) -> int:
             print(f"{app}: could not plan: {exc}", file=sys.stderr)
             continue
         doc["apps"][app] = plan.to_json()
+        if plan.needs_gate:
+            doc["matrix"].append(app)
         for c in plan.changes:
             print(f"{app}: {c.from_tag} -> {c.to_tag} ({c.kind}) {c.image}", file=sys.stderr)
         if plan.rescan:
             print(f"{app}: rescan ({plan.rescan})", file=sys.stderr)
     args.out.write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
-    matrix = [a for a, p in doc["apps"].items() if p["changes"] or p.get("rescan")]
-    print(json.dumps(matrix))
+    print(json.dumps(doc["matrix"]))
     return 0
 
 
