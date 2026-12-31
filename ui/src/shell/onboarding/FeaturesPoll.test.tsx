@@ -21,6 +21,13 @@ function run(ms: number) { return act(async () => { await vi.advanceTimersByTime
 beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: false }); });
 afterEach(() => { setHidden(false); vi.useRealTimers(); });
 
+it('shows the full pairing text in the QR disclosure when a camera cannot be used', async () => {
+  await open(30_000, vi.fn().mockResolvedValue(false));
+  const disclosure = screen.getByText('Pairing text', { selector: 'summary' });
+  expect(disclosure.parentElement).not.toHaveAttribute('open');
+  expect(disclosure.parentElement).toHaveTextContent('onemind://pair');
+});
+
 it('asks every second for the first minute, then slows down', async () => {
   const check = vi.fn().mockResolvedValue(false);
   await open(3_600_000, check);
