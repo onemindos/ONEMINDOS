@@ -1113,3 +1113,13 @@ The recovery kit confirmation must return the fresh desktop to the native lock b
 **F68 (c), one item:** `custom/app` has its command, word for word the one of section 78, in `on-click-release`, and has no `on-click`. Every other item has it in `on-click`, as before. An image with `custom/app` in `on-click` now fails F68 (c). Nothing else of F68 or F99 changes.
 
 **What F99 still does not show:** a pointer on the items. The unit tests hold the setting, and the lab run shows real clicks on the other items after the menu.
+
+## 80. Amendment to section 78 (2026-12-31): one `onemind-bar` for all screens, started by `onemind-panel`
+
+**Status:** PRE-REGISTERED in its own commit, before the change of the harness and before any run of F68 with it.
+
+**Why:** Waybar draws one bar for each screen and starts the program of a `custom/` item once for each. When a screen comes or goes it ends these programs, at times also the one of a bar that stays, and never starts it again. Seen by hand on 2026-12-31: after a second screen was switched off, in 5 of 10 tries, no `onemind-bar` was left. The bar then showed old words and no press did anything, STOP included.
+
+**F68 (c), the program that reads the presses:** section 78 asked that `/usr/lib/onemind/onemind-bar` is what `custom/onemind` runs. Now `/usr/lib/onemind/onemind-panel`, which keeps Waybar running, names it and keeps it running too; `custom/onemind` shows a file of it like the other items (`cat $XDG_RUNTIME_DIR/onemind-bar/logo 2>/dev/null`), and no item of the bar runs it. That it is executable and names every item stays.
+
+**F99** does not change. Its (a), exactly one process of `onemind-kiosk` runs `/usr/lib/onemind/onemind-bar`, now holds with more screens too. F99 has one screen; the second screen that comes and goes is in the lab run, not in F99.
