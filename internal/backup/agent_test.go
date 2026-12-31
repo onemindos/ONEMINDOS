@@ -60,6 +60,46 @@ func TestRunTagsEveryUnitAndAppliesRetention(t *testing.T) {
 	}
 }
 
+type cancelAfterBackup struct {
+	Repo
+	cancel context.CancelFunc
+}
+
+func (r cancelAfterBackup) Backup(ctx context.Context, req BackupRequest) (BackupResult, error) {
+	result, err := r.Repo.Backup(ctx, req)
+	r.cancel()
+	return result, err
+}
+
+func TestInterruptedBackupDoesNotReportSuccess(t *testing.T) {
+	f := newFixture(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	f.agent.OpenRepo = func(Target) (Repo, error) {
+		return cancelAfterBackup{Repo: f.repo, cancel: cancel}, nil
+	}
+	run, err := f.agent.Run(ctx, RunRequest{Reason: ReasonScheduled})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if run.State != StatePartial || !strings.Contains(run.Error, "context canceled") {
+		t.Fatalf("interrupted run = %+v", run)
+	}
+	if len(run.Units) != 1 || run.Units[0].State != StateSucceeded || run.Units[0].SnapshotID == "" {
+		t.Fatalf("completed snapshots = %+v", run.Units)
+	}
+	state := f.agent.Store.View()
+	if dest := state.Destinations["usb1"]; dest.Status != StatePartial || dest.LastSuccessAt != nil {
+		t.Fatalf("destination = %+v", dest)
+	}
+	if _, ok := state.SourceBytes["usb1"]; ok {
+		t.Fatal("interrupted backup updated the free-space baseline")
+	}
+	if len(f.repo.forgets) != 0 {
+		t.Fatalf("interrupted backup started retention: %v", f.repo.forgets)
+	}
+}
+
 func TestPreUpdateSnapshotsKeepByAge(t *testing.T) {
 	f := newFixture(t)
 	f.run(ReasonPreUpdate)
