@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/netip"
 	"os"
 	"os/signal"
@@ -24,6 +25,7 @@ import (
 
 	"tailscale.com/feature/buildfeatures"
 	"tailscale.com/ipn"
+	"tailscale.com/net/dnscache"
 	"tailscale.com/net/tsaddr"
 	"tailscale.com/tsnet"
 )
@@ -137,6 +139,21 @@ func run(c Config, ev *Emitter) error {
 	}
 	if err := trustOnly(c); err != nil {
 		return err
+	}
+	if c.ControlVia != "" {
+		// Away from home through the owner's relay (via.go): the login server's host resolves to the relay's
+		// addresses that showed the box's own certificate for it, and only those. Installed before the node
+		// starts, for the control dialer (dnscache) and the DERP dialer (net.Dialer) alike.
+		v, err := NewVia(c.LoginServer, c.ControlVia, c.CAFile)
+		if err != nil {
+			return coded{"mesh_ca_file", err}
+		}
+		if _, err := v.Addrs(ctx); err != nil {
+			return coded{"mesh_relay_refused", err}
+		}
+		r := v.Resolver()
+		net.DefaultResolver = r
+		dnscache.Get().Forward = r
 	}
 	key, err := ReadAuthKey(c.AuthKeyFile)
 	if err != nil {

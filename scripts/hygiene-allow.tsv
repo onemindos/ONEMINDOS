@@ -63,6 +63,10 @@ scripts/hygiene-allow.tsv	/home/admin	B-FP-6
 test/qemu/CRITERIA-CLOUD.md	10\.0\.2\.0	B-FP-6
 os/boards/vm-do/*	/home/admin	B-FP-6
 test/qemu/*	/home/admin	B-FP-6
+# B-FP-7 too: the desktop mesh client's relay checks (cmd/onemind-meshd/via.go, desktop meshd.rs control_via) name the RFC 1918 network addresses they refuse, and their tests feed home addresses and a userinfo@host relay URL that must be refused; attack inputs and standard ranges, not addresses of this project.
+cmd/onemind-meshd/via.go	(10\.0\.0\.0|172\.16\.0\.0|192\.168\.0\.0)	B-FP-7
+cmd/onemind-meshd/via_test.go	(192\.168\.1\.10|10\.0\.0\.1|172\.16\.0\.1)	B-FP-7
+desktop/src-tauri/src/meshd.rs	user@relay\.example\.net	B-FP-7
 # B-FP-11: the rescue console's LAN-only test (internal/rescue, #157) checks that an RFC 1918 client address is still served
 # next to the mesh ranges it refuses. A test input, not a host or address of this project.
 internal/rescue/rescue_test.go	10\.0\.0\.7	B-FP-11

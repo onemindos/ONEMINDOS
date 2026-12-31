@@ -35,6 +35,7 @@ type Config struct {
 	Hostname    string         // the name this computer shows on the mesh
 	AuthKeyFile string         // the one-time key, in a file only this user can read; deleted once read
 	CAFile      string         // the box CA (PEM), the only roots the node trusts where the OS allows it
+	ControlVia  string         // the owner's relay (public name or IP): the login server's host is reached there (via.go)
 	SelfTest    bool
 }
 
@@ -152,6 +153,7 @@ func ParseArgs(args []string, stderr io.Writer) (Config, error) {
 	fs.StringVar(&c.Hostname, "hostname", "onemind-desktop", "the name this computer shows on the mesh")
 	fs.StringVar(&c.AuthKeyFile, "auth-key-file", "", "file with the one-time join key (read once, then deleted)")
 	fs.StringVar(&c.CAFile, "ca-file", "", "the box CA in PEM, the only roots trusted where the OS allows it")
+	fs.StringVar(&c.ControlVia, "control-via", "", "the owner's relay, a public name or IP: reach the login server's host there, pinned to --ca-file")
 	fs.BoolVar(&c.SelfTest, "selftest", false, "check this build's hardening and refusals, print the result and exit")
 	if err := fs.Parse(args); err != nil {
 		return Config{}, err
@@ -186,6 +188,14 @@ func ParseArgs(args []string, stderr io.Writer) (Config, error) {
 	for _, p := range []struct{ flag, v string }{{"--auth-key-file", c.AuthKeyFile}, {"--ca-file", c.CAFile}} {
 		if p.v != "" && !filepath.IsAbs(p.v) {
 			return Config{}, fmt.Errorf("%s must be an absolute path", p.flag)
+		}
+	}
+	if c.ControlVia != "" {
+		if c.ControlVia, err = CheckControlVia(c.ControlVia); err != nil {
+			return Config{}, err
+		}
+		if c.CAFile == "" {
+			return Config{}, errors.New("--control-via needs --ca-file: the relay is checked against the box CA only")
 		}
 	}
 	return c, nil
