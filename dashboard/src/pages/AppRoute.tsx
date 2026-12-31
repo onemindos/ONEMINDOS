@@ -14,6 +14,7 @@ import { NativeLibrary } from '../apps/media/NativeLibrary';
 import { useBuiltinApps } from '../apps/registry';
 import { appScreen } from '../lib/appScreens';
 import { AppPage } from './AppPage';
+import { OfferFounderDesk } from './spaces/FounderDesk';
 
 const PRESENTATIONS = import.meta.glob<BuiltinRecordPresentation>('../apps/*/presentation.tsx', {
   eager: true,
@@ -47,6 +48,9 @@ function RegisteredApp({ appId, route, fallback }: { appId: string; route: strin
   }
   if (app.id === 'nearby' && app.state === 'existing') return <NearbyScreen />;
   const recordId = /^records\/([^/]+)$/.exec(route)?.[1] ?? search.get('record') ?? undefined;
-  return <BuiltinAppScreen key={app.id} app={app} recordId={recordId}
-    presentation={PRESENTATIONS[`../apps/${app.id}/presentation.tsx`]} />;
+  return <>
+    {app.id === 'notes' && app.state === 'records' && !recordId && <OfferFounderDesk />}
+    <BuiltinAppScreen key={app.id} app={app} recordId={recordId}
+      presentation={PRESENTATIONS[`../apps/${app.id}/presentation.tsx`]} />
+  </>;
 }
