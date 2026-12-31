@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Photos on the box: what OneMind holds of your photos and how safe each one is, one photo in full, the ones with
 // a place, what this phone has sent, and the Photos on/off switch (turning it on or off asks an owner to approve).
+import { useNavigation } from '@react-navigation/native';
 import { useState } from 'react';
 import { Image, Pressable, Text, View } from 'react-native';
 import { OP } from '../api/client';
@@ -21,8 +22,10 @@ const LEVEL: Record<PhotoLevel, { label: string; tone: 'ok' | 'warn' }> = {
 
 export function PhotoLibraryScreen() {
   const t = useTheme();
+  const nav = useNavigation();
   const { api, features } = useSignedIn();
   const backup = usePhotoBackup();
+  const receiver = backup.availability.state;
   const sourceId = backup.ledger?.sourceId;
   const [items, setItems] = useState<PhotoItem[]>([]);
   const [next, setNext] = useState<string | null | undefined>();
@@ -62,7 +65,7 @@ export function PhotoLibraryScreen() {
       {sv ? (
         <Card testID="photos-switch">
           <View style={s.row}>
-            <Text style={{ color: t.text, fontSize: font.md }}>Photos on this box</Text>
+            <Text style={{ color: t.text, fontSize: font.md }}>Photo library on this box</Text>
             <Badge label={sv.enabled ? 'On' : 'Off'} tone={sv.enabled ? 'ok' : 'neutral'} />
           </View>
           {sv.operator_off ? <P muted small>The person who runs this box turned Photos off.</P> : null}
@@ -72,7 +75,18 @@ export function PhotoLibraryScreen() {
         </Card>
       ) : null}
       {first.error ? <Notice tone="bad" text={requestError(first.error, 'reading the photo library').text} /> : null}
-      {!first.error && items.length === 0 ? <P muted>No photos on the box yet. Turn on photo backup to send some.</P> : null}
+      {!first.error && items.length === 0 && (
+        <>
+          <P muted>No photos on the box yet.</P>
+          {sv?.enabled !== false && receiver !== 'checking' && (
+            <>
+              {receiver !== 'ok' && <P muted>Phone photo backup is unavailable on this box.</P>}
+              <Button variant="secondary" label={receiver === 'ok' ? 'Open Photo backup' : 'Check Photo backup status'}
+                onPress={() => nav.navigate('PhotoBackup')} />
+            </>
+          )}
+        </>
+      )}
       <View style={s.wrap}>
         {items.map((it) => (
           <Pressable key={it.id} testID={`photo-${it.id}`} accessibilityRole="button" accessibilityLabel={it.file_name} onPress={() => void show(it)}>
