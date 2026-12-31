@@ -329,6 +329,43 @@ for attempt in range(1, 4):
         print("attempt %d: plan_changed between request and approval; filing again" % attempt, file=sys.stderr)
         continue
     sys.exit("approval refused (HTTP %s) on attempt %d: %s" % (code, attempt, blob[:300]))' "$APP"
+# Nothing unscanned runs (§10.3): every approved install of $APP must rest on scan evidence the hub recorded. Print it, so
+# a quick approval can be told apart from a skipped scan (2026-12-13: ntfy's shipped scan.json expired and two hosted runs
+# approved it in about a second; the on-box scan had run minutes earlier, when verify.sh filed its own request).
+# Evidence is one of: an on-box scan that passed (app.scanned), the shipped release scan of a preloaded app
+# (app.scan.release or app.scan_date_accepted), or the app's own scan.json at most 7 days old at the approval.
+check "every approval of $APP rests on a scan (on-box, release, or scan.json < 7 days)" on "$HUB" python3 -I -c '
+import datetime, glob, json, sys
+app = sys.argv[1]
+ts = lambda s: datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
+week = datetime.timedelta(days=7)
+rows = []
+for path in sorted(glob.glob("/var/lib/onemind/audit*.jsonl")):
+    with open(path, encoding="utf-8") as fh:
+        rows += [json.loads(line) for line in fh if line.strip()]
+rows.sort(key=lambda r: r.get("seq", 0))
+evidence, approvals = [], []
+for r in rows:
+    d, ev = r.get("data") or {}, r.get("event")
+    if ev in ("app.scanned", "app.scan.unavailable", "app.scan.release", "app.scan_date_accepted") and d.get("app_id") == app:
+        print("audit %s %s %s" % (r["ts"], ev, json.dumps(d, sort_keys=True)[:300]))
+        if ev != "app.scan.unavailable" and (ev != "app.scanned" or d.get("result") == "pass"):
+            evidence.append(ts(r["ts"]))
+    elif ev == "action.approved" and d.get("type") in ("app.install", "app.update") and (d.get("params") or {}).get("app_id") == app:
+        print("audit %s %s %s" % (r["ts"], ev, r.get("action_id")))
+        approvals.append(ts(r["ts"]))
+shipped = None
+for path in glob.glob("/opt/onemind/**/apps/%s/scan.json" % app, recursive=True) + glob.glob("/var/lib/onemind/**/apps/%s/scan.json" % app, recursive=True):
+    with open(path, encoding="utf-8") as fh:
+        doc = json.load(fh)
+    print("scan.json %s scanned_at=%s result=%s" % (path, doc.get("scanned_at"), doc.get("result")))
+    if doc.get("result") == "pass" and doc.get("scanned_at"):
+        shipped = max(shipped or ts(doc["scanned_at"]), ts(doc["scanned_at"]))
+if not approvals:
+    sys.exit("no action.approved for %s in the audit log" % app)
+bare = [a for a in approvals if not any(e <= a and a - e <= week for e in evidence)
+        and not (shipped is not None and shipped <= a and a - shipped <= week)]
+sys.exit("approved with no scan evidence at %s" % ", ".join(a.isoformat() for a in bare) if bare else 0)' "$APP"
 check "$APP becomes Available in k3s" \
   on "$HUB" k3s kubectl -n "app-$APP" wait --for=condition=Available "deploy/$APP" --timeout=300s
 check "OS3 the hub's audit log has app.scanned for $APP with result pass after OS2" on "$HUB" python3 -I -c '
