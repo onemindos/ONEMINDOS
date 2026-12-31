@@ -132,6 +132,7 @@ DURABLE_ANSWER = re.compile(
     rf"answered ({BOOT_WORD}) (0|[1-9][0-9]{{0,18}}){REPLACED_IDS}\n([0-9a-f]{{32}}) ([0-9a-f]{{32}})\n"
 )
 LEGACY_ANSWER = re.compile(rf"{LOCK_TIME}\n([0-9a-f]{{32}}) ([0-9a-f]{{32}})\n")
+LEGACY_UNREADABLE = (0o640, (21, 28))    # an older gateway's request: for its own account alone, and only a time in it
 REQUEST_UNAVAILABLE = object()
 REQUEST_CORRUPT = (0, 0, ("-", 0, "", 0), None)
 SEAT_ENDED = "seat-ended"         # written by the gateway when the person at the screen is signed out
@@ -1147,6 +1148,22 @@ def legacy_lock_record(pattern, text):
     return match
 
 
+def unreadable_request(conf):
+    """The request that this account may not open. An older gateway left its request like that, and its mode and size tell:
+    then the same answer as when it can be read, so it does not matter whether the gateway is up yet. This gateway makes a
+    request readable before it puts it there, and none of its requests is that short."""
+    try:
+        s = os.stat(f"{conf}/{LOCK_REQUEST}")
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return REQUEST_UNAVAILABLE
+    mode, sizes = LEGACY_UNREADABLE
+    if stat.S_ISREG(s.st_mode) and stat.S_IMODE(s.st_mode) == mode and s.st_size in sizes:
+        return s.st_mtime_ns, s.st_size, (None, None)
+    return REQUEST_UNAVAILABLE
+
+
 def lock_requested(conf=CONF):
     """Changes whenever the gateway asks the screen to lock (an owner locked it from anywhere, or setup finished). None
     when nothing is asked: the gateway takes the request away when a password opens the screen (RequestCover)."""
@@ -1156,6 +1173,8 @@ def lock_requested(conf=CONF):
             text = stream.read(512).decode("ascii", errors="replace")
     except FileNotFoundError:
         return None
+    except PermissionError:
+        return unreadable_request(conf)
     except OSError:
         return REQUEST_UNAVAILABLE
     stamp = (s.st_mtime_ns, s.st_size)
