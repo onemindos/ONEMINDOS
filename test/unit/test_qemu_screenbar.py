@@ -110,7 +110,7 @@ class SameAsTheProduct(unittest.TestCase):
         self.assertIn("@define-color action #%02x%02x%02x;" % sb.STOP_RED, (layer / "etc/xdg/waybar/onemind.css").read_text())
         helper = (layer / "usr/lib/onemind/onemind-bar").read_text()
         signals = re.search(r"^SIGNALS = \((.*?)\)", helper, re.M).group(1)
-        self.assertEqual(set(re.findall(r'"([\w-]+)"', signals)), set(sb.WORDS))
+        self.assertEqual(set(re.findall(r'"([\w-]+)"', signals)), {*sb.WORDS, "logo"})   # the OneMind item is a picture, no word
         items = set(re.findall(r'"([\w-]+)"', re.search(r"^ITEMS = \((.*?)\)", helper, re.M).group(1)))
         self.assertEqual(items - set(sb.PANELS), {"app", "battery"})     # the program's own menu, and what this VM does not have
 

@@ -2878,7 +2878,9 @@ helper = "/usr/lib/onemind/onemind-bar"
 def commands(m):   # section 79: the program's item acts when the button is let go, every other one at the press
     return [bar.get(m, {}).get(k) for k in (("on-click-release", "on-click") if m == "custom/app" else ("on-click", "on-click-release"))]
 presses = (all(commands(m) == [f"echo {name} 1<>$XDG_RUNTIME_DIR/onemind-bar/press", None] for m, name in want.items())
-           and bar.get("custom/onemind", {}).get("exec") == "exec " + helper and os.access(helper, os.X_OK)
+           and bar.get("custom/onemind", {}).get("exec") == "cat $XDG_RUNTIME_DIR/onemind-bar/logo 2>/dev/null" and os.access(helper, os.X_OK)
+           and helper not in "".join(str(m) for m in bar.values())   # section 80: onemind-panel runs it, once for all screens
+           and f'"{helper}"' in Path("/usr/lib/onemind/onemind-panel").read_text()
            and all(f'"{name}"' in Path(helper).read_text() for name in want.values()))
 styles = "".join(p.read_text() for p in sorted(Path("/etc/xdg/waybar").glob("onemind*.css")))
 named = re.findall(r'url\("([^"]+\.svg)"\)', styles)

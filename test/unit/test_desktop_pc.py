@@ -12,7 +12,7 @@ import sys
 import tempfile
 import tomllib
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
 
@@ -236,7 +236,7 @@ class Desktop(unittest.TestCase):
 
         with patch.dict(follow.__globals__, session_over=over, watch_change=watch, stop=stopped.append,
                         attempt=lambda run, *args: run(*args)), \
-                patch("subprocess.Popen", side_effect=lambda args: started.append(args) or object()), \
+                patch("subprocess.Popen", side_effect=lambda args: started.append(args) or Mock(pid=7, **{"poll.return_value": 1})), \
                 patch.dict(os.environ, {"XDG_RUNTIME_DIR": runtime}), \
                 patch("time.monotonic", side_effect=lambda: clock[0]):
             follow(object())
@@ -246,6 +246,22 @@ class Desktop(unittest.TestCase):
         self.assertEqual(started, [["/usr/bin/waybar", "-c", "/etc/xdg/waybar/onemind.conf", "-s", str(style)]] * 4)
         self.assertEqual(style.read_text(), '@import url("/etc/xdg/waybar/onemind-dark.css");\n')
         self.assertEqual(style.parent.stat().st_mode & 0o777, 0o700)
+
+    def test_one_program_reads_the_presses_for_all_screens_and_is_started_again(self):
+        """Waybar would start one for each screen, end the wrong one when a screen goes, and leave a bar that does nothing."""
+        panel = runpy.run_path(str(LAUNCHER.with_name("onemind-panel")))
+        keep, helper = panel["keep_helper"], panel["HELPER"]
+        bar, asked = Mock(pid=4242), []
+        bar.poll.side_effect = [None, None, 0]          # it ends twice while the bar runs, then the bar ends
+        over = Mock(return_value=False)
+        with patch.dict(keep.__globals__, session_over=over, watch_change=lambda *args: asked.append((*args, os.environ["ONEMIND_BAR_PID"]))), \
+                patch.dict(os.environ):
+            keep("seat", bar)
+        self.assertEqual(asked, [("seat", bar, None, [helper], "4242")] * 3)
+        self.assertEqual(over.mock_calls, [call("seat", 1)] * 2)
+        self.assertEqual(helper[2], "/usr/lib/onemind/onemind-bar")
+        text = (LAYER / "etc/xdg/waybar/onemind.conf").read_text()
+        self.assertNotIn("/usr/lib/onemind", "".join(line for line in text.splitlines() if not line.lstrip().startswith("//")))
 
     def test_dashboard_fallback_requires_a_confirmed_failed_desktop_handoff(self):
         fallback = self.launcher["dashboard_fallback"]

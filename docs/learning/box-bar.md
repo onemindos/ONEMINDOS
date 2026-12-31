@@ -13,7 +13,7 @@ Phones, tablets, other computers and boxes that show only OneMind have no part i
 | **labwc** (Debian, the window manager) | Keeps 36 pixels free at the top and puts each panel under its item. |
 | **OneMind's page** (Chromium) | Knows the rest: the Space, health, messages, what is stopped. The panels are the page's own, each in a small window. |
 | **The gateway** | Carries words from the page to the bar and presses from the bar to the page (`core/onemind_core/routers/screen_bar.py`). |
-| **`onemind-bar`** (ours, small) | Stands between Waybar and the gateway. It starts and ends with the bar. |
+| **`onemind-bar`** (ours, small) | Stands between Waybar and the gateway. One for all screens; `onemind-panel` starts it with the bar and starts it again when it ends. |
 
 ## The line between the page and the bar
 
@@ -44,6 +44,10 @@ Waybar can keep its own room free. Then the room disappears when Waybar restarts
 ## Why one item waits until the button is let go
 
 The item of the program in front opens labwc's own menu, and labwc keeps the pointer to itself while a menu is open. Opened at the press, the menu would keep the release too: Waybar would take the button for held and give every later click to that item. So this item acts at the release. Such a menu closes at a click anywhere else, and that click does nothing more: with it open, STOP takes two clicks.
+
+## Why Waybar does not start `onemind-bar`
+
+Waybar can run a program for an item, but it draws one bar for each screen and starts that program once for each. When a screen is plugged in or out it ends them, at times also the one of the bar that stays, and does not start it again. The bar would keep its last words and no press would do anything, STOP included. So `onemind-panel`, which already keeps Waybar running, keeps one `onemind-bar` running beside it, and every item only shows a file. When that program ends, it is back after about a second.
 
 ## Changing it
 

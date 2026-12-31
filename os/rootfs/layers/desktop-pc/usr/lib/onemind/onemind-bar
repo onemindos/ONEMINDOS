@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """What stands between Debian's Waybar, the bar of the box's own screen, and OneMind's page.
 
-Waybar starts `onemind-bar` with the bar and it ends with it. It listens to two sides and writes one small file for each
-item, which Waybar shows (onemind.conf):
+`onemind-panel` starts one `onemind-bar` beside Waybar, for all screens, and starts it again when it ends. It listens to two
+sides and writes one small file for each item, which Waybar shows (onemind.conf):
 
   the window manager   which programs are open and which is in front (wlr-foreign-toplevel, as Waybar's own taskbar)
   the gateway          what the bar of OneMind's page says now, over the private line (core: routers/screen_bar.py)
@@ -33,6 +33,7 @@ from onemind_desktop_lifecycle import DASHBOARD_WINDOWS  # noqa: E402
 
 RUNTIME = Path(os.environ["XDG_RUNTIME_DIR"])
 HERE = RUNTIME / "onemind-bar"
+WAYBAR = int(os.environ.get("ONEMIND_BAR_PID", 0))
 LINE = "ws://localhost:8080/v1/instance/screen/bar"
 DESKTOP = "/usr/lib/onemind/onemind-desktop"
 ITEMS = ("onemind", "space", "app", "app-notes", "health", "network", "sound", "battery", "controls", "stop", "notifications")
@@ -41,10 +42,21 @@ PANEL, PANEL_TITLES = "panel", ("OneMind panel", "about:blank#onemind-panel-")  
 # The dock's own names and tiles for the box's three programs.
 PROGRAMS = {"foot": ("Terminal", "terminal"), "chromium": ("Browser", "box-browser"), "thunar": ("Files on this computer", "box-files")}
 MANAGER = "zwlr_foreign_toplevel_manager_v1"
-SIGNALS = ("space", "app", "notes", "health", "stop", "clock", "count")   # the "signal" of each item in onemind.conf
+SIGNALS = ("space", "app", "notes", "health", "stop", "clock", "count", "logo")   # the "signal" of each item in onemind.conf
 ANSWER_S = 1.2          # the page opens a panel within this, or it is taken for hung (it lets a press go after 0.4 s)
 AGAIN_S = 1.0           # between two tries to reach the gateway
 NAME = "from gi.repository import GioUnix; import sys; print(GioUnix.DesktopAppInfo.new(sys.argv[1]).get_display_name())"
+
+
+def tell_waybar(number):
+    """A real-time signal ends a program that does not wait for it, and Waybar needs a moment at its start. It reads every
+    file by itself then, so nothing is lost without the signal."""
+    try:
+        status = Path(f"/proc/{WAYBAR}/status").read_text()
+        if int(status.split("SigCgt:")[1].split()[0], 16) >> number - 1 & 1:
+            os.kill(WAYBAR, number)
+    except (OSError, IndexError, ValueError):
+        pass                                       # Waybar has gone: onemind-panel ends this program too
 
 
 def said(name, text, *classes):
@@ -59,7 +71,7 @@ def said(name, text, *classes):
     fresh = HERE / f".{name}.new"
     fresh.write_text(line)
     fresh.replace(path)
-    os.kill(os.getppid(), signal.SIGRTMIN + SIGNALS.index(name) + 1)
+    tell_waybar(signal.SIGRTMIN + SIGNALS.index(name) + 1)
 
 
 def program_name(app_id, names={}):  # noqa: B006 - remembered for as long as the bar runs
@@ -223,7 +235,7 @@ class Bar:
         english = time.strftime("%a, %b %-d ") + time.strftime("%-I:%M %p" if half else "%H:%M")
         said("clock", english if not words or words[:3] in ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun") else words)
         said("count", messages.get("count", ""))
-        return item("onemind")[2]
+        said("logo", " ", item("onemind")[2])
 
     def press(self, item):
         if item not in ITEMS:
@@ -293,22 +305,16 @@ def main():
     presses = os.open(pipe, os.O_RDWR | os.O_NONBLOCK | os.O_CLOEXEC)
     ear, wake = os.pipe2(os.O_CLOEXEC)
     windows, line = Windows(), Line(wake)
-    bar, shown = Bar(line), None
+    bar = Bar(line)
     events = select.poll()
     for source in (windows.wire, presses, ear):
         events.register(source, select.POLLIN)
-    events.register(sys.stdout, 0)
     line.start()
     while True:
-        logo = json.dumps({"text": " ", "class": [on for on in [bar.show()] if on]})
-        if logo != shown:
-            print(logo, flush=True)
-            shown = logo
+        bar.show()
         first = min((until for _, until in bar.waits.values()), default=None)
         minute = 60_050 - time.time() % 60 * 1000
         heard = dict(events.poll(int(minute if first is None else max(0, min(minute, (first - time.monotonic()) * 1000 + 1)))))
-        if sys.stdout.fileno() in heard:
-            return                                 # the bar has gone; the next one starts its own
         if windows.wire.fileno() in heard and windows.read():
             bar.see(list(windows.windows.values()))
         if ear in heard:

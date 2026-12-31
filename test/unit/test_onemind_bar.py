@@ -59,6 +59,11 @@ class Case(unittest.TestCase):
                             ("program_name", lambda app_id: {"foot": ("Terminal", "terminal")}.get(app_id, ("<b>Mine</b>", "")))):
             self.enterContext(patch.object(self.m, name, value))
         self.enterContext(patch.object(signal, "SIGRTMIN", getattr(signal, "SIGRTMIN", 34), create=True))   # a Mac has none
+        # Waybar, as /proc shows it once it runs: it waits for every real-time signal.
+        self.status = Path(self.runtime.name, "status")
+        self.status.write_text("Name:\twaybar\nSigCgt:\tfffffffd80000a02\n")
+        self.enterContext(patch.object(self.m, "WAYBAR", 4242))
+        self.enterContext(patch.object(self.m, "Path", lambda path: self.status if path == "/proc/4242/status" else Path(path)))
         self.enterContext(patch.object(self.m.os, "kill", lambda pid, number: self.signals.append((pid, number))))
         # A way out has a thread of its own; here it runs at once.
         self.enterContext(patch.object(self.m.threading, "Thread", lambda target, args, daemon: types.SimpleNamespace(start=lambda: target(*args))))
@@ -119,12 +124,26 @@ class Shows(Case):
         self.page(space={"text": "Work"})
         self.assertEqual(self.signals, [])
         self.page(space={"text": "Home"})
-        self.assertEqual(self.signals, [(os.getppid(), signal.SIGRTMIN + 1)])
+        self.assertEqual(self.signals, [(4242, signal.SIGRTMIN + 1)])
         conf = "\n".join(line for line in (ROOT / "os/rootfs/layers/desktop-pc/etc/xdg/waybar/onemind.conf").read_text().splitlines()
                          if not line.lstrip().startswith("//"))
         for item in json.loads(conf).values():
             if isinstance(item, dict) and "signal" in item:
                 self.assertIn(f"/onemind-bar/{self.m.SIGNALS[item['signal'] - 1]} ", item["exec"])
+
+    def test_a_waybar_that_only_starts_or_has_gone_gets_no_signal(self):
+        """A real-time signal would end it before it waits for them. What the item says is in its file either way."""
+        self.status.write_text("Name:\twaybar\nSigCgt:\t0000000000000000\n")
+        self.page(space={"text": "Work"})
+        self.status.unlink()
+        self.page(space={"text": "Home"})
+        self.assertEqual((self.signals, self.said("space")[0]), ([], "Home"))
+
+    def test_the_onemind_item_shows_that_its_menu_is_open(self):
+        self.page(onemind={"open": True})
+        self.assertEqual(self.said("logo"), (" ", ["open"]))
+        self.page(onemind={})
+        self.assertEqual(self.said("logo"), (" ", []))
 
 
 class Presses(Case):
