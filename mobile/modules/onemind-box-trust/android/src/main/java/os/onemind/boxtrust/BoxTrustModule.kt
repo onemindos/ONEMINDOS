@@ -30,5 +30,8 @@ class BoxTrustModule : Module() {
     AsyncFunction("claimPhone") { url: String, caDer: String, code: String, protocol: Int, timeoutMs: Int ->
       PinnedTrust.claimPhone(url, decodeDer(caDer), code, protocol, timeoutMs.toLong())
     }
+    AsyncFunction("passwordLogin") { url: String, caDer: String, body: String, protocol: Int, timeoutMs: Int ->
+      PinnedTrust.passwordLogin(url, decodeDer(caDer), body, protocol, timeoutMs.toLong())
+    }
   }
 }

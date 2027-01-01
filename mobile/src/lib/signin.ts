@@ -3,9 +3,14 @@
 // signs it after Face ID / fingerprint, the hub answers with a short-lived bearer and a refresh token.
 // No password and no token is typed or shown. The session is then validated and saved like any other.
 // Password sign-in (#1726) for an existing account on the paired box is at the end of this file.
+import { boxTrust } from '../../modules/onemind-box-trust';
 import { HttpApi, normalizeHubUrl, OP, type FetchLike } from '../api/client';
 import { ApiError } from '../api/types';
+import { loadPinDer, type BoxPin } from '../pair/pair';
+import { caSha256 } from '../pair/trust';
 import type { LiveConnection } from '../storage';
+import { fromB64url } from './device';
+import { PROTOCOL_VERSION } from './protocol';
 import { PasskeyError, requestOptionsFrom, rpIdFor, type Passkeys } from './webauthn';
 
 export class SignInError extends Error {
@@ -84,6 +89,7 @@ export function passkeysPossible(hubUrl: string): boolean {
 
 export type PasswordSignInErrorKind =
   | 'not_pinned'
+  | 'unsupported'
   | 'insecure'
   | 'bad_credentials'
   | 'locked'
@@ -116,18 +122,38 @@ function minutes(s: number | undefined): string {
   return `${m} minutes`;
 }
 
+const PASSWORD_TIMEOUT_MS = 10_000;
+
+async function pinnedLoginFetch(origin: string, fingerprint: string): Promise<FetchLike> {
+  const login = boxTrust?.passwordLogin?.bind(boxTrust);
+  if (!login) throw new PasswordSignInError('unsupported', 'Update the OneMind app to sign in with a password on this phone.');
+  const der = await loadPinDer().then((saved) => {
+    if (saved && caSha256(fromB64url(saved)) === fingerprint) return saved;
+    return undefined;
+  }).catch(() => undefined);
+  if (!der) {
+    throw new PasswordSignInError('not_pinned', "The phone could not find the paired box's certificate. Scan a fresh phone code from the box to pair again.");
+  }
+  return async (url, init) => {
+    if (url !== `${origin}/v1/auth/login` || init?.method !== 'POST' || typeof init.body !== 'string') {
+      throw new Error('Unexpected request during password sign-in');
+    }
+    const { status, headers, body } = await login(origin, der, init.body, PROTOCOL_VERSION, PASSWORD_TIMEOUT_MS);
+    return new Response(body || null, { status, headers });
+  };
+}
+
 /**
  * Sign in to the box this phone paired with, with an existing account's username and password (#1726; founder
  * 2026-11-27: passkeys are optional, sign-up stays simple and secure). It calls the dashboard's own account
  * sign-in (`POST /v1/auth/login`), so the box's limits apply unchanged: failures per minute per source and per
  * account, then a lockout (429), and the authenticator code when the account has one.
  *
- * The password goes only to the pinned box: `hubUrl` must be the address the phone pinned when it paired
- * (pair.ts), over https. Anything else is refused before a request is made.
+ * The password goes only to the paired HTTPS origin over a chain anchored to the CA from its QR code.
  */
 export async function passwordSignIn(
   hubUrl: string,
-  pin: { hubUrl: string } | undefined,
+  pin: Pick<BoxPin, 'hubUrl' | 'ca'> | undefined,
   f: { username: string; password: string; totp?: string },
   o: { deviceName?: string; installId?: string; fetchFn?: FetchLike } = {},
 ): Promise<LiveConnection> {
@@ -140,7 +166,8 @@ export async function passwordSignIn(
       `This phone is paired with the box at ${pinned ? new URL(pinned).host : 'another address'}. Your password is sent only to that box. To use a different box, scan its code first.`,
     );
   if (!pinned.startsWith('https://')) throw new PasswordSignInError('insecure', "Sign-in needs the box's https:// address; nothing was sent.");
-  const api = new HttpApi({ baseUrl: pinned, fetchFn: o.fetchFn });
+  const fetchFn = o.fetchFn ?? (await pinnedLoginFetch(pinned, pin.ca));
+  const api = new HttpApi({ baseUrl: pinned, fetchFn, timeoutMs: PASSWORD_TIMEOUT_MS });
   const totp = f.totp?.replace(/\s+/g, '');
   let r;
   try {
@@ -168,7 +195,7 @@ export async function passwordSignIn(
 
 function passwordError(e: unknown): unknown {
   if (!(e instanceof ApiError)) return e;
-  if (e.code === 'network') return new PasswordSignInError('unreachable', 'Could not reach the box. Check that it is on and that this phone is on the same Wi-Fi.');
+  if (e.code === 'network') return new PasswordSignInError('unreachable', 'Could not connect securely to the paired box. Check that the box is on and the phone is on the same Wi-Fi. If the box certificate changed, pair again.');
   if (e.status === 429)
     return new PasswordSignInError('locked', `Too many wrong tries. The box has paused sign-in for this account; try again in ${minutes(e.retryAfterS)}.`);
   switch (e.reason) {
