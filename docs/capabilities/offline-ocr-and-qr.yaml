@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+id: offline-ocr-and-qr
+summary: Read English text and QR codes from images on the box.
+lives: os/rootfs/packages/debian-m1-1.txt
+reach:
+  cli: tesseract, zbarimg
+licence: Debian main (Apache-2.0, LGPL-2.1-or-later)
+added_by_pr: 2039
+covers:
+  packages:
+  - 'os/rootfs/packages/debian-m1-1.txt: tesseract-ocr'
+  - 'os/rootfs/packages/debian-m1-1.txt: tesseract-ocr-eng'
+  - 'os/rootfs/packages/debian-m1-1.txt: zbar-tools'

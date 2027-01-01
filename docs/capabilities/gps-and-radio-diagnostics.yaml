@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+id: gps-and-radio-diagnostics
+summary: Check GNSS timing and decode received sensor and radio data.
+lives: os/rootfs/packages/debian-m1-1.txt
+reach:
+  cli: gpsmon, ppstest, ptp4l, multimon-ng, rtl_433
+licence: Debian main (GPL-2.0-or-later, BSD-2-Clause, ISC, Apache-2.0)
+added_by_pr: 2039
+covers:
+  packages:
+  - 'os/rootfs/packages/debian-m1-1.txt: linuxptp'
+  - 'os/rootfs/packages/debian-m1-1.txt: pps-tools'
+  - 'os/rootfs/packages/debian-m1-1.txt: gpsd-tools'
+  - 'os/rootfs/packages/debian-m1-1.txt: multimon-ng'
+  - 'os/rootfs/packages/debian-m1-1.txt: rtl-433'

@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+id: network-diagnostics
+summary: Inspect DNS, packets, throughput, mesh routing, device discovery and active connections.
+lives: os/rootfs/packages/debian-m1-1.txt
+reach:
+  cli: dig, tcpdump, iperf3, traceroute, batctl, mdns-scan, mosquitto_sub, conntrack
+licence: Debian main (BSD-3-Clause, MPL-2.0, GPL-2.0-or-later, EPL-2.0 or EDL-1.0, MIT, ISC)
+added_by_pr: 2039
+covers:
+  packages:
+  - 'os/rootfs/packages/debian-m1-1.txt: mosquitto-clients'
+  - 'os/rootfs/packages/debian-m1-1.txt: mdns-scan'
+  - 'os/rootfs/packages/debian-m1-1.txt: babeld'
+  - 'os/rootfs/packages/debian-m1-1.txt: batctl'
+  - 'os/rootfs/packages/debian-m1-1.txt: tcpdump'
+  - 'os/rootfs/packages/debian-m1-1.txt: iperf3'
+  - 'os/rootfs/packages/debian-m1-1.txt: bind9-dnsutils'
+  - 'os/rootfs/packages/debian-m1-1.txt: traceroute'
+  - 'os/rootfs/packages/debian-m1-1.txt: vnstat'
+  - 'os/rootfs/packages/debian-m1-1.txt: lldpd'
+  - 'os/rootfs/packages/debian-m1-1.txt: conntrack'

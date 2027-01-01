@@ -3,6 +3,53 @@
 # (os/update/licence-gate.py) reads each one's debian/copyright from the built rootfs on every image build and
 # fails on a non-open licence. A package a board does not install is reported as "absent", so this list covers
 # every board. Add a package here in the same PR that adds it to a package list.
+# Atlas-Base M1.1 diagnostics and field tools (Debian main).
+babeld
+batctl
+bind9-dnsutils
+bolt
+can-utils
+clinfo
+conntrack
+digitemp
+earlyoom
+evtest
+gpiod
+gpsd-tools
+hwinfo
+i2c-tools
+iio-sensor-proxy
+iperf3
+irqbalance
+libinput-tools
+linuxptp
+lldpd
+lshw
+mbpoll
+mdns-scan
+mosquitto-clients
+multimon-ng
+nvtop
+picocom
+pps-tools
+python3-libgpiod
+python3-pymodbus
+python3-serial
+python3-smbus
+rtl-433
+spi-tools
+systemd-container
+systemd-journal-remote
+tcpdump
+tesseract-ocr
+tesseract-ocr-eng
+traceroute
+upower
+v4l-utils
+vnstat
+vulkan-tools
+zbar-tools
+
 gpsd
 poppler-utils
 libvips-tools

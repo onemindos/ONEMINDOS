@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+id: hardware-diagnostics
+summary: Inspect the hardware inventory and input devices and supply power, sensor and Thunderbolt helpers.
+lives: os/rootfs/packages/debian-m1-1.txt
+reach:
+  cli: lshw, hwinfo, libinput, evtest
+licence: Debian main (GPL-2.0-or-later, LGPL-2.1-or-later, MIT)
+added_by_pr: 2039
+covers:
+  packages:
+  - 'os/rootfs/packages/debian-m1-1.txt: upower'
+  - 'os/rootfs/packages/debian-m1-1.txt: iio-sensor-proxy'
+  - 'os/rootfs/packages/debian-m1-1.txt: bolt'
+  - 'os/rootfs/packages/debian-m1-1.txt: lshw'
+  - 'os/rootfs/packages/debian-m1-1.txt: hwinfo'
+  - 'os/rootfs/packages/debian-m1-1.txt: libinput-tools'
+  - 'os/rootfs/packages/debian-m1-1.txt: evtest'
