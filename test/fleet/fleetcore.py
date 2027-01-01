@@ -11,7 +11,7 @@ import re
 CHECKS = [
     ("F0", "preflight: lab guards hold, the release image's checksum verifies"),
     ("F1", "first boot: hub and three nodes boot the same image; the hub starts a new OneMind"),
-    ("F2", "join: each node joins with the hub's QR code (v2, else v1) through `onemind fabric join`; match codes agree"),
+    ("F2", "join: guests have distinct machine IDs and hostnames; each node joins with the hub's QR code (v2, else v1) through `onemind fabric join`; match codes agree"),
     ("F3", "nodes: the hub's Nodes list (/v1/nodes) shows the hub and all three nodes online"),
     ("F4", "bus: every node's NATS leaf link to the hub is up"),
     ("F5", "one dashboard: the hub's HTTPS dashboard answers and its node list shows all four"),
