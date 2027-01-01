@@ -39,13 +39,6 @@ npx expo prebuild --platform android --no-install
   fi )
 
 apk=android/app/build/outputs/apk/release/app-release.apk
-if [ "$signed" = 1 ]; then
-  cp "$apk" "$out/onemind-android-$label.apk"
-  cp android/app/build/outputs/bundle/release/app-release.aab "$out/onemind-android-$label.aab"
-else
-  cp "$apk" "$out/onemind-android-$label-dev-unsigned.apk"
-fi
-
 # Permission check: the release APK must request none of the permissions app.json blocks
 # (a release build has no developer-menu overlay, so SYSTEM_ALERT_WINDOW must be absent too).
 bt=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
@@ -57,7 +50,21 @@ for p in $blocked; do
   if grep -qF "'$p'" <<<"$perms"; then echo "::error::the release APK requests blocked permission $p"; bad=1; fi
 done
 [ "$bad" -eq 0 ] || exit 1
+# expo-screen-capture registers at launch on Android 14 and later. Verify the merged manifest
+# actually requests the permission on these versions, even if app.json leaves it unblocked (#1725).
+capture_permission=android.permission.DETECT_SCREEN_CAPTURE
+if ! grep -Fxq "uses-permission: name='$capture_permission'" <<<"$perms"; then
+  echo "::error::the release APK must request $capture_permission without a maxSdkVersion"
+  exit 1
+fi
 echo "no blocked permission requested; versionCode $code"
 "${bt}aapt2" dump badging "$apk" | grep -E "^package:" | grep -q "versionCode='$code'" \
   || { echo "::error::the APK's versionCode is not $code"; exit 1; }
+
+if [ "$signed" = 1 ]; then
+  cp "$apk" "$out/onemind-android-$label.apk"
+  cp android/app/build/outputs/bundle/release/app-release.aab "$out/onemind-android-$label.aab"
+else
+  cp "$apk" "$out/onemind-android-$label-dev-unsigned.apk"
+fi
 ls -l "$out"
