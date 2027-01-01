@@ -5,6 +5,7 @@ import { platformPasskeys } from './lib/passkeys';
 import type { LoginResult, Me, Principal } from './api/types';
 import { clearConnection, loadConnection, saveConnection, type Connection, type LiveConnection } from './storage';
 import { forgetBox, listBoxes, loadBox, movedHub, pickAddress, pinBox, rememberBox, type BoxSummary } from './boxes/boxes';
+import { stopLastSeenUpdates } from './boxes/lastSeen';
 import { forgetPin, loadPin, loadPinDer, restorePin } from './pair/pair';
 import { activateLocalDatabases, lockLocalDatabases, resumeLocalDatabases, wipeLocalDatabases } from './device/localDb';
 
@@ -259,6 +260,7 @@ export function SessionProvider({ deps = {}, children }: { deps?: SessionDeps; c
       await wipeLocalDatabases().catch(() => undefined);
       const s = live.current;
       if (s) {
+        stopLastSeenUpdates(s.api);
         for (const fn of forgetHooks) await fn(s.api, s.connection.hubUrl).catch(() => undefined);
         if (s.connection.auth === 'passkey') await s.api.logout().catch(() => undefined);
       }

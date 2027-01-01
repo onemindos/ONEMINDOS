@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // The plain words for a read that has nothing to show, shared by every hub-page screen.
 import type { ReactNode } from 'react';
+import { refreshMessage } from '../api/errors';
 import type { HubRead } from '../lib/hubRead';
-import { Loading, Notice } from '../ui/bits';
+import { ErrorDetails, Loading, Notice } from '../ui/bits';
 
 export function ReadGate({ read, what, owner, absent, children }: {
   read: HubRead;
@@ -16,6 +17,11 @@ export function ReadGate({ read, what, owner, absent, children }: {
   if (read.state === 'loading') return <Loading what={what} />;
   if (read.state === 'forbidden') return <Notice tone="warn" text={owner ? `Only an owner can see ${what}.` : `This sign-in may not read ${what}.`} />;
   if (read.state === 'absent') return <Notice text={absent ?? `This box does not offer ${what} to the phone yet. Nothing is shown rather than a guess.`} />;
-  if (read.state === 'error') return <Notice tone="bad" text={`Could not read ${what}: ${read.message ?? 'unknown error'}`} />;
+  if (read.state === 'error') return (
+    <>
+      <Notice tone="bad" text={read.error?.code === 'network' ? refreshMessage(read.error) : `Could not read ${what}. Try again in a moment.`} />
+      {read.error && <ErrorDetails error={read.error} />}
+    </>
+  );
   return <>{children(read.data)}</>;
 }

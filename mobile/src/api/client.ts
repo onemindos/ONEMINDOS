@@ -7,6 +7,7 @@
 // contract.ts checks the hand-written types in types.ts against the generated schema at compile time.
 import { completeStepUp, nextCursor, OneMind, OneMindError, NetworkError, STEP_UP_HEADER, stepUpOf, type StepUpRequest, type SpacesDocument, type components, type operations } from '@onemind/sdk';
 import { fetch as expoFetch } from 'expo/fetch';
+import { networkError } from './errors';
 import { takeLines, type LegacyEvent } from '../ask/legacy';
 import { PasskeyError, type Passkeys } from '../lib/webauthn';
 import { noteProtocol, PROTOCOL_HEADER, PROTOCOL_VERSION } from '../lib/protocol';
@@ -799,9 +800,9 @@ export class HttpApi implements OneMindApi {
     }
     const res = ex.res;
     if (!res) {
-      if (failure instanceof NetworkError && failure.timedOut) throw new ApiError(0, 'network', `The hub did not answer within ${(opts.timeoutMs ?? this.timeoutMs) / 1000} s`);
       const cause = ex.thrown ?? failure;
-      throw new ApiError(0, 'network', cause instanceof Error ? cause.message : 'Network error');
+      const timeout = failure instanceof NetworkError && failure.timedOut ? opts.timeoutMs ?? this.timeoutMs : undefined;
+      throw networkError(cause, timeout);
     }
     opts.onHeaders?.(res.headers);
     const data = res.data;
@@ -913,7 +914,7 @@ export class HttpApi implements OneMindApi {
         [PROTOCOL_HEADER]: String(PROTOCOL_VERSION), ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
       },
       body: JSON.stringify({ text }),
-    }).catch((e: unknown) => { throw new ApiError(0, 'network', e instanceof Error ? e.message : 'Network error'); });
+    }).catch((e: unknown) => { throw networkError(e); });
     if (!res.ok) {
       let data: unknown;
       try { data = JSON.parse(await res.text()); } catch { data = undefined; }
@@ -931,7 +932,7 @@ export class HttpApi implements OneMindApi {
         'OneMind-API-Version': '1', [PROTOCOL_HEADER]: String(PROTOCOL_VERSION), ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
       },
       body: JSON.stringify(body),
-    }).catch((e: unknown) => { throw new ApiError(0, 'network', e instanceof Error ? e.message : 'Network error'); });
+    }).catch((e: unknown) => { throw networkError(e); });
     if (!res.ok) {
       let data: unknown;
       try { data = JSON.parse(await res.text()); } catch { data = undefined; }
@@ -1355,7 +1356,7 @@ export class HttpApi implements OneMindApi {
         signal: ctl?.signal, method, headers: requestHeaders, body: body as unknown as BodyInit | undefined,
       });
     } catch (e) {
-      throw new ApiError(0, 'network', e instanceof Error ? e.message : 'Network error');
+      throw networkError(e);
     } finally {
       if (timer !== undefined) clearTimeout(timer);
     }

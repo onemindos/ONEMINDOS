@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Features, HttpApi, normalizeHubUrl, OP, type FetchLike } from './client';
+import { errorDetail, refreshMessage } from './errors';
 import { makeActions } from './fixtures';
 import { MockApi } from './mock';
 import { ApiError } from './types';
@@ -107,10 +108,15 @@ describe('HttpApi', () => {
   });
 
   it('turns a thrown fetch into a network error', async () => {
+    const diagnostic = 'fetch failed: java.net.ConnectException: Failed to connect to hub.example';
     const fn: FetchLike = async () => {
-      throw new TypeError('Network request failed');
+      throw new TypeError(diagnostic);
     };
-    expect((await caught(new HttpApi({ token: 't', baseUrl: 'http://h', fetchFn: fn }).apps())).code).toBe('network');
+    const error = await caught(new HttpApi({ token: 't', baseUrl: 'http://h', fetchFn: fn }).apps());
+    expect(error.code).toBe('network');
+    expect(error.message).toBe("Can't reach your box right now. Check your connection.");
+    expect(errorDetail(error)).toBe(diagnostic);
+    expect(refreshMessage(error, '5m ago')).toBe("Can't reach your box right now. Showing what was saved, last updated 5m ago. Check your connection and try again.");
   });
 
   it('times out a hub that never answers', async () => {
@@ -119,6 +125,7 @@ describe('HttpApi', () => {
     const e = await caught(new HttpApi({ token: 't', baseUrl: 'http://h', fetchFn: fn, timeoutMs: 20 }).apps());
     expect(e.code).toBe('network');
     expect(e.message).toMatch(/did not answer/);
+    expect(errorDetail(e)).toMatch(/timed out after 20 ms/);
   });
 
   it('learns the hub clock offset from the Date header', async () => {

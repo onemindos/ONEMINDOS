@@ -3,6 +3,7 @@
 // the photos study's proposal for contract §12-p; nothing is binding until that PR merges, so
 // every route and header lives in this one file.
 import type { FetchLike } from '../api/client';
+import { networkError } from '../api/errors';
 import { ApiError } from '../api/types';
 
 /** Value of `Upload-Draft-Interop-Version` (IETF resumable uploads draft). Check against PH-3. */
@@ -136,8 +137,7 @@ export class HttpPhotosApi implements PhotosApi {
         body: body as BodyInit | undefined,
       });
     } catch (e) {
-      if (ctl?.signal.aborted) throw new ApiError(0, 'network', `The box did not answer within ${this.timeoutMs / 1000} s`);
-      throw new ApiError(0, 'network', e instanceof Error ? e.message : 'Network error');
+      throw networkError(e, ctl?.signal.aborted ? this.timeoutMs : undefined);
     } finally {
       if (timer !== undefined) clearTimeout(timer);
     }
